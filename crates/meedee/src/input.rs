@@ -350,7 +350,12 @@ impl Core {
                     self.accept_item(item);
                 }
             }
-            Err(error) => self.pending.push_back(Err(error)),
+            Err(error) => {
+                if let Some(attachment) = &self.recording {
+                    attachment.recorder.fail(error.to_string());
+                }
+                self.pending.push_back(Err(error));
+            }
         }
     }
     fn accept_item(&mut self, item: Item) {
@@ -684,8 +689,8 @@ mod tests {
                 .as_nanos()
         ));
         let recorder = input
-            .start_recording(
-                &path,
+            .start(
+                Some(&path),
                 &RecordingOptions {
                     metrics: true,
                     ..Default::default()
@@ -698,7 +703,7 @@ mod tests {
             assert!(Instant::now() < deadline, "background recorder did not run");
             std::thread::yield_now();
         }
-        let report = input.stop_recording(Duration::from_secs(1)).unwrap();
+        let report = input.stop(Duration::from_secs(1)).unwrap();
         assert!(report.complete && report.records == 5);
         assert!(input.failure().is_some()); // receive capacity is independent
         let records = crate::archive::Reader::open(&path)
@@ -736,15 +741,15 @@ mod tests {
         ));
         let mut input = Input::decoded(core);
         input
-            .start_recording(
-                &path,
+            .start(
+                Some(&path),
                 &RecordingOptions {
                     best_effort: true,
                     ..Default::default()
                 },
             )
             .unwrap();
-        let report = input.stop_recording(Duration::from_secs(1)).unwrap();
+        let report = input.stop(Duration::from_secs(1)).unwrap();
         assert!(report.complete);
         assert_eq!(report.gap_records, 1);
         input.close().unwrap();
@@ -921,6 +926,35 @@ mod tests {
         producer.join().unwrap();
         input.close().unwrap();
         assert!(input.next().is_none());
+    }
+
+    #[test]
+    fn memory_recording_stops_without_closing_input() {
+        let core = input(transport::Protocol::Midi1);
+        core.queue.push(packet(0, &[0x90, 60, 90]));
+        let queue = core.queue.clone();
+        let mut input = Input::decoded(core);
+        let recorder = input
+            .start(None::<&std::path::Path>, &Default::default())
+            .unwrap();
+        let report = input.stop(Duration::from_secs(1)).unwrap();
+        assert!(report.complete);
+        assert!(!input.closed());
+        assert_eq!(input.recording_report(), Some(report));
+        let records = recorder.records().unwrap();
+        assert_eq!(records.len(), 3);
+        queue.push(packet(1, &[0x90, 62, 90]));
+        for note in [60, 62] {
+            let item = input
+                .receive(Some(Duration::from_secs(1)), None)
+                .unwrap()
+                .unwrap();
+            assert!(
+                matches!(item, Item::Message(m) if matches!(*m, Payload::Midi1(AnyMessage::NoteOn(ref m)) if m.note() == note))
+            );
+        }
+        assert_eq!(recorder.records().unwrap(), records);
+        input.close().unwrap();
     }
 
     #[test]
