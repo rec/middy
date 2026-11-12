@@ -134,37 +134,320 @@ fn fine_controls_follow_wire_order_and_keep_only_the_known_coarse_component() {
 }
 
 #[test]
-fn edited_and_switched_selectors_require_fresh_halves_and_never_donate_data() {
-    let mut interpreter = ControlInterpreter::new(None).unwrap();
-    cc(&mut interpreter, 1, 99, 1);
-    assert!(
-        matches!(&cc(&mut interpreter, 1, 6, 2)[0], Observation::Diagnostic(d) if d.kind == DiagnosticKind::IncompleteSelection)
-    );
-    cc(&mut interpreter, 1, 98, 2);
-    cc(&mut interpreter, 1, 6, 3);
-    assert!(
-        matches!(&cc(&mut interpreter, 1, 38, 4)[0], Observation::Parameter(v) if v.parameter == 130 && v.value == 388 && v.first_index == 0 && v.last_index == 4)
-    );
-    assert!(
-        matches!(&cc(&mut interpreter, 1, 98, 3)[0], Observation::Diagnostic(d) if d.kind == DiagnosticKind::SelectionInvalidated)
-    );
-    assert!(
-        matches!(&cc(&mut interpreter, 1, 6, 7)[0], Observation::Diagnostic(d) if d.kind == DiagnosticKind::IncompleteSelection)
-    );
-    cc(&mut interpreter, 1, 99, 1);
-    assert!(
-        matches!(&cc(&mut interpreter, 1, 38, 4)[0], Observation::Diagnostic(d) if d.kind == DiagnosticKind::MissingCoarse)
-    );
-    cc(&mut interpreter, 1, 6, 7);
-    assert!(
-        matches!(&cc(&mut interpreter, 1, 100, 2)[0], Observation::Diagnostic(d) if d.kind == DiagnosticKind::SelectionInvalidated)
-    );
-    assert!(
-        matches!(&cc(&mut interpreter, 1, 38, 3)[0], Observation::Diagnostic(d) if d.kind == DiagnosticKind::IncompleteSelection)
-    );
-    cc(&mut interpreter, 1, 101, 0);
-    assert!(
-        matches!(&cc(&mut interpreter, 1, 38, 1)[0], Observation::Diagnostic(d) if d.kind == DiagnosticKind::MissingCoarse)
+fn selector_edits_retain_the_other_half_but_not_data() {
+    for (family, msb, lsb, other_msb, other_lsb) in [
+        (ParameterFamily::Nrpn, 99, 98, 101, 100),
+        (ParameterFamily::Rpn, 101, 100, 99, 98),
+    ] {
+        let mut interpreter = ControlInterpreter::new(None).unwrap();
+        cc(&mut interpreter, 1, msb, 1);
+        assert!(
+            matches!(&cc(&mut interpreter, 1, 6, 2)[0], Observation::Diagnostic(d) if d.kind == DiagnosticKind::IncompleteSelection)
+        );
+        cc(&mut interpreter, 1, lsb, 2);
+        cc(&mut interpreter, 1, 6, 3);
+        assert!(
+            matches!(&cc(&mut interpreter, 1, 38, 4)[0], Observation::Parameter(v) if v.parameter == 130 && v.value == 388 && v.first_index == 0 && v.last_index == 4)
+        );
+        assert!(cc(&mut interpreter, 1, lsb, 3).is_empty());
+        assert!(
+            matches!(&cc(&mut interpreter, 1, 38, 4)[0], Observation::Diagnostic(d) if d.kind == DiagnosticKind::MissingCoarse)
+        );
+        assert!(
+            matches!(&cc(&mut interpreter, 1, 6, 7)[0], Observation::Parameter(v) if v.family == family && v.parameter == 131 && v.value == 7 && v.resolution == 7 && v.first_index == 0 && v.last_index == 7)
+        );
+        assert!(cc(&mut interpreter, 1, msb, 2).is_empty());
+        assert!(
+            matches!(&cc(&mut interpreter, 1, 38, 4)[0], Observation::Diagnostic(d) if d.kind == DiagnosticKind::MissingCoarse)
+        );
+        assert!(
+            matches!(&cc(&mut interpreter, 1, 6, 8)[0], Observation::Parameter(v) if v.family == family && v.parameter == 259 && v.value == 8 && v.first_index == 5 && v.last_index == 10)
+        );
+        assert!(
+            matches!(&cc(&mut interpreter, 1, other_lsb, 2)[0], Observation::Diagnostic(d) if d.kind == DiagnosticKind::SelectionInvalidated)
+        );
+        assert!(
+            matches!(&cc(&mut interpreter, 1, 38, 3)[0], Observation::Diagnostic(d) if d.kind == DiagnosticKind::IncompleteSelection)
+        );
+        cc(&mut interpreter, 1, other_msb, 0);
+        assert!(
+            matches!(&cc(&mut interpreter, 1, 38, 1)[0], Observation::Diagnostic(d) if d.kind == DiagnosticKind::MissingCoarse)
+        );
+    }
+}
+
+#[test]
+fn repeated_selectors_preserve_data_and_its_source_range() {
+    for (family, msb, lsb) in [
+        (ParameterFamily::Nrpn, 99, 98),
+        (ParameterFamily::Rpn, 101, 100),
+    ] {
+        let mut interpreter = ControlInterpreter::new(None).unwrap();
+        cc(&mut interpreter, 1, msb, 1);
+        cc(&mut interpreter, 1, lsb, 2);
+        cc(&mut interpreter, 1, 6, 10);
+        for (controller, value, first, last) in [(msb, 1, 1, 4), (lsb, 2, 2, 6)] {
+            assert!(cc(&mut interpreter, 1, controller, value).is_empty());
+            assert!(
+                matches!(&cc(&mut interpreter, 1, 38, 3)[0], Observation::Parameter(v) if v.family == family && v.parameter == 130 && v.value == 1283 && v.resolution == 14 && v.first_index == first && v.last_index == last)
+            );
+        }
+        cc(&mut interpreter, 1, lsb, 3);
+        cc(&mut interpreter, 1, lsb, 2);
+        assert!(
+            matches!(&cc(&mut interpreter, 1, 38, 3)[0], Observation::Parameter(v) if v.parameter == 130 && v.value == 1283 && v.first_index == 2)
+        );
+    }
+}
+
+#[test]
+fn family_switches_retain_complete_and_partial_selectors() {
+    for (family, msb, lsb, other_msb, other_lsb) in [
+        (ParameterFamily::Nrpn, 99, 98, 101, 100),
+        (ParameterFamily::Rpn, 101, 100, 99, 98),
+    ] {
+        let mut interpreter = ControlInterpreter::new(None).unwrap();
+        cc(&mut interpreter, 1, msb, 1);
+        cc(&mut interpreter, 1, lsb, 2);
+        cc(&mut interpreter, 1, 6, 10);
+        cc(&mut interpreter, 1, other_msb, 3);
+        assert!(
+            matches!(&cc(&mut interpreter, 1, 6, 20)[0], Observation::Diagnostic(d) if d.kind == DiagnosticKind::IncompleteSelection)
+        );
+        cc(&mut interpreter, 1, lsb, 3);
+        assert!(
+            matches!(&cc(&mut interpreter, 1, 38, 4)[0], Observation::Diagnostic(d) if d.kind == DiagnosticKind::MissingCoarse)
+        );
+        assert!(
+            matches!(&cc(&mut interpreter, 1, 6, 30)[0], Observation::Parameter(v) if v.family == family && v.parameter == 131 && v.value == 30)
+        );
+        cc(&mut interpreter, 1, other_lsb, 4);
+        assert!(
+            matches!(&cc(&mut interpreter, 1, 6, 40)[0], Observation::Parameter(v) if v.family != family && v.parameter == 388 && v.value == 40)
+        );
+        cc(&mut interpreter, 1, msb, 2);
+        assert!(
+            matches!(&cc(&mut interpreter, 1, 6, 50)[0], Observation::Parameter(v) if v.family == family && v.parameter == 259 && v.value == 50)
+        );
+        interpreter.reset();
+        for controller in [lsb, other_lsb] {
+            cc(&mut interpreter, 1, controller, 5);
+            assert!(
+                matches!(&cc(&mut interpreter, 1, 6, 60)[0], Observation::Diagnostic(d) if d.kind == DiagnosticKind::IncompleteSelection)
+            );
+        }
+    }
+}
+
+#[test]
+fn parameter_caches_are_independent_across_selections_and_families() {
+    for (msb, lsb, other_msb, other_lsb) in [(99, 98, 101, 100), (101, 100, 99, 98)] {
+        let mut interpreter = ControlInterpreter::new(None).unwrap();
+        for (controller, value) in [
+            (msb, 1),
+            (lsb, 2),
+            (6, 10),
+            (other_msb, 1),
+            (other_lsb, 2),
+            (6, 20),
+        ] {
+            cc(&mut interpreter, 1, controller, value);
+        }
+        for (controller, value) in [(msb, 1), (lsb, 2), (6, 60)] {
+            cc(&mut interpreter, 2, controller, value);
+        }
+        cc(&mut interpreter, 1, lsb, 2);
+        assert!(
+            matches!(&cc(&mut interpreter, 1, 38, 3)[0], Observation::Parameter(v) if v.parameter == 130 && v.value == 1283 && v.resolution == 14 && v.first_index == 0)
+        );
+        for (parameter_lsb, coarse) in [(3, 11), (4, 12)] {
+            cc(&mut interpreter, 1, lsb, parameter_lsb);
+            cc(&mut interpreter, 1, 6, coarse);
+        }
+        cc(&mut interpreter, 1, lsb, 2);
+        assert!(
+            matches!(&cc(&mut interpreter, 1, 38, 4)[0], Observation::Parameter(v) if v.parameter == 130 && v.value == 1284)
+        );
+        cc(&mut interpreter, 1, 96, 0);
+        cc(&mut interpreter, 1, lsb, 3);
+        assert!(
+            matches!(&cc(&mut interpreter, 1, 38, 5)[0], Observation::Parameter(v) if v.parameter == 131 && v.value == 1413)
+        );
+        cc(&mut interpreter, 1, other_lsb, 2);
+        assert!(
+            matches!(&cc(&mut interpreter, 1, 38, 5)[0], Observation::Parameter(v) if v.parameter == 130 && v.value == 2565)
+        );
+        cc(&mut interpreter, 1, lsb, 2);
+        assert!(
+            matches!(&cc(&mut interpreter, 1, 38, 6)[0], Observation::Diagnostic(d) if d.kind == DiagnosticKind::MissingCoarse)
+        );
+        cc(&mut interpreter, 1, 6, 30);
+        cc(&mut interpreter, 1, other_msb, 5);
+        assert!(
+            matches!(&cc(&mut interpreter, 1, 38, 6)[0], Observation::Diagnostic(d) if d.kind == DiagnosticKind::MissingCoarse)
+        );
+        cc(&mut interpreter, 1, 6, 40);
+        cc(&mut interpreter, 1, other_msb, 1);
+        assert!(
+            matches!(&cc(&mut interpreter, 1, 38, 8)[0], Observation::Parameter(v) if v.parameter == 130 && v.value == 2568)
+        );
+        cc(&mut interpreter, 1, msb, 1);
+        assert!(
+            matches!(&cc(&mut interpreter, 1, 38, 7)[0], Observation::Parameter(v) if v.parameter == 130 && v.value == 3847)
+        );
+        cc(&mut interpreter, 1, 121, 0);
+        assert!(
+            matches!(&cc(&mut interpreter, 2, 38, 3)[0], Observation::Parameter(v) if v.channel == 2 && v.parameter == 130 && v.value == 7683)
+        );
+        interpreter.reset();
+        for (selector_msb, selector_lsb) in [(msb, lsb), (other_msb, other_lsb)] {
+            cc(&mut interpreter, 1, selector_msb, 1);
+            cc(&mut interpreter, 1, selector_lsb, 2);
+            assert!(
+                matches!(&cc(&mut interpreter, 1, 38, 1)[0], Observation::Diagnostic(d) if d.kind == DiagnosticKind::MissingCoarse)
+            );
+        }
+    }
+}
+
+#[test]
+fn parameter_state_preserves_partial_knowledge_and_returns_snapshots() {
+    use meedee::controls::ParameterState;
+    for (family, msb, lsb, other_family, other_msb, other_lsb) in [
+        (
+            ParameterFamily::Nrpn,
+            99,
+            98,
+            ParameterFamily::Rpn,
+            101,
+            100,
+        ),
+        (
+            ParameterFamily::Rpn,
+            101,
+            100,
+            ParameterFamily::Nrpn,
+            99,
+            98,
+        ),
+    ] {
+        let mut interpreter = ControlInterpreter::new(None).unwrap();
+        assert_eq!(interpreter.parameter_state(1, family, 0).unwrap(), None);
+        cc(&mut interpreter, 1, msb, 0);
+        cc(&mut interpreter, 1, lsb, 0);
+        assert!(
+            matches!(&cc(&mut interpreter, 1, 38, 7)[0], Observation::Diagnostic(d) if d.kind == DiagnosticKind::MissingCoarse)
+        );
+        let fine_only = interpreter.parameter_state(1, family, 0).unwrap();
+        assert_eq!(
+            fine_only,
+            Some(ParameterState {
+                coarse: None,
+                fine: Some(7)
+            })
+        );
+        assert!(
+            matches!(&cc(&mut interpreter, 1, 6, 10)[0], Observation::Parameter(v) if v.resolution == 7 && v.last_index == 3)
+        );
+        assert_eq!(
+            interpreter.parameter_state(1, family, 0).unwrap(),
+            Some(ParameterState {
+                coarse: Some(10),
+                fine: None
+            })
+        );
+        assert_eq!(fine_only.unwrap().fine, Some(7));
+        cc(&mut interpreter, 1, 38, 5);
+        let complete = interpreter.parameter_state(1, family, 0).unwrap();
+        assert_eq!(
+            complete,
+            Some(ParameterState {
+                coarse: Some(10),
+                fine: Some(5)
+            })
+        );
+        cc(&mut interpreter, 1, 6, 10);
+        assert_eq!(
+            interpreter.parameter_state(1, family, 0).unwrap(),
+            Some(ParameterState {
+                coarse: Some(10),
+                fine: None
+            })
+        );
+        assert_eq!(complete.unwrap().fine, Some(5));
+        cc(&mut interpreter, 1, 38, 5);
+        cc(&mut interpreter, 1, lsb, 1);
+        cc(&mut interpreter, 1, 38, 9);
+        let sibling = interpreter.parameter_state(1, family, 1).unwrap();
+        assert_eq!(
+            sibling,
+            Some(ParameterState {
+                coarse: None,
+                fine: Some(9)
+            })
+        );
+        for (controller, value) in [
+            (other_msb, 0),
+            (other_lsb, 0),
+            (6, 20),
+            (38, 6),
+            (101, 127),
+            (100, 127),
+        ] {
+            cc(&mut interpreter, 1, controller, value);
+        }
+        assert_eq!(interpreter.parameter_state(1, family, 0).unwrap(), complete);
+        let other = interpreter.parameter_state(1, other_family, 0).unwrap();
+        assert_eq!(
+            other,
+            Some(ParameterState {
+                coarse: Some(20),
+                fine: Some(6)
+            })
+        );
+        assert_eq!(
+            interpreter
+                .parameter_state(1, ParameterFamily::Rpn, 16383)
+                .unwrap(),
+            None
+        );
+        assert_eq!(interpreter.parameter_state(2, family, 0).unwrap(), None);
+        cc(&mut interpreter, 1, msb, 0);
+        cc(&mut interpreter, 1, lsb, 0);
+        cc(&mut interpreter, 1, 96, 0);
+        assert_eq!(interpreter.parameter_state(1, family, 0).unwrap(), None);
+        assert_eq!(interpreter.parameter_state(1, family, 1).unwrap(), sibling);
+        assert_eq!(
+            interpreter.parameter_state(1, other_family, 0).unwrap(),
+            other
+        );
+        cc(&mut interpreter, 1, 121, 0);
+        assert_eq!(interpreter.parameter_state(1, family, 1).unwrap(), None);
+        assert_eq!(
+            interpreter.parameter_state(1, other_family, 0).unwrap(),
+            None
+        );
+        cc(&mut interpreter, 1, msb, 0);
+        cc(&mut interpreter, 1, lsb, 0);
+        cc(&mut interpreter, 1, 38, 3);
+        interpreter.reset();
+        assert_eq!(interpreter.parameter_state(1, family, 0).unwrap(), None);
+    }
+}
+
+#[test]
+fn parameter_state_lookup_validates_ranges() {
+    let interpreter = ControlInterpreter::new(None).unwrap();
+    for (channel, parameter) in [(0, 0), (17, 0), (1, 16384)] {
+        assert!(interpreter
+            .parameter_state(channel, ParameterFamily::Nrpn, parameter)
+            .is_err());
+    }
+    assert_eq!(
+        interpreter
+            .parameter_state(16, ParameterFamily::Nrpn, 16383)
+            .unwrap(),
+        None
     );
 }
 
@@ -188,6 +471,9 @@ fn relative_updates_are_direction_only_and_invalidate_absolute_context() {
 #[test]
 fn rpn_null_deselects_both_families_without_reserving_nrpn_16383() {
     let mut interpreter = ControlInterpreter::new(None).unwrap();
+    cc(&mut interpreter, 1, 101, 0);
+    cc(&mut interpreter, 1, 100, 0);
+    cc(&mut interpreter, 1, 6, 5);
     cc(&mut interpreter, 1, 99, 127);
     cc(&mut interpreter, 1, 98, 127);
     assert!(
@@ -197,6 +483,18 @@ fn rpn_null_deselects_both_families_without_reserving_nrpn_16383() {
     cc(&mut interpreter, 1, 100, 127);
     assert!(
         matches!(&cc(&mut interpreter, 1, 96, 0)[0], Observation::Diagnostic(d) if d.kind == DiagnosticKind::MissingSelection)
+    );
+    cc(&mut interpreter, 1, 98, 127);
+    assert!(
+        matches!(&cc(&mut interpreter, 1, 38, 1)[0], Observation::Parameter(v) if v.parameter == 16383 && v.value == 16257)
+    );
+    assert!(
+        matches!(&cc(&mut interpreter, 1, 6, 2)[0], Observation::Parameter(v) if v.family == ParameterFamily::Nrpn && v.parameter == 16383)
+    );
+    cc(&mut interpreter, 1, 101, 0);
+    cc(&mut interpreter, 1, 100, 0);
+    assert!(
+        matches!(&cc(&mut interpreter, 1, 38, 3)[0], Observation::Parameter(v) if v.family == ParameterFamily::Rpn && v.parameter == 0 && v.value == 643)
     );
 }
 

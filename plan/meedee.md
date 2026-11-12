@@ -686,9 +686,11 @@ and wire evidence before stateful interpretation or live writes.
    resets/loss, selector changes, and partial sends have defined tested results.
    Seven frozen commands expand into primitive CCs; send serializes all
    steps including RPN-null release and reports known/unknown progress without
-   retries. The optional pure interpreter has one fixed 16-channel state table
-   per source, indexed immutable observations, conservative fresh selector halves
-   and explicit reset/loss diagnostics. Generic CC pairing follows wire order;
+   retries. The optional pure interpreter tracks 16 channels per source, retains
+   selector halves for each family and caches observed coarse/fine Data Entry per
+   channel/family/parameter. The parameter_state lookup exposes optional components.
+   It returns indexed immutable observations and explicit
+   reset/loss diagnostics. Generic CC pairing follows wire order;
    relative parameter steps do not invent absolute values. The API contract
    records the approved Rust Message/PrimitiveMessage/Command trait split.
 5. **MTS.** Implement tuning values and the selected standard message families.

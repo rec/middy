@@ -176,7 +176,16 @@ def test_fine_control_observations_preserve_wire_order_and_source_ranges() -> No
     assert (fresh.value, fresh.first_index, fresh.last_index) == (388, 6, 7)
 
 
-def test_selection_changes_cannot_reuse_selector_or_data_halves() -> None:
+@pytest.mark.parametrize(
+    ("family", "msb", "lsb", "other_msb", "other_lsb"),
+    (
+        (controls.ParameterFamily.Nrpn, 99, 98, 101, 100),
+        (controls.ParameterFamily.Rpn, 101, 100, 99, 98),
+    ),
+)
+def test_selector_edits_retain_the_other_half_but_not_data(
+    family: controls.ParameterFamily, msb: int, lsb: int, other_msb: int, other_lsb: int
+) -> None:
     interpreter = controls.ControlInterpreter()
 
     def cc(controller: int, value: int) -> list[object]:
@@ -187,17 +196,17 @@ def test_selection_changes_cannot_reuse_selector_or_data_halves() -> None:
             )
         ]
 
-    assert cc(99, 1) == []
+    assert cc(msb, 1) == []
     partial = cc(6, 2)[0]
     assert (
         isinstance(partial, controls.Diagnostic)
         and partial.kind == controls.DiagnosticKind.IncompleteSelection
     )
-    assert cc(98, 2) == []
+    assert cc(lsb, 2) == []
     coarse = cc(6, 3)[0]
     assert isinstance(coarse, controls.ParameterObservation)
     assert (coarse.family, coarse.parameter, coarse.value, coarse.resolution) == (
-        controls.ParameterFamily.Nrpn,
+        family,
         130,
         3,
         7,
@@ -210,35 +219,310 @@ def test_selection_changes_cannot_reuse_selector_or_data_halves() -> None:
         0,
         4,
     )
-    invalidated = cc(98, 3)[0]
-    assert (
-        isinstance(invalidated, controls.Diagnostic)
-        and invalidated.kind == controls.DiagnosticKind.SelectionInvalidated
-    )
-    partial = cc(6, 7)[0]
-    assert (
-        isinstance(partial, controls.Diagnostic)
-        and partial.kind == controls.DiagnosticKind.IncompleteSelection
-    )
-    assert cc(99, 1) == []
+    assert cc(lsb, 3) == []
     missing = cc(38, 4)[0]
     assert (
         isinstance(missing, controls.Diagnostic)
         and missing.kind == controls.DiagnosticKind.MissingCoarse
     )
-    cc(6, 7)
-    cc(100, 2)
+    edited = cc(6, 7)[0]
+    assert isinstance(edited, controls.ParameterObservation)
+    assert (edited.family, edited.parameter, edited.value, edited.resolution) == (
+        family,
+        131,
+        7,
+        7,
+    )
+    assert (edited.first_index, edited.last_index) == (0, 7)
+    assert cc(msb, 2) == []
+    missing = cc(38, 4)[0]
+    assert (
+        isinstance(missing, controls.Diagnostic)
+        and missing.kind == controls.DiagnosticKind.MissingCoarse
+    )
+    edited = cc(6, 8)[0]
+    assert isinstance(edited, controls.ParameterObservation)
+    assert (edited.family, edited.parameter, edited.value) == (family, 259, 8)
+    assert (edited.first_index, edited.last_index) == (5, 10)
+    invalidated = cc(other_lsb, 2)[0]
+    assert (
+        isinstance(invalidated, controls.Diagnostic)
+        and invalidated.kind == controls.DiagnosticKind.SelectionInvalidated
+    )
     partial = cc(38, 3)[0]
     assert (
         isinstance(partial, controls.Diagnostic)
         and partial.kind == controls.DiagnosticKind.IncompleteSelection
     )
-    cc(101, 0)
+    cc(other_msb, 0)
     missing = cc(38, 1)[0]
     assert (
         isinstance(missing, controls.Diagnostic)
         and missing.kind == controls.DiagnosticKind.MissingCoarse
     )
+
+
+@pytest.mark.parametrize(
+    ("family", "msb", "lsb"),
+    ((controls.ParameterFamily.Nrpn, 99, 98), (controls.ParameterFamily.Rpn, 101, 100)),
+)
+def test_repeated_selectors_preserve_data_and_its_source_range(
+    family: controls.ParameterFamily, msb: int, lsb: int
+) -> None:
+    interpreter = controls.ControlInterpreter()
+    for controller, value in ((msb, 1), (lsb, 2), (6, 10)):
+        interpreter.feed(messages.ControlChange(controller, value, channel=1))
+    for controller, value, first_index, last_index in ((msb, 1, 1, 4), (lsb, 2, 2, 6)):
+        assert (
+            interpreter.feed(messages.ControlChange(controller, value, channel=1)) == []
+        )
+        observation = interpreter.feed(messages.ControlChange(38, 3, channel=1))[
+            0
+        ].value
+        assert isinstance(observation, controls.ParameterObservation)
+        assert (
+            observation.family,
+            observation.parameter,
+            observation.value,
+            observation.resolution,
+        ) == (family, 130, 1283, 14)
+        assert (observation.first_index, observation.last_index) == (
+            first_index,
+            last_index,
+        )
+    for value in (3, 2):
+        interpreter.feed(messages.ControlChange(lsb, value, channel=1))
+    restored = interpreter.feed(messages.ControlChange(38, 3, channel=1))[0].value
+    assert isinstance(restored, controls.ParameterObservation)
+    assert (restored.parameter, restored.value, restored.first_index) == (130, 1283, 2)
+
+
+@pytest.mark.parametrize(
+    ("family", "msb", "lsb", "other_msb", "other_lsb"),
+    (
+        (controls.ParameterFamily.Nrpn, 99, 98, 101, 100),
+        (controls.ParameterFamily.Rpn, 101, 100, 99, 98),
+    ),
+)
+def test_family_switches_retain_complete_and_partial_selectors(
+    family: controls.ParameterFamily, msb: int, lsb: int, other_msb: int, other_lsb: int
+) -> None:
+    interpreter = controls.ControlInterpreter()
+
+    def cc(controller: int, value: int) -> object:
+        result = interpreter.feed(messages.ControlChange(controller, value, channel=1))
+        return result[-1].value if result else None
+
+    cc(msb, 1)
+    cc(lsb, 2)
+    cc(6, 10)
+    cc(other_msb, 3)
+    partial = cc(6, 20)
+    assert isinstance(partial, controls.Diagnostic)
+    assert partial.kind == controls.DiagnosticKind.IncompleteSelection
+    cc(lsb, 3)
+    missing = cc(38, 4)
+    assert isinstance(missing, controls.Diagnostic)
+    assert missing.kind == controls.DiagnosticKind.MissingCoarse
+    restored = cc(6, 30)
+    assert isinstance(restored, controls.ParameterObservation)
+    assert (restored.family, restored.parameter, restored.value) == (family, 131, 30)
+    cc(other_lsb, 4)
+    other = cc(6, 40)
+    assert isinstance(other, controls.ParameterObservation)
+    assert other.family != family and other.parameter == 388 and other.value == 40
+    cc(msb, 2)
+    restored = cc(6, 50)
+    assert isinstance(restored, controls.ParameterObservation)
+    assert (restored.family, restored.parameter, restored.value) == (family, 259, 50)
+    interpreter.reset()
+    for controller in (lsb, other_lsb):
+        cc(controller, 5)
+        partial = cc(6, 60)
+        assert isinstance(partial, controls.Diagnostic)
+        assert partial.kind == controls.DiagnosticKind.IncompleteSelection
+
+
+@pytest.mark.parametrize(
+    ("msb", "lsb", "other_msb", "other_lsb"), ((99, 98, 101, 100), (101, 100, 99, 98))
+)
+def test_parameter_caches_are_independent_across_selections_and_families(
+    msb: int, lsb: int, other_msb: int, other_lsb: int
+) -> None:
+    interpreter = controls.ControlInterpreter()
+
+    def cc(controller: int, value: int) -> object:
+        result = interpreter.feed(messages.ControlChange(controller, value, channel=1))
+        return result[-1].value if result else None
+
+    for controller, value in (
+        (msb, 1),
+        (lsb, 2),
+        (6, 10),
+        (other_msb, 1),
+        (other_lsb, 2),
+        (6, 20),
+    ):
+        cc(controller, value)
+    for controller, value in ((msb, 1), (lsb, 2), (6, 60)):
+        interpreter.feed(messages.ControlChange(controller, value, channel=2))
+    cc(lsb, 2)
+    restored = cc(38, 3)
+    assert isinstance(restored, controls.ParameterObservation)
+    assert (
+        restored.parameter,
+        restored.value,
+        restored.resolution,
+        restored.first_index,
+    ) == (130, 1283, 14, 0)
+    for parameter_lsb, coarse in ((3, 11), (4, 12)):
+        cc(lsb, parameter_lsb)
+        cc(6, coarse)
+    cc(lsb, 2)
+    restored = cc(38, 4)
+    assert isinstance(restored, controls.ParameterObservation)
+    assert (restored.parameter, restored.value) == (130, 1284)
+    cc(96, 0)
+    cc(lsb, 3)
+    sibling = cc(38, 5)
+    assert isinstance(sibling, controls.ParameterObservation)
+    assert (sibling.parameter, sibling.value) == (131, 1413)
+    cc(other_lsb, 2)
+    other = cc(38, 5)
+    assert isinstance(other, controls.ParameterObservation)
+    assert (other.parameter, other.value) == (130, 2565)
+    assert other.family != restored.family
+    cc(lsb, 2)
+    missing = cc(38, 6)
+    assert isinstance(missing, controls.Diagnostic)
+    assert missing.kind == controls.DiagnosticKind.MissingCoarse
+    cc(6, 30)
+    cc(other_msb, 5)
+    missing = cc(38, 6)
+    assert isinstance(missing, controls.Diagnostic)
+    assert missing.kind == controls.DiagnosticKind.MissingCoarse
+    cc(6, 40)
+    cc(other_msb, 1)
+    other = cc(38, 8)
+    assert isinstance(other, controls.ParameterObservation)
+    assert (other.parameter, other.value) == (130, 2568)
+    cc(msb, 1)
+    restored = cc(38, 7)
+    assert isinstance(restored, controls.ParameterObservation)
+    assert (restored.parameter, restored.value) == (130, 3847)
+    cc(121, 0)
+    other_channel = interpreter.feed(messages.ControlChange(38, 3, channel=2))[0].value
+    assert isinstance(other_channel, controls.ParameterObservation)
+    assert (other_channel.channel, other_channel.parameter, other_channel.value) == (
+        2,
+        130,
+        7683,
+    )
+    interpreter.reset()
+    for selector_msb, selector_lsb in ((msb, lsb), (other_msb, other_lsb)):
+        cc(selector_msb, 1)
+        cc(selector_lsb, 2)
+        missing = cc(38, 1)
+        assert isinstance(missing, controls.Diagnostic)
+        assert missing.kind == controls.DiagnosticKind.MissingCoarse
+
+
+@pytest.mark.parametrize(
+    ("family", "msb", "lsb", "other_family", "other_msb", "other_lsb"),
+    (
+        (controls.ParameterFamily.Nrpn, 99, 98, controls.ParameterFamily.Rpn, 101, 100),
+        (controls.ParameterFamily.Rpn, 101, 100, controls.ParameterFamily.Nrpn, 99, 98),
+    ),
+)
+def test_parameter_state_preserves_partial_knowledge_and_returns_frozen_snapshots(
+    family: controls.ParameterFamily,
+    msb: int,
+    lsb: int,
+    other_family: controls.ParameterFamily,
+    other_msb: int,
+    other_lsb: int,
+) -> None:
+    interpreter = controls.ControlInterpreter()
+
+    def cc(controller: int, value: int) -> object:
+        result = interpreter.feed(messages.ControlChange(controller, value, channel=1))
+        return result[-1].value if result else None
+
+    assert interpreter.parameter_state(1, family, 0) is None
+    cc(msb, 0)
+    cc(lsb, 0)
+    missing = cc(38, 7)
+    assert isinstance(missing, controls.Diagnostic)
+    assert missing.kind == controls.DiagnosticKind.MissingCoarse
+    fine_only = interpreter.parameter_state(1, family, 0)
+    assert fine_only is not None and (fine_only.coarse, fine_only.fine) == (None, 7)
+    coarse = cc(6, 10)
+    assert isinstance(coarse, controls.ParameterObservation)
+    assert (coarse.resolution, coarse.last_index) == (7, 3)
+    coarse_only = interpreter.parameter_state(1, family, 0)
+    assert coarse_only is not None and (coarse_only.coarse, coarse_only.fine) == (
+        10,
+        None,
+    )
+    assert (fine_only.coarse, fine_only.fine) == (None, 7)
+    cc(38, 5)
+    complete = interpreter.parameter_state(1, family, 0)
+    assert complete is not None and (complete.coarse, complete.fine) == (10, 5)
+    with pytest.raises(AttributeError):
+        complete.fine = 6  # ty: ignore[invalid-assignment]
+    cc(6, 10)
+    refreshed = interpreter.parameter_state(1, family, 0)
+    assert refreshed is not None and (refreshed.coarse, refreshed.fine) == (10, None)
+    assert complete.fine == 5
+    cc(38, 5)
+    cc(lsb, 1)
+    cc(38, 9)
+    sibling = interpreter.parameter_state(1, family, 1)
+    assert sibling is not None and (sibling.coarse, sibling.fine) == (None, 9)
+    for controller, value in (
+        (other_msb, 0),
+        (other_lsb, 0),
+        (6, 20),
+        (38, 6),
+        (101, 127),
+        (100, 127),
+    ):
+        cc(controller, value)
+    assert interpreter.parameter_state(1, family, 0) == complete
+    other = interpreter.parameter_state(1, other_family, 0)
+    assert other is not None and (other.coarse, other.fine) == (20, 6)
+    assert interpreter.parameter_state(1, controls.ParameterFamily.Rpn, 16383) is None
+    assert interpreter.parameter_state(2, family, 0) is None
+    cc(msb, 0)
+    cc(lsb, 0)
+    cc(96, 0)
+    assert interpreter.parameter_state(1, family, 0) is None
+    assert interpreter.parameter_state(1, family, 1) == sibling
+    assert interpreter.parameter_state(1, other_family, 0) == other
+    cc(121, 0)
+    assert interpreter.parameter_state(1, family, 1) is None
+    assert interpreter.parameter_state(1, other_family, 0) is None
+    cc(msb, 0)
+    cc(lsb, 0)
+    cc(38, 3)
+    interpreter.reset()
+    assert interpreter.parameter_state(1, family, 0) is None
+
+
+def test_parameter_state_lookup_validates_ranges() -> None:
+    interpreter = controls.ControlInterpreter()
+    family = controls.ParameterFamily.Nrpn
+    for channel, parameter in ((0, 0), (17, 0), (-1, 0), (1, -1), (1, 16384)):
+        with pytest.raises(ValueError):
+            interpreter.parameter_state(channel, family, parameter)
+    for value in (True, 1.0, "1"):
+        with pytest.raises(TypeError):
+            interpreter.parameter_state(value, family, 0)  # ty: ignore[invalid-argument-type]
+        with pytest.raises(TypeError):
+            interpreter.parameter_state(1, family, value)  # ty: ignore[invalid-argument-type]
+    with pytest.raises(TypeError):
+        interpreter.parameter_state(1, "nrpn", 0)  # ty: ignore[invalid-argument-type]
+    assert interpreter.parameter_state(16, family, 16383) is None
 
 
 def test_relative_steps_do_not_invent_absolute_values_or_increment_magnitudes() -> None:
@@ -273,6 +557,8 @@ def test_relative_steps_do_not_invent_absolute_values_or_increment_magnitudes() 
 
 def test_rpn_null_deselects_nrpn_without_reserving_its_maximum_identifier() -> None:
     interpreter = controls.ControlInterpreter()
+    for controller, value in ((101, 0), (100, 0), (6, 5)):
+        interpreter.feed(messages.ControlChange(controller, value, channel=1))
     for controller in (99, 98):
         interpreter.feed(
             messages.ControlChange(channel=1, controller=controller, value=127)
@@ -295,6 +581,26 @@ def test_rpn_null_deselects_nrpn_without_reserving_its_maximum_identifier() -> N
     assert (
         isinstance(missing, controls.Diagnostic)
         and missing.kind == controls.DiagnosticKind.MissingSelection
+    )
+
+    interpreter.feed(messages.ControlChange(98, 127, channel=1))
+    retained = interpreter.feed(messages.ControlChange(38, 1, channel=1))[0].value
+    assert isinstance(retained, controls.ParameterObservation)
+    assert (retained.parameter, retained.value) == (16383, 16257)
+    restored = interpreter.feed(messages.ControlChange(6, 2, channel=1))[0].value
+    assert isinstance(restored, controls.ParameterObservation)
+    assert (restored.family, restored.parameter) == (
+        controls.ParameterFamily.Nrpn,
+        16383,
+    )
+    for controller in (101, 100):
+        interpreter.feed(messages.ControlChange(controller, 0, channel=1))
+    retained = interpreter.feed(messages.ControlChange(38, 3, channel=1))[0].value
+    assert isinstance(retained, controls.ParameterObservation)
+    assert (retained.family, retained.parameter, retained.value) == (
+        controls.ParameterFamily.Rpn,
+        0,
+        643,
     )
 
 

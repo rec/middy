@@ -78,6 +78,117 @@ fn anonymous_controls_preserve_timing_and_require_reset_before_source_changes() 
 }
 
 #[test]
+fn inactive_parameter_selectors_retain_their_contributor_times() {
+    use meedee::controls::{ControlInterpreter, Observation, ParameterFamily};
+    let mut interpreter = ControlInterpreter::new(None).unwrap();
+    let mut result = Vec::new();
+    for (index, (controller, value)) in [(99, 1), (98, 2), (101, 0), (100, 0), (98, 3), (6, 30)]
+        .into_iter()
+        .enumerate()
+    {
+        result = interpreter
+            .feed(&event(
+                AnyMessage::ControlChange(
+                    ControlChange::new(controller, value)
+                        .unwrap()
+                        .with_channel(1)
+                        .unwrap(),
+                ),
+                index as i64 * 10,
+            ))
+            .unwrap();
+    }
+    assert!(
+        matches!(&result[0].value, Value::Control(Observation::Parameter(v)) if v.family == ParameterFamily::Nrpn && v.parameter == 131)
+    );
+    assert_eq!(
+        (result[0].first_index, result[0].last_index),
+        (Some(0), Some(5))
+    );
+    assert_eq!(result[0].first_timestamp.as_ref().unwrap().ticks, 0);
+    assert_eq!(result[0].last_timestamp.as_ref().unwrap().ticks, 50);
+    for (index, (controller, value)) in [
+        (98, 4),
+        (6, 40),
+        (101, 0),
+        (100, 0),
+        (99, 1),
+        (98, 3),
+        (38, 3),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        result = interpreter
+            .feed(&event(
+                AnyMessage::ControlChange(
+                    ControlChange::new(controller, value)
+                        .unwrap()
+                        .with_channel(1)
+                        .unwrap(),
+                ),
+                (index as i64 + 6) * 10,
+            ))
+            .unwrap();
+    }
+    assert!(
+        matches!(&result[0].value, Value::Control(Observation::Parameter(v)) if v.value == 3843)
+    );
+    assert_eq!(
+        (result[0].first_index, result[0].last_index),
+        (Some(5), Some(12))
+    );
+    assert_eq!(result[0].first_timestamp.as_ref().unwrap().ticks, 50);
+    interpreter
+        .feed_diagnostic(&Diagnostic {
+            stream: "s".into(),
+            packet: 1,
+            kind: DiagnosticKind::Loss,
+            lost: 1,
+            reason: "known loss".into(),
+        })
+        .unwrap();
+    assert_eq!(
+        interpreter
+            .parameter_state(1, ParameterFamily::Nrpn, 131)
+            .unwrap(),
+        None
+    );
+    assert_eq!(
+        interpreter
+            .parameter_state(1, ParameterFamily::Nrpn, 132)
+            .unwrap(),
+        None
+    );
+    for (controller, value) in [(99, 1), (98, 3), (101, 0), (100, 0)] {
+        interpreter
+            .feed(&event(
+                AnyMessage::ControlChange(
+                    ControlChange::new(controller, value)
+                        .unwrap()
+                        .with_channel(1)
+                        .unwrap(),
+                ),
+                110,
+            ))
+            .unwrap();
+        if controller == 98 || controller == 100 {
+            let missing = interpreter
+                .feed(&event(
+                    AnyMessage::ControlChange(
+                        ControlChange::new(38, 3).unwrap().with_channel(1).unwrap(),
+                    ),
+                    120,
+                ))
+                .unwrap();
+            assert!(
+                matches!(&missing[0].value, Value::Control(Observation::Diagnostic(d)) if d.kind == meedee::controls::DiagnosticKind::MissingCoarse)
+            );
+        }
+    }
+}
+
+#[test]
 fn ump_finish_retains_group_and_last_contributing_timestamp() {
     let mut assembler = ump::Assembler::new(1024, 2048, 4).unwrap();
     let packets = ump::packetize_sysex7(3, &(0..20).collect::<Vec<u8>>()).unwrap();

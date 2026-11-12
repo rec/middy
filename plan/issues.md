@@ -100,9 +100,11 @@ the limit is not a total-memory or processing-time budget. Packet floods,
 oversized sends, discovery lists and
 allocation/process aborts remain resource risks. Rust/native allocation failures
 are not universally recoverable Python exceptions.
-The optional control interpreter has fixed state for 16 channels of one source;
-many application-created interpreters and retained observation lists still cost
-memory. Built-in commands expand to at most six messages, but their native
+The optional control interpreter tracks 16 channels of one source and caches
+observed coarse/fine parameter data and provenance without eviction. Cache memory and
+per-message bookkeeping grow with observed channel/family/parameter combinations,
+up to the finite MIDI 1 parameter space. Many application-created interpreters and
+retained observation lists also cost memory. Built-in commands expand to at most six messages, but their native
 duration remains driver-dependent.
 
 MTS values have fixed limits (128 table entries, 127 single-note updates, 12
@@ -160,8 +162,8 @@ the failed step may have effects, and process loss/timeouts leave progress unkno
 There is no retry or post-failure cleanup send, so parameter selection can remain
 active or partially changed. In-process failed connections retain ownership until
 teardown, even while rejecting sends. The optional interpreter cannot repair
-unknown loss and deliberately declines single-half edits to a completed parameter
-selection. Callers retain raw messages and reset source state after known loss.
+unknown loss. It retains selector halves for single-half edits within a family;
+callers retain raw messages and reset source state after known loss.
 
 MTS interpretation is explicit; the byte decoder continues to return SysEx.
 Original bulk-dump checksum mismatches are accepted with status because the

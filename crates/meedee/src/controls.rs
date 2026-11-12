@@ -1,7 +1,11 @@
 //! Optional observations of one source's primitive stream. Never replaces raw
 //! messages or infers physical units, lost messages, or unknown absolute values.
 
+use std::collections::HashMap;
+use std::io;
+
 pub use crate::event_views::{ControlInterpreter, VelocityInterpreter};
+use crate::file_io::invalid;
 use crate::messages::{AnyMessage, ControlChange};
 pub use crate::velocity::VelocityObservation;
 
@@ -36,6 +40,13 @@ pub struct ParameterObservation {
     pub resolution: u8,
     pub first_index: usize,
     pub last_index: usize,
+}
+
+/// Last observed components of one parameter; missing components remain unknown.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ParameterState {
+    pub coarse: Option<u8>,
+    pub fine: Option<u8>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -93,8 +104,8 @@ impl From<&AnyMessage> for InputMessage {
     }
 }
 
-/// Fixed bounded state for 16 channels of one source. No timers, source registry
-/// or parameter-value cache. Input indexes saturate at usize::MAX.
+/// State for 16 channels of one source, with sparse observed parameter data.
+/// No timers or source registry. Input indexes saturate at usize::MAX.
 #[derive(Default)]
 pub(crate) struct ControlState {
     channels: [Channel; 16],
@@ -133,6 +144,27 @@ impl ControlState {
         self.clear(None, self.next_index)
     }
 
+    pub(crate) fn parameter_state(
+        &self,
+        channel: u8,
+        family: ParameterFamily,
+        parameter: u16,
+    ) -> io::Result<Option<ParameterState>> {
+        if !(1..=16).contains(&channel) {
+            return Err(invalid(0, "channel must be 1..16"));
+        }
+        if parameter > 16383 {
+            return Err(invalid(0, "parameter must be 0..16383"));
+        }
+        Ok(self.channels[usize::from(channel - 1)]
+            .data
+            .get(&(family, parameter))
+            .map(|d| ParameterState {
+                coarse: d.coarse.map(|v| v.value),
+                fine: d.fine.map(|v| v.value),
+            }))
+    }
+
     pub(crate) fn retained_indexes(&self) -> Vec<usize> {
         self.channels
             .iter()
@@ -140,9 +172,10 @@ impl ControlState {
                 c.coarse
                     .iter()
                     .copied()
-                    .chain([c.selector_msb, c.selector_lsb, c.data])
+                    .chain(c.selectors.into_iter().flatten())
+                    .flatten()
+                    .chain(c.data.values().flat_map(|d| [d.coarse, d.fine]).flatten())
             })
-            .flatten()
             .map(|v| v.index)
             .collect()
     }
@@ -169,12 +202,18 @@ struct IndexedByte {
 }
 
 #[derive(Default)]
+struct ParameterData {
+    coarse: Option<IndexedByte>,
+    fine: Option<IndexedByte>,
+}
+
+#[derive(Default)]
 struct Channel {
     coarse: [Option<IndexedByte>; 32],
     family: Option<ParameterFamily>,
-    selector_msb: Option<IndexedByte>,
-    selector_lsb: Option<IndexedByte>,
-    data: Option<IndexedByte>,
+    // Indexed by ParameterFamily, then MSB/LSB.
+    selectors: [[Option<IndexedByte>; 2]; 2],
+    data: HashMap<(ParameterFamily, u16), ParameterData>,
 }
 
 impl Channel {
@@ -193,13 +232,8 @@ impl Channel {
                     ParameterFamily::Nrpn
                 };
                 let mut result = Vec::new();
-                // A completed selection never donates a half to its successor.
-                if self.family.is_some()
-                    && (self.family != Some(family) || self.selected().is_some())
-                {
+                if self.family.is_some() && self.family != Some(family) {
                     let first = self.selection_start(index);
-                    self.selector_msb = None;
-                    self.selector_lsb = None;
                     result.push(diagnostic(
                         DiagnosticKind::SelectionInvalidated,
                         channel,
@@ -209,16 +243,14 @@ impl Channel {
                     ));
                 }
                 self.family = Some(family);
-                self.data = None;
-                if controller == 99 || controller == 101 {
-                    self.selector_msb = Some(byte);
+                let half = if controller == 99 || controller == 101 {
+                    0
                 } else {
-                    self.selector_lsb = Some(byte);
-                }
+                    1
+                };
+                self.selectors[family as usize][half] = Some(byte);
                 if self.selected() == Some((ParameterFamily::Rpn, 16383)) {
                     self.family = None;
-                    self.selector_msb = None;
-                    self.selector_lsb = None;
                 }
                 result
             }
@@ -241,7 +273,7 @@ impl Channel {
                 if controller == 96 || controller == 97 {
                     // Relative changes can cross a coarse boundary. A later LSB
                     // must not combine with the stale pre-step coarse value.
-                    self.data = None;
+                    self.data.remove(&(family, parameter));
                     return vec![Observation::Step(ParameterStep {
                         channel,
                         family,
@@ -255,19 +287,28 @@ impl Channel {
                         last_index: index,
                     })];
                 }
-                let (value, resolution) = if controller == 6 {
-                    self.data = Some(byte);
-                    (u16::from(value), 7)
-                } else if let Some(coarse) = self.data {
-                    ((u16::from(coarse.value) << 7) | u16::from(value), 14)
+                let data = self.data.entry((family, parameter)).or_default();
+                let (value, resolution, first_index) = if controller == 6 {
+                    data.coarse = Some(byte);
+                    data.fine = None;
+                    (u16::from(value), 7, first_index)
                 } else {
-                    return vec![diagnostic(
-                        DiagnosticKind::MissingCoarse,
-                        channel,
-                        controller,
-                        first_index,
-                        index,
-                    )];
+                    data.fine = Some(byte);
+                    if let Some(coarse) = data.coarse {
+                        (
+                            (u16::from(coarse.value) << 7) | u16::from(value),
+                            14,
+                            first_index.min(coarse.index),
+                        )
+                    } else {
+                        return vec![diagnostic(
+                            DiagnosticKind::MissingCoarse,
+                            channel,
+                            controller,
+                            first_index,
+                            index,
+                        )];
+                    }
                 };
                 vec![Observation::Parameter(ParameterObservation {
                     channel,
@@ -316,14 +357,16 @@ impl Channel {
     }
 
     fn selected(&self) -> Option<(ParameterFamily, u16)> {
-        Some((
-            self.family?,
-            (u16::from(self.selector_msb?.value) << 7) | u16::from(self.selector_lsb?.value),
-        ))
+        let family = self.family?;
+        let [msb, lsb] = self.selectors[family as usize];
+        Some((family, (u16::from(msb?.value) << 7) | u16::from(lsb?.value)))
     }
 
     fn selection_start(&self, fallback: usize) -> usize {
-        [self.selector_msb, self.selector_lsb]
+        let Some(family) = self.family else {
+            return fallback;
+        };
+        self.selectors[family as usize]
             .into_iter()
             .flatten()
             .map(|b| b.index)
