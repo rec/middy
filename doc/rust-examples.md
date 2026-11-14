@@ -442,13 +442,13 @@ output.close()?;
 ### Request or capture an opaque instrument dump
 
 ```rust
-use middy::{file_io, midi::{Input, Output}, sysex};
+use middy::{dump_sysex, Input, Output, Writer};
 
 let mut receiver = Input::new().with_port("VL70")?;
 let mut output = Output::new().with_port("VL70")?;
-let result = sysex::dump(&mut receiver, Some(&mut output), None, &Default::default())?;
+let result = dump_sysex(&mut receiver, Some(&mut output), None, &Default::default())?;
 println!("{}: {:?}", result.status, result.reason);
-let mut writer = file_io::Writer::create("vl70.syx")?;
+let mut writer = Writer::create("vl70.syx")?;
 for message in &result.messages {
     writer.write(message)?;
 }
