@@ -1,7 +1,7 @@
 //! Lazy MIDI input, caller-thread decoding and scoped native ownership.
 use crate::events::{self, Clock, Payload};
 use crate::live::{Decoder, DiagnosticKind, Item};
-use crate::output::{select_port, transport_error};
+use crate::output::transport_error;
 use crate::transport::{self, Packet, Port};
 use std::collections::VecDeque;
 use std::io::{self, Write};
@@ -31,7 +31,7 @@ pub(super) struct Core {
     options: transport::InputOptions,
     run_in_subprocess: bool,
     subprocess_options: transport::subprocess::SubprocessOptions,
-    port: Option<String>,
+    port: Option<Vec<String>>,
     channels: Option<u32>,
     sysex_limit: usize,
     queue: Arc<Queue>,
@@ -78,6 +78,7 @@ impl Core {
                 self.raw,
                 self.run_in_subprocess
                     .then(|| self.subprocess_options.clone()),
+                self.port.clone(),
                 move |item| {
                     let size = all_size(&item);
                     let mut state = queue.0.lock().unwrap_or_else(|p| p.into_inner());
@@ -217,16 +218,18 @@ impl Core {
         self.channels = Some(mask);
         Ok(self)
     }
-    /// Select a unique case-sensitive substring or shell name pattern, including brackets.
-    pub fn with_port(mut self, pattern: impl Into<String>) -> crate::midi::Result<Self> {
+    pub fn with_ports(
+        mut self,
+        patterns: impl IntoIterator<Item = impl Into<String>>,
+    ) -> crate::midi::Result<Self> {
         if self.connection.is_some() || self.all_connection.is_some() || self.closed {
             return Err(invalid("input is connected or closed").into());
         }
-        let pattern = pattern.into();
-        if pattern.is_empty() {
+        let patterns: Vec<String> = patterns.into_iter().map(Into::into).collect();
+        if patterns.iter().any(String::is_empty) {
             return Err(invalid("port pattern must not be empty").into());
         }
-        self.port = Some(pattern);
+        self.port = Some(patterns);
         Ok(self)
     }
     pub fn with_run_in_subprocess(mut self, enabled: bool) -> crate::midi::Result<Self> {
@@ -508,12 +511,7 @@ impl Core {
     }
     fn open(&mut self) -> io::Result<()> {
         if self.decoder.is_none() && !self.closed {
-            if self.port.is_none() {
-                return self.open_all();
-            }
-            let ports = self.ports()?;
-            let port = select_port(&ports, self.port.as_deref())?;
-            self.open_connection(Some(port), "")?;
+            self.open_all()?;
         }
         Ok(())
     }
