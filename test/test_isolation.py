@@ -9,7 +9,9 @@ import subprocess
 import sys
 import warnings
 import weakref
+from collections import Counter
 from collections.abc import AsyncIterator, Callable, Iterator
+from contextlib import ExitStack
 from functools import partial
 from pathlib import Path
 from queue import Empty, Full, Queue
@@ -20,7 +22,7 @@ from unittest.mock import patch
 
 import pytest
 
-from middy import events, messages, midi, mpe
+from middy import events, messages, midi, mpe, set_scan_interval
 from middy._clients import Input, Output
 from middy._native import CallbackBridge
 from middy._transport import ReceiveQueue
@@ -775,7 +777,7 @@ def test_default_input_tracks_hotplug_duplicate_names_and_new_connection_identit
         if not callback:
             assert source.receive(timeout=0) is None
         recorder = None if raw else source.start()
-        topology.write_text("Keyboard\nKeyboard\n")
+        write_ports(topology, "Keyboard\nKeyboard\n")
         first = receive()
         second = receive()
         assert isinstance(first, (messages.Message, events.ReceivedPacket))
@@ -790,10 +792,10 @@ def test_default_input_tracks_hotplug_duplicate_names_and_new_connection_identit
         else:
             assert isinstance(second, events.ReceivedPacket)
             assert first.clock != second.clock
-        topology.write_text("")
+        write_ports(topology, "")
         assert isinstance(receive(), events.StreamDiagnostic)
         assert isinstance(receive(), events.StreamDiagnostic)
-        topology.write_text("Keyboard\n")
+        write_ports(topology, "Keyboard\n")
         reconnected = receive()
         if isinstance(first, messages.Message):
             assert isinstance(reconnected, messages.Message)
@@ -824,10 +826,33 @@ def output_topology(
     log = tmp_path / "output-log"
     topology.write_text("Synth A\nSynth B\nOther\n")
     log.write_text("")
+    log.with_suffix(".scans").write_text("")
     monkeypatch.setenv("MIDDY_TEST_MODE", "broadcast")
     monkeypatch.setenv("MIDDY_TEST_PORTS", str(topology))
     monkeypatch.setenv("MIDDY_TEST_OUTPUT_LOG", str(log))
+    monkeypatch.setenv("MIDDY_TEST_SCAN_LOG", str(log.with_suffix(".scans")))
     return topology, log
+
+
+def write_ports(topology: Path, names: str) -> None:
+    pending = topology.with_suffix(".pending")
+    pending.write_text(names)
+    pending.replace(topology)
+
+
+def change_outputs(topology: Path, log: Path, names: str) -> None:
+    write_ports(topology, names)
+    expected = names.replace("\n", "|")
+    deadline = monotonic() + 3
+    while (
+        sum(
+            s.split("\t")[2] == expected
+            for s in log.with_suffix(".scans").read_text().splitlines()
+        )
+        < 2
+    ):
+        assert monotonic() < deadline, "shared scanner did not observe topology"
+        sleep(0.005)
 
 
 def output_packets(log: Path) -> list[tuple[str, str]]:
@@ -838,6 +863,42 @@ def output_packets(log: Path) -> list[tuple[str, str]]:
     ]
 
 
+def test_inputs_and_outputs_share_scans_independently_of_send_rate(
+    output_topology: tuple[Path, Path],
+) -> None:
+    _, log = output_topology
+    scans = log.with_suffix(".scans")
+    with ExitStack() as stack:
+        inputs = [
+            stack.enter_context(midi.Input(port=[], run_in_subprocess=True))
+            for _ in range(3)
+        ]
+        outputs = [
+            stack.enter_context(midi.Output(port="Synth A", run_in_subprocess=True))
+            for _ in range(3)
+        ]
+        before = len(scans.read_text().splitlines())
+        start = monotonic()
+        for _ in range(100):
+            for o in outputs:
+                o.send(messages.TimingClock())
+        sleep(0.35)
+        records = scans.read_text().splitlines()
+        budget = 2 * (int((monotonic() - start) / 0.1) + 2)
+        assert len(records) - before <= budget
+        counts = Counter(tuple(s.split("\t")[:2]) for s in records)
+        assert sum(d == "true" for _, d in counts) == 1
+        assert sum(d == "false" for _, d in counts) == 4
+        assert sum(n > 1 for n in counts.values()) == 2
+        inputs[0].close()
+        sleep(0.15)
+        assert len(scans.read_text().splitlines()) > len(records)
+    sleep(0.15)
+    stopped = scans.read_text()
+    sleep(0.15)
+    assert scans.read_text() == stopped
+
+
 @pytest.mark.parametrize("port", ["Synth *", ["Synth *", "* A"]])
 def test_output_broadcast_follows_new_matches_and_cleans_only_what_each_port_received(
     output_topology: tuple[Path, Path], port: str | list[str]
@@ -845,9 +906,9 @@ def test_output_broadcast_follows_new_matches_and_cleans_only_what_each_port_rec
     topology, log = output_topology
     with midi.Output(port=port, run_in_subprocess=True) as output:
         assert output.send(messages.NoteOn(60)).sent_events == 1
-        topology.write_text("Synth A\nSynth B\nSynth C\nOther\n")
+        change_outputs(topology, log, "Synth A\nSynth B\nSynth C\nOther\n")
         output.send(messages.NoteOn(61))
-        topology.write_text("Synth A\nSynth C\nOther\n")
+        change_outputs(topology, log, "Synth A\nSynth C\nOther\n")
         output.send(messages.NoteOn(62))
     packets = output_packets(log)
     assert [v for n, v in packets if n == "Synth A"] == [
@@ -873,6 +934,64 @@ def test_output_broadcast_follows_new_matches_and_cleans_only_what_each_port_rec
     assert all(n != "Other" for n, _ in packets)
 
 
+@pytest.mark.parametrize(
+    "value",
+    [0, -1, "0 ms", "-1 ms", float("nan"), float("inf"), True, "0.1 ns", "1e20 s"],
+)
+def test_scan_interval_rejects_invalid_durations(value: float | str) -> None:
+    with pytest.raises((TypeError, ValueError)):
+        set_scan_interval(value)
+
+
+def test_scan_interval_changes_existing_and_future_inputs_and_outputs(
+    output_topology: tuple[Path, Path],
+) -> None:
+    _, log = output_topology
+    scans = log.with_suffix(".scans")
+    set_scan_interval("30 s")
+    try:
+        with (
+            midi.Input(port=[], run_in_subprocess=True),
+            midi.Output(port="Synth A", run_in_subprocess=True),
+        ):
+            before = scans.read_text()
+            with pytest.raises(ValueError):
+                set_scan_interval(0)
+            sleep(0.2)
+            assert scans.read_text() == before
+            set_scan_interval(0.02)
+            deadline = monotonic() + 3
+            while len(scans.read_text().splitlines()) < len(before.splitlines()) + 6:
+                assert monotonic() < deadline, (
+                    "interval update did not wake the scanner"
+                )
+                sleep(0.005)
+            counts = Counter(s.split("\t")[1] for s in scans.read_text().splitlines())
+            assert counts["true"] >= 4 and counts["false"] >= 4
+    finally:
+        set_scan_interval("100 ms")
+
+
+def test_shared_scan_failure_reaches_each_output_subscriber(
+    output_topology: tuple[Path, Path],
+) -> None:
+    topology, _ = output_topology
+    outputs = [
+        midi.Output(port="Synth A", run_in_subprocess=True).connect() for _ in range(2)
+    ]
+    write_ports(topology, "!fail!\n")
+    deadline = monotonic() + 3
+    with pytest.raises(midi.ConnectError, match="device enumeration failed"):
+        while monotonic() < deadline:
+            outputs[0].send(messages.TimingClock())
+            sleep(0.005)
+    with pytest.raises(midi.ConnectError, match="device enumeration failed"):
+        outputs[1].send(messages.TimingClock())
+    for o in outputs:
+        with pytest.raises(midi.StateError):
+            o.close()
+
+
 def test_default_output_still_selects_the_first_device(
     output_topology: tuple[Path, Path],
 ) -> None:
@@ -887,7 +1006,7 @@ def test_output_can_open_before_any_selected_device_is_connected(
 ) -> None:
     topology, log = output_topology
     with midi.Output(port=("Future *",), run_in_subprocess=True) as output:
-        topology.write_text("Synth A\nFuture Synth\n")
+        change_outputs(topology, log, "Synth A\nFuture Synth\n")
         output.send(messages.TimingClock())
     assert output_packets(log) == [("Future Synth", "b:f8")]
 
@@ -994,7 +1113,7 @@ def test_port_collection_follows_only_matching_devices_and_opens_overlaps_once(
                 if isinstance(m, messages.Message) and m.port is not None
             } == {"Keyboard A", "Keyboard B", "Pad1"}
         assert receive(0.2) is None
-        topology.write_text(names + "Unselected new device\nFuture1\n")
+        write_ports(topology, names + "Unselected new device\nFuture1\n")
         added = receive()
         if raw:
             assert isinstance(added, events.ReceivedPacket)
@@ -1017,7 +1136,7 @@ def test_string_and_singleton_collection_follow_all_current_and_future_matches(
     monkeypatch.setenv("MIDDY_TEST_PORTS", str(topology))
     with midi.Input(port=port, run_in_subprocess=True) as source:
         assert source.receive(timeout=0.2) is None
-        topology.write_text("Pad\nKeyboard A\nKeyboard B\n")
+        write_ports(topology, "Pad\nKeyboard A\nKeyboard B\n")
         received = [source.receive(timeout=3) for _ in range(2)]
         assert {
             m.port.name
@@ -1036,7 +1155,7 @@ def test_empty_port_collection_stays_empty_when_devices_appear(
     monkeypatch.setenv("MIDDY_TEST_PORTS", str(topology))
     with midi.Input(port=[], run_in_subprocess=True) as source:
         assert source.receive(timeout=0.2) is None
-        topology.write_text("Keyboard\nPad\n")
+        write_ports(topology, "Keyboard\nPad\n")
         assert source.receive(timeout=0.2) is None
 
 
