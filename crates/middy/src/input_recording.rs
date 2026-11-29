@@ -46,7 +46,13 @@ impl Input {
         Instant::now()
             .checked_add(duration)
             .ok_or_else(|| super::invalid("recording duration exceeds clock range"))?;
-        let recorder = self.start(None::<&Path>, &Default::default())?;
+        let recorder = self.start(
+            None::<&Path>,
+            &super::RecordingOptions {
+                record_limit: 65_536,
+                ..Default::default()
+            },
+        )?;
         let deadline = Instant::now()
             .checked_add(duration)
             .ok_or_else(|| super::invalid("recording duration exceeds clock range"))?;
@@ -64,7 +70,7 @@ impl Input {
             recorder.fail(error.to_string());
         }
         Ok(Recording {
-            records: recorder.records().expect("stopped memory recording"),
+            records: recorder.take_records().expect("stopped memory recording"),
         })
     }
 }
@@ -120,11 +126,13 @@ impl Core {
             Item::Diagnostic(diagnostic) => (diagnostic.stream.as_str(), None),
         };
         if !attachment.sources.contains_key(stream) {
-            attachment.recorder.record(Record::Stream {
+            if !attachment.recorder.record(Record::Stream {
                 id: stream.into(),
                 label: port.map_or("", |p| p.name.as_str()).into(),
                 clock_identity: None,
-            });
+            }) {
+                return;
+            }
             attachment.sources.insert(stream.into(), None);
         }
         if let Some(port) = port {
@@ -141,10 +149,14 @@ impl Core {
         let record = match item {
             Item::Message(message) => {
                 if let Some(timestamp) = message.timestamp() {
-                    if attachment.clocks.insert(timestamp.clock.identity().into()) {
-                        attachment
+                    if !attachment.clocks.contains(timestamp.clock.identity()) {
+                        if !attachment
                             .recorder
-                            .record(Record::Clock(timestamp.clock.clone()));
+                            .record(Record::Clock(timestamp.clock.clone()))
+                        {
+                            return;
+                        }
+                        attachment.clocks.insert(timestamp.clock.identity().into());
                     }
                 }
                 Record::Event(message.clone())

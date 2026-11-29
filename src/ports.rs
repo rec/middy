@@ -3,6 +3,37 @@ use pyo3::prelude::*;
 
 use crate::packets::Backend;
 
+#[pyclass(frozen, module = "middy.midi", get_all)]
+pub struct ScanStatus {
+    backend: Backend,
+    input: bool,
+    worker_program: Option<std::path::PathBuf>,
+    worker_args: Option<Vec<std::ffi::OsString>>,
+    worker_timeout: Option<f64>,
+    last_success_age: Option<f64>,
+    error: Option<String>,
+}
+#[pyfunction]
+pub fn scan_status() -> Vec<ScanStatus> {
+    middy::scan_status()
+        .into_iter()
+        .map(|s| {
+            let (program, args, timeout) = s.subprocess.map_or((None, None, None), |w| {
+                (Some(w.program), Some(w.args), Some(w.timeout.as_secs_f64()))
+            });
+            ScanStatus {
+                backend: Backend::from_native(s.backend),
+                input: s.input,
+                worker_program: program,
+                worker_args: args,
+                worker_timeout: timeout,
+                last_success_age: s.last_success_age.map(|v| v.as_secs_f64()),
+                error: s.error.map(|e| e.to_string()),
+            }
+        })
+        .collect()
+}
+
 /// Set the shared device scan interval, in seconds or a time unit expression.
 /// Defaults to 100 ms and applies to existing and future inputs and outputs.
 #[pyfunction]

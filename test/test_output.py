@@ -44,6 +44,9 @@ class NativeConnection:
         if self.group_state is not None:
             self.group_state.feed(packet)
 
+    def send_cleanup(self, message: messages.Message) -> None:
+        self.send(codecs.encode(message))
+
     def send_byte_batch(self, packets: tuple[bytes, ...]) -> None:
         for i, packet in enumerate(packets):
             if self.partial == i:

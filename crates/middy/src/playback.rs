@@ -54,6 +54,40 @@ pub struct Planner {
     last: Option<Rational>,
     allow_rounding: bool,
 }
+/// Source metadata has no timing mode. The first playable item fixes the
+/// mode for the rest of that source.
+#[doc(hidden)]
+pub struct SourceTiming {
+    timed: Option<bool>,
+    skipped: usize,
+    limit: usize,
+}
+impl SourceTiming {
+    pub fn new(limit: usize) -> Self {
+        Self {
+            timed: None,
+            skipped: 0,
+            limit,
+        }
+    }
+    pub fn accept(&mut self, timestamped: Option<bool>) -> io::Result<bool> {
+        let Some(timed) = timestamped else {
+            if self.skipped >= self.limit {
+                return Err(invalid(0, "playback source exceeds the sequence limit"));
+            }
+            self.skipped += 1;
+            return Ok(false);
+        };
+        self.skipped = 0;
+        if *self.timed.get_or_insert(timed) != timed {
+            return Err(invalid(
+                0,
+                "cannot mix timestamped and untimestamped values within one source",
+            ));
+        }
+        Ok(true)
+    }
+}
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Planned {
     pub delay_ns: u64,
@@ -192,6 +226,43 @@ pub struct Report {
     pub rounded_events: u64,
     pub lateness: Option<Box<crate::metrics::Distribution>>,
 }
+impl Report {
+    /// Schedule a single deadline. The binding supplies an interruptible wait
+    /// so Python signals can be delivered while the interpreter lock is released.
+    #[doc(hidden)]
+    pub fn wait<C: PlaybackClock + ?Sized, E>(
+        &mut self,
+        clock: &mut C,
+        deadline: u64,
+        cancel: &Cancellation,
+        wait: impl FnOnce(&mut C, u64, &Cancellation) -> Result<bool, E>,
+    ) -> Result<Option<u64>, E> {
+        if cancel.cancelled() || !wait(clock, deadline, cancel)? || cancel.cancelled() {
+            self.cancelled = true;
+            return Ok(None);
+        }
+        Ok(Some(clock.now_ns().saturating_sub(deadline)))
+    }
+    #[doc(hidden)]
+    pub fn sent(
+        &mut self,
+        lateness: u64,
+        rounded: bool,
+        histogram: &mut Option<crate::metrics::Histogram>,
+    ) -> io::Result<()> {
+        self.sent_events = self
+            .sent_events
+            .checked_add(1)
+            .ok_or_else(|| invalid(0, "playback event count exhausted"))?;
+        self.rounded_events += u64::from(rounded);
+        self.max_lateness_ns = self.max_lateness_ns.max(lateness);
+        if let Some(histogram) = histogram {
+            histogram.observe(lateness)?;
+            self.lateness = Some(Box::new(histogram.snapshot()));
+        }
+        Ok(())
+    }
+}
 #[derive(Debug)]
 pub enum Cause<E> {
     Input(io::Error),
@@ -267,34 +338,30 @@ pub fn play<E>(
             report: report.clone(),
             cause: Cause::Input(e),
         })?;
-        if !clock
-            .wait_until(planned.delay_ns, cancel)
+        let Some(lateness) = report
+            .wait(clock, planned.delay_ns, cancel, |c, d, token| {
+                c.wait_until(d, token)
+            })
             .map_err(|e| Failure {
                 report: report.clone(),
                 cause: Cause::Input(e),
             })?
-            || cancel.cancelled()
-        {
-            report.cancelled = true;
+        else {
             return Ok(report);
-        }
-        let lateness = clock.now_ns().saturating_sub(planned.delay_ns);
+        };
         send(&event).map_err(|e| Failure {
             report: report.clone(),
             cause: Cause::Send(e),
         })?;
-        report.sent_events = report.sent_events.checked_add(1).ok_or_else(|| Failure {
-            report: report.clone(),
-            cause: Cause::Input(invalid(0, "playback event count exhausted")),
-        })?;
-        report.max_lateness_ns = report.max_lateness_ns.max(lateness);
-        if let Some(histogram) = &mut histogram {
-            histogram.observe(lateness).map_err(|e| Failure {
+        report
+            .sent(
+                lateness,
+                planned.rounding_error_ns.numerator() != 0,
+                &mut histogram,
+            )
+            .map_err(|error| Failure {
                 report: report.clone(),
-                cause: Cause::Input(e),
+                cause: Cause::Input(error),
             })?;
-            report.lateness = Some(Box::new(histogram.snapshot()));
-        }
-        report.rounded_events += u64::from(planned.rounding_error_ns.numerator() != 0);
     }
 }

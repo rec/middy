@@ -32,7 +32,7 @@ impl From<bool> for WriteOptions {
 
 /// Write a fallible record stream, choosing the format from the filename.
 /// With overwrite enabled, replace the destination only after successful completion.
-/// Exclusive creation can leave a partial new file on failure.
+/// Both creation modes publish the file only after successful finalization.
 /// SYX output selects SysEx messages, discards timing and other MIDI traffic,
 /// and rejects empty selections, recorded gaps and discontinuities.
 pub fn write<T: WriteRecord>(
@@ -70,19 +70,19 @@ pub fn write_file<E>(
     }
     .validate()
     .map_err(&map_error)?;
-    let (file, pending) = if options.overwrite {
-        let (file, pending) = PendingFile::new(&path).map_err(&map_error)?;
-        (file, Some(pending))
-    } else {
-        (
-            std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&path)
-                .map_err(&map_error)?,
-            None,
-        )
-    };
+    if !options.overwrite {
+        match path.symlink_metadata() {
+            Ok(_) => {
+                return Err(map_error(io::Error::new(
+                    io::ErrorKind::AlreadyExists,
+                    format!("destination already exists: {}", path.display()),
+                )))
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => (),
+            Err(error) => return Err(map_error(error)),
+        }
+    }
+    let (file, mut pending) = PendingFile::new(&path).map_err(&map_error)?;
     let mut writer = Writer::new(file, extension, limits).map_err(&map_error)?;
     fill(&mut writer)?;
     if extension.eq_ignore_ascii_case("syx") && !writer.sysex_written {
@@ -92,9 +92,12 @@ pub fn write_file<E>(
         )));
     }
     writer.finish().map_err(&map_error)?;
-    if let Some(mut pending) = pending {
+    drop(writer);
+    if options.overwrite {
         std::fs::rename(&pending.0, &path).map_err(&map_error)?;
         pending.0.clear();
+    } else {
+        std::fs::hard_link(&pending.0, &path).map_err(&map_error)?;
     }
     Ok(())
 }
@@ -565,12 +568,13 @@ impl<R: Read + Seek> Reader<R> {
 }
 
 enum Output<W> {
+    Clip(crate::clip::Writer<W>),
     Archive(crate::archive::Writer<W>),
     AwaitingHeader(W),
     Smf(crate::smf::Writer<W>),
     Syx(W),
 }
-/// Choose the output format from .mid/.midi, .syx or .middy; creation is exclusive.
+/// Choose the output format from .mid/.midi, .clip/.midi2, .syx or .middy.
 /// Call finish() to validate completion and report final write errors.
 pub struct Writer<W = std::fs::File> {
     output: Option<Output<W>>,
@@ -592,12 +596,13 @@ impl Writer {
 fn path_extension(path: &Path) -> &str {
     path.extension().and_then(|v| v.to_str()).unwrap_or("")
 }
-fn validate_extension(extension: &str) -> io::Result<()> {
+#[doc(hidden)]
+pub fn validate_extension(extension: &str) -> io::Result<()> {
     match extension.to_ascii_lowercase().as_str() {
-        "mid" | "midi" | "middy" | "syx" => Ok(()),
+        "mid" | "midi" | "middy" | "syx" | "clip" | "midi2" => Ok(()),
         _ => Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            "expected .mid, .midi, .syx or .middy destination",
+            "expected .mid, .midi, .clip, .midi2, .syx or .middy destination",
         )),
     }
 }
@@ -608,6 +613,9 @@ impl<W: Write + std::io::Seek> Writer<W> {
         let limits = limits.into().validate()?;
         let output = if extension.eq_ignore_ascii_case("middy") {
             Output::Archive(crate::archive::Writer::new(inner, limits)?)
+        } else if extension.eq_ignore_ascii_case("clip") || extension.eq_ignore_ascii_case("midi2")
+        {
+            Output::Clip(crate::clip::Writer::new(inner)?)
         } else if extension.eq_ignore_ascii_case("syx") {
             Output::Syx(inner)
         } else {
@@ -626,6 +634,7 @@ impl<W: Write + std::io::Seek> Writer<W> {
     }
     fn write_record(&mut self, record: &Record) -> io::Result<()> {
         match (self.output.as_mut(), record) {
+            (Some(Output::Clip(writer)), Record::Clip(entry)) => writer.write(&entry.message),
             (
                 Some(Output::Syx(writer)),
                 Record::Archive(crate::archive::Record::Event(message)),
@@ -679,6 +688,12 @@ impl<W: Write + std::io::Seek> Writer<W> {
     }
     pub fn finish_with_status(&mut self, complete: bool, reason: &str) -> io::Result<()> {
         match self.output.as_mut() {
+            Some(Output::Clip(writer)) => {
+                if !complete || !reason.is_empty() {
+                    return Err(invalid(0, "completion status applies only to archives"));
+                }
+                writer.finish()?;
+            }
             Some(Output::Archive(writer)) => writer.finish(complete, reason)?,
             Some(Output::Smf(writer)) => {
                 if !complete || !reason.is_empty() {

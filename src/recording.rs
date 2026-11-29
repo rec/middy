@@ -73,7 +73,13 @@ impl Recorder {
         let value = py
             .detach(move || {
                 let Some(destination) = destination else {
-                    return model::Recorder::memory(descriptors, metrics);
+                    return model::Recorder::memory_with_limits(
+                        descriptors,
+                        payload_limit,
+                        record_limit,
+                        byte_limit,
+                        metrics,
+                    );
                 };
                 model::Recorder::new(
                     File::create(destination)?,
@@ -93,14 +99,10 @@ impl Recorder {
     }
     #[getter]
     fn records(&self, py: Python<'_>) -> PyResult<Option<Vec<Py<PyAny>>>> {
-        self.value
-            .records()
-            .map(|r| {
-                r.into_iter()
-                    .map(|r| crate::archive::to_python(py, r))
-                    .collect()
-            })
-            .transpose()
+        python_records(py, self.value.records())
+    }
+    fn take_records(&self, py: Python<'_>) -> PyResult<Option<Vec<Py<PyAny>>>> {
+        python_records(py, self.value.take_records())
     }
     #[getter]
     fn pressure(&self) -> Option<crate::metrics::Pressure> {
@@ -168,4 +170,16 @@ impl Recorder {
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<Recorder>()?;
     m.add_class::<RecordingReport>()
+}
+fn python_records(
+    py: Python<'_>,
+    records: Option<Vec<Record>>,
+) -> PyResult<Option<Vec<Py<PyAny>>>> {
+    records
+        .map(|r| {
+            r.into_iter()
+                .map(|r| crate::archive::to_python(py, r))
+                .collect()
+        })
+        .transpose()
 }

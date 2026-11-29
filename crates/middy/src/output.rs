@@ -254,6 +254,9 @@ impl Output {
         Ok(self)
     }
     /// Follow all outputs matching a string or collection of shell patterns/name substrings.
+    /// Omitting this option opens the first output. An empty collection selects none.
+    /// Empty strings are invalid. Sending fails while no endpoint matches.
+    /// Use connect(&port) to open one endpoint from a discovery snapshot.
     pub fn with_port<K>(
         mut self,
         patterns: impl crate::input::PortPatterns<K>,
@@ -364,8 +367,7 @@ impl Output {
                     break;
                 }
                 let cancel = self.playback.cancel.clone();
-                let limit = self.sequence_limit;
-                let mut skipped = 0;
+                let mut timing = crate::playback::SourceTiming::new(self.sequence_limit);
                 let mut values = std::iter::from_fn(|| {
                     while !cancel.cancelled() {
                         let next = segment.next()?;
@@ -379,12 +381,13 @@ impl Output {
                             value => Some(value),
                         };
                         if let Some(value) = value {
-                            skipped = 0;
-                            return Some(value);
+                            return Some(value.and_then(|v| {
+                                timing.accept(Some(timestamps && matches!(&v, OutputValue::Message(m) if m.timestamp().is_some())))?;
+                                Ok(v)
+                            }));
                         }
-                        skipped += 1;
-                        if skipped > limit {
-                            return Some(Err(sequence_limit_error()));
+                        if let Err(error) = timing.accept(None) {
+                            return Some(Err(error));
                         }
                     }
                     None
@@ -425,15 +428,8 @@ impl Output {
                             break;
                         }
                         let OutputValue::Message(message) = value.map_err(Cause::Input)? else {
-                            return Err(Cause::Input(invalid(
-                                "cannot mix timestamped and untimestamped values within one source",
-                            )));
+                            unreachable!("source timing checked before dispatch");
                         };
-                        if message.timestamp().is_none() {
-                            return Err(Cause::Input(invalid(
-                                "cannot mix timestamped and untimestamped values within one source",
-                            )));
-                        }
                         let planned = planner.deadline(&message).map_err(Cause::Input)?;
                         duration = Rational::new(i128::from(planned.delay_ns), 1_000_000_000)
                             .map_err(Cause::Input)?;
@@ -456,17 +452,7 @@ impl Output {
                     report.cancelled |= cancel.cancelled();
                     elapsed = elapsed.checked_add(duration).map_err(Cause::Input)?;
                 } else {
-                    let ordinary = std::iter::once(Ok(first)).chain(values).map(|value| {
-                        let value = value?;
-                        if timestamps
-                            && matches!(&value, OutputValue::Message(m) if m.timestamp().is_some())
-                        {
-                            return Err(invalid(
-                                "cannot mix timestamped and untimestamped values within one source",
-                            ));
-                        }
-                        Ok(value)
-                    });
+                    let ordinary = std::iter::once(Ok(first)).chain(values);
                     let plan = self.prepare(ordinary, &mut elapsed).map_err(Cause::Input)?;
                     if cancel.cancelled() {
                         report.cancelled = true;
@@ -538,10 +524,11 @@ impl Output {
                 ))) {
                     if result.is_ok() {
                         result = Err(error);
-                    } else {
-                        report(&error);
                     }
-                    break;
+                    if matches!(&self.connection, Some(Connection::Native(c)) if c.worker_failure().is_some())
+                    {
+                        break;
+                    }
                 }
             }
         }
@@ -765,32 +752,25 @@ impl Output {
         histogram: &mut Option<crate::metrics::Histogram>,
     ) -> Result<bool, crate::playback::Cause<crate::midi::Error>> {
         use crate::playback::Cause;
-        if self.playback.cancel.cancelled() {
-            report.cancelled = true;
-            return Ok(false);
-        }
         let deadline = start
             .checked_add(offset)
             .ok_or_else(|| Cause::Input(invalid("sequence deadline overflow")))?;
-        if !self
-            .clock
-            .wait_until(deadline, &self.playback.cancel)
+        let Some(lateness) = report
+            .wait(
+                &mut *self.clock,
+                deadline,
+                &self.playback.cancel,
+                |clock, deadline, cancel| clock.wait_until(deadline, cancel),
+            )
             .map_err(Cause::Input)?
-            || self.playback.cancel.cancelled()
-        {
-            report.cancelled = true;
+        else {
             return Ok(false);
-        }
+        };
         if let Some(packet) = packet {
-            let lateness = self.clock.now_ns().saturating_sub(deadline);
             self.transmit(packet).map_err(|e| Cause::Send(e.into()))?;
-            report.sent_events += 1;
-            report.rounded_events += u64::from(rounded);
-            report.max_lateness_ns = report.max_lateness_ns.max(lateness);
-            if let Some(histogram) = histogram {
-                histogram.observe(lateness).map_err(Cause::Input)?;
-                report.lateness = Some(Box::new(histogram.snapshot()));
-            }
+            report
+                .sent(lateness, rounded, histogram)
+                .map_err(Cause::Input)?;
         }
         Ok(true)
     }
@@ -828,6 +808,12 @@ impl Output {
         let tracked = !matches!(connection, Connection::Group(_));
         match prepared {
             Prepared::Packet(packet) => {
+                if let Packet::Bytes(bytes) = &packet {
+                    if tracked {
+                        self.state
+                            .check_packets(std::iter::once(bytes.as_slice()))?;
+                    }
+                }
                 connection.send(&packet).map_err(io::Error::from)?;
                 if let Packet::Bytes(bytes) = packet {
                     if tracked {
@@ -837,6 +823,10 @@ impl Output {
                 Ok(())
             }
             Prepared::Command(packets) => {
+                if tracked {
+                    self.state
+                        .check_packets(packets.iter().map(Vec::as_slice))?;
+                }
                 let result = connection.send_byte_batch(&packets);
                 let completed = match &result {
                     Ok(()) => packets.len(),
@@ -985,9 +975,11 @@ impl Connection {
     }
 }
 #[doc(hidden)]
+#[derive(Clone)]
 pub struct OutputState {
     decoder: Decoder,
-    held: BTreeMap<(u8, u8), u64>,
+    outstanding: usize,
+    held: BTreeMap<(u8, u8), usize>,
     resets: BTreeMap<(u8, u8, u8), AnyMessage>,
 }
 impl Default for OutputState {
@@ -995,11 +987,29 @@ impl Default for OutputState {
         Self {
             decoder: Decoder::new(Decoder::DEFAULT_SYSEX_LIMIT).expect("positive limit"),
             held: BTreeMap::new(),
+            outstanding: 0,
             resets: BTreeMap::new(),
         }
     }
 }
 impl OutputState {
+    const HELD_LIMIT: usize = 4096;
+
+    /// Preflight raw bytes, including running status and compound sends. Only
+    /// simulate decoding when the bytes could exhaust the remaining budget.
+    pub fn check_packets<'a>(
+        &self,
+        packets: impl Iterator<Item = &'a [u8]> + Clone,
+    ) -> io::Result<()> {
+        if packets.clone().map(<[u8]>::len).sum::<usize>() <= Self::HELD_LIMIT - self.outstanding {
+            return Ok(());
+        }
+        let mut preview = self.clone();
+        for packet in packets {
+            preview.feed(packet)?;
+        }
+        Ok(())
+    }
     pub fn feed(&mut self, bytes: &[u8]) -> io::Result<()> {
         for item in self.decoder.feed(bytes) {
             let DecodeItem::Message(message) = item else {
@@ -1008,20 +1018,25 @@ impl OutputState {
             use AnyMessage::*;
             match message {
                 NoteOn(m) if m.velocity() != 0 => {
+                    if self.outstanding == Self::HELD_LIMIT {
+                        return Err(invalid("held note limit exceeded"));
+                    }
+                    self.outstanding += 1;
                     let count = self
                         .held
                         .entry((m.channel().expect("decoded channel"), m.note()))
                         .or_default();
-                    *count = count
-                        .checked_add(1)
-                        .ok_or_else(|| invalid("held note count overflow"))?;
+                    *count += 1;
                 }
                 NoteOn(m) => self.release(m.channel().expect("decoded channel"), m.note()),
                 NoteOff(m) => self.release(m.channel().expect("decoded channel"), m.note()),
                 ControlChange(m) => {
                     let channel = m.channel().expect("decoded channel");
                     match m.controller() {
-                        120 | 123 => self.held.retain(|(c, _), _| *c != channel),
+                        120 | 123 => {
+                            self.held.retain(|(c, _), _| *c != channel);
+                            self.outstanding = self.held.values().sum();
+                        }
                         121 => self.resets.retain(|(c, _, _), _| *c != channel),
                         1 | 64 | 66 | 67 => self.reset(
                             (channel, 0, m.controller()),
@@ -1048,6 +1063,7 @@ impl OutputState {
                 ),
                 SystemReset(_) => {
                     self.held.clear();
+                    self.outstanding = 0;
                     self.resets.clear();
                 }
                 _ => {}
@@ -1057,6 +1073,7 @@ impl OutputState {
     }
     fn release(&mut self, channel: u8, note: u8) {
         if let Some(count) = self.held.get_mut(&(channel, note)) {
+            self.outstanding -= 1;
             *count -= 1;
             if *count == 0 {
                 self.held.remove(&(channel, note));
@@ -1728,6 +1745,25 @@ mod tests {
         assert_eq!(f.sink.borrow().snapshot().attempts, 0);
     }
 
+    #[test]
+    fn held_note_limit_rejects_an_attack_before_transmission_and_allows_release() {
+        let mut f = Fixture::new();
+        let attack = [0x90, 60, 100];
+        for _ in 0..OutputState::HELD_LIMIT {
+            f.output.state.feed(&attack).unwrap();
+        }
+        assert!(f
+            .output
+            .send(messages::NoteOn::new(60).unwrap())
+            .unwrap_err()
+            .to_string()
+            .contains("held note limit"));
+        assert_eq!(f.sink.borrow().snapshot().attempts, 0);
+        f.output.send(messages::NoteOff::new(60).unwrap()).unwrap();
+        f.output.send(messages::NoteOn::new(62).unwrap()).unwrap();
+        f.output.state.feed(&[0xb0, 123, 0]).unwrap();
+        assert_eq!(f.sink.borrow().snapshot().attempts, 2);
+    }
     #[test]
     fn cleanup_failure_still_closes_and_cannot_send_again() {
         let mut f = Fixture::new();

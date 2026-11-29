@@ -28,6 +28,11 @@ impl OutputState {
     fn feed(&mut self, packet: &[u8]) -> PyResult<()> {
         self.value.feed(packet).map_err(crate::files::os_error)
     }
+    fn check_packets(&self, packets: Vec<Bound<'_, pyo3::types::PyBytes>>) -> PyResult<()> {
+        self.value
+            .check_packets(packets.iter().map(|p| p.as_bytes()))
+            .map_err(crate::files::os_error)
+    }
     fn cleanup(&mut self, py: Python<'_>) -> PyResult<Vec<Py<PyAny>>> {
         std::mem::take(&mut self.value)
             .cleanup()
@@ -324,6 +329,16 @@ impl OutputConnection {
             .native
             .cleanup(&self.resource.client, py, |native| {
                 outcome = native.finish_mpe();
+            })?;
+        outcome.map_err(|error| midi_error(&error))
+    }
+    fn send_cleanup(&self, py: Python<'_>, message: &Bound<'_, PyAny>) -> PyResult<()> {
+        let packet = transport::Packet::Bytes(crate::messages::encode_message(message)?);
+        let mut outcome = Ok(());
+        self.resource
+            .native
+            .cleanup(&self.resource.client, py, |native| {
+                outcome = native.send(&packet);
             })?;
         outcome.map_err(|error| midi_error(&error))
     }

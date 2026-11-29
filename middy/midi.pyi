@@ -2,6 +2,7 @@
 
 from collections.abc import Callable, Generator, Iterable, Iterator
 from os import PathLike
+from pathlib import Path
 from types import TracebackType
 from typing import ClassVar, Literal, overload
 
@@ -11,6 +12,23 @@ from ._resource import ResourceModel
 __version__: str
 
 def set_scan_interval(interval: float | str) -> None: ...
+def scan_status() -> list[ScanStatus]: ...
+
+class ScanStatus:
+    @property
+    def backend(self) -> Backend: ...
+    @property
+    def input(self) -> bool: ...
+    @property
+    def last_success_age(self) -> float | None: ...
+    @property
+    def error(self) -> str | None: ...
+    @property
+    def worker_program(self) -> Path | None: ...
+    @property
+    def worker_args(self) -> list[str] | None: ...
+    @property
+    def worker_timeout(self) -> float | None: ...
 
 class Encoding:
     Bytes: ClassVar[Encoding]

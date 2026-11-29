@@ -6,6 +6,8 @@ pub use crate::live::{
     DiagnosticKind as StreamDiagnosticKind, Item as InputItem,
 };
 use crate::messages::{AnyCommand, AnyMessage};
+#[doc(hidden)]
+pub use crate::playback::SourceTiming;
 pub use crate::playback::{
     play, Cancellation, Cause as PlaybackCause, Failure as PlaybackError, Mapping as ClockMapping,
     MonotonicClock, Planned as PlannedEvent, Planner as PlaybackPlan, PlaybackClock,

@@ -1151,7 +1151,7 @@ opt-in pressure metrics. RecordingOptions matches Python's label, best_effort,
 payload_limit, record_limit, byte_limit and metrics keywords. File handling matches
 Python's existing recorder: starting a recording creates or truncates the path.
 
-For unbounded memory capture, pass no path and read the records after stopping:
+For bounded memory capture, pass no path and read the records after stopping:
 
 ```rust
 use middy::midi::{Input, RecordingOptions};

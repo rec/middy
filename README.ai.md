@@ -66,7 +66,9 @@ existing and future clients: Python accepts seconds or a unit string such as
 `md.set_scan_interval("250 ms")`; Rust uses
 `middy::set_scan_interval(Duration::from_millis(250))?`. The interval must be
 positive. Each active backend/direction/worker configuration is enumerated once
-per cycle, regardless of client count. Outputs use its cached topology when
+per cycle. `scan_status()` returns one snapshot per active catalog with its backend,
+direction, worker configuration, age since last success (seconds in Python), and
+latest error. A successful scan clears the error. Outputs use the cached topology when
 sending; new devices receive subsequent messages without replay. `connect(snapshot)`
 selects one discovered device. For example, the selector `Keys[1]` matches both
 `Keys[1]` and `Keys1`. To record or send to just the endpoint you inspected,
@@ -77,10 +79,25 @@ Empty or currently unmatched selections can
 open, but sending with no matching outputs raises an error.
 Raw `NoteOn` values can still overlap, with
 explicit delays and releases. Delays use the same tempo rule as notes and rests.
-Explicit MIDI 1 close releases outstanding notes and resets changed pitch bend,
+MIDI 1 output tracks up to 4,096 outstanding attacks per destination. At capacity,
+further attacks fail before transmission. Releases free capacity.
+Explicit close releases outstanding notes and resets changed pitch bend,
 CC1/64/66/67, and channel/polyphonic pressure. It leaves volume, pan, expression,
 programs and tuning alone. UMP retains explicit addressing and does not support
 full-note values or automatic cleanup.
+
+One-shot `write(records, path)` stages its output beside the destination.
+The default exclusive publication requires filesystem hard-link support. A
+competing creator keeps its file. With overwrite enabled, publication uses a rename.
+For MIDI Clip round trips, pass ordinary reader entries, including delta clocks
+and framing, to a `.clip` or `.midi2` writer. The timed reader view is for playback.
+
+Memory recording counts clock and stream declarations toward its record and
+encoded payload byte budgets. `start()` defaults to 128 records and 8 MiB.
+The duration-based `record()` shortcut allows 65,536 records and 8 MiB.
+On exhaustion a stopped recording retains its accepted prefix and reports
+failure. An attached memory capture appends one terminal discontinuity so the
+failure travels with the records. `take_records()` transfers the prefix once.
 
 Broadcast cleanup tracks each destination separately. A send stops at its first
 failure and reports `BroadcastSendError` with `completed_ports`, `failed_port`,

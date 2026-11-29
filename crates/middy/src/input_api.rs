@@ -188,7 +188,7 @@ impl Input<Payload> {
         self.core = Arc::new(Mutex::new(core));
         Ok(self)
     }
-    /// Record independently of receive calls. None retains unbounded memory records;
+    /// Record independently of receive calls. None applies the record and byte limits to retained records;
     /// Some(path) uses a bounded background archive writer. Stop through the input
     /// to finalize diagnostics and detach while keeping the connection open.
     pub fn start(
@@ -238,7 +238,13 @@ impl Input<Payload> {
                 options.metrics,
             )?
         } else {
-            Recorder::memory(descriptors, options.metrics)?
+            Recorder::memory_with_limits(
+                descriptors,
+                options.payload_limit,
+                options.record_limit,
+                options.byte_limit,
+                options.metrics,
+            )?
         });
         let attached = {
             let mut core = self.core.lock().unwrap_or_else(|p| p.into_inner());
@@ -299,7 +305,9 @@ impl<T: Send + 'static> Input<T> {
     }
     /// Follow all ports matching any name substring or case-sensitive shell pattern.
     /// Accepts one string or an iterable of strings. New matches connect automatically;
-    /// an empty collection selects no ports.
+    /// an empty collection selects no ports. Empty strings are invalid.
+    /// Omitting this option follows all inputs. Use connect(&port) to open
+    /// one endpoint from a discovery snapshot.
     pub fn with_port<K>(mut self, patterns: impl PortPatterns<K>) -> midi::Result<Self> {
         let core = self.take_core()?.with_port(patterns.into_patterns())?;
         self.core = Arc::new(Mutex::new(core));

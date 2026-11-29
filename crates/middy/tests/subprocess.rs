@@ -351,6 +351,47 @@ fn shared_scan_failure_reaches_each_input_subscriber() {
     }
 }
 #[test]
+fn vanished_destination_is_reported_for_broadcast_and_pin() {
+    let _serial = SERIAL.lock().unwrap();
+    let (topology, log, worker) = output_fixture("Good\nGone\n");
+    let follower = |pattern| {
+        Output::new()
+            .with_run_in_subprocess(true)
+            .unwrap()
+            .with_subprocess_options(worker.clone())
+            .unwrap()
+            .with_port(pattern)
+            .unwrap()
+    };
+    middy::set_scan_interval(Duration::from_secs(60)).unwrap();
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            middy::set_scan_interval(Duration::from_millis(100)).unwrap();
+        }
+    }
+    let _reset = Reset;
+    let mut existing = follower("Good");
+    existing.send(middy::TimingClock::new().unwrap()).unwrap();
+    write_ports(&topology, "Good\n");
+    let mut output = follower("*");
+    let error = output.send(middy::TimingClock::new().unwrap()).unwrap_err();
+    let middy::events::PlaybackCause::Send(midi::Error::BroadcastSend(progress)) = error.cause
+    else {
+        panic!("expected partial destination report");
+    };
+    assert_eq!(progress.failed_port.name, "Gone");
+    assert_eq!(progress.completed_ports.len(), 1);
+    assert_eq!(progress.total_ports, 2);
+    let mut mpe = follower("*");
+    let note = middy::Note::new(Duration::from_millis(2), 60)
+        .unwrap()
+        .bend(Duration::from_millis(1), 2.0)
+        .unwrap();
+    assert!(mpe.send(note).is_err());
+    assert_eq!(sent_to(&log, "Good"), ["b:f8", "b:f8"]);
+}
+#[test]
 fn broadcast_failure_reports_destinations_and_partial_command_progress() {
     use middy::events::PlaybackCause;
     let _serial = SERIAL.lock().unwrap();

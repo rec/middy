@@ -204,6 +204,8 @@ fn populate_midi(module: &Bound<'_, PyModule>) -> PyResult<()> {
     native.add_function(wrap_pyfunction!(ports::select_port, &native)?)?;
     module.add_class::<ports::Port>()?;
     module.add_function(wrap_pyfunction!(ports::set_scan_interval, module)?)?;
+    module.add_class::<ports::ScanStatus>()?;
+    module.add_function(wrap_pyfunction!(ports::scan_status, module)?)?;
     native.add_class::<callback::CallbackBridge>()?;
     native.add_function(wrap_pyfunction!(callback::check_thread, &native)?)?;
     native.add_function(wrap_pyfunction!(packets::prepare_send, &native)?)?;

@@ -22,7 +22,7 @@ def test_write_streams_midi_reader_results_and_preserves_overwrite_policy(
         assert list(reader) == [header, *events]
         assert reader.complete
     before = destination.read_bytes()
-    with pytest.raises(OSError):
+    with pytest.raises(FileExistsError):
         md.write([], destination)
     assert destination.read_bytes() == before
     destination.write_bytes(before + b"trailing bytes")
@@ -42,7 +42,7 @@ def test_write_accepts_sysex_iterators_and_empty_archives(tmp_path: Path) -> Non
         assert list(reader) == [] and reader.complete
 
 
-def test_write_preserves_iterator_errors_and_leaves_incomplete_output(
+def test_write_preserves_iterator_errors_and_allows_retry(
     tmp_path: Path,
 ) -> None:
     failure = RuntimeError("source failed")
@@ -56,9 +56,27 @@ def test_write_preserves_iterator_errors_and_leaves_incomplete_output(
     with pytest.raises(RuntimeError) as error:
         md.write(records(), destination)
     assert error.value is failure
-    with md.Reader(destination, recover=True) as reader:
-        assert list(reader) == [record]
-        assert not reader.complete and reader.problem
+    assert list(tmp_path.iterdir()) == []
+    md.write([record], destination)
+    with md.Reader(destination) as reader:
+        assert list(reader) == [record] and reader.complete
+
+
+def test_competing_creator_keeps_its_file(tmp_path: Path) -> None:
+    destination = tmp_path / "backup.syx"
+
+    with pytest.raises(OSError, match="no SysEx"):
+        md.write([], destination)
+    assert not destination.exists()
+
+    def source() -> Iterator[md.SysEx]:
+        destination.write_bytes(b"concurrent creator")
+        yield md.SysEx(b"\x7d")
+
+    with pytest.raises(OSError):
+        md.write(source(), destination)
+    assert destination.read_bytes() == b"concurrent creator"
+    assert list(tmp_path.iterdir()) == [destination]
 
 
 def test_write_validates_format_before_overwriting(tmp_path: Path) -> None:
@@ -272,7 +290,7 @@ def test_syx_write_rejects_recording_loss(
     destination = tmp_path / "backup.syx"
     with pytest.raises(OSError, match="gap or discontinuity"):
         md.write([md.SysEx(b"\x7d"), diagnostic, md.SysEx(b"\x01")], destination)
-    assert destination.read_bytes() == b"\xf0\x7d\xf7"
+    assert not destination.exists()
 
 
 def test_tuning_dump_writes_directly_without_opaque_wrapping() -> None:

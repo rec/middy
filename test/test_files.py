@@ -83,6 +83,11 @@ def test_clip_preserves_big_endian_words_and_requires_completion() -> None:
     writer.finish()
     assert stream.getvalue().startswith(b"SMF2CLIP\x00\x40\x00\x00\x00\x30\x01\xe0")
     entries = list(clip.Reader(BytesIO(stream.getvalue())))
+    copy = BytesIO()
+    with file_io.Writer(copy, format="clip") as destination:
+        for entry in file_io.Reader(BytesIO(stream.getvalue())):
+            destination.write(entry)
+    assert copy.getvalue() == stream.getvalue()
     assert [e.message for e in entries] == packets
     assert entries[5].tick == 1 and entries[5].sequence
     with pytest.raises(OSError, match="EndOfClip"):

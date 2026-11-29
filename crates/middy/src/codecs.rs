@@ -45,7 +45,7 @@ pub enum DecodeItem {
 
 /// One mutable decoder per independent byte stream. Never share running status
 /// between inputs. Retains at most `sysex_limit` payload bytes between feeds.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Decoder {
     sysex_limit: usize,
     offset: usize,
@@ -256,7 +256,7 @@ impl Default for Decoder {
     }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 enum SysExState {
     Idle,
     Collecting(Vec<u8>),
