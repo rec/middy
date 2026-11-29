@@ -116,6 +116,12 @@ their notices when linking this source into distributed wheels and binaries.
 
 ## Regression checks
 
+Local patch: `include/libremidi/system_error2.hpp` uses a class template for
+the error resource callbacks. This keeps the dependent copy and move
+exception specifications available as class constants and avoids MSVC 19.52
+rejecting the member-template type in those specifications. Callback selection
+and exception guarantees are preserved.
+
 Local patch: `backends/coremidi/helpers.hpp` interprets names supplied to
 `toCFString` as UTF-8 instead of ASCII. Middy's
 `high_level_virtual_ports_preserve_messages_and_terminal_close` regression uses
