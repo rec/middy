@@ -224,6 +224,17 @@ def test_memory_recorder_retains_diagnostics_and_stops_admission() -> None:
     assert recorder.records == records
 
 
+def test_memory_recording_reports_limit_and_transfers_prefix_once() -> None:
+    recorder = archive.Recorder(clock=clock(), stream="s", record_limit=3)
+    assert recorder.record(event(1))
+    assert not recorder.record(event(2))
+    assert not recorder.stop().complete
+    prefix = recorder.take_records()
+    assert prefix is not None and prefix[2] == event(1)
+    assert isinstance(prefix[3], archive.Discontinuity)
+    assert recorder.take_records() is None
+
+
 def test_memory_recording_stops_without_closing_input(
     iterable_input: list[Callable[[events.ReceivedPacket], object]],
 ) -> None:

@@ -18,8 +18,12 @@ impl Destination {
                 .connection
                 .send(&transport::Packet::Bytes(message.encode()?))
             {
-                result = Err(midi::Error::Send(error));
-                break;
+                if result.is_ok() {
+                    result = Err(midi::Error::Send(error));
+                }
+                if self.connection.worker_failure().is_some() {
+                    break;
+                }
             }
         }
         let closed = self
@@ -187,21 +191,24 @@ impl OutputGroup {
                 }
                 .map_err(midi::Error::Init)?;
                 let snapshots = child.ports().map_err(midi::Error::Connect)?;
-                let Some(selected) = key.resolve(&snapshots).map_err(midi::Error::Connect)? else {
-                    return Ok(None);
-                };
-                let connection = child.connect(selected).map_err(midi::Error::Connect)?;
-                Ok(Some(connection))
+                let selected = key
+                    .resolve(&snapshots)
+                    .map_err(midi::Error::Connect)?
+                    .ok_or_else(|| {
+                        midi::Error::Connect(transport::Error::Invalid(
+                            "selected MIDI output disappeared before connection".into(),
+                        ))
+                    })?;
+                child.connect(selected).map_err(midi::Error::Connect)
             })();
             match opened {
-                Ok(Some(connection)) => self.destinations.push(Destination {
+                Ok(connection) => self.destinations.push(Destination {
                     key,
                     port: info,
                     connection,
                     state: OutputState::default(),
                     mpe_touched: false,
                 }),
-                Ok(None) => (),
                 Err(error) => {
                     self.unavailable.get_or_insert((info, Arc::new(error)));
                 }
@@ -213,6 +220,7 @@ impl OutputGroup {
     }
     fn broadcast(
         &mut self,
+        check: impl Fn(&OutputState) -> std::io::Result<()>,
         mut send: impl FnMut(&mut Destination) -> midi::Result<()>,
     ) -> midi::Result<()> {
         if let Some(error) = &self.failure {
@@ -222,6 +230,9 @@ impl OutputGroup {
             if let Err(error) = self.refresh() {
                 return Err(self.fail(error));
             }
+        }
+        for destination in &self.destinations {
+            check(&destination.state)?;
         }
         for i in 0..self.destinations.len() {
             self.destinations[i].mpe_touched |= self.pinned;
@@ -269,32 +280,43 @@ impl OutputGroup {
     }
     pub fn send(&mut self, packet: &transport::Packet) -> midi::Result<()> {
         transport::validate_packet(self.encoding, packet).map_err(midi::Error::Send)?;
-        self.broadcast(|destination| {
-            destination
-                .connection
-                .send(packet)
-                .map_err(midi::Error::Send)?;
-            if let transport::Packet::Bytes(bytes) = packet {
-                destination.state.feed(bytes)?;
-            }
-            Ok(())
-        })
+        self.broadcast(
+            |state| match packet {
+                transport::Packet::Bytes(bytes) => {
+                    state.check_packets(std::iter::once(bytes.as_slice()))
+                }
+                _ => Ok(()),
+            },
+            |destination| {
+                destination
+                    .connection
+                    .send(packet)
+                    .map_err(midi::Error::Send)?;
+                if let transport::Packet::Bytes(bytes) = packet {
+                    destination.state.feed(bytes)?;
+                }
+                Ok(())
+            },
+        )
     }
     pub fn send_byte_batch(&mut self, packets: &[Vec<u8>]) -> midi::Result<()> {
-        self.broadcast(|destination| {
-            let result = destination.connection.send_byte_batch(packets);
-            let completed = match &result {
-                Ok(()) => packets.len(),
-                Err(transport::Error::CompoundSend {
-                    completed_messages, ..
-                }) => completed_messages.unwrap_or(0),
-                Err(_) => 0,
-            };
-            for bytes in packets.iter().take(completed) {
-                destination.state.feed(bytes)?;
-            }
-            result.map_err(midi::Error::Send)
-        })
+        self.broadcast(
+            |state| state.check_packets(packets.iter().map(Vec::as_slice)),
+            |destination| {
+                let result = destination.connection.send_byte_batch(packets);
+                let completed = match &result {
+                    Ok(()) => packets.len(),
+                    Err(transport::Error::CompoundSend {
+                        completed_messages, ..
+                    }) => completed_messages.unwrap_or(0),
+                    Err(_) => 0,
+                };
+                for bytes in packets.iter().take(completed) {
+                    destination.state.feed(bytes)?;
+                }
+                result.map_err(midi::Error::Send)
+            },
+        )
     }
     fn close_destinations(&mut self) -> midi::Result<()> {
         let mut failure = None;

@@ -113,6 +113,7 @@ def test_root_exports_public_modules_curated_classes_and_functions() -> None:
         value = getattr(md, n)
         assert isinstance(value, type) or n in {
             "dump_sysex",
+            "scan_status",
             "set_scan_interval",
             "write",
         }

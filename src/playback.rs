@@ -160,6 +160,24 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     error.setattr("__module__", "middy.events")?;
     m.add("PlaybackError", error)
 }
+#[pyclass(module = "middy._native")]
+struct SourceTiming {
+    value: model::SourceTiming,
+}
+#[pymethods]
+impl SourceTiming {
+    #[new]
+    fn new(limit: usize) -> Self {
+        Self {
+            value: model::SourceTiming::new(limit),
+        }
+    }
+    fn accept(&mut self, timestamped: Option<bool>) -> PyResult<bool> {
+        self.value
+            .accept(timestamped)
+            .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))
+    }
+}
 /// Execute scalar and recorded segments on one caller-thread clock.
 #[pyfunction]
 #[pyo3(signature=(send,timeline,*,cancel=None,metrics=false,finish=None))]
@@ -191,31 +209,32 @@ fn output_sequence(
                 return Ok(());
             };
             let (deadline, value, rounded): (u64, Py<PyAny>, bool) = item?.extract()?;
-            while clock.now_ns() < deadline {
-                let next = deadline.min(clock.now_ns().saturating_add(50_000_000));
-                if !py
-                    .detach(|| clock.wait_until(next, &cancel))
-                    .map_err(os_error)?
-                {
-                    report.cancelled = true;
-                    return Ok(());
-                }
-                py.check_signals()?;
-            }
-            if cancel.cancelled() {
-                report.cancelled = true;
+            let Some(lateness) = report.wait(
+                &mut clock,
+                deadline,
+                &cancel,
+                |clock, deadline, cancel| -> PyResult<bool> {
+                    while clock.now_ns() < deadline {
+                        let next = deadline.min(clock.now_ns().saturating_add(50_000_000));
+                        if !py
+                            .detach(|| clock.wait_until(next, cancel))
+                            .map_err(os_error)?
+                        {
+                            return Ok(false);
+                        }
+                        py.check_signals()?;
+                    }
+                    Ok(true)
+                },
+            )?
+            else {
                 return Ok(());
-            }
+            };
             if !value.bind(py).is_none() {
-                let lateness = clock.now_ns().saturating_sub(deadline);
                 send.call1((value,))?;
-                report.sent_events += 1;
-                report.rounded_events += u64::from(rounded);
-                report.max_lateness_ns = report.max_lateness_ns.max(lateness);
-                if let Some(histogram) = &mut histogram {
-                    histogram.observe(lateness).map_err(os_error)?;
-                    report.lateness = Some(Box::new(histogram.snapshot()));
-                }
+                report
+                    .sent(lateness, rounded, &mut histogram)
+                    .map_err(os_error)?;
             }
         }
     })();
@@ -248,5 +267,6 @@ fn output_sequence(
 
 pub fn register_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(output_sequence, m)?)?;
+    m.add_class::<SourceTiming>()?;
     Ok(())
 }

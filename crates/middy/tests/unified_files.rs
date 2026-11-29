@@ -52,7 +52,7 @@ fn syx_write_rejects_recording_loss() {
         let path = output_path("syx");
         let error = middy::write([Ok(diagnostic)], &path, false).unwrap_err();
         assert!(error.to_string().contains("gap or discontinuity"));
-        std::fs::remove_file(path).unwrap();
+        assert!(!path.exists());
     }
 }
 
@@ -106,14 +106,8 @@ fn write_propagates_source_failure_without_claiming_completion() {
     )
     .unwrap_err();
     assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
-    let mut reader =
-        archive::Reader::new(std::fs::File::open(&path).unwrap(), 1024, true, false).unwrap();
-    assert_eq!(
-        reader.by_ref().collect::<io::Result<Vec<_>>>().unwrap(),
-        [record]
-    );
-    assert!(!reader.complete && reader.problem.is_some());
-    drop(reader);
+    assert!(!path.exists());
+    middy::write([Ok(record)], &path, false).unwrap();
     std::fs::remove_file(path).unwrap();
 }
 

@@ -67,9 +67,9 @@ pub use messages::{
 };
 pub use metrics::{Distribution, Histogram};
 pub use midi::{
-    set_scan_interval, Backend, BroadcastSendError, Encoding, Error, Input, Output, OutputSource,
-    OutputValue, PlaybackOptions, Port, PortPatterns, Recording, RecordingOptions,
-    SubprocessOptions, TimestampMode,
+    scan_status, set_scan_interval, Backend, BroadcastSendError, Encoding, Error, Input, Output,
+    OutputSource, OutputValue, PlaybackOptions, Port, PortPatterns, Recording, RecordingOptions,
+    ScanStatus, SubprocessOptions, TimestampMode,
 };
 pub use mpe::ZoneConfiguration;
 pub use routing::{Route, Router};

@@ -185,6 +185,13 @@ fn clip_requires_timing_start_end_and_exact_big_endian_packets() {
             .map(file_io::Record::Clip)
             .collect::<Vec<_>>()
     );
+    let mut copy = Cursor::new(Vec::new());
+    let mut writer = file_io::Writer::new(&mut copy, "midi2", 1024).unwrap();
+    for record in &records {
+        writer.write(record).unwrap();
+    }
+    writer.finish().unwrap();
+    assert_eq!(copy.into_inner(), b);
     let timed = file_io::Reader::new(Cursor::new(b), 1024, false, false)
         .unwrap()
         .timed("clip".into(), None, 128, 8_388_608, false)

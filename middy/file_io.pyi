@@ -23,6 +23,7 @@ def write(
         | archive.Opaque
         | smf.Header
         | smf.Event
+        | clip.Entry
     ],
     filename: str | PathLike[str],
     overwrite: bool = False,
@@ -127,7 +128,7 @@ class Writer:
         self,
         destination: str | PathLike[str] | BinaryIO,
         *,
-        format: Literal["mid", "midi", "syx", "middy"] | None = None,
+        format: Literal["mid", "midi", "syx", "middy", "clip", "midi2"] | None = None,
         payload_limit: int | str = 1_048_576,
         descriptor_limit: int = 4_096,
     ) -> None: ...
@@ -141,7 +142,8 @@ class Writer:
         | archive.Discontinuity
         | archive.Opaque
         | smf.Header
-        | smf.Event,
+        | smf.Event
+        | clip.Entry,
     ) -> None: ...
     def finish(self, *, complete: bool = True, reason: str = "") -> None: ...
     def __enter__(self) -> Writer: ...

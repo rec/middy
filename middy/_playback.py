@@ -1,0 +1,188 @@
+"""Adapt Python playback sources to the Rust deadline scheduler."""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Iterator
+from fractions import Fraction
+from itertools import chain
+from typing import TYPE_CHECKING, NamedTuple, cast
+
+from . import _native, _units, archive, events, messages, midi
+
+if TYPE_CHECKING:
+    from ._clients import Output
+
+
+class MpeStep(NamedTuple):
+    message: messages.Message
+    prepared: bytes | midi.UmpPacket | tuple[bytes, ...]
+    start: int | None
+    end: bool
+
+
+def timeline(
+    output: Output,
+    values: Iterable[object],
+    origin: events.Timestamp | None,
+    mappings: list[events.ClockMapping] | tuple[events.ClockMapping, ...] | None,
+    allow_rounding: bool,
+    cancel: events.Cancellation | None,
+) -> Iterator[tuple[int, object, bool]]:
+    elapsed = Fraction(0)
+    pending: list[object] = []
+    for v in values:
+        if cancel is not None and cancel.cancelled:
+            return
+        if isinstance(
+            v,
+            (
+                messages.Message,
+                messages.Note,
+                messages.Chord,
+                messages.Rest,
+                bytes,
+                bytearray,
+                memoryview,
+                midi.UmpPacket,
+                int,
+                float,
+                str,
+            ),
+        ):
+            pending.append(v)
+            if len(pending) > output.sequence_limit:
+                raise ValueError("untimed playback exceeds the sequence limit")
+            continue
+        if pending:
+            plan, elapsed = _prepare_sequence(output, pending, elapsed)
+            yield from plan
+            plan.clear()
+            pending.clear()
+        source = _source_items(output, cast(Iterable[object], v), cancel)
+        try:
+            first = next(source)
+        except StopIteration:
+            continue
+        items = chain((first,), source)
+        if not isinstance(first, messages.Message) or first.timestamp is None:
+            plan, elapsed = _prepare_sequence(
+                output, items, elapsed, untimed_source=True
+            )
+            if cancel is not None and cancel.cancelled:
+                return
+            yield from plan
+            plan.clear()
+            continue
+        base = elapsed
+        planner = events.PlaybackPlan(
+            origin=origin or first.timestamp,
+            mappings=mappings,
+            allow_rounding=allow_rounding,
+        )
+        for m in cast(Iterable[messages.Message], items):
+            planned = planner.deadline(m)
+            elapsed = base + Fraction(planned.delay_ns, 1_000_000_000)
+            deadline = round(elapsed * 1_000_000_000)
+            if deadline > 2**64 - 1:
+                raise ValueError("delay exceeds scheduler range")
+            resolved = _native.resolve_output_channel(m, output.channel)
+            prepared = _native.prepare_output(output.encoding, resolved)
+            yield (
+                deadline,
+                prepared,
+                planned.rounding_error_ns.numerator != 0,
+            )
+    if pending:
+        plan, elapsed = _prepare_sequence(output, pending, elapsed)
+        yield from plan
+
+
+def _source_items(
+    output: Output, source: Iterable[object], cancel: events.Cancellation | None
+) -> Iterator[object]:
+    timing = _native.SourceTiming(output.sequence_limit)
+    for item in source:
+        if cancel is not None and cancel.cancelled:
+            return
+        timestamped = (
+            None
+            if isinstance(item, (events.Clock, archive.Stream, archive.Metadata))
+            else isinstance(item, messages.Message) and item.timestamp is not None
+        )
+        if timing.accept(timestamped):
+            yield item
+
+
+def _prepare_sequence(
+    output: Output,
+    values: Iterable[object],
+    elapsed: Fraction,
+    *,
+    untimed_source: bool = False,
+) -> tuple[list[tuple[int, object, bool]], Fraction]:
+    timeline: list[tuple[int, object, bool]] = []
+    remaining_bytes = output.sequence_byte_limit
+    for index, v in enumerate(values):
+        if index >= output.sequence_limit:
+            raise ValueError("untimed playback exceeds the sequence limit")
+        if untimed_source:
+            if isinstance(
+                v,
+                (
+                    events.StreamDiagnostic,
+                    archive.Gap,
+                    archive.Discontinuity,
+                    archive.Opaque,
+                ),
+            ):
+                raise ValueError(
+                    "gap, discontinuity or opaque data requires an explicit send policy"
+                )
+        deadline = round(elapsed * 1_000_000_000)
+        rounded = (elapsed * 1_000_000_000).denominator != 1
+        if isinstance(v, (messages.Note, messages.Chord)):
+            planned, duration, members = _native.schedule_notes(
+                v,
+                output._beat_period,
+                output.channel,
+                output.sequence_limit - len(timeline),
+                output.encoding,
+            )
+            for index, (offset, message) in enumerate(planned):
+                at_ns = (elapsed + Fraction(*offset)) * 1_000_000_000
+                prepared = _native.prepare_output(output.encoding, message)
+                remaining_bytes -= _native.prepared_size(prepared)
+                if remaining_bytes < 0:
+                    raise ValueError("untimed playback exceeds the sequence byte limit")
+                value: object = prepared
+                if members:
+                    value = MpeStep(
+                        message,
+                        prepared,
+                        members if index == 0 else None,
+                        index + 1 == len(planned),
+                    )
+                timeline.append(
+                    (
+                        round(at_ns),
+                        value,
+                        at_ns.denominator != 1,
+                    )
+                )
+            elapsed += Fraction(*duration)
+        elif isinstance(v, (messages.Rest, int, float, str)):
+            duration = v.duration if isinstance(v, messages.Rest) else v
+            elapsed += _units.sequence_duration(duration, output._beat_period)
+        else:
+            v = _native.resolve_output_channel(v, output.channel)
+            prepared = _native.prepare_output(output.encoding, v)
+            remaining_bytes -= _native.prepared_size(prepared)
+            if remaining_bytes < 0:
+                raise ValueError("untimed playback exceeds the sequence byte limit")
+            timeline.append((deadline, prepared, rounded))
+        if round(elapsed * 1_000_000_000) > 2**64 - 1:
+            raise ValueError("delay exceeds scheduler range")
+        if len(timeline) > output.sequence_limit:
+            raise ValueError("untimed playback exceeds the sequence limit")
+    timeline.append((round(elapsed * 1_000_000_000), None, False))
+    return timeline, elapsed

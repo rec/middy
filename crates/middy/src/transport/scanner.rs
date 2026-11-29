@@ -6,6 +6,38 @@ use std::time::{Duration, Instant};
 
 const DEFAULT_INTERVAL: Duration = Duration::from_millis(100);
 
+/// Health of one active device catalog at the time of inspection.
+pub struct ScanStatus {
+    pub backend: Backend,
+    pub input: bool,
+    pub subprocess: Option<SubprocessOptions>,
+    pub last_success_age: Option<Duration>,
+    pub error: Option<Error>,
+}
+
+pub fn scan_status() -> Vec<ScanStatus> {
+    let registry = registry().lock().unwrap_or_else(|p| p.into_inner());
+    registry
+        .entries
+        .iter()
+        .filter_map(|(key, weak)| {
+            let catalog = weak.upgrade()?;
+            let health = catalog
+                .shared
+                .health
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
+            Some(ScanStatus {
+                backend: key.backend,
+                input: key.input,
+                subprocess: key.subprocess.clone(),
+                last_success_age: health.0.map(|t| t.elapsed()),
+                error: health.1.clone(),
+            })
+        })
+        .collect()
+}
+
 /// Set the process-wide device polling interval (default: 100 ms).
 /// Applies to existing and future followers; schedules the next scan one interval
 /// after this call. The interval must be positive and fit in u64 nanoseconds.
@@ -93,6 +125,7 @@ struct Schedule {
 }
 
 struct Shared {
+    health: Mutex<(Option<Instant>, Option<Error>)>,
     state: Mutex<Option<Result<Snapshot>>>,
     changed: Condvar,
     schedule: Mutex<Schedule>,
@@ -149,6 +182,7 @@ impl Subscription {
             existing
         } else {
             let shared = Arc::new(Shared {
+                health: Mutex::default(),
                 state: Mutex::new(None),
                 changed: Condvar::new(),
                 schedule: Mutex::new(Schedule {
@@ -170,6 +204,8 @@ impl Subscription {
                     }))
                     .unwrap_or_else(|_| Err(Error::Worker("device scanner panicked".into())));
                     if let Err(error) = result {
+                        shared.health.lock().unwrap_or_else(|p| p.into_inner()).1 =
+                            Some(error.clone());
                         *shared.state.lock().unwrap_or_else(|p| p.into_inner()) = Some(Err(error));
                         shared.changed.notify_all();
                     }
@@ -243,11 +279,14 @@ fn poll_ports(
     loop {
         if let Some(ports) = match ports() {
             Ok(ports) => {
+                *shared.health.lock().unwrap_or_else(|p| p.into_inner()) =
+                    (Some(Instant::now()), None);
                 initialized = true;
                 scan_failed = false;
                 Some(ports)
             }
             Err(error) if initialized && can_retry(&error) => {
+                shared.health.lock().unwrap_or_else(|p| p.into_inner()).1 = Some(error.clone());
                 if !scan_failed {
                     eprintln!("middy: MIDI device scan failed; keeping the last catalog: {error}");
                 }
@@ -355,6 +394,7 @@ mod tests {
     #[test]
     fn scan_resumes_after_native_enumeration_error() {
         let shared = Shared {
+            health: Mutex::default(),
             state: Mutex::new(None),
             changed: Condvar::new(),
             schedule: Mutex::new(Schedule {
@@ -381,6 +421,8 @@ mod tests {
                     1 => Ok(vec![first.clone()]),
                     2 => Err(Error::Native("temporary enumeration failure".into())),
                     3 => {
+                        let health = shared.health.lock().unwrap();
+                        assert!(health.0.is_some() && health.1.is_some());
                         let state = shared.state.lock().unwrap();
                         assert_eq!(
                             state.as_ref().unwrap().as_ref().unwrap().ports.as_slice(),
@@ -397,5 +439,6 @@ mod tests {
         let snapshot = shared.state.into_inner().unwrap().unwrap().unwrap();
         assert_eq!(*snapshot.ports, [second]);
         assert_eq!(snapshot.revision, 1);
+        assert!(shared.health.into_inner().unwrap().1.is_none());
     }
 }

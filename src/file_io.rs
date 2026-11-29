@@ -294,11 +294,7 @@ impl Writer {
                 .unwrap_or("")
                 .to_ascii_lowercase()
         };
-        if !matches!(extension.as_str(), "mid" | "midi" | "middy" | "syx") {
-            return Err(PyValueError::new_err(
-                "expected .mid, .midi, .syx or .middy destination",
-            ));
-        }
+        model::validate_extension(&extension).map_err(|e| PyValueError::new_err(e.to_string()))?;
         if limits.payload_limit == 0 {
             return Err(PyValueError::new_err("payload limit must be positive"));
         }
@@ -374,6 +370,8 @@ fn record_value(record: &Bound<'_, PyAny>) -> PyResult<model::Record> {
         model::Record::Header(header.value.clone())
     } else if let Ok(event) = record.extract::<PyRef<'_, crate::files::Event>>() {
         model::Record::Event(event.value.clone())
+    } else if let Ok(entry) = record.extract::<PyRef<'_, crate::files::ClipEntry>>() {
+        model::Record::Clip(entry.value.clone())
     } else {
         match crate::archive::extract(record) {
             Ok(value) => model::Record::Archive(value),
@@ -427,6 +425,10 @@ fn write(
         |error| {
             if error.kind() == std::io::ErrorKind::InvalidInput && error.raw_os_error().is_none() {
                 PyValueError::new_err(error.to_string())
+            } else if error.kind() == std::io::ErrorKind::AlreadyExists
+                && error.raw_os_error().is_none()
+            {
+                pyo3::exceptions::PyFileExistsError::new_err(error.to_string())
             } else {
                 os_error(error)
             }

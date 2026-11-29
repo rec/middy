@@ -454,6 +454,63 @@ fn recording_finishes_verified_data_and_marks_loss_without_blocking_admission() 
     );
 }
 
+#[test]
+fn memory_recording_retains_the_accepted_prefix_on_exhaustion() {
+    let stream = Record::Stream {
+        id: "s".into(),
+        label: String::new(),
+        clock_identity: None,
+    };
+    let message = Record::Event(Box::new(event(1)));
+    let size = archive::payload_size(&stream).unwrap() + archive::payload_size(&message).unwrap();
+    for (records, bytes) in [(2, usize::MAX), (8, size)] {
+        let recorder = recording::Recorder::memory_with_limits(
+            vec![stream.clone()],
+            1024,
+            records,
+            bytes,
+            true,
+        )
+        .unwrap();
+        assert!(recorder.record(message.clone()));
+        assert!(!recorder.record(message.clone()));
+        assert!(!recorder.record(message.clone()));
+        let report = recorder.stop(Duration::ZERO).unwrap();
+        assert!(!report.complete);
+        assert_eq!(report.pressure.unwrap().capacity_rejections(), 1);
+        let prefix = recorder.take_records().unwrap();
+        assert_eq!(&prefix[..2], &[stream.clone(), message.clone()]);
+        assert!(matches!(prefix[2], Record::Discontinuity { .. }));
+        assert!(recorder.take_records().is_none());
+    }
+}
+#[test]
+fn panicking_writer_publishes_a_terminal_report() {
+    struct Panics {
+        at_flush: bool,
+    }
+    impl Write for Panics {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            assert!(self.at_flush || std::thread::current().name() != Some("middy recording"));
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            panic!("fixture flush failure")
+        }
+    }
+    for at_flush in [false, true] {
+        let recorder =
+            recording::Recorder::new(Panics { at_flush }, vec![], 1024, 8, 8192, false, false)
+                .unwrap();
+        assert!(recorder.record(Record::Clock(clock())));
+        let report = recorder.stop(Duration::from_secs(2)).unwrap();
+        assert!(!report.complete);
+        assert_eq!(report.failure.as_deref(), Some("recording writer panicked"));
+        assert_eq!(report.records, u64::from(at_flush));
+        assert_eq!(recorder.stop(Duration::ZERO).unwrap(), report);
+    }
+}
+
 struct GatedWriter {
     buffer: Buffer,
     gate: Arc<(Mutex<(bool, bool)>, std::sync::Condvar)>,

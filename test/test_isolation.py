@@ -862,6 +862,19 @@ def output_packets(log: Path) -> list[tuple[str, str]]:
     ]
 
 
+@pytest.mark.parametrize("group", [False, True])
+def test_cleanup_reaches_sustain_after_recoverable_release_failure(
+    output_topology: tuple[Path, Path], group: bool
+) -> None:
+    topology, log = output_topology
+    write_ports(topology, "ReleaseFail\n")
+    output = midi.Output(port="ReleaseFail" if group else None, run_in_subprocess=True)
+    output.send(messages.NoteOn(60), messages.ControlChange(64, 127))
+    with pytest.raises(midi.SendError, match="release failed"):
+        output.close()
+    assert output_packets(log)[-1] == ("ReleaseFail", "b:b04000")
+
+
 def test_inputs_and_outputs_share_scans_independently_of_send_rate(
     output_topology: tuple[Path, Path],
 ) -> None:
@@ -954,6 +967,11 @@ def test_scan_interval_changes_existing_and_future_inputs_and_outputs(
             midi.Output(port="Synth A", run_in_subprocess=True),
         ):
             before = scans.read_text()
+            catalogs = midi.scan_status()
+            assert {s.input for s in catalogs} == {True, False}
+            assert all(
+                s.last_success_age is not None and s.error is None for s in catalogs
+            )
             with pytest.raises(ValueError):
                 set_scan_interval(0)
             sleep(0.2)

@@ -304,6 +304,10 @@ fn main() {
                 }
                 let packets = tuple(args[0].clone());
                 if mode == "broadcast" {
+                    if opened_port == "ReleaseFail" && matches!(packets.first(), Some(Value::Bytes(bytes)) if bytes.first() == Some(&0x80)) {
+                        error("native", "release failed", false, dropped);
+                        continue;
+                    }
                     let fail_after = std::env::args()
                         .nth(4)
                         .or_else(|| std::env::var("MIDDY_TEST_FAIL_AFTER").ok())

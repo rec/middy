@@ -17,24 +17,34 @@ impl<C> Topology<C> {
     fn update(
         &mut self,
         visible: Vec<PortKey>,
+        mut retire: impl FnMut(C) -> Result<()>,
         mut open: impl FnMut(&PortKey) -> Result<Option<C>>,
-    ) -> Result<Vec<C>> {
+    ) -> Result<Option<Error>> {
         use std::collections::HashSet;
+        let selected: HashSet<_> = visible.iter().collect();
+        let mut retirement = Ok(());
+        for (_, source) in self
+            .sources
+            .extract_if(.., |(key, _)| !selected.contains(key))
+        {
+            retirement = retirement.and(retire(source));
+        }
+        retirement?;
         let existing: HashSet<_> = self.sources.iter().map(|(key, _)| key.clone()).collect();
+        let mut failure = None;
         for key in &visible {
             if !existing.contains(key) {
-                if let Some(source) = open(key)? {
-                    self.sources.push((key.clone(), source));
+                match open(key) {
+                    Ok(Some(source)) => self.sources.push((key.clone(), source)),
+                    Ok(None) => (),
+                    Err(error @ Error::Invalid(_)) => return Err(error),
+                    Err(error) => {
+                        failure.get_or_insert(error);
+                    }
                 }
             }
         }
-        let visible: HashSet<_> = visible.into_iter().collect();
-        let removed = self
-            .sources
-            .extract_if(.., |(key, _)| !visible.contains(key))
-            .map(|(_, source)| source)
-            .collect();
-        Ok(removed)
+        Ok(failure)
     }
 }
 struct Source {
@@ -246,6 +256,7 @@ impl Input {
                 };
                 let mut reconciled_ports = None;
                 let mut initialized = false;
+                let mut previous_open_error = None;
                 let mut retired_loss = 0u64;
                 let result = (|| {
                     let open = |key: &PortKey| {
@@ -383,15 +394,26 @@ impl Input {
                         {
                             let visible = snapshot.selected(patterns.as_deref())?;
                             let selected_count = visible.len();
-                            let removed = topology.update(visible, &open)?;
-                            let mut retirement = Ok(());
-                            for source in removed {
-                                let diagnostics = source.connection.diagnostics();
-                                retirement = retirement.and(source.close(true));
-                                retired_loss =
-                                    retired_loss.saturating_add(diagnostics.dropped_packets());
+                            let failure = topology.update(
+                                visible,
+                                |source| {
+                                    let diagnostics = source.connection.diagnostics();
+                                    let result = source.close(true);
+                                    retired_loss =
+                                        retired_loss.saturating_add(diagnostics.dropped_packets());
+                                    result
+                                },
+                                open,
+                            )?;
+                            if let Some(error) = &failure {
+                                if !initialized && topology.sources.is_empty() {
+                                    return Err(error.clone());
+                                }
+                                if previous_open_error.as_ref() != Some(error) {
+                                    eprintln!("middy: could not open selected MIDI input: {error}");
+                                }
                             }
-                            retirement?;
+                            previous_open_error = failure;
                             reconciled_ports = (topology.sources.len() == selected_count)
                                 .then(|| Arc::clone(&snapshot.ports));
                         }
@@ -463,6 +485,36 @@ impl Input {
 mod tests {
     use super::*;
     #[test]
+    fn replacement_releases_capacity_and_failed_addition_preserves_active_inputs() {
+        use std::cell::Cell;
+        let key = |id| PortKey {
+            name: format!("port {id}"),
+            id,
+        };
+        let mut topology = Topology {
+            sources: vec![(key(0), 0), (key(1), 1)],
+        };
+        let active = Cell::new(2);
+        let failure = topology
+            .update(
+                vec![key(1), key(2), key(3)],
+                |_| {
+                    active.set(active.get() - 1);
+                    Ok(())
+                },
+                |key| {
+                    if active.get() == 2 {
+                        return Err(Error::Busy);
+                    }
+                    active.set(active.get() + 1);
+                    Ok(Some(key.id))
+                },
+            )
+            .unwrap();
+        assert_eq!(failure, Some(Error::Busy));
+        assert_eq!(topology.sources, [(key(1), 1), (key(2), 2)]);
+    }
+    #[test]
     fn discovery_attaches_new_ports_and_retires_only_removed_connections() {
         let a = PortKey {
             name: "Keyboard".into(),
@@ -480,15 +532,17 @@ mod tests {
             serial += 1;
             Ok(Some(serial))
         };
-        assert!(topology.update(Vec::new(), &mut open).unwrap().is_empty());
-        assert!(topology
-            .update(vec![a.clone()], &mut open)
-            .unwrap()
-            .is_empty());
-        assert!(topology
-            .update(vec![a.clone(), b.clone()], &mut open)
-            .unwrap()
-            .is_empty());
+        let mut removed = Vec::new();
+        let mut retire = |source| {
+            removed.push(source);
+            Ok(())
+        };
+        topology
+            .update(vec![a.clone()], &mut retire, &mut open)
+            .unwrap();
+        topology
+            .update(vec![a.clone(), b.clone()], &mut retire, &mut open)
+            .unwrap();
         assert_eq!(
             topology
                 .sources
@@ -497,8 +551,11 @@ mod tests {
                 .collect::<Vec<_>>(),
             [1, 2]
         );
-        assert_eq!(topology.update(vec![b.clone()], &mut open).unwrap(), [1]);
-        assert_eq!(topology.update(vec![a, b], &mut open).unwrap(), []);
+        topology
+            .update(vec![b.clone()], &mut retire, &mut open)
+            .unwrap();
+        topology.update(vec![a, b], &mut retire, &mut open).unwrap();
+        assert_eq!(removed, [1]);
         assert_eq!(
             topology
                 .sources

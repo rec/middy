@@ -1,6 +1,5 @@
 //! Opaque dump capture. Only transport envelopes are interpreted.
 use super::dump_models::{identify, recipe, Recipe};
-use crate::archive::{Record, Recorder};
 use crate::drivers::{self, Receiver, Sender};
 use crate::events::Payload;
 use crate::live::Item;
@@ -8,7 +7,6 @@ use crate::messages::{AnyMessage, Message, SysEx};
 use crate::midi;
 use crate::playback::{Cancellation, MonotonicClock, PlaybackClock};
 use crate::universal::{self, is_identity_reply};
-use std::collections::BTreeSet;
 use std::time::Duration;
 
 /// Opaque messages and transfer evidence. `complete` verifies only the documented
@@ -120,14 +118,6 @@ pub fn dump_with(
         .now_ns()
         .checked_add(nanos(options.timeout)?)
         .ok_or_else(|| drivers::invalid("dump deadline overflow"))?;
-    let recorder = Recorder::memory(
-        vec![Record::Stream {
-            id: stream.into(),
-            label: "SysEx dump".into(),
-            clock_identity: None,
-        }],
-        false,
-    )?;
     let mut capture = Capture {
         report: DumpReport {
             model: model.map(str::to_owned),
@@ -141,33 +131,30 @@ pub fn dump_with(
             wire_bytes: 0,
             reason: Some("no matching response before deadline".into()),
         },
-        recorder,
-        clocks: BTreeSet::new(),
-        count: 0,
         step: 0,
         last_match: None,
         autodetected: false,
     };
     let baseline = receiver.dropped_packets()?;
     // Discovery establishes its own boundary. Explicit selection and manual
-    // capture drain here so stale traffic never enters the recorder.
+    // capture drain here so stale traffic never enters the dump.
     if selected.is_some() {
         loop {
             if capture.check(receiver, options, baseline, clock, deadline) {
-                return capture.finish();
+                return Ok(capture.report);
             }
             match receiver.receive(Duration::ZERO) {
                 Ok(Some(_)) => {
                     capture.report.ignored_events += 1;
                     if capture.report.ignored_events >= options.message_limit {
                         capture.end("limit_reached", "input did not become quiet before capture");
-                        return capture.finish();
+                        return Ok(capture.report);
                     }
                 }
                 Ok(None) => break,
                 Err(error) => {
                     capture.error(&error);
-                    return capture.finish();
+                    return Ok(capture.report);
                 }
             }
         }
@@ -185,11 +172,11 @@ pub fn dump_with(
                 deadline,
             )?
             else {
-                return capture.finish();
+                return Ok(capture.report);
             };
             if options.device_id.zip(device).is_some_and(|(a, b)| a != b) {
                 capture.end("failed", "device_id differs from the identity reply; specify model explicitly to select another address");
-                return capture.finish();
+                return Ok(capture.report);
             }
             let selected = recipe(model, &options.scope, options.device_id.or(device), true)?;
             capture.report.model = Some(model.into());
@@ -199,7 +186,7 @@ pub fn dump_with(
     };
     if let Some(sender) = output.as_deref_mut() {
         if !capture.send(sender, &recipe) {
-            return capture.finish();
+            return Ok(capture.report);
         }
     }
     loop {
@@ -268,14 +255,11 @@ pub fn dump_with(
             }
         }
     }
-    capture.finish()
+    Ok(capture.report)
 }
 
 struct Capture {
     report: DumpReport,
-    recorder: Recorder,
-    clocks: BTreeSet<String>,
-    count: usize,
     step: usize,
     last_match: Option<u64>,
     autodetected: bool,
@@ -397,7 +381,7 @@ impl Capture {
         if clock.now_ns() >= deadline {
             self.end(
                 "timed_out",
-                if self.count == 0 {
+                if self.report.messages.is_empty() {
                     "no matching response before deadline"
                 } else {
                     "overall dump deadline expired"
@@ -465,25 +449,19 @@ impl Capture {
             return true;
         }
         let size = sysex.data().len() + 2;
-        if self.count >= options.message_limit
+        if self.report.messages.len() >= options.message_limit
             || sysex.data().len() > options.payload_limit
             || size > options.byte_limit.saturating_sub(self.report.wire_bytes)
         {
             self.end("limit_reached", "dump message or byte limit exceeded");
             return false;
         }
-        if let Some(timestamp) = message.timestamp() {
-            if self.clocks.insert(timestamp.clock.identity().into()) {
-                self.recorder.record(Record::Clock(timestamp.clock.clone()));
-            }
-        }
         let validation = if remote {
             recipe.steps[self.step].validate(sysex.data())
         } else {
             Ok(())
         };
-        self.recorder.record(Record::Event(message));
-        self.count += 1;
+        self.report.messages.push(sysex.clone());
         self.report.wire_bytes += size;
         self.last_match = Some(now);
         if let Err(reason) = validation {
@@ -494,23 +472,6 @@ impl Capture {
             self.step += 1;
         }
         true
-    }
-    fn finish(mut self) -> midi::Result<DumpReport> {
-        self.recorder.stop(Duration::from_secs(5))?;
-        self.report.messages = self
-            .recorder
-            .records()
-            .expect("stopped memory recorder")
-            .into_iter()
-            .filter_map(|r| match r {
-                Record::Event(m) => match *m {
-                    Payload::Message(AnyMessage::SysEx(s)) => Some(s),
-                    _ => None,
-                },
-                _ => None,
-            })
-            .collect();
-        Ok(self.report)
     }
 }
 fn nanos(duration: Duration) -> midi::Result<u64> {

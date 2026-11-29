@@ -136,7 +136,23 @@ class RecordingReport:
     def failure(self) -> str | None: ...
 
 class Recorder:
-    """Record to a file, or retain unbounded memory records with destination=None."""
+    """Record and byte limits bound retained memory records or queued file records."""
+    def take_records(
+        self,
+    ) -> (
+        list[
+            events.Clock
+            | Stream
+            | messages.Message
+            | Gap
+            | Discontinuity
+            | Metadata
+            | Opaque
+        ]
+        | None
+    ):
+        """Transfer the stopped memory capture once."""
+        ...
     @property
     def records(
         self,

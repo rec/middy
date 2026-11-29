@@ -7,7 +7,7 @@ pub use crate::output::{
 };
 #[doc(hidden)]
 pub use crate::output::{OutputGroup, OutputState};
-pub use crate::transport::scanner::set_scan_interval;
+pub use crate::transport::scanner::{scan_status, set_scan_interval, ScanStatus};
 #[doc(hidden)]
 pub use crate::transport::selection::select_port_index;
 pub use crate::transport::subprocess::SubprocessOptions;

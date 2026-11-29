@@ -16,7 +16,7 @@ from queue import Empty, Full
 from threading import Lock, RLock, Thread
 from time import monotonic
 from types import TracebackType
-from typing import Annotated, Literal, NamedTuple, Self, cast
+from typing import Annotated, Literal, Self, cast
 from uuid import uuid4
 
 from pydantic import (
@@ -27,7 +27,7 @@ from pydantic import (
     model_validator,
 )
 
-from . import _native, _units, archive, events, messages, midi
+from . import _native, _playback, _units, archive, events, messages, midi
 from ._errors import CompoundSendError
 from ._resource import ResourceModel
 from ._transport import DEFAULT_RECEIVE_BYTE_LIMIT, ReceiveQueue
@@ -88,7 +88,11 @@ _Channel = Annotated[int, BeforeValidator(_builtin_integer), Field(ge=1, le=16)]
 
 
 class Input[T = messages.Message | events.StreamDiagnostic](_Client, frozen=True):
-    """Listen to current and future ports, optionally selected by names/patterns."""
+    """Follow all inputs by default. A substring or glob follows every match.
+
+    An empty list follows none. Empty strings are invalid. Unmatched patterns
+    can match later arrivals. Pass a ports() snapshot to connect() for one endpoint.
+    """
 
     raw: bool = False
     channel: _Channel | list[_Channel | None] | None = None
@@ -259,7 +263,7 @@ class Input[T = messages.Message | events.StreamDiagnostic](_Client, frozen=True
         if self._connection is not None and self._connection._bridge is not None:
             raise midi.StateError("recording is unavailable in callback mode")
         with self as receiver:
-            recorder = receiver.start()
+            recorder = receiver.start(record_limit=65_536)
             deadline = monotonic() + seconds
             while (remaining := deadline - monotonic()) > 0:
                 try:
@@ -268,7 +272,7 @@ class Input[T = messages.Message | events.StreamDiagnostic](_Client, frozen=True
                     recorder.fail(str(error))
                     break
             receiver.close()
-        records = recorder.records
+        records = recorder.take_records()
         assert records is not None
         return cast(
             list[
@@ -436,7 +440,11 @@ class Input[T = messages.Message | events.StreamDiagnostic](_Client, frozen=True
 
 
 class Output(_Client, frozen=True):
-    """Discover MIDI destinations and open message/packet output connections."""
+    """Open the first output by default. A substring or glob follows every match.
+
+    An empty list selects none. Sending fails while no endpoint matches.
+    Empty strings are invalid. connect(snapshot) opens one endpoint.
+    """
 
     channel: _Channel | None = None
     bpm: int | float | None = Field(default=None, gt=0)
@@ -571,7 +579,9 @@ class Output(_Client, frozen=True):
         if not self._send_lock.acquire(blocking=False):
             raise midi.StateError("output is already sending")
         try:
-            timeline = self._timeline(values, origin, mappings, allow_rounding, cancel)
+            timeline = _playback.timeline(
+                self, values, origin, mappings, allow_rounding, cancel
+            )
             if cancel is None or not cancel.cancelled:
                 first = next(timeline, None)
                 if first is not None:
@@ -603,184 +613,6 @@ class Output(_Client, frozen=True):
         with self._initialization:
             if self._connection is not None and not self._closed:
                 self._connection.finish_mpe()
-
-    def _timeline(
-        self,
-        values: Iterable[object],
-        origin: events.Timestamp | None,
-        mappings: list[events.ClockMapping] | tuple[events.ClockMapping, ...] | None,
-        allow_rounding: bool,
-        cancel: events.Cancellation | None,
-    ) -> Iterator[tuple[int, object, bool]]:
-        elapsed = Fraction(0)
-        pending: list[object] = []
-        for v in values:
-            if cancel is not None and cancel.cancelled:
-                return
-            if isinstance(
-                v,
-                (
-                    messages.Message,
-                    messages.Note,
-                    messages.Chord,
-                    messages.Rest,
-                    bytes,
-                    bytearray,
-                    memoryview,
-                    midi.UmpPacket,
-                    int,
-                    float,
-                    str,
-                ),
-            ):
-                pending.append(v)
-                if len(pending) > self.sequence_limit:
-                    raise ValueError("untimed playback exceeds the sequence limit")
-                continue
-            if pending:
-                plan, elapsed = self._prepare_sequence(pending, elapsed)
-                yield from plan
-                plan.clear()
-                pending.clear()
-            source = self._source_items(cast(Iterable[object], v), cancel)
-            try:
-                first = next(source)
-            except StopIteration:
-                continue
-            items = chain((first,), source)
-            if not isinstance(first, messages.Message) or first.timestamp is None:
-                plan, elapsed = self._prepare_sequence(
-                    items, elapsed, untimed_source=True
-                )
-                if cancel is not None and cancel.cancelled:
-                    return
-                yield from plan
-                plan.clear()
-                continue
-            base = elapsed
-            planner = events.PlaybackPlan(
-                origin=origin or first.timestamp,
-                mappings=mappings,
-                allow_rounding=allow_rounding,
-            )
-            for m in items:
-                if not isinstance(m, messages.Message) or m.timestamp is None:
-                    raise ValueError(
-                        "cannot mix timestamped and untimestamped values "
-                        "within one source"
-                    )
-                planned = planner.deadline(m)
-                elapsed = base + Fraction(planned.delay_ns, 1_000_000_000)
-                deadline = round(elapsed * 1_000_000_000)
-                if deadline > 2**64 - 1:
-                    raise ValueError("delay exceeds scheduler range")
-                resolved = _native.resolve_output_channel(m, self.channel)
-                prepared = _native.prepare_output(self.encoding, resolved)
-                yield (
-                    deadline,
-                    prepared,
-                    planned.rounding_error_ns.numerator != 0,
-                )
-        if pending:
-            plan, elapsed = self._prepare_sequence(pending, elapsed)
-            yield from plan
-
-    def _source_items(
-        self, source: Iterable[object], cancel: events.Cancellation | None
-    ) -> Iterator[object]:
-        skipped = 0
-        for item in source:
-            if cancel is not None and cancel.cancelled:
-                return
-            if isinstance(item, (events.Clock, archive.Stream, archive.Metadata)):
-                skipped += 1
-                if skipped > self.sequence_limit:
-                    raise ValueError("playback source exceeds the sequence limit")
-                continue
-            skipped = 0
-            yield item
-
-    def _prepare_sequence(
-        self,
-        values: Iterable[object],
-        elapsed: Fraction,
-        *,
-        untimed_source: bool = False,
-    ) -> tuple[list[tuple[int, object, bool]], Fraction]:
-        timeline: list[tuple[int, object, bool]] = []
-        remaining_bytes = self.sequence_byte_limit
-        for index, v in enumerate(values):
-            if index >= self.sequence_limit:
-                raise ValueError("untimed playback exceeds the sequence limit")
-            if untimed_source:
-                if isinstance(v, messages.Message) and v.timestamp is not None:
-                    raise ValueError(
-                        "cannot mix timestamped and untimestamped values "
-                        "within one source"
-                    )
-                if isinstance(
-                    v,
-                    (
-                        events.StreamDiagnostic,
-                        archive.Gap,
-                        archive.Discontinuity,
-                        archive.Opaque,
-                    ),
-                ):
-                    raise ValueError(
-                        "gap, discontinuity or opaque data requires "
-                        "an explicit send policy"
-                    )
-            deadline = round(elapsed * 1_000_000_000)
-            rounded = (elapsed * 1_000_000_000).denominator != 1
-            if isinstance(v, (messages.Note, messages.Chord)):
-                planned, duration, members = _native.schedule_notes(
-                    v,
-                    self._beat_period,
-                    self.channel,
-                    self.sequence_limit - len(timeline),
-                    self.encoding,
-                )
-                for index, (offset, message) in enumerate(planned):
-                    at_ns = (elapsed + Fraction(*offset)) * 1_000_000_000
-                    prepared = _native.prepare_output(self.encoding, message)
-                    remaining_bytes -= _native.prepared_size(prepared)
-                    if remaining_bytes < 0:
-                        raise ValueError(
-                            "untimed playback exceeds the sequence byte limit"
-                        )
-                    value: object = prepared
-                    if members:
-                        value = _MpeStep(
-                            message,
-                            prepared,
-                            members if index == 0 else None,
-                            index + 1 == len(planned),
-                        )
-                    timeline.append(
-                        (
-                            round(at_ns),
-                            value,
-                            at_ns.denominator != 1,
-                        )
-                    )
-                elapsed += Fraction(*duration)
-            elif isinstance(v, (messages.Rest, int, float, str)):
-                duration = v.duration if isinstance(v, messages.Rest) else v
-                elapsed += _units.sequence_duration(duration, self._beat_period)
-            else:
-                v = _native.resolve_output_channel(v, self.channel)
-                prepared = _native.prepare_output(self.encoding, v)
-                remaining_bytes -= _native.prepared_size(prepared)
-                if remaining_bytes < 0:
-                    raise ValueError("untimed playback exceeds the sequence byte limit")
-                timeline.append((deadline, prepared, rounded))
-            if round(elapsed * 1_000_000_000) > 2**64 - 1:
-                raise ValueError("delay exceeds scheduler range")
-            if len(timeline) > self.sequence_limit:
-                raise ValueError("untimed playback exceeds the sequence limit")
-        timeline.append((round(elapsed * 1_000_000_000), None, False))
-        return timeline, elapsed
 
     def __enter__(self) -> Output:
         _native.check_thread()
@@ -902,13 +734,6 @@ class _InputTransport[T]:
                 self._native = None
 
 
-class _MpeStep(NamedTuple):
-    message: messages.Message
-    prepared: bytes | midi.UmpPacket | tuple[bytes, ...]
-    start: int | None
-    end: bool
-
-
 class _OutputState:
     """An open destination for messages, encoded packets and timed playback."""
 
@@ -943,7 +768,7 @@ class _OutputState:
     def _send(self, value: object) -> None:
         _native.check_thread()
         assert self._native is not None
-        if isinstance(value, _MpeStep):
+        if isinstance(value, _playback.MpeStep):
             self._mpe_pending = True
             self._native.send_mpe(*value)
             return
@@ -956,6 +781,7 @@ class _OutputState:
             if self._state is None:
                 self._native.send_byte_batch(prepared)
                 return
+            self._state.check_packets(prepared)
             try:
                 self._native.send_byte_batch(prepared)
             except CompoundSendError as error:
@@ -971,6 +797,8 @@ class _OutputState:
             for p in prepared:
                 self._state.feed(p)
         else:
+            if isinstance(prepared, bytes) and self._state is not None:
+                self._state.check_packets((prepared,))
             self._native.send(prepared)
         if isinstance(prepared, bytes) and self._state is not None:
             self._state.feed(prepared)
@@ -999,8 +827,18 @@ class _OutputState:
             self._close_transport()
             return
         try:
+            failure = None
             for m in self._state.cleanup():
-                self._send(m)
+                assert self._native is not None
+                try:
+                    self._native.send_cleanup(m)
+                except INPUT_ERRORS as error:
+                    if failure is None:
+                        failure = error
+                    if self.closed:
+                        break
+            if failure is not None:
+                raise failure
         except BaseException as error:
             close_context(self._close_transport, error)
             raise
@@ -1533,25 +1371,28 @@ def record_item(
         and item.stream is not None
     ):
         if item.stream not in sources:
-            recorder.record(
+            if not recorder.record(
                 archive.Stream(
                     id=item.stream,
                     label=item.port.name
                     if isinstance(item, messages.Message) and item.port is not None
                     else "",
                 )
-            )
+            ):
+                return
             sources[item.stream] = None
         if (
             isinstance(item, messages.Message)
             and item.port is not None
             and sources[item.stream] != item.port
         ):
-            recorder.record(archive._port_record(item.stream, item.port))
+            if not recorder.record(archive._port_record(item.stream, item.port)):
+                return
             sources[item.stream] = item.port
     if isinstance(item, messages.Message):
         if item.timestamp is not None and item.timestamp.clock.identity not in clocks:
-            recorder.record(item.timestamp.clock)
+            if not recorder.record(item.timestamp.clock):
+                return
             clocks.add(item.timestamp.clock.identity)
         recorder.record(item)
     elif isinstance(item, events.StreamDiagnostic):
