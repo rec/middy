@@ -135,9 +135,10 @@ Candidate CI tests the wheel in a separate environment with the locked runtime
 dependencies and also builds a source distribution. For source distribution
 qualification, install the wheel built from the unpacked source archive.
 
-Checkout installs and candidate CI use the public uFor release pinned in
-`uv.lock`. Publish middy wheels after the candidate passes `check_index` on
-every matrix target. The check installs middy and all dependencies from wheels.
+Checkout installs and candidate CI use the uFor and reccy GitHub revisions
+pinned in `uv.lock`. Publish middy wheels after the candidate passes
+`check_index` on every matrix target. The check installs middy and all
+dependencies from wheels.
 
 If a released platform fails, pause distribution, identify affected filenames
 and environments in the release notes, and mark the release as affected. If

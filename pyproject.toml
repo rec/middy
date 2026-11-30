@@ -42,6 +42,7 @@ dev = [
 ]
 
 [tool.uv.sources]
+ufor = { git = "https://github.com/rec/ufor", branch = "main" }
 reccy = { git = "https://github.com/rec/reccy.git", branch = "main" }
 
 [tool.maturin]
