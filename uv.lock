@@ -121,7 +121,7 @@ requires-dist = [
     { name = "pydantic", specifier = ">=2" },
     { name = "reccy", git = "https://github.com/rec/reccy.git?branch=main" },
     { name = "tyro", marker = "extra == 'cli'", specifier = ">=1.0.16" },
-    { name = "ufor", specifier = ">=0.2.1" },
+    { name = "ufor", git = "https://github.com/rec/ufor?branch=main" },
 ]
 provides-extras = ["cli"]
 
@@ -331,8 +331,8 @@ wheels = [
 
 [[package]]
 name = "reccy"
-version = "0.2.0"
-source = { git = "https://github.com/rec/reccy.git?branch=main#b44b643832ce02ed16154c6e728bdfd0f0277c9d" }
+version = "0.2.1"
+source = { git = "https://github.com/rec/reccy.git?branch=main#ff4544774305943292198525333720a0c9fd42e6" }
 dependencies = [
     { name = "pint" },
     { name = "pydantic" },
@@ -468,13 +468,9 @@ wheels = [
 [[package]]
 name = "ufor"
 version = "0.2.1"
-source = { registry = "https://pypi.org/simple" }
+source = { git = "https://github.com/rec/ufor?branch=main#851b9010355e1870d3521be8d90289ac96e9268a" }
 dependencies = [
     { name = "pydantic" },
     { name = "reccy" },
     { name = "tomlkit" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/5c/de/101372b46b61bf7162641121ffd4c47f1fe97c52743ee9a989dabc2e5c0c/ufor-0.2.1.tar.gz", hash = "sha256:ed5b42277be9db55c727e50379cf312b4a5746daecc440c5af3dd609673374b0", size = 947283, upload-time = "2026-11-30T11:23:37.651Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/c3/53/a59678ceb655fa07e897521c765a9ba72f1efa7ce14e7d75a6643f1096fd/ufor-0.2.1-py3-none-any.whl", hash = "sha256:1369973c90ed0e9d866c3b76e322f25ff4ea484a88384371780beea8d4d69eeb", size = 196832, upload-time = "2026-11-30T11:23:36.373Z" },
 ]
