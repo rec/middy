@@ -18,7 +18,7 @@ qualify current revisions, physical instruments or other platforms.
 | Windows MIDI Services | SDK/build integration and native UMP qualification; currently disabled |
 | Linux ALSA sequencer/raw and available UMP variants | Separately authorized runtime checks |
 | Resources | Parent/child memory and CPU, thread/handle counts, sustained load and overload behavior against agreed application budgets |
-| Release | A compatible public uFor release and a passing `check_index` run for the candidate. Archive-format freeze, future compatibility promises, and publication remain owner decisions. |
+| Release | A passing `check_index` run for the candidate and a post-publication wheel check. Archive-format freeze and future compatibility promises remain owner decisions. |
 
 See the staged [Linux procedure](linux-qualification.md) and
 [open issues](issues.md). Compilation and device-free tests do not establish
@@ -135,10 +135,9 @@ Candidate CI tests the wheel in a separate environment with the locked runtime
 dependencies and also builds a source distribution. For source distribution
 qualification, install the wheel built from the unpacked source archive.
 
-Use the uFor commit pinned in `uv.lock` for checkout installs and candidate
-CI. Publish middy wheels once a compatible uFor wheel (0.2.0 or newer) is
-available from PyPI and the candidate passes `check_index` on every matrix
-target. The check installs middy and all dependencies from wheels.
+Checkout installs and candidate CI use the public uFor release pinned in
+`uv.lock`. Publish middy wheels after the candidate passes `check_index` on
+every matrix target. The check installs middy and all dependencies from wheels.
 
 If a released platform fails, pause distribution, identify affected filenames
 and environments in the release notes, and mark the release as affected. If
