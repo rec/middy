@@ -2,13 +2,10 @@
 
 ## Release qualification
 
-**Verify public installation of middy with uFor.** At the November 29 audit,
-PyPI listed a CPython 3.13 macOS arm64 wheel and an sdist for middy 0.3.0.
-The wheel required `ufor>=0.2.0`, and the public index offered only 0.1.0.
-Checkout tests used a Git pin. After a compatible uFor
-wheel is available, verify installation on all release matrix targets and
-check that their wheels actually reach the package index. The release
-workflow uploads CI artifacts. Public wheel inventory needs its own check.
+**Verify public installation of Middy 0.3.1.** uFor 0.2.1 provides the tuning
+API Middy requires. The public uFor wheel passed the tuning and worker smoke
+tests on macOS arm64. Verify installation across the release matrix and
+check the public wheel inventory after publication.
 [Middy index](https://pypi.org/simple/middy/)
 · [uFor index](https://pypi.org/simple/ufor/)
 · [Wheel-only workflow check](../.github/workflows/ci.yml#L171)
