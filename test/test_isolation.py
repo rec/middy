@@ -903,8 +903,14 @@ def test_inputs_and_outputs_share_scans_independently_of_send_rate(
         assert sum(d == "false" for _, d in counts) == 4
         assert sum(n > 1 for n in counts.values()) == 2
         inputs[0].close()
-        sleep(0.15)
-        assert len(scans.read_text().splitlines()) > len(records)
+        input_scan = next(s for s in records if s.split("\t")[1] == "true")
+        prior_input_scans = scans.read_text().splitlines().count(input_scan)
+        deadline = monotonic() + 3
+        while scans.read_text().splitlines().count(input_scan) == prior_input_scans:
+            assert monotonic() < deadline, (
+                "shared input scanner stopped after one input closed"
+            )
+            sleep(0.01)
     sleep(0.15)
     stopped = scans.read_text()
     sleep(0.15)
