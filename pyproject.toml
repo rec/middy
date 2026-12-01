@@ -5,7 +5,7 @@ build-backend = "maturin"
 [project]
 name = "middy"
 dynamic = ["version"]
-description = "Python bindings for the middy Rust MIDI toolkit"
+description = "🐶 A fast and full-featured MIDI library for Python and Rust 🐶"
 readme = "README.md"
 requires-python = ">=3.13"
 dependencies = ["pydantic>=2", "reccy>=0.2.2", "ufor>=0.2.1"]

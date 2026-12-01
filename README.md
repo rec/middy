@@ -1,4 +1,4 @@
-# middy
+# 🐶 `middy`: A fast and full-featured MIDI library for Python and Rust 🐶
 
 Send, receive, record and replay MIDI in Python and Rust on macOS, Linux and
 Windows. Both APIs support MIDI 1, SysEx, tuning, MPE and MIDI 2.0 packets.
