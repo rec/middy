@@ -34,11 +34,11 @@ middy = "middy.cli:main"
 [dependency-groups]
 dev = [
     "maturin==1.15.0",
-    "pytest>=8",
+    "pytest>=9.2.0",
     "pytest-xdist>=3.8.0",
     "pyupgrade>=3.19",
-    "ruff>=0.11",
-    "ty>=0.0.1",
+    "ruff>=0.17.6",
+    "ty>=1.0.0",
 ]
 
 [tool.uv.sources]
