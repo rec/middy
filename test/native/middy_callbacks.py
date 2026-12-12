@@ -1,6 +1,6 @@
 """Python callables used by the private Rust native-thread callback driver."""
 
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from threading import Event, get_ident
 from typing import Protocol
@@ -131,7 +131,7 @@ class UnraisableRecorder:
 
 
 @contextmanager
-def capture_errors() -> Iterator[UnraisableRecorder]:
+def capture_errors() -> Generator[UnraisableRecorder]:
     recorder = UnraisableRecorder()
     with patch("sys.unraisablehook", recorder):
         yield recorder

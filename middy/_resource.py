@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict
 
 class ResourceModel(BaseModel, frozen=True):
     # Resources use iteration for I/O, not BaseModel's field-pair iteration.
-    def __iter__(self) -> Iterator[object]:  # ty: ignore[invalid-method-override]
+    def __iter__(self) -> Iterator[object]:  # ty: ignore[incompatible-method-override]
         raise TypeError("Use model_dump() to inspect resource settings")
 
     def __eq__(self, other: object) -> bool:
