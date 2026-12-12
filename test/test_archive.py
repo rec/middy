@@ -122,10 +122,10 @@ def test_descriptor_count_can_exceed_the_old_limit_in_one_file(tmp_path: Path) -
 def test_partial_frame_io_failure_prevents_even_an_incomplete_trailer() -> None:
     class Destination(BytesIO):
         def write(self, data: Buffer, /) -> int:
-            if self.tell() == 16:
-                super().write(memoryview(data)[:1])
+            remaining = 17 - self.tell()
+            if remaining <= 0:
                 raise OSError("disk write failed")
-            return super().write(data)
+            return super().write(memoryview(data)[:remaining])
 
     destination = Destination()
     writer = archive.Writer(destination)

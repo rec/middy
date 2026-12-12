@@ -334,3 +334,26 @@ fn archive_descriptor_limit_can_be_raised_on_both_sides() {
         .unwrap_err();
     assert!(error.to_string().contains("descriptor count limit (4096)"));
 }
+
+#[test]
+fn grouped_dump_and_short_events_round_trip_through_one_writer() {
+    let dump = middy::SysEx::new(vec![0x7d; 65536])
+        .unwrap()
+        .with_group(16)
+        .unwrap()
+        .with_stream("source")
+        .unwrap();
+    let mut expected = records();
+    expected.insert(2, Record::Event(Box::new(dump.into())));
+    let mut bytes = Vec::new();
+    let mut writer = archive::Writer::new(&mut bytes, 131072).unwrap();
+    for record in &expected {
+        writer.write(record).unwrap();
+    }
+    writer.finish(true, "").unwrap();
+    let decoded = archive::Reader::new(&bytes[..], 131072, false, true)
+        .unwrap()
+        .collect::<io::Result<Vec<_>>>()
+        .unwrap();
+    assert_eq!(decoded, expected);
+}

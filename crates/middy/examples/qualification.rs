@@ -1,6 +1,7 @@
 //! Device-free, fixed-size release-build measurements. No timing assertions.
+use middy::archive::{Record, Writer};
 use middy::codecs::{self, DecodeItem, Decoder};
-use middy::messages::{Command, ControlChange, ParameterSet, PrimitiveMessage, SysEx};
+use middy::messages::{Command, ControlChange, Message, ParameterSet, PrimitiveMessage, SysEx};
 use std::hint::black_box;
 use std::time::Instant;
 
@@ -57,6 +58,33 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             assert_eq!(count, 1);
             assert!(decoder.finish().is_empty());
+        });
+    }
+    let event = Record::Event(Box::new(message.with_stream("keys")?.into()));
+    let stream = Record::Stream {
+        id: "keys".into(),
+        label: String::new(),
+        clock_identity: None,
+    };
+    let dump = SysEx::new(vec![0x7d; 1 << 20])?.with_stream("keys")?;
+    measure("rust_sysex_fanout", 32, || {
+        let copies: Vec<_> = (0..32).map(|_| black_box(&dump).clone()).collect();
+        black_box(copies);
+    });
+    let large = Record::Event(Box::new(dump.into()));
+    for (name, record, count) in [
+        ("rust_archive_cc", &event, 65_536),
+        ("rust_archive_sysex", &large, 8),
+    ] {
+        measure(name, count, || {
+            let mut bytes = Vec::new();
+            let mut writer = Writer::new(&mut bytes, 2 << 20).unwrap();
+            writer.write(&stream).unwrap();
+            for _ in 0..count {
+                writer.write(black_box(record)).unwrap();
+            }
+            writer.finish(true, "").unwrap();
+            black_box(bytes);
         });
     }
     Ok(())
