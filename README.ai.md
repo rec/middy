@@ -220,7 +220,7 @@ bundle ALSA. ALSA sequencer I/O also requires an accessible `/dev/snd/seq`.
 Native OS backends are selected; optional JACK, PipeWire, network and keyboard
 backends are disabled. CoreMIDI/UMP, available ALSA variants and WinMM are built.
 Windows MIDI Services remains disabled pending pinned SDK/tooling integration
-and native qualification. See [remaining qualification](plan/qualification.md).
+and native qualification. See [remaining qualification](plan/plans.md).
 
 CI can run on a pull request to main or on demand before a release. The
 published-release trigger runs the same matrix. It tests Python 3.13 on Linux,
@@ -232,14 +232,14 @@ dependency releases in a separate environment. Published-release runs also
 perform that check.
 Configured jobs are not evidence of a passing release run.
 
-The opt-in [qualification procedure](plan/qualification.md) provides bounded
+The opt-in [qualification procedure](plan/plans.md) provides bounded
 synthetic workloads and supervised test-owned virtual-port measurements in Rust
 and Python. Mac software baselines do not establish Windows/Linux performance,
 physical device behavior or live MIDI 2.0 support on other backends. See the
-[remaining platform gates](plan/qualification.md#open-gates).
+[remaining platform gates](plan/plans.md#platform-qualification).
 middy targets macOS, Windows and Linux. Raspberry Pi systems are ordinary Linux
 hosts, with no separate project milestone or required model. The
-[Linux qualification procedure](plan/linux-qualification.md) separates host
+[Linux qualification procedure](plan/plans.md#linux-procedure) separates host
 inventory, device-free builds, authorized software loopback and physical tests.
 
 ```sh
