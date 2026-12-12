@@ -1,0 +1,6013 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Python bindings for the middy Rust MIDI toolkit">
+      
+      
+      
+        <link rel="canonical" href="https://rec.github.io/middy/reference/middy/events/">
+      
+      
+      
+        <link rel="prev" href="../discovery/">
+      
+      
+        <link rel="next" href="../file_io/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../../assets/images/favicon.png">
+      <meta name="generator" content="zensical-0.0.74">
+    
+    
+      
+        <title>events - middy</title>
+      
+    
+    
+      
+        
+      
+      <link rel="stylesheet" href="../../../assets/stylesheets/modern/main.4ab2de0c.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Inter:300,300i,400,400i,500,500i,700,700i%7CJetBrains+Mono:400,400i,700,700i&amp;display=fallback">
+        <style>:root{--md-text-font:"Inter";--md-code-font:"JetBrains Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("../../..",location),__md_scope.pathname.endsWith("/")||(__md_scope=new URL(__md_scope.pathname+"/",location)),__md_hash=e=>[...e].reduce(((e,t)=>(e<<5)-e+t.charCodeAt(0)),0),__md_get=(e,t=localStorage,_=__md_scope)=>JSON.parse(t.getItem(_.pathname+"."+e)),__md_set=(e,t,_=localStorage,a=__md_scope)=>{try{_.setItem(a.pathname+"."+e,JSON.stringify(t))}catch(e){}},document.documentElement.setAttribute("data-platform",navigator.platform)</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    <body dir="ltr">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer" aria-hidden="true"></label>
+    <div data-md-component="skip">
+      <a href="#__skip" class="md-skip">
+        Skip to content
+      </a>
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../../.." title="middy" class="md-header__button md-logo" aria-label="middy" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-book-open" viewBox="0 0 24 24"><path d="M12 5v16M20.001 19A2 2 0 0 0 22 17V5a2 2 0 0 0-1.999-2L16 3.002A5 5 0 0 0 12 5a5 5 0 0 0-4-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 1.999 2H8a5 5 0 0 1 4 2 5 5 0 0 1 4-2z"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-menu" viewBox="0 0 24 24"><path d="M4 5h16M4 12h16M4 19h16"/></svg>
+      <span class="md-visually-hidden">Navigation</span>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            middy
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              events
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-search" viewBox="0 0 24 24"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></svg>
+          <span class="md-visually-hidden">Search</span>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog" aria-label="Search">
+  <button type="button" class="md-search__button">
+    Search
+  </button>
+</div>
+      
+    
+    <div class="md-header__source">
+      
+    </div>
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../../.." title="middy" class="md-nav__button md-logo" aria-label="middy" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-book-open" viewBox="0 0 24 24"><path d="M12 5v16M20.001 19A2 2 0 0 0 22 17V5a2 2 0 0 0-1.999-2L16 3.002A5 5 0 0 0 12 5a5 5 0 0 0-4-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 1.999 2H8a5 5 0 0 1 4 2 5 5 0 0 1 4-2z"/></svg>
+
+    </a>
+    middy
+  </label>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  middy
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../archive-format/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Record and replay a performance
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../examples/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Play notes in Python
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../files/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Play and transpose a MIDI file
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../input/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Route a keyboard
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../rust-examples/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Play notes in Rust
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../sysex-dumps/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Back up and restore an instrument
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../tuning/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Tune individual keys
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_9" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_9" id="__nav_9_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  API Reference
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_9_label" aria-expanded="true">
+            <label class="md-nav__title" for="__nav_9">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  API Reference
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+    
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_9_1" checked>
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  middy
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_9_1" id="__nav_9_1_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_9_1_label" aria-expanded="true">
+            <label class="md-nav__title" for="__nav_9_1">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  middy
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../_ci_cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  _ci_cli
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../_cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  _cli
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../_clients/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  _clients
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../_core/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  _core
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../_errors/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  _errors
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../_monitor/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  _monitor
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../_native/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  _native
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../_patch/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  _patch
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../_playback/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  _playback
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../_resource/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  _resource
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../_routing_cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  _routing_cli
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../_topology_cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  _topology_cli
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../_transfer_cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  _transfer_cli
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../_transport/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  _transport
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../_tuning_cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  _tuning_cli
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../_ufor_cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  _ufor_cli
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../_units/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  _units
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../_worker/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  _worker
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../archive/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  archive
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ci/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  ci
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  cli
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../clip/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  clip
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../codecs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  codecs
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../controls/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  controls
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../discovery/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  discovery
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      
+      
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  events
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="././" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  events
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#middy.events" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        events
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.events.PortInfo" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        PortInfo
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="PortInfo">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.PortInfo.name" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        name
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.PortInfo.backend" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        backend
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.PortInfo.backend_id" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        backend_id
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.PortInfo.identity" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        identity
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.events.Clock" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Clock
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Clock">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.Clock.identity" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        identity
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.Clock.backend" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        backend
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.Clock.mode" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        mode
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.Clock.tick_numerator" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        tick_numerator
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.Clock.tick_denominator" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        tick_denominator
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.Clock.resolution_ns" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        resolution_ns
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.Clock.origin" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        origin
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.Clock.resolution_ticks" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        resolution_ticks
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.events.ReceivedPacket" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        ReceivedPacket
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="ReceivedPacket">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.ReceivedPacket.timestamp_ns" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        timestamp_ns
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.ReceivedPacket.sequence" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        sequence
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.ReceivedPacket.clock" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        clock
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.ReceivedPacket.packet" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        packet
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.events.Timestamp" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Timestamp
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Timestamp">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.Timestamp.ticks" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        ticks
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.Timestamp.clock" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        clock
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.Timestamp.seconds" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        seconds
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.Timestamp.replace" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        replace
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.events.SourceSpan" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        SourceSpan
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="SourceSpan">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.SourceSpan.first_packet" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        first_packet
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.SourceSpan.last_packet" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        last_packet
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.SourceSpan.first_timestamp" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        first_timestamp
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.SourceSpan.last_timestamp" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        last_timestamp
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.SourceSpan.replace" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        replace
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.events.Rational" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Rational
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Rational">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.Rational.numerator" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        numerator
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.Rational.denominator" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        denominator
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.Rational.round" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        round
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.Rational.replace" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        replace
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.events.StreamDiagnostic" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        StreamDiagnostic
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="StreamDiagnostic">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.StreamDiagnostic.stream" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        stream
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.StreamDiagnostic.packet" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        packet
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.StreamDiagnostic.kind" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        kind
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.StreamDiagnostic.lost" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        lost
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.StreamDiagnostic.reason" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        reason
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.events.PacketDecoder" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        PacketDecoder
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="PacketDecoder">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.PacketDecoder.pending" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        pending
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.PacketDecoder.feed" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        feed
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.PacketDecoder.loss" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        loss
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.PacketDecoder.reset" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        reset
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.PacketDecoder.finish" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        finish
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.events.Cancellation" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Cancellation
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Cancellation">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.Cancellation.cancelled" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        cancelled
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.Cancellation.cancel" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        cancel
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.Cancellation.wait_for" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        wait_for
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.events.ClockMapping" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        ClockMapping
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="ClockMapping">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.ClockMapping.source" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        source
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.ClockMapping.target" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        target
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.ClockMapping.rate" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        rate
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.ClockMapping.offset" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        offset
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.ClockMapping.uncertainty" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        uncertainty
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.ClockMapping.map_time" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        map_time
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.ClockMapping.replace" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        replace
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.events.PlannedEvent" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        PlannedEvent
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="PlannedEvent">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.PlannedEvent.delay_ns" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        delay_ns
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.PlannedEvent.rounding_error_ns" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        rounding_error_ns
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.events.PlaybackPlan" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        PlaybackPlan
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="PlaybackPlan">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.PlaybackPlan.deadline" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        deadline
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.events.PlaybackReport" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        PlaybackReport
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="PlaybackReport">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.PlaybackReport.lateness" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        lateness
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.PlaybackReport.sent_events" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        sent_events
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.PlaybackReport.cancelled" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        cancelled
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.PlaybackReport.max_lateness_ns" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        max_lateness_ns
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.PlaybackReport.rounded_events" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        rounded_events
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.events.PlaybackError" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        PlaybackError
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="PlaybackError">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.PlaybackError.completed_events" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        completed_events
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.PlaybackError.report" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        report
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.events.Observation" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Observation
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Observation">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.Observation.stream" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        stream
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.Observation.group" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        group
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.Observation.first_index" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        first_index
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.Observation.last_index" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        last_index
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.Observation.first_timestamp" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        first_timestamp
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.Observation.last_timestamp" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        last_timestamp
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.Observation.value" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        value
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.events.with_gap" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        with_gap
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../file_io/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  file_io
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../gm/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  gm
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../inspection/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  inspection
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../messages/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  messages
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../metrics/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  metrics
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../midi/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  midi
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../mpe/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  mpe
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../notes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  notes
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../routing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  routing
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../smf/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  smf
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sysex/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  sysex
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../testing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  testing
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../timecode/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  timecode
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../topology/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  topology
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../translation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  translation
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tuning/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tuning
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ump/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  ump
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../universal/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  universal
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../universe/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  universe
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  
+                    
+                    
+                    
+                    
+                      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+                      <div class="md-sidebar-button__wrapper">
+                        <label class="md-sidebar-button" for="__toc"></label>
+                      </div>
+                    
+                  
+                  <div class="md-sidebar__inner">
+                    
+
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#middy.events" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        events
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.events.PortInfo" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        PortInfo
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="PortInfo">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.PortInfo.name" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        name
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.PortInfo.backend" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        backend
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.PortInfo.backend_id" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        backend_id
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.PortInfo.identity" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        identity
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.events.Clock" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Clock
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Clock">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.Clock.identity" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        identity
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.Clock.backend" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        backend
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.Clock.mode" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        mode
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.Clock.tick_numerator" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        tick_numerator
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.Clock.tick_denominator" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        tick_denominator
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.Clock.resolution_ns" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        resolution_ns
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.Clock.origin" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        origin
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.Clock.resolution_ticks" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        resolution_ticks
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.events.ReceivedPacket" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        ReceivedPacket
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="ReceivedPacket">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.ReceivedPacket.timestamp_ns" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        timestamp_ns
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.ReceivedPacket.sequence" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        sequence
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.ReceivedPacket.clock" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        clock
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.ReceivedPacket.packet" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        packet
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.events.Timestamp" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Timestamp
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Timestamp">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.Timestamp.ticks" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        ticks
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.Timestamp.clock" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        clock
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.Timestamp.seconds" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        seconds
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.Timestamp.replace" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        replace
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.events.SourceSpan" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        SourceSpan
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="SourceSpan">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.SourceSpan.first_packet" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        first_packet
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.SourceSpan.last_packet" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        last_packet
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.SourceSpan.first_timestamp" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        first_timestamp
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.SourceSpan.last_timestamp" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        last_timestamp
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.SourceSpan.replace" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        replace
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.events.Rational" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Rational
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Rational">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.Rational.numerator" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        numerator
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.Rational.denominator" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        denominator
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.Rational.round" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        round
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.Rational.replace" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        replace
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.events.StreamDiagnostic" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        StreamDiagnostic
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="StreamDiagnostic">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.StreamDiagnostic.stream" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        stream
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.StreamDiagnostic.packet" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        packet
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.StreamDiagnostic.kind" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        kind
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.StreamDiagnostic.lost" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        lost
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.StreamDiagnostic.reason" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        reason
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.events.PacketDecoder" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        PacketDecoder
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="PacketDecoder">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.PacketDecoder.pending" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        pending
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.PacketDecoder.feed" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        feed
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.PacketDecoder.loss" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        loss
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.PacketDecoder.reset" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        reset
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.PacketDecoder.finish" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        finish
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.events.Cancellation" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Cancellation
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Cancellation">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.Cancellation.cancelled" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        cancelled
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.Cancellation.cancel" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        cancel
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.Cancellation.wait_for" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        wait_for
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.events.ClockMapping" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        ClockMapping
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="ClockMapping">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.ClockMapping.source" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        source
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.ClockMapping.target" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        target
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.ClockMapping.rate" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        rate
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.ClockMapping.offset" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        offset
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.ClockMapping.uncertainty" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        uncertainty
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.ClockMapping.map_time" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        map_time
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.ClockMapping.replace" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        replace
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.events.PlannedEvent" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        PlannedEvent
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="PlannedEvent">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.PlannedEvent.delay_ns" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        delay_ns
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.PlannedEvent.rounding_error_ns" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        rounding_error_ns
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.events.PlaybackPlan" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        PlaybackPlan
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="PlaybackPlan">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.PlaybackPlan.deadline" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        deadline
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.events.PlaybackReport" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        PlaybackReport
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="PlaybackReport">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.PlaybackReport.lateness" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        lateness
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.PlaybackReport.sent_events" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        sent_events
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.PlaybackReport.cancelled" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        cancelled
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.PlaybackReport.max_lateness_ns" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        max_lateness_ns
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.PlaybackReport.rounded_events" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        rounded_events
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.events.PlaybackError" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        PlaybackError
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="PlaybackError">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.PlaybackError.completed_events" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        completed_events
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.PlaybackError.report" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        report
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.events.Observation" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Observation
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Observation">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.Observation.stream" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        stream
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.Observation.group" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        group
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.Observation.first_index" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        first_index
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.Observation.last_index" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        last_index
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.Observation.first_timestamp" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        first_timestamp
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.Observation.last_timestamp" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        last_timestamp
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.events.Observation.value" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        value
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.events.with_gap" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        with_gap
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                <a id="__skip" tabindex="-1"></a>
+                
+                  
+
+
+  <h1>events</h1>
+
+<div class="doc doc-object doc-module">
+
+
+
+<a id="middy.events"></a>
+    <div class="doc doc-contents first">
+
+        <p>Event sequences, immutable receive packets and clock metadata.</p>
+
+
+
+
+
+
+
+
+
+
+<div class="doc doc-children">
+
+
+
+
+
+
+
+
+
+<div class="doc doc-object doc-class">
+
+
+
+<h2 id="middy.events.PortInfo" class="doc doc-heading">
+            <code>PortInfo</code>
+
+
+<a href="#middy.events.PortInfo" class="headerlink" title="Permanent link">&para;</a></h2>
+
+
+    <div class="doc doc-contents ">
+
+
+
+
+
+
+
+
+
+
+              <details class="mkdocstrings-source">
+                <summary>Source code in <code>middy/events.py</code></summary>
+                <div class="language-python highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#middy.events.PortInfo--source--__codelineno-0-7"> 7</a></span>
+<span class="normal"><a href="#middy.events.PortInfo--source--__codelineno-0-8"> 8</a></span>
+<span class="normal"><a href="#middy.events.PortInfo--source--__codelineno-0-9"> 9</a></span>
+<span class="normal"><a href="#middy.events.PortInfo--source--__codelineno-0-10">10</a></span>
+<span class="normal"><a href="#middy.events.PortInfo--source--__codelineno-0-11">11</a></span>
+<span class="normal"><a href="#middy.events.PortInfo--source--__codelineno-0-12">12</a></span>
+<span class="normal"><a href="#middy.events.PortInfo--source--__codelineno-0-13">13</a></span>
+<span class="normal"><a href="#middy.events.PortInfo--source--__codelineno-0-14">14</a></span>
+<span class="normal"><a href="#middy.events.PortInfo--source--__codelineno-0-15">15</a></span>
+<span class="normal"><a href="#middy.events.PortInfo--source--__codelineno-0-16">16</a></span>
+<span class="normal"><a href="#middy.events.PortInfo--source--__codelineno-0-17">17</a></span>
+<span class="normal"><a href="#middy.events.PortInfo--source--__codelineno-0-18">18</a></span></pre></div></td><td class="code"><div><pre><span></span><code><span id="middy.events.PortInfo--source--__span-0-7"><a id="middy.events.PortInfo--source--__codelineno-0-7" name="middy.events.PortInfo--source--__codelineno-0-7"></a><span class="n">_core</span><span class="o">.</span><span class="n">populate_events</span><span class="p">(</span><span class="n">sys</span><span class="o">.</span><span class="n">modules</span><span class="p">[</span><span class="vm">__name__</span><span class="p">])</span>
+</span><span id="middy.events.PortInfo--source--__span-0-8"><a id="middy.events.PortInfo--source--__codelineno-0-8" name="middy.events.PortInfo--source--__codelineno-0-8"></a>
+</span><span id="middy.events.PortInfo--source--__span-0-9"><a id="middy.events.PortInfo--source--__codelineno-0-9" name="middy.events.PortInfo--source--__codelineno-0-9"></a><span class="k">del</span> <span class="n">sys</span><span class="p">,</span> <span class="n">_core</span><span class="p">,</span> <span class="n">messages</span><span class="p">,</span> <span class="n">ump</span>
+</span><span id="middy.events.PortInfo--source--__span-0-10"><a id="middy.events.PortInfo--source--__codelineno-0-10" name="middy.events.PortInfo--source--__codelineno-0-10"></a>
+</span><span id="middy.events.PortInfo--source--__span-0-11"><a id="middy.events.PortInfo--source--__codelineno-0-11" name="middy.events.PortInfo--source--__codelineno-0-11"></a>
+</span><span id="middy.events.PortInfo--source--__span-0-12"><a id="middy.events.PortInfo--source--__codelineno-0-12" name="middy.events.PortInfo--source--__codelineno-0-12"></a><span class="k">def</span><span class="w"> </span><span class="nf">with_gap</span><span class="p">[</span><span class="n">T</span><span class="p">](</span><span class="n">items</span><span class="p">:</span> <span class="n">Iterator</span><span class="p">[</span><span class="n">T</span><span class="p">],</span> <span class="n">gap</span><span class="p">:</span> <span class="nb">float</span> <span class="o">|</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Iterator</span><span class="p">[</span><span class="n">T</span> <span class="o">|</span> <span class="nb">float</span> <span class="o">|</span> <span class="nb">str</span><span class="p">]:</span>
+</span><span id="middy.events.PortInfo--source--__span-0-13"><a id="middy.events.PortInfo--source--__codelineno-0-13" name="middy.events.PortInfo--source--__codelineno-0-13"></a><span class="w">    </span><span class="sd">"""Yield each item followed by a contextual or explicitly unit-bearing delay."""</span>
+</span><span id="middy.events.PortInfo--source--__span-0-14"><a id="middy.events.PortInfo--source--__codelineno-0-14" name="middy.events.PortInfo--source--__codelineno-0-14"></a>    <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">gap</span><span class="p">,</span> <span class="nb">str</span><span class="p">):</span>
+</span><span id="middy.events.PortInfo--source--__span-0-15"><a id="middy.events.PortInfo--source--__codelineno-0-15" name="middy.events.PortInfo--source--__codelineno-0-15"></a>        <span class="n">_units</span><span class="o">.</span><span class="n">musical_duration</span><span class="p">(</span><span class="n">gap</span><span class="p">)</span>
+</span><span id="middy.events.PortInfo--source--__span-0-16"><a id="middy.events.PortInfo--source--__codelineno-0-16" name="middy.events.PortInfo--source--__codelineno-0-16"></a>    <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="n">items</span><span class="p">:</span>
+</span><span id="middy.events.PortInfo--source--__span-0-17"><a id="middy.events.PortInfo--source--__codelineno-0-17" name="middy.events.PortInfo--source--__codelineno-0-17"></a>        <span class="k">yield</span> <span class="n">i</span>
+</span><span id="middy.events.PortInfo--source--__span-0-18"><a id="middy.events.PortInfo--source--__codelineno-0-18" name="middy.events.PortInfo--source--__codelineno-0-18"></a>        <span class="k">yield</span> <span class="n">gap</span>
+</span></code></pre></div></td></tr></table></div>
+              </details>
+
+
+
+<div class="doc doc-children">
+
+
+
+
+
+
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.events.PortInfo.name" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">name</span><span class="p">:</span> <span class="nb">str</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#middy.events.PortInfo.name" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.events.PortInfo.backend" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">backend</span><span class="p">:</span> <span class="n">midi</span><span class="o">.</span><span class="n">Backend</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#middy.events.PortInfo.backend" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.events.PortInfo.backend_id" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">backend_id</span><span class="p">:</span> <span class="nb">int</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#middy.events.PortInfo.backend_id" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.events.PortInfo.identity" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">identity</span><span class="p">:</span> <span class="nb">str</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#middy.events.PortInfo.identity" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+
+
+
+
+
+  </div>
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-class">
+
+
+
+<h2 id="middy.events.Clock" class="doc doc-heading">
+            <code>Clock</code>
+
+
+<a href="#middy.events.Clock" class="headerlink" title="Permanent link">&para;</a></h2>
+
+
+    <div class="doc doc-contents ">
+
+
+
+
+
+
+
+
+
+
+
+
+
+<div class="doc doc-children">
+
+
+
+
+
+
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.events.Clock.identity" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">identity</span><span class="p">:</span> <span class="nb">str</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#middy.events.Clock.identity" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.events.Clock.backend" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">backend</span><span class="p">:</span> <span class="n">midi</span><span class="o">.</span><span class="n">Backend</span> <span class="o">|</span> <span class="kc">None</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#middy.events.Clock.backend" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.events.Clock.mode" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">mode</span><span class="p">:</span> <span class="n">midi</span><span class="o">.</span><span class="n">TimestampMode</span> <span class="o">|</span> <span class="kc">None</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#middy.events.Clock.mode" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.events.Clock.tick_numerator" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">tick_numerator</span><span class="p">:</span> <span class="nb">int</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#middy.events.Clock.tick_numerator" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.events.Clock.tick_denominator" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">tick_denominator</span><span class="p">:</span> <span class="nb">int</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#middy.events.Clock.tick_denominator" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.events.Clock.resolution_ns" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">resolution_ns</span><span class="p">:</span> <span class="nb">int</span> <span class="o">|</span> <span class="kc">None</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#middy.events.Clock.resolution_ns" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.events.Clock.origin" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">origin</span><span class="p">:</span> <span class="nb">str</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#middy.events.Clock.origin" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.events.Clock.resolution_ticks" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">resolution_ticks</span><span class="p">:</span> <span class="nb">int</span> <span class="o">|</span> <span class="kc">None</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#middy.events.Clock.resolution_ticks" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+
+
+
+
+
+  </div>
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-class">
+
+
+
+<h2 id="middy.events.ReceivedPacket" class="doc doc-heading">
+            <code>ReceivedPacket</code>
+
+
+<a href="#middy.events.ReceivedPacket" class="headerlink" title="Permanent link">&para;</a></h2>
+
+
+    <div class="doc doc-contents ">
+
+
+
+
+
+
+
+
+
+
+
+
+
+<div class="doc doc-children">
+
+
+
+
+
+
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.events.ReceivedPacket.timestamp_ns" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">timestamp_ns</span><span class="p">:</span> <span class="nb">int</span> <span class="o">|</span> <span class="kc">None</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#middy.events.ReceivedPacket.timestamp_ns" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.events.ReceivedPacket.sequence" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">sequence</span><span class="p">:</span> <span class="nb">int</span> <span class="o">|</span> <span class="kc">None</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#middy.events.ReceivedPacket.sequence" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.events.ReceivedPacket.clock" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">clock</span><span class="p">:</span> <span class="n">Clock</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#middy.events.ReceivedPacket.clock" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.events.ReceivedPacket.packet" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">packet</span><span class="p">:</span> <span class="nb">bytes</span> <span class="o">|</span> <span class="n">midi</span><span class="o">.</span><span class="n">UmpPacket</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#middy.events.ReceivedPacket.packet" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+
+
+
+
+
+  </div>
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-class">
+
+
+
+<h2 id="middy.events.Timestamp" class="doc doc-heading">
+            <code>Timestamp</code>
+
+
+<a href="#middy.events.Timestamp" class="headerlink" title="Permanent link">&para;</a></h2>
+
+
+    <div class="doc doc-contents ">
+
+
+
+
+
+
+
+
+
+
+
+
+
+<div class="doc doc-children">
+
+
+
+
+
+
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.events.Timestamp.ticks" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">ticks</span><span class="p">:</span> <span class="nb">int</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#middy.events.Timestamp.ticks" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.events.Timestamp.clock" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">clock</span><span class="p">:</span> <span class="n">Clock</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#middy.events.Timestamp.clock" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.events.Timestamp.seconds" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">seconds</span><span class="p">:</span> <span class="n">Rational</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#middy.events.Timestamp.seconds" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+
+
+
+<div class="doc doc-object doc-function">
+
+
+<h3 id="middy.events.Timestamp.replace" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">replace</span><span class="p">(</span><span class="o">**</span><span class="n">changes</span><span class="p">:</span> <span class="nb">object</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Timestamp</span></code>
+
+<a href="#middy.events.Timestamp.replace" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+
+    </div>
+
+</div>
+
+
+
+  </div>
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-class">
+
+
+
+<h2 id="middy.events.SourceSpan" class="doc doc-heading">
+            <code>SourceSpan</code>
+
+
+<a href="#middy.events.SourceSpan" class="headerlink" title="Permanent link">&para;</a></h2>
+
+
+    <div class="doc doc-contents ">
+
+
+
+
+
+
+
+
+
+
+
+
+
+<div class="doc doc-children">
+
+
+
+
+
+
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.events.SourceSpan.first_packet" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">first_packet</span><span class="p">:</span> <span class="nb">int</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#middy.events.SourceSpan.first_packet" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.events.SourceSpan.last_packet" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">last_packet</span><span class="p">:</span> <span class="nb">int</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#middy.events.SourceSpan.last_packet" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.events.SourceSpan.first_timestamp" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">first_timestamp</span><span class="p">:</span> <span class="n">Timestamp</span> <span class="o">|</span> <span class="kc">None</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#middy.events.SourceSpan.first_timestamp" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.events.SourceSpan.last_timestamp" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">last_timestamp</span><span class="p">:</span> <span class="n">Timestamp</span> <span class="o">|</span> <span class="kc">None</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#middy.events.SourceSpan.last_timestamp" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+
+
+
+<div class="doc doc-object doc-function">
+
+
+<h3 id="middy.events.SourceSpan.replace" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">replace</span><span class="p">(</span><span class="o">**</span><span class="n">changes</span><span class="p">:</span> <span class="nb">object</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">SourceSpan</span></code>
+
+<a href="#middy.events.SourceSpan.replace" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+
+    </div>
+
+</div>
+
+
+
+  </div>
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-class">
+
+
+
+<h2 id="middy.events.Rational" class="doc doc-heading">
+            <code>Rational</code>
+
+
+<a href="#middy.events.Rational" class="headerlink" title="Permanent link">&para;</a></h2>
+
+
+    <div class="doc doc-contents ">
+
+
+
+
+
+
+
+
+
+
+
+
+
+<div class="doc doc-children">
+
+
+
+
+
+
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.events.Rational.numerator" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">numerator</span><span class="p">:</span> <span class="nb">int</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#middy.events.Rational.numerator" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.events.Rational.denominator" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">denominator</span><span class="p">:</span> <span class="nb">int</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#middy.events.Rational.denominator" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+
+
+
+<div class="doc doc-object doc-function">
+
+
+<h3 id="middy.events.Rational.round" class="doc doc-heading">
+            <code class="highlight language-python"><span class="nb">round</span><span class="p">(</span><span class="o">*</span><span class="p">,</span> <span class="n">allow_rounding</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">tuple</span><span class="p">[</span><span class="nb">int</span><span class="p">,</span> <span class="n">Rational</span><span class="p">]</span></code>
+
+<a href="#middy.events.Rational.round" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h3 id="middy.events.Rational.replace" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">replace</span><span class="p">(</span><span class="o">**</span><span class="n">changes</span><span class="p">:</span> <span class="nb">object</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Rational</span></code>
+
+<a href="#middy.events.Rational.replace" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+
+    </div>
+
+</div>
+
+
+
+  </div>
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-class">
+
+
+
+<h2 id="middy.events.StreamDiagnostic" class="doc doc-heading">
+            <code>StreamDiagnostic</code>
+
+
+<a href="#middy.events.StreamDiagnostic" class="headerlink" title="Permanent link">&para;</a></h2>
+
+
+    <div class="doc doc-contents ">
+
+
+
+
+
+
+
+
+
+
+
+
+
+<div class="doc doc-children">
+
+
+
+
+
+
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.events.StreamDiagnostic.stream" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">stream</span><span class="p">:</span> <span class="nb">str</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#middy.events.StreamDiagnostic.stream" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.events.StreamDiagnostic.packet" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">packet</span><span class="p">:</span> <span class="nb">int</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#middy.events.StreamDiagnostic.packet" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.events.StreamDiagnostic.kind" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">kind</span><span class="p">:</span> <span class="nb">str</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#middy.events.StreamDiagnostic.kind" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.events.StreamDiagnostic.lost" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">lost</span><span class="p">:</span> <span class="nb">int</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#middy.events.StreamDiagnostic.lost" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.events.StreamDiagnostic.reason" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">reason</span><span class="p">:</span> <span class="nb">str</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#middy.events.StreamDiagnostic.reason" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+
+
+
+
+
+  </div>
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-class">
+
+
+
+<h2 id="middy.events.PacketDecoder" class="doc doc-heading">
+            <code>PacketDecoder</code>
+
+
+<a href="#middy.events.PacketDecoder" class="headerlink" title="Permanent link">&para;</a></h2>
+
+
+    <div class="doc doc-contents ">
+
+
+
+
+
+
+
+
+
+
+
+
+
+<div class="doc doc-children">
+
+
+
+
+
+
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.events.PacketDecoder.pending" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">pending</span><span class="p">:</span> <span class="nb">bool</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#middy.events.PacketDecoder.pending" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+
+
+
+<div class="doc doc-object doc-function">
+
+
+<h3 id="middy.events.PacketDecoder.feed" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">feed</span><span class="p">(</span><span class="n">packet</span><span class="p">:</span> <span class="n">ReceivedPacket</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">list</span><span class="p">[</span><span class="n">messages</span><span class="o">.</span><span class="n">Message</span> <span class="o">|</span> <span class="n">StreamDiagnostic</span><span class="p">]</span></code>
+
+<a href="#middy.events.PacketDecoder.feed" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h3 id="middy.events.PacketDecoder.loss" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">loss</span><span class="p">(</span><span class="o">*</span><span class="p">,</span> <span class="n">lost</span><span class="p">:</span> <span class="nb">int</span><span class="p">,</span> <span class="n">reason</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">StreamDiagnostic</span></code>
+
+<a href="#middy.events.PacketDecoder.loss" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h3 id="middy.events.PacketDecoder.reset" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">reset</span><span class="p">()</span> <span class="o">-&gt;</span> <span class="kc">None</span></code>
+
+<a href="#middy.events.PacketDecoder.reset" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h3 id="middy.events.PacketDecoder.finish" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">finish</span><span class="p">()</span> <span class="o">-&gt;</span> <span class="nb">list</span><span class="p">[</span><span class="n">messages</span><span class="o">.</span><span class="n">Message</span> <span class="o">|</span> <span class="n">StreamDiagnostic</span><span class="p">]</span></code>
+
+<a href="#middy.events.PacketDecoder.finish" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+
+    </div>
+
+</div>
+
+
+
+  </div>
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-class">
+
+
+
+<h2 id="middy.events.Cancellation" class="doc doc-heading">
+            <code>Cancellation</code>
+
+
+<a href="#middy.events.Cancellation" class="headerlink" title="Permanent link">&para;</a></h2>
+
+
+    <div class="doc doc-contents ">
+
+
+
+
+
+
+
+
+
+
+
+
+
+<div class="doc doc-children">
+
+
+
+
+
+
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.events.Cancellation.cancelled" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">cancelled</span><span class="p">:</span> <span class="nb">bool</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#middy.events.Cancellation.cancelled" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+
+
+
+<div class="doc doc-object doc-function">
+
+
+<h3 id="middy.events.Cancellation.cancel" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">cancel</span><span class="p">()</span> <span class="o">-&gt;</span> <span class="kc">None</span></code>
+
+<a href="#middy.events.Cancellation.cancel" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h3 id="middy.events.Cancellation.wait_for" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">wait_for</span><span class="p">(</span><span class="n">duration</span><span class="p">:</span> <span class="nb">float</span> <span class="o">|</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">bool</span></code>
+
+<a href="#middy.events.Cancellation.wait_for" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+
+    </div>
+
+</div>
+
+
+
+  </div>
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-class">
+
+
+
+<h2 id="middy.events.ClockMapping" class="doc doc-heading">
+            <code>ClockMapping</code>
+
+
+<a href="#middy.events.ClockMapping" class="headerlink" title="Permanent link">&para;</a></h2>
+
+
+    <div class="doc doc-contents ">
+
+
+
+
+
+
+
+
+
+
+
+
+
+<div class="doc doc-children">
+
+
+
+
+
+
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.events.ClockMapping.source" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">source</span><span class="p">:</span> <span class="n">Clock</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#middy.events.ClockMapping.source" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.events.ClockMapping.target" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">target</span><span class="p">:</span> <span class="n">Clock</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#middy.events.ClockMapping.target" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.events.ClockMapping.rate" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">rate</span><span class="p">:</span> <span class="n">Rational</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#middy.events.ClockMapping.rate" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.events.ClockMapping.offset" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">offset</span><span class="p">:</span> <span class="n">Rational</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#middy.events.ClockMapping.offset" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.events.ClockMapping.uncertainty" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">uncertainty</span><span class="p">:</span> <span class="n">Rational</span> <span class="o">|</span> <span class="kc">None</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#middy.events.ClockMapping.uncertainty" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+
+
+
+<div class="doc doc-object doc-function">
+
+
+<h3 id="middy.events.ClockMapping.map_time" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">map_time</span><span class="p">(</span><span class="n">timestamp</span><span class="p">:</span> <span class="n">Timestamp</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Rational</span></code>
+
+<a href="#middy.events.ClockMapping.map_time" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h3 id="middy.events.ClockMapping.replace" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">replace</span><span class="p">(</span><span class="o">**</span><span class="n">changes</span><span class="p">:</span> <span class="nb">object</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">ClockMapping</span></code>
+
+<a href="#middy.events.ClockMapping.replace" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+
+    </div>
+
+</div>
+
+
+
+  </div>
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-class">
+
+
+
+<h2 id="middy.events.PlannedEvent" class="doc doc-heading">
+            <code>PlannedEvent</code>
+
+
+<a href="#middy.events.PlannedEvent" class="headerlink" title="Permanent link">&para;</a></h2>
+
+
+    <div class="doc doc-contents ">
+
+
+
+
+
+
+
+
+
+
+
+
+
+<div class="doc doc-children">
+
+
+
+
+
+
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.events.PlannedEvent.delay_ns" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">delay_ns</span><span class="p">:</span> <span class="nb">int</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#middy.events.PlannedEvent.delay_ns" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.events.PlannedEvent.rounding_error_ns" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">rounding_error_ns</span><span class="p">:</span> <span class="n">Rational</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#middy.events.PlannedEvent.rounding_error_ns" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+
+
+
+
+
+  </div>
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-class">
+
+
+
+<h2 id="middy.events.PlaybackPlan" class="doc doc-heading">
+            <code>PlaybackPlan</code>
+
+
+<a href="#middy.events.PlaybackPlan" class="headerlink" title="Permanent link">&para;</a></h2>
+
+
+    <div class="doc doc-contents ">
+
+
+
+
+
+
+
+
+
+
+
+
+
+<div class="doc doc-children">
+
+
+
+
+
+
+
+
+
+
+<div class="doc doc-object doc-function">
+
+
+<h3 id="middy.events.PlaybackPlan.deadline" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">deadline</span><span class="p">(</span><span class="n">event</span><span class="p">:</span> <span class="n">messages</span><span class="o">.</span><span class="n">Message</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">PlannedEvent</span></code>
+
+<a href="#middy.events.PlaybackPlan.deadline" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+
+    </div>
+
+</div>
+
+
+
+  </div>
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-class">
+
+
+
+<h2 id="middy.events.PlaybackReport" class="doc doc-heading">
+            <code>PlaybackReport</code>
+
+
+<a href="#middy.events.PlaybackReport" class="headerlink" title="Permanent link">&para;</a></h2>
+
+
+    <div class="doc doc-contents ">
+
+
+
+
+
+
+
+
+
+
+
+
+
+<div class="doc doc-children">
+
+
+
+
+
+
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.events.PlaybackReport.lateness" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">lateness</span><span class="p">:</span> <span class="n">metrics</span><span class="o">.</span><span class="n">Distribution</span> <span class="o">|</span> <span class="kc">None</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#middy.events.PlaybackReport.lateness" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.events.PlaybackReport.sent_events" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">sent_events</span><span class="p">:</span> <span class="nb">int</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#middy.events.PlaybackReport.sent_events" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.events.PlaybackReport.cancelled" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">cancelled</span><span class="p">:</span> <span class="nb">bool</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#middy.events.PlaybackReport.cancelled" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.events.PlaybackReport.max_lateness_ns" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">max_lateness_ns</span><span class="p">:</span> <span class="nb">int</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#middy.events.PlaybackReport.max_lateness_ns" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.events.PlaybackReport.rounded_events" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">rounded_events</span><span class="p">:</span> <span class="nb">int</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#middy.events.PlaybackReport.rounded_events" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+
+
+
+
+
+  </div>
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-class">
+
+
+
+<h2 id="middy.events.PlaybackError" class="doc doc-heading">
+            <code>PlaybackError</code>
+
+
+<a href="#middy.events.PlaybackError" class="headerlink" title="Permanent link">&para;</a></h2>
+
+
+    <div class="doc doc-contents ">
+            <p class="doc doc-class-bases">
+              Bases: <code><span title="Exception">Exception</span></code></p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+<div class="doc doc-children">
+
+
+
+
+
+
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.events.PlaybackError.completed_events" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">completed_events</span><span class="p">:</span> <span class="nb">int</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-instance-attribute"><code>instance-attribute</code></small>
+  </span>
+
+<a href="#middy.events.PlaybackError.completed_events" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.events.PlaybackError.report" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">report</span><span class="p">:</span> <span class="n">PlaybackReport</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-instance-attribute"><code>instance-attribute</code></small>
+  </span>
+
+<a href="#middy.events.PlaybackError.report" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+
+
+
+
+
+  </div>
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-class">
+
+
+
+<h2 id="middy.events.Observation" class="doc doc-heading">
+            <code>Observation</code>
+
+
+<a href="#middy.events.Observation" class="headerlink" title="Permanent link">&para;</a></h2>
+
+
+    <div class="doc doc-contents ">
+
+
+
+
+
+
+
+
+
+
+
+
+
+<div class="doc doc-children">
+
+
+
+
+
+
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.events.Observation.stream" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">stream</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#middy.events.Observation.stream" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.events.Observation.group" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">group</span><span class="p">:</span> <span class="nb">int</span> <span class="o">|</span> <span class="kc">None</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#middy.events.Observation.group" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.events.Observation.first_index" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">first_index</span><span class="p">:</span> <span class="nb">int</span> <span class="o">|</span> <span class="kc">None</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#middy.events.Observation.first_index" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.events.Observation.last_index" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">last_index</span><span class="p">:</span> <span class="nb">int</span> <span class="o">|</span> <span class="kc">None</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#middy.events.Observation.last_index" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.events.Observation.first_timestamp" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">first_timestamp</span><span class="p">:</span> <span class="n">Timestamp</span> <span class="o">|</span> <span class="kc">None</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#middy.events.Observation.first_timestamp" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.events.Observation.last_timestamp" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">last_timestamp</span><span class="p">:</span> <span class="n">Timestamp</span> <span class="o">|</span> <span class="kc">None</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#middy.events.Observation.last_timestamp" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.events.Observation.value" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">value</span><span class="p">:</span> <span class="nb">object</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#middy.events.Observation.value" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+
+
+
+
+
+  </div>
+
+    </div>
+
+</div>
+
+
+<div class="doc doc-object doc-function">
+
+
+<h2 id="middy.events.with_gap" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">with_gap</span><span class="p">(</span><span class="n">items</span><span class="p">:</span> <span class="n">Iterator</span><span class="p">[</span><span class="n">T</span><span class="p">],</span> <span class="n">gap</span><span class="p">:</span> <span class="nb">float</span> <span class="o">|</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Iterator</span><span class="p">[</span><span class="n">T</span> <span class="o">|</span> <span class="nb">float</span> <span class="o">|</span> <span class="nb">str</span><span class="p">]</span></code>
+
+<a href="#middy.events.with_gap" class="headerlink" title="Permanent link">&para;</a></h2>
+
+
+    <div class="doc doc-contents ">
+
+        <p>Yield each item followed by a contextual or explicitly unit-bearing delay.</p>
+
+
+            <details class="mkdocstrings-source">
+              <summary>Source code in <code>middy/events.py</code></summary>
+              <div class="language-python highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#middy.events.with_gap--source--__codelineno-0-13">13</a></span>
+<span class="normal"><a href="#middy.events.with_gap--source--__codelineno-0-14">14</a></span>
+<span class="normal"><a href="#middy.events.with_gap--source--__codelineno-0-15">15</a></span>
+<span class="normal"><a href="#middy.events.with_gap--source--__codelineno-0-16">16</a></span>
+<span class="normal"><a href="#middy.events.with_gap--source--__codelineno-0-17">17</a></span>
+<span class="normal"><a href="#middy.events.with_gap--source--__codelineno-0-18">18</a></span>
+<span class="normal"><a href="#middy.events.with_gap--source--__codelineno-0-19">19</a></span></pre></div></td><td class="code"><div><pre><span></span><code><span id="middy.events.with_gap--source--__span-0-13"><a id="middy.events.with_gap--source--__codelineno-0-13" name="middy.events.with_gap--source--__codelineno-0-13"></a><span class="k">def</span><span class="w"> </span><span class="nf">with_gap</span><span class="p">[</span><span class="n">T</span><span class="p">](</span><span class="n">items</span><span class="p">:</span> <span class="n">Iterator</span><span class="p">[</span><span class="n">T</span><span class="p">],</span> <span class="n">gap</span><span class="p">:</span> <span class="nb">float</span> <span class="o">|</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Iterator</span><span class="p">[</span><span class="n">T</span> <span class="o">|</span> <span class="nb">float</span> <span class="o">|</span> <span class="nb">str</span><span class="p">]:</span>
+</span><span id="middy.events.with_gap--source--__span-0-14"><a id="middy.events.with_gap--source--__codelineno-0-14" name="middy.events.with_gap--source--__codelineno-0-14"></a><span class="w">    </span><span class="sd">"""Yield each item followed by a contextual or explicitly unit-bearing delay."""</span>
+</span><span id="middy.events.with_gap--source--__span-0-15"><a id="middy.events.with_gap--source--__codelineno-0-15" name="middy.events.with_gap--source--__codelineno-0-15"></a>    <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">gap</span><span class="p">,</span> <span class="nb">str</span><span class="p">):</span>
+</span><span id="middy.events.with_gap--source--__span-0-16"><a id="middy.events.with_gap--source--__codelineno-0-16" name="middy.events.with_gap--source--__codelineno-0-16"></a>        <span class="n">_units</span><span class="o">.</span><span class="n">musical_duration</span><span class="p">(</span><span class="n">gap</span><span class="p">)</span>
+</span><span id="middy.events.with_gap--source--__span-0-17"><a id="middy.events.with_gap--source--__codelineno-0-17" name="middy.events.with_gap--source--__codelineno-0-17"></a>    <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="n">items</span><span class="p">:</span>
+</span><span id="middy.events.with_gap--source--__span-0-18"><a id="middy.events.with_gap--source--__codelineno-0-18" name="middy.events.with_gap--source--__codelineno-0-18"></a>        <span class="k">yield</span> <span class="n">i</span>
+</span><span id="middy.events.with_gap--source--__span-0-19"><a id="middy.events.with_gap--source--__codelineno-0-19" name="middy.events.with_gap--source--__codelineno-0-19"></a>        <span class="k">yield</span> <span class="n">gap</span>
+</span></code></pre></div></td></tr></table></div>
+            </details>
+    </div>
+
+</div>
+
+
+
+  </div>
+
+    </div>
+
+</div>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://zensical.org/" target="_blank" rel="noopener">
+      Zensical
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog" role="status" aria-atomic="true">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      
+      
+        
+        
+      <script id="__config" type="application/json">{"annotate":null,"base":"../../..","features":["navigation.indexes","content.code.copy"],"redirect":null,"search":"../../../assets/javascripts/workers/search.719e0d91.min.js","tags":null,"translations":{"clipboard.copied":"Copied to clipboard","clipboard.copy":"Copy to clipboard","clipboard.error":"Could not copy to clipboard","search.result.more.one":"1 more on this page","search.result.more.other":"# more on this page","search.result.none":"No matching documents","search.result.one":"1 matching document","search.result.other":"# matching documents","search.result.placeholder":"Type to start searching","search.result.term.missing":"Missing","select.version":"Select version"},"version":null}</script>
+    
+    
+      <script src="../../../assets/javascripts/bundle.d31f0ffa.min.js"></script>
+      
+    
+  </body>
+</html>

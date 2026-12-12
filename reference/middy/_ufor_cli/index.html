@@ -1,0 +1,2168 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Python bindings for the middy Rust MIDI toolkit">
+      
+      
+      
+        <link rel="canonical" href="https://rec.github.io/middy/reference/middy/_ufor_cli/">
+      
+      
+      
+        <link rel="prev" href="../_tuning_cli/">
+      
+      
+        <link rel="next" href="../_units/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../../assets/images/favicon.png">
+      <meta name="generator" content="zensical-0.0.74">
+    
+    
+      
+        <title>_ufor_cli - middy</title>
+      
+    
+    
+      
+        
+      
+      <link rel="stylesheet" href="../../../assets/stylesheets/modern/main.4ab2de0c.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Inter:300,300i,400,400i,500,500i,700,700i%7CJetBrains+Mono:400,400i,700,700i&amp;display=fallback">
+        <style>:root{--md-text-font:"Inter";--md-code-font:"JetBrains Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("../../..",location),__md_scope.pathname.endsWith("/")||(__md_scope=new URL(__md_scope.pathname+"/",location)),__md_hash=e=>[...e].reduce(((e,t)=>(e<<5)-e+t.charCodeAt(0)),0),__md_get=(e,t=localStorage,_=__md_scope)=>JSON.parse(t.getItem(_.pathname+"."+e)),__md_set=(e,t,_=localStorage,a=__md_scope)=>{try{_.setItem(a.pathname+"."+e,JSON.stringify(t))}catch(e){}},document.documentElement.setAttribute("data-platform",navigator.platform)</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    <body dir="ltr">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer" aria-hidden="true"></label>
+    <div data-md-component="skip">
+      <a href="#__skip" class="md-skip">
+        Skip to content
+      </a>
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../../.." title="middy" class="md-header__button md-logo" aria-label="middy" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-book-open" viewBox="0 0 24 24"><path d="M12 5v16M20.001 19A2 2 0 0 0 22 17V5a2 2 0 0 0-1.999-2L16 3.002A5 5 0 0 0 12 5a5 5 0 0 0-4-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 1.999 2H8a5 5 0 0 1 4 2 5 5 0 0 1 4-2z"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-menu" viewBox="0 0 24 24"><path d="M4 5h16M4 12h16M4 19h16"/></svg>
+      <span class="md-visually-hidden">Navigation</span>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            middy
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              _ufor_cli
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-search" viewBox="0 0 24 24"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></svg>
+          <span class="md-visually-hidden">Search</span>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog" aria-label="Search">
+  <button type="button" class="md-search__button">
+    Search
+  </button>
+</div>
+      
+    
+    <div class="md-header__source">
+      
+    </div>
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../../.." title="middy" class="md-nav__button md-logo" aria-label="middy" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-book-open" viewBox="0 0 24 24"><path d="M12 5v16M20.001 19A2 2 0 0 0 22 17V5a2 2 0 0 0-1.999-2L16 3.002A5 5 0 0 0 12 5a5 5 0 0 0-4-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 1.999 2H8a5 5 0 0 1 4 2 5 5 0 0 1 4-2z"/></svg>
+
+    </a>
+    middy
+  </label>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  middy
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../archive-format/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Record and replay a performance
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../examples/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Play notes in Python
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../files/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Play and transpose a MIDI file
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../input/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Route a keyboard
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../rust-examples/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Play notes in Rust
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../sysex-dumps/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Back up and restore an instrument
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../tuning/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Tune individual keys
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_9" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_9" id="__nav_9_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  API Reference
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_9_label" aria-expanded="true">
+            <label class="md-nav__title" for="__nav_9">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  API Reference
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+    
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_9_1" checked>
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  middy
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_9_1" id="__nav_9_1_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_9_1_label" aria-expanded="true">
+            <label class="md-nav__title" for="__nav_9_1">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  middy
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../_ci_cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  _ci_cli
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../_cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  _cli
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../_clients/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  _clients
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../_core/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  _core
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../_errors/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  _errors
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../_monitor/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  _monitor
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../_native/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  _native
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../_patch/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  _patch
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../_playback/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  _playback
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../_resource/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  _resource
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../_routing_cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  _routing_cli
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../_topology_cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  _topology_cli
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../_transfer_cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  _transfer_cli
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../_transport/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  _transport
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../_tuning_cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  _tuning_cli
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      
+      
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  _ufor_cli
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="././" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  _ufor_cli
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#middy._ufor_cli" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        _ufor_cli
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy._ufor_cli.run_ufor" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        run_ufor
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../_units/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  _units
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../_worker/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  _worker
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../archive/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  archive
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ci/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  ci
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  cli
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../clip/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  clip
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../codecs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  codecs
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../controls/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  controls
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../discovery/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  discovery
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../events/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  events
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../file_io/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  file_io
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../gm/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  gm
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../inspection/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  inspection
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../messages/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  messages
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../metrics/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  metrics
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../midi/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  midi
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../mpe/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  mpe
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../notes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  notes
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../routing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  routing
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../smf/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  smf
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sysex/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  sysex
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../testing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  testing
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../timecode/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  timecode
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../topology/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  topology
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../translation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  translation
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tuning/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tuning
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ump/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  ump
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../universal/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  universal
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../universe/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  universe
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  
+                    
+                    
+                    
+                    
+                      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+                      <div class="md-sidebar-button__wrapper">
+                        <label class="md-sidebar-button" for="__toc"></label>
+                      </div>
+                    
+                  
+                  <div class="md-sidebar__inner">
+                    
+
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#middy._ufor_cli" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        _ufor_cli
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy._ufor_cli.run_ufor" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        run_ufor
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                <a id="__skip" tabindex="-1"></a>
+                
+                  
+
+
+  <h1>_ufor_cli</h1>
+
+<div class="doc doc-object doc-module">
+
+
+
+<a id="middy._ufor_cli"></a>
+    <div class="doc doc-contents first">
+
+        <p>Offline tuning source resolution and bulk-dump export.</p>
+
+
+
+
+
+
+
+
+
+
+<div class="doc doc-children">
+
+
+
+
+
+
+
+
+
+
+<div class="doc doc-object doc-function">
+
+
+<h2 id="middy._ufor_cli.run_ufor" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">run_ufor</span><span class="p">(</span><span class="n">config</span><span class="p">:</span> <span class="n">UforExport</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">int</span></code>
+
+<a href="#middy._ufor_cli.run_ufor" class="headerlink" title="Permanent link">&para;</a></h2>
+
+
+    <div class="doc doc-contents ">
+
+
+            <details class="mkdocstrings-source">
+              <summary>Source code in <code>middy/_ufor_cli.py</code></summary>
+              <div class="language-python highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#middy._ufor_cli.run_ufor--source--__codelineno-0-12">12</a></span>
+<span class="normal"><a href="#middy._ufor_cli.run_ufor--source--__codelineno-0-13">13</a></span>
+<span class="normal"><a href="#middy._ufor_cli.run_ufor--source--__codelineno-0-14">14</a></span>
+<span class="normal"><a href="#middy._ufor_cli.run_ufor--source--__codelineno-0-15">15</a></span>
+<span class="normal"><a href="#middy._ufor_cli.run_ufor--source--__codelineno-0-16">16</a></span>
+<span class="normal"><a href="#middy._ufor_cli.run_ufor--source--__codelineno-0-17">17</a></span>
+<span class="normal"><a href="#middy._ufor_cli.run_ufor--source--__codelineno-0-18">18</a></span>
+<span class="normal"><a href="#middy._ufor_cli.run_ufor--source--__codelineno-0-19">19</a></span>
+<span class="normal"><a href="#middy._ufor_cli.run_ufor--source--__codelineno-0-20">20</a></span>
+<span class="normal"><a href="#middy._ufor_cli.run_ufor--source--__codelineno-0-21">21</a></span>
+<span class="normal"><a href="#middy._ufor_cli.run_ufor--source--__codelineno-0-22">22</a></span>
+<span class="normal"><a href="#middy._ufor_cli.run_ufor--source--__codelineno-0-23">23</a></span>
+<span class="normal"><a href="#middy._ufor_cli.run_ufor--source--__codelineno-0-24">24</a></span>
+<span class="normal"><a href="#middy._ufor_cli.run_ufor--source--__codelineno-0-25">25</a></span>
+<span class="normal"><a href="#middy._ufor_cli.run_ufor--source--__codelineno-0-26">26</a></span>
+<span class="normal"><a href="#middy._ufor_cli.run_ufor--source--__codelineno-0-27">27</a></span>
+<span class="normal"><a href="#middy._ufor_cli.run_ufor--source--__codelineno-0-28">28</a></span>
+<span class="normal"><a href="#middy._ufor_cli.run_ufor--source--__codelineno-0-29">29</a></span>
+<span class="normal"><a href="#middy._ufor_cli.run_ufor--source--__codelineno-0-30">30</a></span>
+<span class="normal"><a href="#middy._ufor_cli.run_ufor--source--__codelineno-0-31">31</a></span>
+<span class="normal"><a href="#middy._ufor_cli.run_ufor--source--__codelineno-0-32">32</a></span>
+<span class="normal"><a href="#middy._ufor_cli.run_ufor--source--__codelineno-0-33">33</a></span>
+<span class="normal"><a href="#middy._ufor_cli.run_ufor--source--__codelineno-0-34">34</a></span>
+<span class="normal"><a href="#middy._ufor_cli.run_ufor--source--__codelineno-0-35">35</a></span>
+<span class="normal"><a href="#middy._ufor_cli.run_ufor--source--__codelineno-0-36">36</a></span>
+<span class="normal"><a href="#middy._ufor_cli.run_ufor--source--__codelineno-0-37">37</a></span>
+<span class="normal"><a href="#middy._ufor_cli.run_ufor--source--__codelineno-0-38">38</a></span>
+<span class="normal"><a href="#middy._ufor_cli.run_ufor--source--__codelineno-0-39">39</a></span>
+<span class="normal"><a href="#middy._ufor_cli.run_ufor--source--__codelineno-0-40">40</a></span>
+<span class="normal"><a href="#middy._ufor_cli.run_ufor--source--__codelineno-0-41">41</a></span>
+<span class="normal"><a href="#middy._ufor_cli.run_ufor--source--__codelineno-0-42">42</a></span>
+<span class="normal"><a href="#middy._ufor_cli.run_ufor--source--__codelineno-0-43">43</a></span>
+<span class="normal"><a href="#middy._ufor_cli.run_ufor--source--__codelineno-0-44">44</a></span>
+<span class="normal"><a href="#middy._ufor_cli.run_ufor--source--__codelineno-0-45">45</a></span>
+<span class="normal"><a href="#middy._ufor_cli.run_ufor--source--__codelineno-0-46">46</a></span>
+<span class="normal"><a href="#middy._ufor_cli.run_ufor--source--__codelineno-0-47">47</a></span>
+<span class="normal"><a href="#middy._ufor_cli.run_ufor--source--__codelineno-0-48">48</a></span>
+<span class="normal"><a href="#middy._ufor_cli.run_ufor--source--__codelineno-0-49">49</a></span>
+<span class="normal"><a href="#middy._ufor_cli.run_ufor--source--__codelineno-0-50">50</a></span>
+<span class="normal"><a href="#middy._ufor_cli.run_ufor--source--__codelineno-0-51">51</a></span>
+<span class="normal"><a href="#middy._ufor_cli.run_ufor--source--__codelineno-0-52">52</a></span>
+<span class="normal"><a href="#middy._ufor_cli.run_ufor--source--__codelineno-0-53">53</a></span>
+<span class="normal"><a href="#middy._ufor_cli.run_ufor--source--__codelineno-0-54">54</a></span>
+<span class="normal"><a href="#middy._ufor_cli.run_ufor--source--__codelineno-0-55">55</a></span>
+<span class="normal"><a href="#middy._ufor_cli.run_ufor--source--__codelineno-0-56">56</a></span></pre></div></td><td class="code"><div><pre><span></span><code><span id="middy._ufor_cli.run_ufor--source--__span-0-12"><a id="middy._ufor_cli.run_ufor--source--__codelineno-0-12" name="middy._ufor_cli.run_ufor--source--__codelineno-0-12"></a><span class="k">def</span><span class="w"> </span><span class="nf">run_ufor</span><span class="p">(</span><span class="n">config</span><span class="p">:</span> <span class="n">UforExport</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">int</span><span class="p">:</span>
+</span><span id="middy._ufor_cli.run_ufor--source--__span-0-13"><a id="middy._ufor_cli.run_ufor--source--__codelineno-0-13" name="middy._ufor_cli.run_ufor--source--__codelineno-0-13"></a>    <span class="kn">from</span><span class="w"> </span><span class="nn">.</span><span class="w"> </span><span class="kn">import</span> <span class="n">tuning</span>
+</span><span id="middy._ufor_cli.run_ufor--source--__span-0-14"><a id="middy._ufor_cli.run_ufor--source--__codelineno-0-14" name="middy._ufor_cli.run_ufor--source--__codelineno-0-14"></a>
+</span><span id="middy._ufor_cli.run_ufor--source--__span-0-15"><a id="middy._ufor_cli.run_ufor--source--__codelineno-0-15" name="middy._ufor_cli.run_ufor--source--__codelineno-0-15"></a>    <span class="n">text</span> <span class="o">=</span> <span class="n">config</span><span class="o">.</span><span class="n">source</span><span class="o">.</span><span class="n">read_text</span><span class="p">()</span>
+</span><span id="middy._ufor_cli.run_ufor--source--__span-0-16"><a id="middy._ufor_cli.run_ufor--source--__codelineno-0-16" name="middy._ufor_cli.run_ufor--source--__codelineno-0-16"></a>    <span class="k">if</span> <span class="n">config</span><span class="o">.</span><span class="n">source_format</span> <span class="o">==</span> <span class="s2">"tuning-json"</span><span class="p">:</span>
+</span><span id="middy._ufor_cli.run_ufor--source--__span-0-17"><a id="middy._ufor_cli.run_ufor--source--__codelineno-0-17" name="middy._ufor_cli.run_ufor--source--__codelineno-0-17"></a>        <span class="n">source</span> <span class="o">=</span> <span class="n">Tuning</span><span class="o">.</span><span class="n">model_validate_json</span><span class="p">(</span><span class="n">text</span><span class="p">)</span>
+</span><span id="middy._ufor_cli.run_ufor--source--__span-0-18"><a id="middy._ufor_cli.run_ufor--source--__codelineno-0-18" name="middy._ufor_cli.run_ufor--source--__codelineno-0-18"></a>    <span class="k">else</span><span class="p">:</span>
+</span><span id="middy._ufor_cli.run_ufor--source--__span-0-19"><a id="middy._ufor_cli.run_ufor--source--__codelineno-0-19" name="middy._ufor_cli.run_ufor--source--__codelineno-0-19"></a>        <span class="k">assert</span> <span class="n">config</span><span class="o">.</span><span class="n">root_note</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="ow">and</span> <span class="n">config</span><span class="o">.</span><span class="n">root_frequency</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span>
+</span><span id="middy._ufor_cli.run_ufor--source--__span-0-20"><a id="middy._ufor_cli.run_ufor--source--__codelineno-0-20" name="middy._ufor_cli.run_ufor--source--__codelineno-0-20"></a>        <span class="n">source</span> <span class="o">=</span> <span class="n">Tuning</span><span class="p">(</span>
+</span><span id="middy._ufor_cli.run_ufor--source--__span-0-21"><a id="middy._ufor_cli.run_ufor--source--__codelineno-0-21" name="middy._ufor_cli.run_ufor--source--__codelineno-0-21"></a>            <span class="n">source</span><span class="o">=</span><span class="n">scala</span><span class="o">.</span><span class="n">parse_scala</span><span class="p">(</span><span class="n">text</span><span class="p">,</span> <span class="n">name</span><span class="o">=</span><span class="n">config</span><span class="o">.</span><span class="n">source</span><span class="o">.</span><span class="n">stem</span><span class="p">),</span>
+</span><span id="middy._ufor_cli.run_ufor--source--__span-0-22"><a id="middy._ufor_cli.run_ufor--source--__codelineno-0-22" name="middy._ufor_cli.run_ufor--source--__codelineno-0-22"></a>            <span class="n">root_note</span><span class="o">=</span><span class="n">config</span><span class="o">.</span><span class="n">root_note</span><span class="p">,</span>
+</span><span id="middy._ufor_cli.run_ufor--source--__span-0-23"><a id="middy._ufor_cli.run_ufor--source--__codelineno-0-23" name="middy._ufor_cli.run_ufor--source--__codelineno-0-23"></a>            <span class="n">root_frequency</span><span class="o">=</span><span class="n">config</span><span class="o">.</span><span class="n">root_frequency</span><span class="p">,</span>
+</span><span id="middy._ufor_cli.run_ufor--source--__span-0-24"><a id="middy._ufor_cli.run_ufor--source--__codelineno-0-24" name="middy._ufor_cli.run_ufor--source--__codelineno-0-24"></a>        <span class="p">)</span>
+</span><span id="middy._ufor_cli.run_ufor--source--__span-0-25"><a id="middy._ufor_cli.run_ufor--source--__codelineno-0-25" name="middy._ufor_cli.run_ufor--source--__codelineno-0-25"></a>    <span class="n">notes</span> <span class="o">=</span> <span class="nb">list</span><span class="p">(</span><span class="nb">range</span><span class="p">(</span><span class="n">config</span><span class="o">.</span><span class="n">first_note</span><span class="p">,</span> <span class="n">config</span><span class="o">.</span><span class="n">last_note</span> <span class="o">+</span> <span class="mi">1</span><span class="p">))</span>
+</span><span id="middy._ufor_cli.run_ufor--source--__span-0-26"><a id="middy._ufor_cli.run_ufor--source--__codelineno-0-26" name="middy._ufor_cli.run_ufor--source--__codelineno-0-26"></a>    <span class="k">try</span><span class="p">:</span>
+</span><span id="middy._ufor_cli.run_ufor--source--__span-0-27"><a id="middy._ufor_cli.run_ufor--source--__codelineno-0-27" name="middy._ufor_cli.run_ufor--source--__codelineno-0-27"></a>        <span class="n">dump</span> <span class="o">=</span> <span class="n">tuning</span><span class="o">.</span><span class="n">bulk_dump</span><span class="p">(</span>
+</span><span id="middy._ufor_cli.run_ufor--source--__span-0-28"><a id="middy._ufor_cli.run_ufor--source--__codelineno-0-28" name="middy._ufor_cli.run_ufor--source--__codelineno-0-28"></a>            <span class="n">source</span><span class="p">,</span>
+</span><span id="middy._ufor_cli.run_ufor--source--__span-0-29"><a id="middy._ufor_cli.run_ufor--source--__codelineno-0-29" name="middy._ufor_cli.run_ufor--source--__codelineno-0-29"></a>            <span class="n">notes</span><span class="o">=</span><span class="n">notes</span><span class="p">,</span>
+</span><span id="middy._ufor_cli.run_ufor--source--__span-0-30"><a id="middy._ufor_cli.run_ufor--source--__codelineno-0-30" name="middy._ufor_cli.run_ufor--source--__codelineno-0-30"></a>            <span class="n">device_id</span><span class="o">=</span><span class="n">config</span><span class="o">.</span><span class="n">device_id</span><span class="p">,</span>
+</span><span id="middy._ufor_cli.run_ufor--source--__span-0-31"><a id="middy._ufor_cli.run_ufor--source--__codelineno-0-31" name="middy._ufor_cli.run_ufor--source--__codelineno-0-31"></a>            <span class="n">program</span><span class="o">=</span><span class="n">config</span><span class="o">.</span><span class="n">program</span><span class="p">,</span>
+</span><span id="middy._ufor_cli.run_ufor--source--__span-0-32"><a id="middy._ufor_cli.run_ufor--source--__codelineno-0-32" name="middy._ufor_cli.run_ufor--source--__codelineno-0-32"></a>            <span class="n">name</span><span class="o">=</span><span class="n">config</span><span class="o">.</span><span class="n">name</span><span class="p">,</span>
+</span><span id="middy._ufor_cli.run_ufor--source--__span-0-33"><a id="middy._ufor_cli.run_ufor--source--__codelineno-0-33" name="middy._ufor_cli.run_ufor--source--__codelineno-0-33"></a>            <span class="n">bank</span><span class="o">=</span><span class="n">config</span><span class="o">.</span><span class="n">bank</span><span class="p">,</span>
+</span><span id="middy._ufor_cli.run_ufor--source--__span-0-34"><a id="middy._ufor_cli.run_ufor--source--__codelineno-0-34" name="middy._ufor_cli.run_ufor--source--__codelineno-0-34"></a>        <span class="p">)</span>
+</span><span id="middy._ufor_cli.run_ufor--source--__span-0-35"><a id="middy._ufor_cli.run_ufor--source--__codelineno-0-35" name="middy._ufor_cli.run_ufor--source--__codelineno-0-35"></a>    <span class="k">except</span> <span class="ne">ArithmeticError</span> <span class="k">as</span> <span class="n">error</span><span class="p">:</span>
+</span><span id="middy._ufor_cli.run_ufor--source--__span-0-36"><a id="middy._ufor_cli.run_ufor--source--__codelineno-0-36" name="middy._ufor_cli.run_ufor--source--__codelineno-0-36"></a>        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"cannot convert tuning: </span><span class="si">{</span><span class="n">error</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span> <span class="kn">from</span><span class="w"> </span><span class="nn">error</span>
+</span><span id="middy._ufor_cli.run_ufor--source--__span-0-37"><a id="middy._ufor_cli.run_ufor--source--__codelineno-0-37" name="middy._ufor_cli.run_ufor--source--__codelineno-0-37"></a>    <span class="n">converted</span> <span class="o">=</span> <span class="nb">sum</span><span class="p">(</span><span class="nb">isinstance</span><span class="p">(</span><span class="n">p</span><span class="p">,</span> <span class="n">tuning</span><span class="o">.</span><span class="n">Pitch</span><span class="p">)</span> <span class="k">for</span> <span class="n">p</span> <span class="ow">in</span> <span class="n">dump</span><span class="o">.</span><span class="n">table</span><span class="o">.</span><span class="n">values</span><span class="p">)</span>
+</span><span id="middy._ufor_cli.run_ufor--source--__span-0-38"><a id="middy._ufor_cli.run_ufor--source--__codelineno-0-38" name="middy._ufor_cli.run_ufor--source--__codelineno-0-38"></a>    <span class="n">data</span><span class="p">:</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">object</span><span class="p">]</span> <span class="o">=</span> <span class="p">{</span>
+</span><span id="middy._ufor_cli.run_ufor--source--__span-0-39"><a id="middy._ufor_cli.run_ufor--source--__codelineno-0-39" name="middy._ufor_cli.run_ufor--source--__codelineno-0-39"></a>        <span class="s2">"selected_keys"</span><span class="p">:</span> <span class="nb">len</span><span class="p">(</span><span class="n">notes</span><span class="p">),</span>
+</span><span id="middy._ufor_cli.run_ufor--source--__span-0-40"><a id="middy._ufor_cli.run_ufor--source--__codelineno-0-40" name="middy._ufor_cli.run_ufor--source--__codelineno-0-40"></a>        <span class="s2">"converted_keys"</span><span class="p">:</span> <span class="n">converted</span><span class="p">,</span>
+</span><span id="middy._ufor_cli.run_ufor--source--__span-0-41"><a id="middy._ufor_cli.run_ufor--source--__codelineno-0-41" name="middy._ufor_cli.run_ufor--source--__codelineno-0-41"></a>    <span class="p">}</span>
+</span><span id="middy._ufor_cli.run_ufor--source--__span-0-42"><a id="middy._ufor_cli.run_ufor--source--__codelineno-0-42" name="middy._ufor_cli.run_ufor--source--__codelineno-0-42"></a>    <span class="n">wire</span> <span class="o">=</span> <span class="n">codecs</span><span class="o">.</span><span class="n">encode</span><span class="p">(</span><span class="n">dump</span><span class="p">)</span>
+</span><span id="middy._ufor_cli.run_ufor--source--__span-0-43"><a id="middy._ufor_cli.run_ufor--source--__codelineno-0-43" name="middy._ufor_cli.run_ufor--source--__codelineno-0-43"></a>    <span class="k">with</span> <span class="n">file_io</span><span class="o">.</span><span class="n">Writer</span><span class="p">(</span><span class="n">config</span><span class="o">.</span><span class="n">destination</span><span class="p">)</span> <span class="k">as</span> <span class="n">destination</span><span class="p">:</span>
+</span><span id="middy._ufor_cli.run_ufor--source--__span-0-44"><a id="middy._ufor_cli.run_ufor--source--__codelineno-0-44" name="middy._ufor_cli.run_ufor--source--__codelineno-0-44"></a>        <span class="n">destination</span><span class="o">.</span><span class="n">write</span><span class="p">(</span><span class="n">dump</span><span class="p">)</span>
+</span><span id="middy._ufor_cli.run_ufor--source--__span-0-45"><a id="middy._ufor_cli.run_ufor--source--__codelineno-0-45" name="middy._ufor_cli.run_ufor--source--__codelineno-0-45"></a>    <span class="n">data</span><span class="o">.</span><span class="n">update</span><span class="p">(</span>
+</span><span id="middy._ufor_cli.run_ufor--source--__span-0-46"><a id="middy._ufor_cli.run_ufor--source--__codelineno-0-46" name="middy._ufor_cli.run_ufor--source--__codelineno-0-46"></a>        <span class="p">{</span>
+</span><span id="middy._ufor_cli.run_ufor--source--__span-0-47"><a id="middy._ufor_cli.run_ufor--source--__codelineno-0-47" name="middy._ufor_cli.run_ufor--source--__codelineno-0-47"></a>            <span class="s2">"kind"</span><span class="p">:</span> <span class="s2">"ufor_export"</span><span class="p">,</span>
+</span><span id="middy._ufor_cli.run_ufor--source--__span-0-48"><a id="middy._ufor_cli.run_ufor--source--__codelineno-0-48" name="middy._ufor_cli.run_ufor--source--__codelineno-0-48"></a>            <span class="s2">"exported"</span><span class="p">:</span> <span class="kc">True</span><span class="p">,</span>
+</span><span id="middy._ufor_cli.run_ufor--source--__span-0-49"><a id="middy._ufor_cli.run_ufor--source--__codelineno-0-49" name="middy._ufor_cli.run_ufor--source--__codelineno-0-49"></a>            <span class="s2">"destination"</span><span class="p">:</span> <span class="nb">str</span><span class="p">(</span><span class="n">config</span><span class="o">.</span><span class="n">destination</span><span class="p">),</span>
+</span><span id="middy._ufor_cli.run_ufor--source--__span-0-50"><a id="middy._ufor_cli.run_ufor--source--__codelineno-0-50" name="middy._ufor_cli.run_ufor--source--__codelineno-0-50"></a>            <span class="s2">"message_count"</span><span class="p">:</span> <span class="mi">1</span><span class="p">,</span>
+</span><span id="middy._ufor_cli.run_ufor--source--__span-0-51"><a id="middy._ufor_cli.run_ufor--source--__codelineno-0-51" name="middy._ufor_cli.run_ufor--source--__codelineno-0-51"></a>            <span class="s2">"wire_bytes"</span><span class="p">:</span> <span class="nb">len</span><span class="p">(</span><span class="n">wire</span><span class="p">),</span>
+</span><span id="middy._ufor_cli.run_ufor--source--__span-0-52"><a id="middy._ufor_cli.run_ufor--source--__codelineno-0-52" name="middy._ufor_cli.run_ufor--source--__codelineno-0-52"></a>            <span class="s2">"preserved_keys"</span><span class="p">:</span> <span class="mi">128</span> <span class="o">-</span> <span class="n">converted</span><span class="p">,</span>
+</span><span id="middy._ufor_cli.run_ufor--source--__span-0-53"><a id="middy._ufor_cli.run_ufor--source--__codelineno-0-53" name="middy._ufor_cli.run_ufor--source--__codelineno-0-53"></a>        <span class="p">}</span>
+</span><span id="middy._ufor_cli.run_ufor--source--__span-0-54"><a id="middy._ufor_cli.run_ufor--source--__codelineno-0-54" name="middy._ufor_cli.run_ufor--source--__codelineno-0-54"></a>    <span class="p">)</span>
+</span><span id="middy._ufor_cli.run_ufor--source--__span-0-55"><a id="middy._ufor_cli.run_ufor--source--__codelineno-0-55" name="middy._ufor_cli.run_ufor--source--__codelineno-0-55"></a>    <span class="n">emit</span><span class="p">(</span><span class="n">data</span><span class="p">,</span> <span class="n">config</span><span class="o">.</span><span class="n">output</span><span class="p">)</span>
+</span><span id="middy._ufor_cli.run_ufor--source--__span-0-56"><a id="middy._ufor_cli.run_ufor--source--__codelineno-0-56" name="middy._ufor_cli.run_ufor--source--__codelineno-0-56"></a>    <span class="k">return</span> <span class="mi">0</span>
+</span></code></pre></div></td></tr></table></div>
+            </details>
+    </div>
+
+</div>
+
+
+
+  </div>
+
+    </div>
+
+</div>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://zensical.org/" target="_blank" rel="noopener">
+      Zensical
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog" role="status" aria-atomic="true">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      
+      
+        
+        
+      <script id="__config" type="application/json">{"annotate":null,"base":"../../..","features":["navigation.indexes","content.code.copy"],"redirect":null,"search":"../../../assets/javascripts/workers/search.719e0d91.min.js","tags":null,"translations":{"clipboard.copied":"Copied to clipboard","clipboard.copy":"Copy to clipboard","clipboard.error":"Could not copy to clipboard","search.result.more.one":"1 more on this page","search.result.more.other":"# more on this page","search.result.none":"No matching documents","search.result.one":"1 matching document","search.result.other":"# matching documents","search.result.placeholder":"Type to start searching","search.result.term.missing":"Missing","select.version":"Select version"},"version":null}</script>
+    
+    
+      <script src="../../../assets/javascripts/bundle.d31f0ffa.min.js"></script>
+      
+    
+  </body>
+</html>

@@ -6,7 +6,7 @@
       <meta charset="utf-8">
       <meta name="viewport" content="width=device-width,initial-scale=1">
       
-        <meta name="description" content="Python bindings for the meedee Rust MIDI toolkit">
+        <meta name="description" content="Python bindings for the middy Rust MIDI toolkit">
       
       
       
@@ -17,19 +17,19 @@
         
       
       
-      <link rel="icon" href="/meedee/assets/images/favicon.png">
-      <meta name="generator" content="zensical-0.0.73">
+      <link rel="icon" href="/middy/assets/images/favicon.png">
+      <meta name="generator" content="zensical-0.0.74">
     
     
       
-        <title>meedee</title>
+        <title>middy</title>
       
     
     
       
         
       
-      <link rel="stylesheet" href="/meedee/assets/stylesheets/modern/main.4ab2de0c.min.css">
+      <link rel="stylesheet" href="/middy/assets/stylesheets/modern/main.4ab2de0c.min.css">
       
       
 
@@ -48,7 +48,7 @@
       
     
     
-    <script>__md_scope=new URL("/meedee",location),__md_scope.pathname.endsWith("/")||(__md_scope=new URL(__md_scope.pathname+"/",location)),__md_hash=e=>[...e].reduce(((e,t)=>(e<<5)-e+t.charCodeAt(0)),0),__md_get=(e,t=localStorage,_=__md_scope)=>JSON.parse(t.getItem(_.pathname+"."+e)),__md_set=(e,t,_=localStorage,a=__md_scope)=>{try{_.setItem(a.pathname+"."+e,JSON.stringify(t))}catch(e){}},document.documentElement.setAttribute("data-platform",navigator.platform)</script>
+    <script>__md_scope=new URL("/middy",location),__md_scope.pathname.endsWith("/")||(__md_scope=new URL(__md_scope.pathname+"/",location)),__md_hash=e=>[...e].reduce(((e,t)=>(e<<5)-e+t.charCodeAt(0)),0),__md_get=(e,t=localStorage,_=__md_scope)=>JSON.parse(t.getItem(_.pathname+"."+e)),__md_set=(e,t,_=localStorage,a=__md_scope)=>{try{_.setItem(a.pathname+"."+e,JSON.stringify(t))}catch(e){}},document.documentElement.setAttribute("data-platform",navigator.platform)</script>
     
       
 
@@ -79,7 +79,7 @@
 
 <header class="md-header md-header--shadow" data-md-component="header">
   <nav class="md-header__inner md-grid" aria-label="Header">
-    <a href="/meedee/" title="meedee" class="md-header__button md-logo" aria-label="meedee" data-md-component="logo">
+    <a href="/middy/" title="middy" class="md-header__button md-logo" aria-label="middy" data-md-component="logo">
       
   
   <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-book-open" viewBox="0 0 24 24"><path d="M12 5v16M20.001 19A2 2 0 0 0 22 17V5a2 2 0 0 0-1.999-2L16 3.002A5 5 0 0 0 12 5a5 5 0 0 0-4-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 1.999 2H8a5 5 0 0 1 4 2 5 5 0 0 1 4-2z"/></svg>
@@ -94,7 +94,7 @@
       <div class="md-header__ellipsis">
         <div class="md-header__topic">
           <span class="md-ellipsis">
-            meedee
+            middy
           </span>
         </div>
         <div class="md-header__topic" data-md-component="header-topic">
@@ -154,13 +154,13 @@
 
 <nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
   <label class="md-nav__title" for="__drawer">
-    <a href="/meedee/" title="meedee" class="md-nav__button md-logo" aria-label="meedee" data-md-component="logo">
+    <a href="/middy/" title="middy" class="md-nav__button md-logo" aria-label="middy" data-md-component="logo">
       
   
   <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-book-open" viewBox="0 0 24 24"><path d="M12 5v16M20.001 19A2 2 0 0 0 22 17V5a2 2 0 0 0-1.999-2L16 3.002A5 5 0 0 0 12 5a5 5 0 0 0-4-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 1.999 2H8a5 5 0 0 1 4 2 5 5 0 0 1 4-2z"/></svg>
 
     </a>
-    meedee
+    middy
   </label>
   
   <ul class="md-nav__list" data-md-scrollfix>
@@ -172,14 +172,14 @@
   
   
     <li class="md-nav__item">
-      <a href="/meedee/" class="md-nav__link">
+      <a href="/middy/" class="md-nav__link">
         
   
   
   <span class="md-ellipsis">
     
   
-  meedee
+  middy
 
     
   </span>
@@ -198,14 +198,14 @@
   
   
     <li class="md-nav__item">
-      <a href="/meedee/examples/" class="md-nav__link">
+      <a href="/middy/archive-format/" class="md-nav__link">
         
   
   
   <span class="md-ellipsis">
     
   
-  Practical Python MIDI examples
+  Record and replay a performance
 
     
   </span>
@@ -224,14 +224,144 @@
   
   
     <li class="md-nav__item">
-      <a href="/meedee/rust-examples/" class="md-nav__link">
+      <a href="/middy/examples/" class="md-nav__link">
         
   
   
   <span class="md-ellipsis">
     
   
-  Practical Rust MIDI examples
+  Play notes in Python
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="/middy/files/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Play and transpose a MIDI file
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="/middy/input/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Route a keyboard
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="/middy/rust-examples/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Play notes in Rust
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="/middy/sysex-dumps/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Back up and restore an instrument
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="/middy/tuning/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Tune individual keys
 
     
   </span>
@@ -262,10 +392,10 @@
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_9" >
         
           
-          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="0">
+          <label class="md-nav__link" for="__nav_9" id="__nav_9_label" tabindex="0">
             
   
   
@@ -283,8 +413,8 @@
           </label>
         
         
-          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
-            <label class="md-nav__title" for="__nav_4">
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_9_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_9">
               <span class="md-nav__icon md-icon"></span>
               
   
@@ -396,10 +526,6 @@
       
         
       
-        
-      
-        
-      
     
     
     
@@ -408,18 +534,18 @@
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4_1" >
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_9_1" >
         
           
           <div class="md-nav__link md-nav__container">
-            <a href="/meedee/reference/meedee/" class="md-nav__link ">
+            <a href="/middy/reference/middy/" class="md-nav__link ">
               
   
   
   <span class="md-ellipsis">
     
   
-  meedee
+  middy
 
     
   </span>
@@ -429,19 +555,19 @@
             </a>
             
               
-              <label class="md-nav__link " for="__nav_4_1" id="__nav_4_1_label" tabindex="0">
+              <label class="md-nav__link " for="__nav_9_1" id="__nav_9_1_label" tabindex="0">
                 <span class="md-nav__icon md-icon"></span>
               </label>
             
           </div>
         
         
-          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_4_1_label" aria-expanded="false">
-            <label class="md-nav__title" for="__nav_4_1">
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_9_1_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_9_1">
               <span class="md-nav__icon md-icon"></span>
               
   
-  meedee
+  middy
 
             </label>
             <ul class="md-nav__list" data-md-scrollfix>
@@ -455,7 +581,7 @@
   
   
     <li class="md-nav__item">
-      <a href="/meedee/reference/meedee/_ci_cli/" class="md-nav__link">
+      <a href="/middy/reference/middy/_ci_cli/" class="md-nav__link">
         
   
   
@@ -482,7 +608,7 @@
   
   
     <li class="md-nav__item">
-      <a href="/meedee/reference/meedee/_cli/" class="md-nav__link">
+      <a href="/middy/reference/middy/_cli/" class="md-nav__link">
         
   
   
@@ -509,7 +635,7 @@
   
   
     <li class="md-nav__item">
-      <a href="/meedee/reference/meedee/_clients/" class="md-nav__link">
+      <a href="/middy/reference/middy/_clients/" class="md-nav__link">
         
   
   
@@ -536,7 +662,7 @@
   
   
     <li class="md-nav__item">
-      <a href="/meedee/reference/meedee/_core/" class="md-nav__link">
+      <a href="/middy/reference/middy/_core/" class="md-nav__link">
         
   
   
@@ -563,7 +689,7 @@
   
   
     <li class="md-nav__item">
-      <a href="/meedee/reference/meedee/_errors/" class="md-nav__link">
+      <a href="/middy/reference/middy/_errors/" class="md-nav__link">
         
   
   
@@ -590,7 +716,7 @@
   
   
     <li class="md-nav__item">
-      <a href="/meedee/reference/meedee/_monitor/" class="md-nav__link">
+      <a href="/middy/reference/middy/_monitor/" class="md-nav__link">
         
   
   
@@ -617,7 +743,7 @@
   
   
     <li class="md-nav__item">
-      <a href="/meedee/reference/meedee/_native/" class="md-nav__link">
+      <a href="/middy/reference/middy/_native/" class="md-nav__link">
         
   
   
@@ -644,34 +770,7 @@
   
   
     <li class="md-nav__item">
-      <a href="/meedee/reference/meedee/_output_state/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-  _output_state
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-                
-              
-                
-                  
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="/meedee/reference/meedee/_patch/" class="md-nav__link">
+      <a href="/middy/reference/middy/_patch/" class="md-nav__link">
         
   
   
@@ -698,7 +797,61 @@
   
   
     <li class="md-nav__item">
-      <a href="/meedee/reference/meedee/_routing_cli/" class="md-nav__link">
+      <a href="/middy/reference/middy/_playback/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  _playback
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="/middy/reference/middy/_resource/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  _resource
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="/middy/reference/middy/_routing_cli/" class="md-nav__link">
         
   
   
@@ -725,7 +878,7 @@
   
   
     <li class="md-nav__item">
-      <a href="/meedee/reference/meedee/_topology_cli/" class="md-nav__link">
+      <a href="/middy/reference/middy/_topology_cli/" class="md-nav__link">
         
   
   
@@ -752,7 +905,7 @@
   
   
     <li class="md-nav__item">
-      <a href="/meedee/reference/meedee/_transfer_cli/" class="md-nav__link">
+      <a href="/middy/reference/middy/_transfer_cli/" class="md-nav__link">
         
   
   
@@ -779,7 +932,7 @@
   
   
     <li class="md-nav__item">
-      <a href="/meedee/reference/meedee/_transport/" class="md-nav__link">
+      <a href="/middy/reference/middy/_transport/" class="md-nav__link">
         
   
   
@@ -806,7 +959,7 @@
   
   
     <li class="md-nav__item">
-      <a href="/meedee/reference/meedee/_tuning_cli/" class="md-nav__link">
+      <a href="/middy/reference/middy/_tuning_cli/" class="md-nav__link">
         
   
   
@@ -833,7 +986,7 @@
   
   
     <li class="md-nav__item">
-      <a href="/meedee/reference/meedee/_ufor_cli/" class="md-nav__link">
+      <a href="/middy/reference/middy/_ufor_cli/" class="md-nav__link">
         
   
   
@@ -860,7 +1013,7 @@
   
   
     <li class="md-nav__item">
-      <a href="/meedee/reference/meedee/_units/" class="md-nav__link">
+      <a href="/middy/reference/middy/_units/" class="md-nav__link">
         
   
   
@@ -887,34 +1040,7 @@
   
   
     <li class="md-nav__item">
-      <a href="/meedee/reference/meedee/_wire/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-  _wire
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-                
-              
-                
-                  
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="/meedee/reference/meedee/_worker/" class="md-nav__link">
+      <a href="/middy/reference/middy/_worker/" class="md-nav__link">
         
   
   
@@ -941,7 +1067,7 @@
   
   
     <li class="md-nav__item">
-      <a href="/meedee/reference/meedee/archive/" class="md-nav__link">
+      <a href="/middy/reference/middy/archive/" class="md-nav__link">
         
   
   
@@ -968,7 +1094,7 @@
   
   
     <li class="md-nav__item">
-      <a href="/meedee/reference/meedee/ci/" class="md-nav__link">
+      <a href="/middy/reference/middy/ci/" class="md-nav__link">
         
   
   
@@ -995,34 +1121,7 @@
   
   
     <li class="md-nav__item">
-      <a href="/meedee/reference/meedee/ci_live/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-  ci_live
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-                
-              
-                
-                  
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="/meedee/reference/meedee/cli/" class="md-nav__link">
+      <a href="/middy/reference/middy/cli/" class="md-nav__link">
         
   
   
@@ -1049,7 +1148,7 @@
   
   
     <li class="md-nav__item">
-      <a href="/meedee/reference/meedee/clip/" class="md-nav__link">
+      <a href="/middy/reference/middy/clip/" class="md-nav__link">
         
   
   
@@ -1076,7 +1175,7 @@
   
   
     <li class="md-nav__item">
-      <a href="/meedee/reference/meedee/codecs/" class="md-nav__link">
+      <a href="/middy/reference/middy/codecs/" class="md-nav__link">
         
   
   
@@ -1103,7 +1202,7 @@
   
   
     <li class="md-nav__item">
-      <a href="/meedee/reference/meedee/controls/" class="md-nav__link">
+      <a href="/middy/reference/middy/controls/" class="md-nav__link">
         
   
   
@@ -1130,7 +1229,7 @@
   
   
     <li class="md-nav__item">
-      <a href="/meedee/reference/meedee/discovery/" class="md-nav__link">
+      <a href="/middy/reference/middy/discovery/" class="md-nav__link">
         
   
   
@@ -1157,7 +1256,7 @@
   
   
     <li class="md-nav__item">
-      <a href="/meedee/reference/meedee/events/" class="md-nav__link">
+      <a href="/middy/reference/middy/events/" class="md-nav__link">
         
   
   
@@ -1184,7 +1283,34 @@
   
   
     <li class="md-nav__item">
-      <a href="/meedee/reference/meedee/gm/" class="md-nav__link">
+      <a href="/middy/reference/middy/file_io/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  file_io
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="/middy/reference/middy/gm/" class="md-nav__link">
         
   
   
@@ -1211,7 +1337,7 @@
   
   
     <li class="md-nav__item">
-      <a href="/meedee/reference/meedee/inspection/" class="md-nav__link">
+      <a href="/middy/reference/middy/inspection/" class="md-nav__link">
         
   
   
@@ -1238,7 +1364,7 @@
   
   
     <li class="md-nav__item">
-      <a href="/meedee/reference/meedee/messages/" class="md-nav__link">
+      <a href="/middy/reference/middy/messages/" class="md-nav__link">
         
   
   
@@ -1265,7 +1391,7 @@
   
   
     <li class="md-nav__item">
-      <a href="/meedee/reference/meedee/metrics/" class="md-nav__link">
+      <a href="/middy/reference/middy/metrics/" class="md-nav__link">
         
   
   
@@ -1292,7 +1418,7 @@
   
   
     <li class="md-nav__item">
-      <a href="/meedee/reference/meedee/midi/" class="md-nav__link">
+      <a href="/middy/reference/middy/midi/" class="md-nav__link">
         
   
   
@@ -1319,7 +1445,7 @@
   
   
     <li class="md-nav__item">
-      <a href="/meedee/reference/meedee/mpe/" class="md-nav__link">
+      <a href="/middy/reference/middy/mpe/" class="md-nav__link">
         
   
   
@@ -1346,7 +1472,7 @@
   
   
     <li class="md-nav__item">
-      <a href="/meedee/reference/meedee/notes/" class="md-nav__link">
+      <a href="/middy/reference/middy/notes/" class="md-nav__link">
         
   
   
@@ -1373,7 +1499,7 @@
   
   
     <li class="md-nav__item">
-      <a href="/meedee/reference/meedee/routing/" class="md-nav__link">
+      <a href="/middy/reference/middy/routing/" class="md-nav__link">
         
   
   
@@ -1400,7 +1526,7 @@
   
   
     <li class="md-nav__item">
-      <a href="/meedee/reference/meedee/smf/" class="md-nav__link">
+      <a href="/middy/reference/middy/smf/" class="md-nav__link">
         
   
   
@@ -1427,14 +1553,14 @@
   
   
     <li class="md-nav__item">
-      <a href="/meedee/reference/meedee/syx/" class="md-nav__link">
+      <a href="/middy/reference/middy/sysex/" class="md-nav__link">
         
   
   
   <span class="md-ellipsis">
     
   
-  syx
+  sysex
 
     
   </span>
@@ -1454,7 +1580,7 @@
   
   
     <li class="md-nav__item">
-      <a href="/meedee/reference/meedee/testing/" class="md-nav__link">
+      <a href="/middy/reference/middy/testing/" class="md-nav__link">
         
   
   
@@ -1481,7 +1607,7 @@
   
   
     <li class="md-nav__item">
-      <a href="/meedee/reference/meedee/timecode/" class="md-nav__link">
+      <a href="/middy/reference/middy/timecode/" class="md-nav__link">
         
   
   
@@ -1508,7 +1634,7 @@
   
   
     <li class="md-nav__item">
-      <a href="/meedee/reference/meedee/topology/" class="md-nav__link">
+      <a href="/middy/reference/middy/topology/" class="md-nav__link">
         
   
   
@@ -1535,14 +1661,14 @@
   
   
     <li class="md-nav__item">
-      <a href="/meedee/reference/meedee/transfer/" class="md-nav__link">
+      <a href="/middy/reference/middy/translation/" class="md-nav__link">
         
   
   
   <span class="md-ellipsis">
     
   
-  transfer
+  translation
 
     
   </span>
@@ -1562,61 +1688,7 @@
   
   
     <li class="md-nav__item">
-      <a href="/meedee/reference/meedee/transfer_input/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-  transfer_input
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-                
-              
-                
-                  
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="/meedee/reference/meedee/transfer_output/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-  transfer_output
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-                
-              
-                
-                  
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="/meedee/reference/meedee/tuning/" class="md-nav__link">
+      <a href="/middy/reference/middy/tuning/" class="md-nav__link">
         
   
   
@@ -1643,34 +1715,7 @@
   
   
     <li class="md-nav__item">
-      <a href="/meedee/reference/meedee/tuning_live/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-  tuning_live
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-                
-              
-                
-                  
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="/meedee/reference/meedee/ump/" class="md-nav__link">
+      <a href="/middy/reference/middy/ump/" class="md-nav__link">
         
   
   
@@ -1697,7 +1742,7 @@
   
   
     <li class="md-nav__item">
-      <a href="/meedee/reference/meedee/universal/" class="md-nav__link">
+      <a href="/middy/reference/middy/universal/" class="md-nav__link">
         
   
   
@@ -1705,6 +1750,33 @@
     
   
   universal
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="/middy/reference/middy/universe/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  universe
 
     
   </span>
@@ -1813,10 +1885,10 @@
       
         
         
-      <script id="__config" type="application/json">{"annotate":null,"base":"/meedee","features":["navigation.indexes","content.code.copy"],"redirect":null,"search":"/meedee/assets/javascripts/workers/search.c47bb847.min.js","tags":null,"translations":{"clipboard.copied":"Copied to clipboard","clipboard.copy":"Copy to clipboard","clipboard.error":"Could not copy to clipboard","search.result.more.one":"1 more on this page","search.result.more.other":"# more on this page","search.result.none":"No matching documents","search.result.one":"1 matching document","search.result.other":"# matching documents","search.result.placeholder":"Type to start searching","search.result.term.missing":"Missing","select.version":"Select version"},"version":null}</script>
+      <script id="__config" type="application/json">{"annotate":null,"base":"/middy","features":["navigation.indexes","content.code.copy"],"redirect":null,"search":"/middy/assets/javascripts/workers/search.719e0d91.min.js","tags":null,"translations":{"clipboard.copied":"Copied to clipboard","clipboard.copy":"Copy to clipboard","clipboard.error":"Could not copy to clipboard","search.result.more.one":"1 more on this page","search.result.more.other":"# more on this page","search.result.none":"No matching documents","search.result.one":"1 matching document","search.result.other":"# matching documents","search.result.placeholder":"Type to start searching","search.result.term.missing":"Missing","select.version":"Select version"},"version":null}</script>
     
     
-      <script src="/meedee/assets/javascripts/bundle.77dd0ce9.min.js"></script>
+      <script src="/middy/assets/javascripts/bundle.d31f0ffa.min.js"></script>
       
     
   </body>

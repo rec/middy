@@ -1,156 +1,165 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
       <url>
-        <loc>https://rec.github.io/meedee/</loc>
+        <loc>https://rec.github.io/middy/</loc>
       </url>
       <url>
-        <loc>https://rec.github.io/meedee/examples/</loc>
+        <loc>https://rec.github.io/middy/archive-format/</loc>
       </url>
       <url>
-        <loc>https://rec.github.io/meedee/reference/meedee/</loc>
+        <loc>https://rec.github.io/middy/examples/</loc>
       </url>
       <url>
-        <loc>https://rec.github.io/meedee/reference/meedee/_ci_cli/</loc>
+        <loc>https://rec.github.io/middy/files/</loc>
       </url>
       <url>
-        <loc>https://rec.github.io/meedee/reference/meedee/_cli/</loc>
+        <loc>https://rec.github.io/middy/input/</loc>
       </url>
       <url>
-        <loc>https://rec.github.io/meedee/reference/meedee/_clients/</loc>
+        <loc>https://rec.github.io/middy/reference/middy/</loc>
       </url>
       <url>
-        <loc>https://rec.github.io/meedee/reference/meedee/_core/</loc>
+        <loc>https://rec.github.io/middy/reference/middy/_ci_cli/</loc>
       </url>
       <url>
-        <loc>https://rec.github.io/meedee/reference/meedee/_errors/</loc>
+        <loc>https://rec.github.io/middy/reference/middy/_cli/</loc>
       </url>
       <url>
-        <loc>https://rec.github.io/meedee/reference/meedee/_monitor/</loc>
+        <loc>https://rec.github.io/middy/reference/middy/_clients/</loc>
       </url>
       <url>
-        <loc>https://rec.github.io/meedee/reference/meedee/_native/</loc>
+        <loc>https://rec.github.io/middy/reference/middy/_core/</loc>
       </url>
       <url>
-        <loc>https://rec.github.io/meedee/reference/meedee/_output_state/</loc>
+        <loc>https://rec.github.io/middy/reference/middy/_errors/</loc>
       </url>
       <url>
-        <loc>https://rec.github.io/meedee/reference/meedee/_patch/</loc>
+        <loc>https://rec.github.io/middy/reference/middy/_monitor/</loc>
       </url>
       <url>
-        <loc>https://rec.github.io/meedee/reference/meedee/_routing_cli/</loc>
+        <loc>https://rec.github.io/middy/reference/middy/_native/</loc>
       </url>
       <url>
-        <loc>https://rec.github.io/meedee/reference/meedee/_topology_cli/</loc>
+        <loc>https://rec.github.io/middy/reference/middy/_patch/</loc>
       </url>
       <url>
-        <loc>https://rec.github.io/meedee/reference/meedee/_transfer_cli/</loc>
+        <loc>https://rec.github.io/middy/reference/middy/_playback/</loc>
       </url>
       <url>
-        <loc>https://rec.github.io/meedee/reference/meedee/_transport/</loc>
+        <loc>https://rec.github.io/middy/reference/middy/_resource/</loc>
       </url>
       <url>
-        <loc>https://rec.github.io/meedee/reference/meedee/_tuning_cli/</loc>
+        <loc>https://rec.github.io/middy/reference/middy/_routing_cli/</loc>
       </url>
       <url>
-        <loc>https://rec.github.io/meedee/reference/meedee/_ufor_cli/</loc>
+        <loc>https://rec.github.io/middy/reference/middy/_topology_cli/</loc>
       </url>
       <url>
-        <loc>https://rec.github.io/meedee/reference/meedee/_units/</loc>
+        <loc>https://rec.github.io/middy/reference/middy/_transfer_cli/</loc>
       </url>
       <url>
-        <loc>https://rec.github.io/meedee/reference/meedee/_wire/</loc>
+        <loc>https://rec.github.io/middy/reference/middy/_transport/</loc>
       </url>
       <url>
-        <loc>https://rec.github.io/meedee/reference/meedee/_worker/</loc>
+        <loc>https://rec.github.io/middy/reference/middy/_tuning_cli/</loc>
       </url>
       <url>
-        <loc>https://rec.github.io/meedee/reference/meedee/archive/</loc>
+        <loc>https://rec.github.io/middy/reference/middy/_ufor_cli/</loc>
       </url>
       <url>
-        <loc>https://rec.github.io/meedee/reference/meedee/ci/</loc>
+        <loc>https://rec.github.io/middy/reference/middy/_units/</loc>
       </url>
       <url>
-        <loc>https://rec.github.io/meedee/reference/meedee/ci_live/</loc>
+        <loc>https://rec.github.io/middy/reference/middy/_worker/</loc>
       </url>
       <url>
-        <loc>https://rec.github.io/meedee/reference/meedee/cli/</loc>
+        <loc>https://rec.github.io/middy/reference/middy/archive/</loc>
       </url>
       <url>
-        <loc>https://rec.github.io/meedee/reference/meedee/clip/</loc>
+        <loc>https://rec.github.io/middy/reference/middy/ci/</loc>
       </url>
       <url>
-        <loc>https://rec.github.io/meedee/reference/meedee/codecs/</loc>
+        <loc>https://rec.github.io/middy/reference/middy/cli/</loc>
       </url>
       <url>
-        <loc>https://rec.github.io/meedee/reference/meedee/controls/</loc>
+        <loc>https://rec.github.io/middy/reference/middy/clip/</loc>
       </url>
       <url>
-        <loc>https://rec.github.io/meedee/reference/meedee/discovery/</loc>
+        <loc>https://rec.github.io/middy/reference/middy/codecs/</loc>
       </url>
       <url>
-        <loc>https://rec.github.io/meedee/reference/meedee/events/</loc>
+        <loc>https://rec.github.io/middy/reference/middy/controls/</loc>
       </url>
       <url>
-        <loc>https://rec.github.io/meedee/reference/meedee/gm/</loc>
+        <loc>https://rec.github.io/middy/reference/middy/discovery/</loc>
       </url>
       <url>
-        <loc>https://rec.github.io/meedee/reference/meedee/inspection/</loc>
+        <loc>https://rec.github.io/middy/reference/middy/events/</loc>
       </url>
       <url>
-        <loc>https://rec.github.io/meedee/reference/meedee/messages/</loc>
+        <loc>https://rec.github.io/middy/reference/middy/file_io/</loc>
       </url>
       <url>
-        <loc>https://rec.github.io/meedee/reference/meedee/metrics/</loc>
+        <loc>https://rec.github.io/middy/reference/middy/gm/</loc>
       </url>
       <url>
-        <loc>https://rec.github.io/meedee/reference/meedee/midi/</loc>
+        <loc>https://rec.github.io/middy/reference/middy/inspection/</loc>
       </url>
       <url>
-        <loc>https://rec.github.io/meedee/reference/meedee/mpe/</loc>
+        <loc>https://rec.github.io/middy/reference/middy/messages/</loc>
       </url>
       <url>
-        <loc>https://rec.github.io/meedee/reference/meedee/notes/</loc>
+        <loc>https://rec.github.io/middy/reference/middy/metrics/</loc>
       </url>
       <url>
-        <loc>https://rec.github.io/meedee/reference/meedee/routing/</loc>
+        <loc>https://rec.github.io/middy/reference/middy/midi/</loc>
       </url>
       <url>
-        <loc>https://rec.github.io/meedee/reference/meedee/smf/</loc>
+        <loc>https://rec.github.io/middy/reference/middy/mpe/</loc>
       </url>
       <url>
-        <loc>https://rec.github.io/meedee/reference/meedee/syx/</loc>
+        <loc>https://rec.github.io/middy/reference/middy/notes/</loc>
       </url>
       <url>
-        <loc>https://rec.github.io/meedee/reference/meedee/testing/</loc>
+        <loc>https://rec.github.io/middy/reference/middy/routing/</loc>
       </url>
       <url>
-        <loc>https://rec.github.io/meedee/reference/meedee/timecode/</loc>
+        <loc>https://rec.github.io/middy/reference/middy/smf/</loc>
       </url>
       <url>
-        <loc>https://rec.github.io/meedee/reference/meedee/topology/</loc>
+        <loc>https://rec.github.io/middy/reference/middy/sysex/</loc>
       </url>
       <url>
-        <loc>https://rec.github.io/meedee/reference/meedee/transfer/</loc>
+        <loc>https://rec.github.io/middy/reference/middy/testing/</loc>
       </url>
       <url>
-        <loc>https://rec.github.io/meedee/reference/meedee/transfer_input/</loc>
+        <loc>https://rec.github.io/middy/reference/middy/timecode/</loc>
       </url>
       <url>
-        <loc>https://rec.github.io/meedee/reference/meedee/transfer_output/</loc>
+        <loc>https://rec.github.io/middy/reference/middy/topology/</loc>
       </url>
       <url>
-        <loc>https://rec.github.io/meedee/reference/meedee/tuning/</loc>
+        <loc>https://rec.github.io/middy/reference/middy/translation/</loc>
       </url>
       <url>
-        <loc>https://rec.github.io/meedee/reference/meedee/tuning_live/</loc>
+        <loc>https://rec.github.io/middy/reference/middy/tuning/</loc>
       </url>
       <url>
-        <loc>https://rec.github.io/meedee/reference/meedee/ump/</loc>
+        <loc>https://rec.github.io/middy/reference/middy/ump/</loc>
       </url>
       <url>
-        <loc>https://rec.github.io/meedee/reference/meedee/universal/</loc>
+        <loc>https://rec.github.io/middy/reference/middy/universal/</loc>
       </url>
       <url>
-        <loc>https://rec.github.io/meedee/rust-examples/</loc>
+        <loc>https://rec.github.io/middy/reference/middy/universe/</loc>
+      </url>
+      <url>
+        <loc>https://rec.github.io/middy/rust-examples/</loc>
+      </url>
+      <url>
+        <loc>https://rec.github.io/middy/sysex-dumps/</loc>
+      </url>
+      <url>
+        <loc>https://rec.github.io/middy/tuning/</loc>
       </url>
 </urlset>

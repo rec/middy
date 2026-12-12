@@ -1,0 +1,7272 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Python bindings for the middy Rust MIDI toolkit">
+      
+      
+      
+        <link rel="canonical" href="https://rec.github.io/middy/reference/middy/ump/">
+      
+      
+      
+        <link rel="prev" href="../tuning/">
+      
+      
+        <link rel="next" href="../universal/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../../assets/images/favicon.png">
+      <meta name="generator" content="zensical-0.0.74">
+    
+    
+      
+        <title>ump - middy</title>
+      
+    
+    
+      
+        
+      
+      <link rel="stylesheet" href="../../../assets/stylesheets/modern/main.4ab2de0c.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Inter:300,300i,400,400i,500,500i,700,700i%7CJetBrains+Mono:400,400i,700,700i&amp;display=fallback">
+        <style>:root{--md-text-font:"Inter";--md-code-font:"JetBrains Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("../../..",location),__md_scope.pathname.endsWith("/")||(__md_scope=new URL(__md_scope.pathname+"/",location)),__md_hash=e=>[...e].reduce(((e,t)=>(e<<5)-e+t.charCodeAt(0)),0),__md_get=(e,t=localStorage,_=__md_scope)=>JSON.parse(t.getItem(_.pathname+"."+e)),__md_set=(e,t,_=localStorage,a=__md_scope)=>{try{_.setItem(a.pathname+"."+e,JSON.stringify(t))}catch(e){}},document.documentElement.setAttribute("data-platform",navigator.platform)</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    <body dir="ltr">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer" aria-hidden="true"></label>
+    <div data-md-component="skip">
+      <a href="#__skip" class="md-skip">
+        Skip to content
+      </a>
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../../.." title="middy" class="md-header__button md-logo" aria-label="middy" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-book-open" viewBox="0 0 24 24"><path d="M12 5v16M20.001 19A2 2 0 0 0 22 17V5a2 2 0 0 0-1.999-2L16 3.002A5 5 0 0 0 12 5a5 5 0 0 0-4-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 1.999 2H8a5 5 0 0 1 4 2 5 5 0 0 1 4-2z"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-menu" viewBox="0 0 24 24"><path d="M4 5h16M4 12h16M4 19h16"/></svg>
+      <span class="md-visually-hidden">Navigation</span>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            middy
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              ump
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-search" viewBox="0 0 24 24"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></svg>
+          <span class="md-visually-hidden">Search</span>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog" aria-label="Search">
+  <button type="button" class="md-search__button">
+    Search
+  </button>
+</div>
+      
+    
+    <div class="md-header__source">
+      
+    </div>
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../../.." title="middy" class="md-nav__button md-logo" aria-label="middy" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-book-open" viewBox="0 0 24 24"><path d="M12 5v16M20.001 19A2 2 0 0 0 22 17V5a2 2 0 0 0-1.999-2L16 3.002A5 5 0 0 0 12 5a5 5 0 0 0-4-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 1.999 2H8a5 5 0 0 1 4 2 5 5 0 0 1 4-2z"/></svg>
+
+    </a>
+    middy
+  </label>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  middy
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../archive-format/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Record and replay a performance
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../examples/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Play notes in Python
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../files/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Play and transpose a MIDI file
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../input/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Route a keyboard
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../rust-examples/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Play notes in Rust
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../sysex-dumps/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Back up and restore an instrument
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../tuning/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Tune individual keys
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_9" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_9" id="__nav_9_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  API Reference
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_9_label" aria-expanded="true">
+            <label class="md-nav__title" for="__nav_9">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  API Reference
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+    
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_9_1" checked>
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  middy
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_9_1" id="__nav_9_1_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_9_1_label" aria-expanded="true">
+            <label class="md-nav__title" for="__nav_9_1">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  middy
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../_ci_cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  _ci_cli
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../_cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  _cli
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../_clients/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  _clients
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../_core/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  _core
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../_errors/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  _errors
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../_monitor/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  _monitor
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../_native/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  _native
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../_patch/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  _patch
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../_playback/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  _playback
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../_resource/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  _resource
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../_routing_cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  _routing_cli
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../_topology_cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  _topology_cli
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../_transfer_cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  _transfer_cli
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../_transport/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  _transport
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../_tuning_cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  _tuning_cli
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../_ufor_cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  _ufor_cli
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../_units/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  _units
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../_worker/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  _worker
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../archive/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  archive
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ci/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  ci
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  cli
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../clip/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  clip
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../codecs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  codecs
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../controls/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  controls
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../discovery/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  discovery
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../events/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  events
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../file_io/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  file_io
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../gm/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  gm
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../inspection/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  inspection
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../messages/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  messages
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../metrics/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  metrics
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../midi/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  midi
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../mpe/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  mpe
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../notes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  notes
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../routing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  routing
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../smf/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  smf
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sysex/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  sysex
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../testing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  testing
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../timecode/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  timecode
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../topology/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  topology
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../translation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  translation
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tuning/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  tuning
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      
+      
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  ump
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="././" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  ump
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#middy.ump" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        ump
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.ump.Noop" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Noop
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Noop">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.Noop.replace" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        replace
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.ump.JrClock" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        JrClock
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="JrClock">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.JrClock.ticks" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        ticks
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.JrClock.replace" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        replace
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.ump.JrTimestamp" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        JrTimestamp
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="JrTimestamp">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.JrTimestamp.ticks" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        ticks
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.JrTimestamp.replace" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        replace
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.ump.DeltaClockstampTicksPerQuarter" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        DeltaClockstampTicksPerQuarter
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="DeltaClockstampTicksPerQuarter">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.DeltaClockstampTicksPerQuarter.ticks" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        ticks
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.DeltaClockstampTicksPerQuarter.replace" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        replace
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.ump.DeltaClockstamp" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        DeltaClockstamp
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="DeltaClockstamp">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.DeltaClockstamp.ticks" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        ticks
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.DeltaClockstamp.replace" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        replace
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.ump.SysEx7Packet" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        SysEx7Packet
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="SysEx7Packet">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.SysEx7Packet.group" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        group
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.SysEx7Packet.format" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        format
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.SysEx7Packet.data" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        data
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.SysEx7Packet.replace" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        replace
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.ump.SysEx8Packet" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        SysEx8Packet
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="SysEx8Packet">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.SysEx8Packet.group" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        group
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.SysEx8Packet.format" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        format
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.SysEx8Packet.stream_id" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        stream_id
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.SysEx8Packet.data" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        data
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.SysEx8Packet.aborted" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        aborted
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.SysEx8Packet.replace" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        replace
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.ump.MixedDataSet" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        MixedDataSet
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="MixedDataSet">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.MixedDataSet.group" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        group
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.MixedDataSet.header" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        header
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.MixedDataSet.mds_id" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        mds_id
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.MixedDataSet.data" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        data
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.MixedDataSet.replace" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        replace
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.ump.FlexData" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        FlexData
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="FlexData">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.FlexData.group" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        group
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.FlexData.format" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        format
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.FlexData.channel" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        channel
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.FlexData.status_bank" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        status_bank
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.FlexData.status" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        status
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.FlexData.data" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        data
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.FlexData.replace" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        replace
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.ump.StreamMessage" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        StreamMessage
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="StreamMessage">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.StreamMessage.format" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        format
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.StreamMessage.status" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        status
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.StreamMessage.data" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        data
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.StreamMessage.replace" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        replace
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.ump.OpaquePacket" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        OpaquePacket
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="OpaquePacket">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.OpaquePacket.words" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        words
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.OpaquePacket.replace" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        replace
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.ump.DecodeDiagnostic" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        DecodeDiagnostic
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="DecodeDiagnostic">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.DecodeDiagnostic.word_offset" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        word_offset
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.DecodeDiagnostic.reason" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        reason
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.ump.Decoder" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Decoder
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Decoder">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.Decoder.feed" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        feed
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.Decoder.finish" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        finish
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.Decoder.reset" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        reset
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.ump.DataKind" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        DataKind
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="DataKind">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.DataKind.SysEx7" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        SysEx7
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.DataKind.SysEx8" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        SysEx8
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.DataKind.FlexData" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        FlexData
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.DataKind.StreamText" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        StreamText
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.ump.AssemblyDiagnostic" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        AssemblyDiagnostic
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="AssemblyDiagnostic">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.AssemblyDiagnostic.Interrupted" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Interrupted
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.AssemblyDiagnostic.UnexpectedContinuation" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        UnexpectedContinuation
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.AssemblyDiagnostic.Aborted" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Aborted
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.AssemblyDiagnostic.PayloadLimit" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        PayloadLimit
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.AssemblyDiagnostic.StreamLimit" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        StreamLimit
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.AssemblyDiagnostic.MalformedText" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        MalformedText
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.AssemblyDiagnostic.TooManyPackets" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        TooManyPackets
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.AssemblyDiagnostic.Truncated" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Truncated
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.ump.AssembledData" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        AssembledData
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="AssembledData">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.AssembledData.kind" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        kind
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.AssembledData.group" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        group
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.AssembledData.channel" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        channel
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.AssembledData.stream_id" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        stream_id
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.AssembledData.function_block" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        function_block
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.AssembledData.status_bank" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        status_bank
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.AssembledData.status" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        status
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.AssembledData.data" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        data
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.AssembledData.text" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        text
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.ump.Capabilities" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Capabilities
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Capabilities">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.Capabilities.midi1" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        midi1
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.Capabilities.midi2" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        midi2
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.Capabilities.sysex8_streams" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        sysex8_streams
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.Capabilities.supports" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        supports
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.Capabilities.replace" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        replace
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.ump.Assembler" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Assembler
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Assembler">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.Assembler.retained_bytes" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        retained_bytes
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.Assembler.active_streams" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        active_streams
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.Assembler.feed" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        feed
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.Assembler.reset" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        reset
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.Assembler.finish" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        finish
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.ump.encode" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        encode
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.ump.decode" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        decode
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.ump.bytes_to_words" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        bytes_to_words
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.ump.words_to_bytes" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        words_to_bytes
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.ump.packetize_sysex7" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        packetize_sysex7
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.ump.packetize_sysex8" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        packetize_sysex8
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.ump.packetize_flex_text" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        packetize_flex_text
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.ump.packetize_stream_text" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        packetize_stream_text
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.ump.tempo" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        tempo
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.ump.time_signature" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        time_signature
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.ump.metronome" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        metronome
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.ump.key_signature" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        key_signature
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.ump.endpoint_discovery" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        endpoint_discovery
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.ump.endpoint_info" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        endpoint_info
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.ump.device_identity" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        device_identity
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.ump.stream_configuration" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        stream_configuration
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.ump.function_block_discovery" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        function_block_discovery
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.ump.function_block_info" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        function_block_info
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.ump.start_of_clip" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        start_of_clip
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.ump.end_of_clip" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        end_of_clip
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.ump.word_count" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        word_count
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../universal/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  universal
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../universe/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  universe
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  
+                    
+                    
+                    
+                    
+                      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+                      <div class="md-sidebar-button__wrapper">
+                        <label class="md-sidebar-button" for="__toc"></label>
+                      </div>
+                    
+                  
+                  <div class="md-sidebar__inner">
+                    
+
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#middy.ump" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        ump
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.ump.Noop" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Noop
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Noop">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.Noop.replace" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        replace
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.ump.JrClock" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        JrClock
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="JrClock">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.JrClock.ticks" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        ticks
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.JrClock.replace" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        replace
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.ump.JrTimestamp" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        JrTimestamp
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="JrTimestamp">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.JrTimestamp.ticks" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        ticks
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.JrTimestamp.replace" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        replace
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.ump.DeltaClockstampTicksPerQuarter" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        DeltaClockstampTicksPerQuarter
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="DeltaClockstampTicksPerQuarter">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.DeltaClockstampTicksPerQuarter.ticks" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        ticks
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.DeltaClockstampTicksPerQuarter.replace" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        replace
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.ump.DeltaClockstamp" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        DeltaClockstamp
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="DeltaClockstamp">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.DeltaClockstamp.ticks" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        ticks
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.DeltaClockstamp.replace" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        replace
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.ump.SysEx7Packet" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        SysEx7Packet
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="SysEx7Packet">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.SysEx7Packet.group" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        group
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.SysEx7Packet.format" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        format
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.SysEx7Packet.data" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        data
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.SysEx7Packet.replace" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        replace
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.ump.SysEx8Packet" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        SysEx8Packet
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="SysEx8Packet">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.SysEx8Packet.group" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        group
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.SysEx8Packet.format" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        format
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.SysEx8Packet.stream_id" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        stream_id
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.SysEx8Packet.data" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        data
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.SysEx8Packet.aborted" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        aborted
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.SysEx8Packet.replace" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        replace
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.ump.MixedDataSet" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        MixedDataSet
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="MixedDataSet">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.MixedDataSet.group" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        group
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.MixedDataSet.header" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        header
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.MixedDataSet.mds_id" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        mds_id
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.MixedDataSet.data" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        data
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.MixedDataSet.replace" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        replace
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.ump.FlexData" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        FlexData
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="FlexData">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.FlexData.group" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        group
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.FlexData.format" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        format
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.FlexData.channel" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        channel
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.FlexData.status_bank" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        status_bank
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.FlexData.status" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        status
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.FlexData.data" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        data
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.FlexData.replace" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        replace
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.ump.StreamMessage" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        StreamMessage
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="StreamMessage">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.StreamMessage.format" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        format
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.StreamMessage.status" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        status
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.StreamMessage.data" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        data
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.StreamMessage.replace" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        replace
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.ump.OpaquePacket" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        OpaquePacket
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="OpaquePacket">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.OpaquePacket.words" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        words
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.OpaquePacket.replace" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        replace
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.ump.DecodeDiagnostic" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        DecodeDiagnostic
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="DecodeDiagnostic">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.DecodeDiagnostic.word_offset" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        word_offset
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.DecodeDiagnostic.reason" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        reason
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.ump.Decoder" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Decoder
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Decoder">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.Decoder.feed" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        feed
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.Decoder.finish" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        finish
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.Decoder.reset" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        reset
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.ump.DataKind" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        DataKind
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="DataKind">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.DataKind.SysEx7" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        SysEx7
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.DataKind.SysEx8" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        SysEx8
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.DataKind.FlexData" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        FlexData
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.DataKind.StreamText" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        StreamText
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.ump.AssemblyDiagnostic" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        AssemblyDiagnostic
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="AssemblyDiagnostic">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.AssemblyDiagnostic.Interrupted" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Interrupted
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.AssemblyDiagnostic.UnexpectedContinuation" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        UnexpectedContinuation
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.AssemblyDiagnostic.Aborted" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Aborted
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.AssemblyDiagnostic.PayloadLimit" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        PayloadLimit
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.AssemblyDiagnostic.StreamLimit" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        StreamLimit
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.AssemblyDiagnostic.MalformedText" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        MalformedText
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.AssemblyDiagnostic.TooManyPackets" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        TooManyPackets
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.AssemblyDiagnostic.Truncated" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Truncated
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.ump.AssembledData" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        AssembledData
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="AssembledData">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.AssembledData.kind" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        kind
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.AssembledData.group" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        group
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.AssembledData.channel" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        channel
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.AssembledData.stream_id" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        stream_id
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.AssembledData.function_block" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        function_block
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.AssembledData.status_bank" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        status_bank
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.AssembledData.status" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        status
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.AssembledData.data" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        data
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.AssembledData.text" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        text
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.ump.Capabilities" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Capabilities
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Capabilities">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.Capabilities.midi1" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        midi1
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.Capabilities.midi2" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        midi2
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.Capabilities.sysex8_streams" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        sysex8_streams
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.Capabilities.supports" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        supports
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.Capabilities.replace" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        replace
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.ump.Assembler" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Assembler
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Assembler">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.Assembler.retained_bytes" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        retained_bytes
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.Assembler.active_streams" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        active_streams
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.Assembler.feed" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        feed
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.Assembler.reset" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        reset
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#middy.ump.Assembler.finish" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        finish
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.ump.encode" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        encode
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.ump.decode" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        decode
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.ump.bytes_to_words" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        bytes_to_words
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.ump.words_to_bytes" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        words_to_bytes
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.ump.packetize_sysex7" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        packetize_sysex7
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.ump.packetize_sysex8" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        packetize_sysex8
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.ump.packetize_flex_text" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        packetize_flex_text
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.ump.packetize_stream_text" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        packetize_stream_text
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.ump.tempo" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        tempo
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.ump.time_signature" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        time_signature
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.ump.metronome" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        metronome
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.ump.key_signature" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        key_signature
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.ump.endpoint_discovery" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        endpoint_discovery
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.ump.endpoint_info" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        endpoint_info
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.ump.device_identity" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        device_identity
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.ump.stream_configuration" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        stream_configuration
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.ump.function_block_discovery" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        function_block_discovery
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.ump.function_block_info" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        function_block_info
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.ump.start_of_clip" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        start_of_clip
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.ump.end_of_clip" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        end_of_clip
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#middy.ump.word_count" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        word_count
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                <a id="__skip" tabindex="-1"></a>
+                
+                  
+
+
+  <h1>ump</h1>
+
+<div class="doc doc-object doc-module">
+
+
+
+<a id="middy.ump"></a>
+    <div class="doc doc-contents first">
+
+        <p>Pure UMP/MIDI 2.0 values and codecs, without MIDI runtime initialization.</p>
+
+
+
+
+
+
+
+
+
+
+<div class="doc doc-children">
+
+
+
+
+
+
+
+
+
+<div class="doc doc-object doc-class">
+
+
+
+<h2 id="middy.ump.Noop" class="doc doc-heading">
+            <code>Noop</code>
+
+
+<a href="#middy.ump.Noop" class="headerlink" title="Permanent link">&para;</a></h2>
+
+
+    <div class="doc doc-contents ">
+            <p class="doc doc-class-bases">
+              Bases: <code><a class="autorefs autorefs-internal" title="Message (middy.messages.Message)" href="../messages/#middy.messages.Message">Message</a></code></p>
+
+
+
+
+
+
+
+
+
+
+              <details class="mkdocstrings-source">
+                <summary>Source code in <code>middy/ump.py</code></summary>
+                <div class="language-python highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#middy.ump.Noop--source--__codelineno-0-8">8</a></span></pre></div></td><td class="code"><div><pre><span></span><code><span id="middy.ump.Noop--source--__span-0-8"><a id="middy.ump.Noop--source--__codelineno-0-8" name="middy.ump.Noop--source--__codelineno-0-8"></a><span class="k">del</span> <span class="n">sys</span><span class="p">,</span> <span class="n">_core</span><span class="p">,</span> <span class="n">messages</span>
+</span></code></pre></div></td></tr></table></div>
+              </details>
+
+
+
+<div class="doc doc-children">
+
+
+
+
+
+
+
+
+
+
+<div class="doc doc-object doc-function">
+
+
+<h3 id="middy.ump.Noop.replace" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">replace</span><span class="p">(</span><span class="o">**</span><span class="n">changes</span><span class="p">:</span> <span class="nb">object</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Noop</span></code>
+
+<a href="#middy.ump.Noop.replace" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+
+    </div>
+
+</div>
+
+
+
+  </div>
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-class">
+
+
+
+<h2 id="middy.ump.JrClock" class="doc doc-heading">
+            <code>JrClock</code>
+
+
+<a href="#middy.ump.JrClock" class="headerlink" title="Permanent link">&para;</a></h2>
+
+
+    <div class="doc doc-contents ">
+            <p class="doc doc-class-bases">
+              Bases: <code><a class="autorefs autorefs-internal" title="Message (middy.messages.Message)" href="../messages/#middy.messages.Message">Message</a></code></p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+<div class="doc doc-children">
+
+
+
+
+
+
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.ump.JrClock.ticks" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">ticks</span><span class="p">:</span> <span class="nb">int</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#middy.ump.JrClock.ticks" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+
+
+
+<div class="doc doc-object doc-function">
+
+
+<h3 id="middy.ump.JrClock.replace" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">replace</span><span class="p">(</span><span class="o">**</span><span class="n">changes</span><span class="p">:</span> <span class="nb">object</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">JrClock</span></code>
+
+<a href="#middy.ump.JrClock.replace" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+
+    </div>
+
+</div>
+
+
+
+  </div>
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-class">
+
+
+
+<h2 id="middy.ump.JrTimestamp" class="doc doc-heading">
+            <code>JrTimestamp</code>
+
+
+<a href="#middy.ump.JrTimestamp" class="headerlink" title="Permanent link">&para;</a></h2>
+
+
+    <div class="doc doc-contents ">
+            <p class="doc doc-class-bases">
+              Bases: <code><a class="autorefs autorefs-internal" title="Message (middy.messages.Message)" href="../messages/#middy.messages.Message">Message</a></code></p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+<div class="doc doc-children">
+
+
+
+
+
+
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.ump.JrTimestamp.ticks" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">ticks</span><span class="p">:</span> <span class="nb">int</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#middy.ump.JrTimestamp.ticks" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+
+
+
+<div class="doc doc-object doc-function">
+
+
+<h3 id="middy.ump.JrTimestamp.replace" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">replace</span><span class="p">(</span><span class="o">**</span><span class="n">changes</span><span class="p">:</span> <span class="nb">object</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">JrTimestamp</span></code>
+
+<a href="#middy.ump.JrTimestamp.replace" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+
+    </div>
+
+</div>
+
+
+
+  </div>
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-class">
+
+
+
+<h2 id="middy.ump.DeltaClockstampTicksPerQuarter" class="doc doc-heading">
+            <code>DeltaClockstampTicksPerQuarter</code>
+
+
+<a href="#middy.ump.DeltaClockstampTicksPerQuarter" class="headerlink" title="Permanent link">&para;</a></h2>
+
+
+    <div class="doc doc-contents ">
+            <p class="doc doc-class-bases">
+              Bases: <code><a class="autorefs autorefs-internal" title="Message (middy.messages.Message)" href="../messages/#middy.messages.Message">Message</a></code></p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+<div class="doc doc-children">
+
+
+
+
+
+
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.ump.DeltaClockstampTicksPerQuarter.ticks" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">ticks</span><span class="p">:</span> <span class="nb">int</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#middy.ump.DeltaClockstampTicksPerQuarter.ticks" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+
+
+
+<div class="doc doc-object doc-function">
+
+
+<h3 id="middy.ump.DeltaClockstampTicksPerQuarter.replace" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">replace</span><span class="p">(</span><span class="o">**</span><span class="n">changes</span><span class="p">:</span> <span class="nb">object</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">DeltaClockstampTicksPerQuarter</span></code>
+
+<a href="#middy.ump.DeltaClockstampTicksPerQuarter.replace" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+
+    </div>
+
+</div>
+
+
+
+  </div>
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-class">
+
+
+
+<h2 id="middy.ump.DeltaClockstamp" class="doc doc-heading">
+            <code>DeltaClockstamp</code>
+
+
+<a href="#middy.ump.DeltaClockstamp" class="headerlink" title="Permanent link">&para;</a></h2>
+
+
+    <div class="doc doc-contents ">
+            <p class="doc doc-class-bases">
+              Bases: <code><a class="autorefs autorefs-internal" title="Message (middy.messages.Message)" href="../messages/#middy.messages.Message">Message</a></code></p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+<div class="doc doc-children">
+
+
+
+
+
+
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.ump.DeltaClockstamp.ticks" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">ticks</span><span class="p">:</span> <span class="nb">int</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#middy.ump.DeltaClockstamp.ticks" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+
+
+
+<div class="doc doc-object doc-function">
+
+
+<h3 id="middy.ump.DeltaClockstamp.replace" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">replace</span><span class="p">(</span><span class="o">**</span><span class="n">changes</span><span class="p">:</span> <span class="nb">object</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">DeltaClockstamp</span></code>
+
+<a href="#middy.ump.DeltaClockstamp.replace" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+
+    </div>
+
+</div>
+
+
+
+  </div>
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-class">
+
+
+
+<h2 id="middy.ump.SysEx7Packet" class="doc doc-heading">
+            <code>SysEx7Packet</code>
+
+
+<a href="#middy.ump.SysEx7Packet" class="headerlink" title="Permanent link">&para;</a></h2>
+
+
+    <div class="doc doc-contents ">
+            <p class="doc doc-class-bases">
+              Bases: <code><a class="autorefs autorefs-internal" title="Message (middy.messages.Message)" href="../messages/#middy.messages.Message">Message</a></code></p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+<div class="doc doc-children">
+
+
+
+
+
+
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.ump.SysEx7Packet.group" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">group</span><span class="p">:</span> <span class="nb">int</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#middy.ump.SysEx7Packet.group" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.ump.SysEx7Packet.format" class="doc doc-heading">
+            <code class="highlight language-python"><span class="nb">format</span><span class="p">:</span> <span class="nb">int</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#middy.ump.SysEx7Packet.format" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.ump.SysEx7Packet.data" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">data</span><span class="p">:</span> <span class="nb">bytes</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#middy.ump.SysEx7Packet.data" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+
+
+
+<div class="doc doc-object doc-function">
+
+
+<h3 id="middy.ump.SysEx7Packet.replace" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">replace</span><span class="p">(</span><span class="o">**</span><span class="n">changes</span><span class="p">:</span> <span class="nb">object</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">SysEx7Packet</span></code>
+
+<a href="#middy.ump.SysEx7Packet.replace" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+
+    </div>
+
+</div>
+
+
+
+  </div>
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-class">
+
+
+
+<h2 id="middy.ump.SysEx8Packet" class="doc doc-heading">
+            <code>SysEx8Packet</code>
+
+
+<a href="#middy.ump.SysEx8Packet" class="headerlink" title="Permanent link">&para;</a></h2>
+
+
+    <div class="doc doc-contents ">
+            <p class="doc doc-class-bases">
+              Bases: <code><a class="autorefs autorefs-internal" title="Message (middy.messages.Message)" href="../messages/#middy.messages.Message">Message</a></code></p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+<div class="doc doc-children">
+
+
+
+
+
+
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.ump.SysEx8Packet.group" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">group</span><span class="p">:</span> <span class="nb">int</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#middy.ump.SysEx8Packet.group" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.ump.SysEx8Packet.format" class="doc doc-heading">
+            <code class="highlight language-python"><span class="nb">format</span><span class="p">:</span> <span class="nb">int</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#middy.ump.SysEx8Packet.format" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.ump.SysEx8Packet.stream_id" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">stream_id</span><span class="p">:</span> <span class="nb">int</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#middy.ump.SysEx8Packet.stream_id" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.ump.SysEx8Packet.data" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">data</span><span class="p">:</span> <span class="nb">bytes</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#middy.ump.SysEx8Packet.data" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.ump.SysEx8Packet.aborted" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">aborted</span><span class="p">:</span> <span class="nb">bool</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#middy.ump.SysEx8Packet.aborted" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+
+
+
+<div class="doc doc-object doc-function">
+
+
+<h3 id="middy.ump.SysEx8Packet.replace" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">replace</span><span class="p">(</span><span class="o">**</span><span class="n">changes</span><span class="p">:</span> <span class="nb">object</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">SysEx8Packet</span></code>
+
+<a href="#middy.ump.SysEx8Packet.replace" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+
+    </div>
+
+</div>
+
+
+
+  </div>
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-class">
+
+
+
+<h2 id="middy.ump.MixedDataSet" class="doc doc-heading">
+            <code>MixedDataSet</code>
+
+
+<a href="#middy.ump.MixedDataSet" class="headerlink" title="Permanent link">&para;</a></h2>
+
+
+    <div class="doc doc-contents ">
+            <p class="doc doc-class-bases">
+              Bases: <code><a class="autorefs autorefs-internal" title="Message (middy.messages.Message)" href="../messages/#middy.messages.Message">Message</a></code></p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+<div class="doc doc-children">
+
+
+
+
+
+
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.ump.MixedDataSet.group" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">group</span><span class="p">:</span> <span class="nb">int</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#middy.ump.MixedDataSet.group" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.ump.MixedDataSet.header" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">header</span><span class="p">:</span> <span class="nb">bool</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#middy.ump.MixedDataSet.header" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.ump.MixedDataSet.mds_id" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">mds_id</span><span class="p">:</span> <span class="nb">int</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#middy.ump.MixedDataSet.mds_id" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.ump.MixedDataSet.data" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">data</span><span class="p">:</span> <span class="nb">bytes</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#middy.ump.MixedDataSet.data" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+
+
+
+<div class="doc doc-object doc-function">
+
+
+<h3 id="middy.ump.MixedDataSet.replace" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">replace</span><span class="p">(</span><span class="o">**</span><span class="n">changes</span><span class="p">:</span> <span class="nb">object</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">MixedDataSet</span></code>
+
+<a href="#middy.ump.MixedDataSet.replace" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+
+    </div>
+
+</div>
+
+
+
+  </div>
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-class">
+
+
+
+<h2 id="middy.ump.FlexData" class="doc doc-heading">
+            <code>FlexData</code>
+
+
+<a href="#middy.ump.FlexData" class="headerlink" title="Permanent link">&para;</a></h2>
+
+
+    <div class="doc doc-contents ">
+            <p class="doc doc-class-bases">
+              Bases: <code><a class="autorefs autorefs-internal" title="Message (middy.messages.Message)" href="../messages/#middy.messages.Message">Message</a></code></p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+<div class="doc doc-children">
+
+
+
+
+
+
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.ump.FlexData.group" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">group</span><span class="p">:</span> <span class="nb">int</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#middy.ump.FlexData.group" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.ump.FlexData.format" class="doc doc-heading">
+            <code class="highlight language-python"><span class="nb">format</span><span class="p">:</span> <span class="nb">int</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#middy.ump.FlexData.format" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.ump.FlexData.channel" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">channel</span><span class="p">:</span> <span class="nb">int</span> <span class="o">|</span> <span class="kc">None</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#middy.ump.FlexData.channel" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.ump.FlexData.status_bank" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">status_bank</span><span class="p">:</span> <span class="nb">int</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#middy.ump.FlexData.status_bank" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.ump.FlexData.status" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">status</span><span class="p">:</span> <span class="nb">int</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#middy.ump.FlexData.status" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.ump.FlexData.data" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">data</span><span class="p">:</span> <span class="nb">tuple</span><span class="p">[</span><span class="nb">int</span><span class="p">,</span> <span class="o">...</span><span class="p">]</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#middy.ump.FlexData.data" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+
+
+
+<div class="doc doc-object doc-function">
+
+
+<h3 id="middy.ump.FlexData.replace" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">replace</span><span class="p">(</span><span class="o">**</span><span class="n">changes</span><span class="p">:</span> <span class="nb">object</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">FlexData</span></code>
+
+<a href="#middy.ump.FlexData.replace" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+
+    </div>
+
+</div>
+
+
+
+  </div>
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-class">
+
+
+
+<h2 id="middy.ump.StreamMessage" class="doc doc-heading">
+            <code>StreamMessage</code>
+
+
+<a href="#middy.ump.StreamMessage" class="headerlink" title="Permanent link">&para;</a></h2>
+
+
+    <div class="doc doc-contents ">
+            <p class="doc doc-class-bases">
+              Bases: <code><a class="autorefs autorefs-internal" title="Message (middy.messages.Message)" href="../messages/#middy.messages.Message">Message</a></code></p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+<div class="doc doc-children">
+
+
+
+
+
+
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.ump.StreamMessage.format" class="doc doc-heading">
+            <code class="highlight language-python"><span class="nb">format</span><span class="p">:</span> <span class="nb">int</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#middy.ump.StreamMessage.format" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.ump.StreamMessage.status" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">status</span><span class="p">:</span> <span class="nb">int</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#middy.ump.StreamMessage.status" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.ump.StreamMessage.data" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">data</span><span class="p">:</span> <span class="nb">bytes</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#middy.ump.StreamMessage.data" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+
+
+
+<div class="doc doc-object doc-function">
+
+
+<h3 id="middy.ump.StreamMessage.replace" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">replace</span><span class="p">(</span><span class="o">**</span><span class="n">changes</span><span class="p">:</span> <span class="nb">object</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">StreamMessage</span></code>
+
+<a href="#middy.ump.StreamMessage.replace" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+
+    </div>
+
+</div>
+
+
+
+  </div>
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-class">
+
+
+
+<h2 id="middy.ump.OpaquePacket" class="doc doc-heading">
+            <code>OpaquePacket</code>
+
+
+<a href="#middy.ump.OpaquePacket" class="headerlink" title="Permanent link">&para;</a></h2>
+
+
+    <div class="doc doc-contents ">
+            <p class="doc doc-class-bases">
+              Bases: <code><a class="autorefs autorefs-internal" title="Message (middy.messages.Message)" href="../messages/#middy.messages.Message">Message</a></code></p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+<div class="doc doc-children">
+
+
+
+
+
+
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.ump.OpaquePacket.words" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">words</span><span class="p">:</span> <span class="nb">tuple</span><span class="p">[</span><span class="nb">int</span><span class="p">,</span> <span class="o">...</span><span class="p">]</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#middy.ump.OpaquePacket.words" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+
+
+
+<div class="doc doc-object doc-function">
+
+
+<h3 id="middy.ump.OpaquePacket.replace" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">replace</span><span class="p">(</span><span class="o">**</span><span class="n">changes</span><span class="p">:</span> <span class="nb">object</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">OpaquePacket</span></code>
+
+<a href="#middy.ump.OpaquePacket.replace" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+
+    </div>
+
+</div>
+
+
+
+  </div>
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-class">
+
+
+
+<h2 id="middy.ump.DecodeDiagnostic" class="doc doc-heading">
+            <code>DecodeDiagnostic</code>
+
+
+<a href="#middy.ump.DecodeDiagnostic" class="headerlink" title="Permanent link">&para;</a></h2>
+
+
+    <div class="doc doc-contents ">
+
+
+
+
+
+
+
+
+
+
+
+
+
+<div class="doc doc-children">
+
+
+
+
+
+
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.ump.DecodeDiagnostic.word_offset" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">word_offset</span><span class="p">:</span> <span class="nb">int</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#middy.ump.DecodeDiagnostic.word_offset" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.ump.DecodeDiagnostic.reason" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">reason</span><span class="p">:</span> <span class="nb">str</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#middy.ump.DecodeDiagnostic.reason" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+
+
+
+
+
+  </div>
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-class">
+
+
+
+<h2 id="middy.ump.Decoder" class="doc doc-heading">
+            <code>Decoder</code>
+
+
+<a href="#middy.ump.Decoder" class="headerlink" title="Permanent link">&para;</a></h2>
+
+
+    <div class="doc doc-contents ">
+
+
+
+
+
+
+
+
+
+
+
+
+
+<div class="doc doc-children">
+
+
+
+
+
+
+
+
+
+
+<div class="doc doc-object doc-function">
+
+
+<h3 id="middy.ump.Decoder.feed" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">feed</span><span class="p">(</span><span class="n">words</span><span class="p">:</span> <span class="nb">list</span><span class="p">[</span><span class="nb">int</span><span class="p">]</span> <span class="o">|</span> <span class="nb">tuple</span><span class="p">[</span><span class="nb">int</span><span class="p">,</span> <span class="o">...</span><span class="p">])</span> <span class="o">-&gt;</span> <span class="nb">list</span><span class="p">[</span><span class="n">Message</span> <span class="o">|</span> <span class="n">DecodeDiagnostic</span><span class="p">]</span></code>
+
+<a href="#middy.ump.Decoder.feed" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h3 id="middy.ump.Decoder.finish" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">finish</span><span class="p">()</span> <span class="o">-&gt;</span> <span class="nb">list</span><span class="p">[</span><span class="n">Message</span> <span class="o">|</span> <span class="n">DecodeDiagnostic</span><span class="p">]</span></code>
+
+<a href="#middy.ump.Decoder.finish" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h3 id="middy.ump.Decoder.reset" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">reset</span><span class="p">()</span> <span class="o">-&gt;</span> <span class="kc">None</span></code>
+
+<a href="#middy.ump.Decoder.reset" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+
+    </div>
+
+</div>
+
+
+
+  </div>
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-class">
+
+
+
+<h2 id="middy.ump.DataKind" class="doc doc-heading">
+            <code>DataKind</code>
+
+
+<a href="#middy.ump.DataKind" class="headerlink" title="Permanent link">&para;</a></h2>
+
+
+    <div class="doc doc-contents ">
+            <p class="doc doc-class-bases">
+              Bases: <code><span title="enum.Enum">Enum</span></code></p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+<div class="doc doc-children">
+
+
+
+
+
+
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.ump.DataKind.SysEx7" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">SysEx7</span> <span class="o">=</span> <span class="o">...</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-class-attribute"><code>class-attribute</code></small>
+      <small class="doc doc-label doc-label-instance-attribute"><code>instance-attribute</code></small>
+  </span>
+
+<a href="#middy.ump.DataKind.SysEx7" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.ump.DataKind.SysEx8" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">SysEx8</span> <span class="o">=</span> <span class="o">...</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-class-attribute"><code>class-attribute</code></small>
+      <small class="doc doc-label doc-label-instance-attribute"><code>instance-attribute</code></small>
+  </span>
+
+<a href="#middy.ump.DataKind.SysEx8" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.ump.DataKind.FlexData" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">FlexData</span> <span class="o">=</span> <span class="o">...</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-class-attribute"><code>class-attribute</code></small>
+      <small class="doc doc-label doc-label-instance-attribute"><code>instance-attribute</code></small>
+  </span>
+
+<a href="#middy.ump.DataKind.FlexData" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.ump.DataKind.StreamText" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">StreamText</span> <span class="o">=</span> <span class="o">...</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-class-attribute"><code>class-attribute</code></small>
+      <small class="doc doc-label doc-label-instance-attribute"><code>instance-attribute</code></small>
+  </span>
+
+<a href="#middy.ump.DataKind.StreamText" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+
+
+
+
+
+  </div>
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-class">
+
+
+
+<h2 id="middy.ump.AssemblyDiagnostic" class="doc doc-heading">
+            <code>AssemblyDiagnostic</code>
+
+
+<a href="#middy.ump.AssemblyDiagnostic" class="headerlink" title="Permanent link">&para;</a></h2>
+
+
+    <div class="doc doc-contents ">
+            <p class="doc doc-class-bases">
+              Bases: <code><span title="enum.Enum">Enum</span></code></p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+<div class="doc doc-children">
+
+
+
+
+
+
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.ump.AssemblyDiagnostic.Interrupted" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">Interrupted</span> <span class="o">=</span> <span class="o">...</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-class-attribute"><code>class-attribute</code></small>
+      <small class="doc doc-label doc-label-instance-attribute"><code>instance-attribute</code></small>
+  </span>
+
+<a href="#middy.ump.AssemblyDiagnostic.Interrupted" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.ump.AssemblyDiagnostic.UnexpectedContinuation" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">UnexpectedContinuation</span> <span class="o">=</span> <span class="o">...</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-class-attribute"><code>class-attribute</code></small>
+      <small class="doc doc-label doc-label-instance-attribute"><code>instance-attribute</code></small>
+  </span>
+
+<a href="#middy.ump.AssemblyDiagnostic.UnexpectedContinuation" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.ump.AssemblyDiagnostic.Aborted" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">Aborted</span> <span class="o">=</span> <span class="o">...</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-class-attribute"><code>class-attribute</code></small>
+      <small class="doc doc-label doc-label-instance-attribute"><code>instance-attribute</code></small>
+  </span>
+
+<a href="#middy.ump.AssemblyDiagnostic.Aborted" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.ump.AssemblyDiagnostic.PayloadLimit" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">PayloadLimit</span> <span class="o">=</span> <span class="o">...</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-class-attribute"><code>class-attribute</code></small>
+      <small class="doc doc-label doc-label-instance-attribute"><code>instance-attribute</code></small>
+  </span>
+
+<a href="#middy.ump.AssemblyDiagnostic.PayloadLimit" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.ump.AssemblyDiagnostic.StreamLimit" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">StreamLimit</span> <span class="o">=</span> <span class="o">...</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-class-attribute"><code>class-attribute</code></small>
+      <small class="doc doc-label doc-label-instance-attribute"><code>instance-attribute</code></small>
+  </span>
+
+<a href="#middy.ump.AssemblyDiagnostic.StreamLimit" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.ump.AssemblyDiagnostic.MalformedText" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">MalformedText</span> <span class="o">=</span> <span class="o">...</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-class-attribute"><code>class-attribute</code></small>
+      <small class="doc doc-label doc-label-instance-attribute"><code>instance-attribute</code></small>
+  </span>
+
+<a href="#middy.ump.AssemblyDiagnostic.MalformedText" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.ump.AssemblyDiagnostic.TooManyPackets" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">TooManyPackets</span> <span class="o">=</span> <span class="o">...</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-class-attribute"><code>class-attribute</code></small>
+      <small class="doc doc-label doc-label-instance-attribute"><code>instance-attribute</code></small>
+  </span>
+
+<a href="#middy.ump.AssemblyDiagnostic.TooManyPackets" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.ump.AssemblyDiagnostic.Truncated" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">Truncated</span> <span class="o">=</span> <span class="o">...</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-class-attribute"><code>class-attribute</code></small>
+      <small class="doc doc-label doc-label-instance-attribute"><code>instance-attribute</code></small>
+  </span>
+
+<a href="#middy.ump.AssemblyDiagnostic.Truncated" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+
+
+
+
+
+  </div>
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-class">
+
+
+
+<h2 id="middy.ump.AssembledData" class="doc doc-heading">
+            <code>AssembledData</code>
+
+
+<a href="#middy.ump.AssembledData" class="headerlink" title="Permanent link">&para;</a></h2>
+
+
+    <div class="doc doc-contents ">
+
+
+
+
+
+
+
+
+
+
+
+
+
+<div class="doc doc-children">
+
+
+
+
+
+
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.ump.AssembledData.kind" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">kind</span><span class="p">:</span> <span class="n">DataKind</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#middy.ump.AssembledData.kind" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.ump.AssembledData.group" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">group</span><span class="p">:</span> <span class="nb">int</span> <span class="o">|</span> <span class="kc">None</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#middy.ump.AssembledData.group" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.ump.AssembledData.channel" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">channel</span><span class="p">:</span> <span class="nb">int</span> <span class="o">|</span> <span class="kc">None</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#middy.ump.AssembledData.channel" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.ump.AssembledData.stream_id" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">stream_id</span><span class="p">:</span> <span class="nb">int</span> <span class="o">|</span> <span class="kc">None</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#middy.ump.AssembledData.stream_id" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.ump.AssembledData.function_block" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">function_block</span><span class="p">:</span> <span class="nb">int</span> <span class="o">|</span> <span class="kc">None</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#middy.ump.AssembledData.function_block" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.ump.AssembledData.status_bank" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">status_bank</span><span class="p">:</span> <span class="nb">int</span> <span class="o">|</span> <span class="kc">None</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#middy.ump.AssembledData.status_bank" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.ump.AssembledData.status" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">status</span><span class="p">:</span> <span class="nb">int</span> <span class="o">|</span> <span class="kc">None</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#middy.ump.AssembledData.status" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.ump.AssembledData.data" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">data</span><span class="p">:</span> <span class="nb">bytes</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#middy.ump.AssembledData.data" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.ump.AssembledData.text" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">text</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#middy.ump.AssembledData.text" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+
+
+
+
+
+  </div>
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-class">
+
+
+
+<h2 id="middy.ump.Capabilities" class="doc doc-heading">
+            <code>Capabilities</code>
+
+
+<a href="#middy.ump.Capabilities" class="headerlink" title="Permanent link">&para;</a></h2>
+
+
+    <div class="doc doc-contents ">
+
+
+
+
+
+
+
+
+
+
+
+
+
+<div class="doc doc-children">
+
+
+
+
+
+
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.ump.Capabilities.midi1" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">midi1</span><span class="p">:</span> <span class="nb">bool</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#middy.ump.Capabilities.midi1" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.ump.Capabilities.midi2" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">midi2</span><span class="p">:</span> <span class="nb">bool</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#middy.ump.Capabilities.midi2" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.ump.Capabilities.sysex8_streams" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">sysex8_streams</span><span class="p">:</span> <span class="nb">int</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#middy.ump.Capabilities.sysex8_streams" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+
+
+
+<div class="doc doc-object doc-function">
+
+
+<h3 id="middy.ump.Capabilities.supports" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">supports</span><span class="p">(</span><span class="n">message</span><span class="p">:</span> <span class="n">Message</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">bool</span> <span class="o">|</span> <span class="kc">None</span></code>
+
+<a href="#middy.ump.Capabilities.supports" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h3 id="middy.ump.Capabilities.replace" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">replace</span><span class="p">(</span><span class="o">**</span><span class="n">changes</span><span class="p">:</span> <span class="nb">object</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Capabilities</span></code>
+
+<a href="#middy.ump.Capabilities.replace" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+
+    </div>
+
+</div>
+
+
+
+  </div>
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-class">
+
+
+
+<h2 id="middy.ump.Assembler" class="doc doc-heading">
+            <code>Assembler</code>
+
+
+<a href="#middy.ump.Assembler" class="headerlink" title="Permanent link">&para;</a></h2>
+
+
+    <div class="doc doc-contents ">
+
+
+
+
+
+
+
+
+
+
+
+
+
+<div class="doc doc-children">
+
+
+
+
+
+
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.ump.Assembler.retained_bytes" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">retained_bytes</span><span class="p">:</span> <span class="nb">int</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#middy.ump.Assembler.retained_bytes" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h3 id="middy.ump.Assembler.active_streams" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">active_streams</span><span class="p">:</span> <span class="nb">int</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#middy.ump.Assembler.active_streams" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+    </div>
+
+</div>
+
+
+
+
+<div class="doc doc-object doc-function">
+
+
+<h3 id="middy.ump.Assembler.feed" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">feed</span><span class="p">(</span><span class="n">value</span><span class="p">:</span> <span class="n">messages</span><span class="o">.</span><span class="n">Message</span> <span class="o">|</span> <span class="n">events</span><span class="o">.</span><span class="n">StreamDiagnostic</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">list</span><span class="p">[</span><span class="n">events</span><span class="o">.</span><span class="n">Observation</span><span class="p">]</span></code>
+
+<a href="#middy.ump.Assembler.feed" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h3 id="middy.ump.Assembler.reset" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">reset</span><span class="p">()</span> <span class="o">-&gt;</span> <span class="kc">None</span></code>
+
+<a href="#middy.ump.Assembler.reset" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h3 id="middy.ump.Assembler.finish" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">finish</span><span class="p">()</span> <span class="o">-&gt;</span> <span class="nb">list</span><span class="p">[</span><span class="n">events</span><span class="o">.</span><span class="n">Observation</span><span class="p">]</span></code>
+
+<a href="#middy.ump.Assembler.finish" class="headerlink" title="Permanent link">&para;</a></h3>
+
+
+    <div class="doc doc-contents ">
+
+
+    </div>
+
+</div>
+
+
+
+  </div>
+
+    </div>
+
+</div>
+
+
+<div class="doc doc-object doc-function">
+
+
+<h2 id="middy.ump.encode" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">encode</span><span class="p">(</span><span class="n">message</span><span class="p">:</span> <span class="n">Message</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">tuple</span><span class="p">[</span><span class="nb">int</span><span class="p">,</span> <span class="o">...</span><span class="p">]</span></code>
+
+<a href="#middy.ump.encode" class="headerlink" title="Permanent link">&para;</a></h2>
+
+
+    <div class="doc doc-contents ">
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h2 id="middy.ump.decode" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">decode</span><span class="p">(</span><span class="n">words</span><span class="p">:</span> <span class="nb">list</span><span class="p">[</span><span class="nb">int</span><span class="p">]</span> <span class="o">|</span> <span class="nb">tuple</span><span class="p">[</span><span class="nb">int</span><span class="p">,</span> <span class="o">...</span><span class="p">],</span> <span class="o">*</span><span class="p">,</span> <span class="n">preserve_unknown</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Message</span></code>
+
+<a href="#middy.ump.decode" class="headerlink" title="Permanent link">&para;</a></h2>
+
+
+    <div class="doc doc-contents ">
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h2 id="middy.ump.bytes_to_words" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">bytes_to_words</span><span class="p">(</span><span class="n">data</span><span class="p">:</span> <span class="nb">bytes</span> <span class="o">|</span> <span class="nb">bytearray</span> <span class="o">|</span> <span class="nb">memoryview</span><span class="p">,</span> <span class="o">*</span><span class="p">,</span> <span class="n">byteorder</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">tuple</span><span class="p">[</span><span class="nb">int</span><span class="p">,</span> <span class="o">...</span><span class="p">]</span></code>
+
+<a href="#middy.ump.bytes_to_words" class="headerlink" title="Permanent link">&para;</a></h2>
+
+
+    <div class="doc doc-contents ">
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h2 id="middy.ump.words_to_bytes" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">words_to_bytes</span><span class="p">(</span><span class="n">words</span><span class="p">:</span> <span class="nb">list</span><span class="p">[</span><span class="nb">int</span><span class="p">]</span> <span class="o">|</span> <span class="nb">tuple</span><span class="p">[</span><span class="nb">int</span><span class="p">,</span> <span class="o">...</span><span class="p">],</span> <span class="o">*</span><span class="p">,</span> <span class="n">byteorder</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">bytes</span></code>
+
+<a href="#middy.ump.words_to_bytes" class="headerlink" title="Permanent link">&para;</a></h2>
+
+
+    <div class="doc doc-contents ">
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h2 id="middy.ump.packetize_sysex7" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">packetize_sysex7</span><span class="p">(</span><span class="n">message</span><span class="p">:</span> <span class="n">messages</span><span class="o">.</span><span class="n">SysEx</span><span class="p">,</span> <span class="o">*</span><span class="p">,</span> <span class="n">message_limit</span><span class="p">:</span> <span class="nb">int</span> <span class="o">|</span> <span class="nb">str</span> <span class="o">=</span> <span class="mi">1048576</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">list</span><span class="p">[</span><span class="n">SysEx7Packet</span><span class="p">]</span></code>
+
+<a href="#middy.ump.packetize_sysex7" class="headerlink" title="Permanent link">&para;</a></h2>
+
+
+    <div class="doc doc-contents ">
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h2 id="middy.ump.packetize_sysex8" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">packetize_sysex8</span><span class="p">(</span><span class="o">*</span><span class="p">,</span> <span class="n">group</span><span class="p">:</span> <span class="nb">int</span><span class="p">,</span> <span class="n">stream_id</span><span class="p">:</span> <span class="nb">int</span><span class="p">,</span> <span class="n">data</span><span class="p">:</span> <span class="nb">bytes</span> <span class="o">|</span> <span class="nb">bytearray</span> <span class="o">|</span> <span class="nb">memoryview</span><span class="p">,</span> <span class="n">message_limit</span><span class="p">:</span> <span class="nb">int</span> <span class="o">|</span> <span class="nb">str</span> <span class="o">=</span> <span class="mi">1048576</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">list</span><span class="p">[</span><span class="n">SysEx8Packet</span><span class="p">]</span></code>
+
+<a href="#middy.ump.packetize_sysex8" class="headerlink" title="Permanent link">&para;</a></h2>
+
+
+    <div class="doc doc-contents ">
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h2 id="middy.ump.packetize_flex_text" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">packetize_flex_text</span><span class="p">(</span><span class="o">*</span><span class="p">,</span> <span class="n">group</span><span class="p">:</span> <span class="nb">int</span><span class="p">,</span> <span class="n">channel</span><span class="p">:</span> <span class="nb">int</span> <span class="o">|</span> <span class="kc">None</span><span class="p">,</span> <span class="n">status_bank</span><span class="p">:</span> <span class="nb">int</span><span class="p">,</span> <span class="n">status</span><span class="p">:</span> <span class="nb">int</span><span class="p">,</span> <span class="n">text</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">list</span><span class="p">[</span><span class="n">FlexData</span><span class="p">]</span></code>
+
+<a href="#middy.ump.packetize_flex_text" class="headerlink" title="Permanent link">&para;</a></h2>
+
+
+    <div class="doc doc-contents ">
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h2 id="middy.ump.packetize_stream_text" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">packetize_stream_text</span><span class="p">(</span><span class="o">*</span><span class="p">,</span> <span class="n">status</span><span class="p">:</span> <span class="nb">int</span><span class="p">,</span> <span class="n">function_block</span><span class="p">:</span> <span class="nb">int</span> <span class="o">|</span> <span class="kc">None</span><span class="p">,</span> <span class="n">text</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">list</span><span class="p">[</span><span class="n">StreamMessage</span><span class="p">]</span></code>
+
+<a href="#middy.ump.packetize_stream_text" class="headerlink" title="Permanent link">&para;</a></h2>
+
+
+    <div class="doc doc-contents ">
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h2 id="middy.ump.tempo" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">tempo</span><span class="p">(</span><span class="o">*</span><span class="p">,</span> <span class="n">group</span><span class="p">:</span> <span class="nb">int</span><span class="p">,</span> <span class="n">bpm</span><span class="p">:</span> <span class="nb">float</span> <span class="o">|</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">FlexData</span></code>
+
+<a href="#middy.ump.tempo" class="headerlink" title="Permanent link">&para;</a></h2>
+
+
+    <div class="doc doc-contents ">
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h2 id="middy.ump.time_signature" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">time_signature</span><span class="p">(</span><span class="o">*</span><span class="p">,</span> <span class="n">group</span><span class="p">:</span> <span class="nb">int</span><span class="p">,</span> <span class="n">numerator</span><span class="p">:</span> <span class="nb">int</span><span class="p">,</span> <span class="n">denominator_power</span><span class="p">:</span> <span class="nb">int</span><span class="p">,</span> <span class="n">thirtyseconds_per_quarter</span><span class="p">:</span> <span class="nb">int</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">FlexData</span></code>
+
+<a href="#middy.ump.time_signature" class="headerlink" title="Permanent link">&para;</a></h2>
+
+
+    <div class="doc doc-contents ">
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h2 id="middy.ump.metronome" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">metronome</span><span class="p">(</span><span class="o">*</span><span class="p">,</span> <span class="n">group</span><span class="p">:</span> <span class="nb">int</span><span class="p">,</span> <span class="n">clocks_per_primary</span><span class="p">:</span> <span class="nb">int</span><span class="p">,</span> <span class="n">accent1</span><span class="p">:</span> <span class="nb">int</span><span class="p">,</span> <span class="n">accent2</span><span class="p">:</span> <span class="nb">int</span><span class="p">,</span> <span class="n">accent3</span><span class="p">:</span> <span class="nb">int</span><span class="p">,</span> <span class="n">subdivision1</span><span class="p">:</span> <span class="nb">int</span><span class="p">,</span> <span class="n">subdivision2</span><span class="p">:</span> <span class="nb">int</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">FlexData</span></code>
+
+<a href="#middy.ump.metronome" class="headerlink" title="Permanent link">&para;</a></h2>
+
+
+    <div class="doc doc-contents ">
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h2 id="middy.ump.key_signature" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">key_signature</span><span class="p">(</span><span class="o">*</span><span class="p">,</span> <span class="n">group</span><span class="p">:</span> <span class="nb">int</span><span class="p">,</span> <span class="n">channel</span><span class="p">:</span> <span class="nb">int</span> <span class="o">|</span> <span class="kc">None</span><span class="p">,</span> <span class="n">sharps_flats</span><span class="p">:</span> <span class="nb">int</span><span class="p">,</span> <span class="n">tonic</span><span class="p">:</span> <span class="nb">int</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">FlexData</span></code>
+
+<a href="#middy.ump.key_signature" class="headerlink" title="Permanent link">&para;</a></h2>
+
+
+    <div class="doc doc-contents ">
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h2 id="middy.ump.endpoint_discovery" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">endpoint_discovery</span><span class="p">(</span><span class="o">*</span><span class="p">,</span> <span class="n">major</span><span class="p">:</span> <span class="nb">int</span><span class="p">,</span> <span class="n">minor</span><span class="p">:</span> <span class="nb">int</span><span class="p">,</span> <span class="nb">filter</span><span class="p">:</span> <span class="nb">int</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">StreamMessage</span></code>
+
+<a href="#middy.ump.endpoint_discovery" class="headerlink" title="Permanent link">&para;</a></h2>
+
+
+    <div class="doc doc-contents ">
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h2 id="middy.ump.endpoint_info" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">endpoint_info</span><span class="p">(</span><span class="o">*</span><span class="p">,</span> <span class="n">major</span><span class="p">:</span> <span class="nb">int</span><span class="p">,</span> <span class="n">minor</span><span class="p">:</span> <span class="nb">int</span><span class="p">,</span> <span class="n">static_blocks</span><span class="p">:</span> <span class="nb">bool</span><span class="p">,</span> <span class="n">function_blocks</span><span class="p">:</span> <span class="nb">int</span><span class="p">,</span> <span class="n">midi1</span><span class="p">:</span> <span class="nb">bool</span><span class="p">,</span> <span class="n">midi2</span><span class="p">:</span> <span class="nb">bool</span><span class="p">,</span> <span class="n">rx_jr</span><span class="p">:</span> <span class="nb">bool</span><span class="p">,</span> <span class="n">tx_jr</span><span class="p">:</span> <span class="nb">bool</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">StreamMessage</span></code>
+
+<a href="#middy.ump.endpoint_info" class="headerlink" title="Permanent link">&para;</a></h2>
+
+
+    <div class="doc doc-contents ">
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h2 id="middy.ump.device_identity" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">device_identity</span><span class="p">(</span><span class="o">*</span><span class="p">,</span> <span class="n">manufacturer</span><span class="p">:</span> <span class="nb">bytes</span> <span class="o">|</span> <span class="nb">bytearray</span> <span class="o">|</span> <span class="nb">memoryview</span><span class="p">,</span> <span class="n">family</span><span class="p">:</span> <span class="nb">int</span><span class="p">,</span> <span class="n">model</span><span class="p">:</span> <span class="nb">int</span><span class="p">,</span> <span class="n">revision</span><span class="p">:</span> <span class="nb">bytes</span> <span class="o">|</span> <span class="nb">bytearray</span> <span class="o">|</span> <span class="nb">memoryview</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">StreamMessage</span></code>
+
+<a href="#middy.ump.device_identity" class="headerlink" title="Permanent link">&para;</a></h2>
+
+
+    <div class="doc doc-contents ">
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h2 id="middy.ump.stream_configuration" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">stream_configuration</span><span class="p">(</span><span class="o">*</span><span class="p">,</span> <span class="n">request</span><span class="p">:</span> <span class="nb">bool</span><span class="p">,</span> <span class="n">protocol</span><span class="p">:</span> <span class="nb">int</span><span class="p">,</span> <span class="n">rx_jr</span><span class="p">:</span> <span class="nb">bool</span><span class="p">,</span> <span class="n">tx_jr</span><span class="p">:</span> <span class="nb">bool</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">StreamMessage</span></code>
+
+<a href="#middy.ump.stream_configuration" class="headerlink" title="Permanent link">&para;</a></h2>
+
+
+    <div class="doc doc-contents ">
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h2 id="middy.ump.function_block_discovery" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">function_block_discovery</span><span class="p">(</span><span class="o">*</span><span class="p">,</span> <span class="n">block</span><span class="p">:</span> <span class="nb">int</span><span class="p">,</span> <span class="nb">filter</span><span class="p">:</span> <span class="nb">int</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">StreamMessage</span></code>
+
+<a href="#middy.ump.function_block_discovery" class="headerlink" title="Permanent link">&para;</a></h2>
+
+
+    <div class="doc doc-contents ">
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h2 id="middy.ump.function_block_info" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">function_block_info</span><span class="p">(</span><span class="o">*</span><span class="p">,</span> <span class="n">active</span><span class="p">:</span> <span class="nb">bool</span><span class="p">,</span> <span class="n">block</span><span class="p">:</span> <span class="nb">int</span><span class="p">,</span> <span class="n">ui_hint</span><span class="p">:</span> <span class="nb">int</span><span class="p">,</span> <span class="n">midi1_port</span><span class="p">:</span> <span class="nb">int</span><span class="p">,</span> <span class="n">direction</span><span class="p">:</span> <span class="nb">int</span><span class="p">,</span> <span class="n">first_group</span><span class="p">:</span> <span class="nb">int</span><span class="p">,</span> <span class="n">groups</span><span class="p">:</span> <span class="nb">int</span><span class="p">,</span> <span class="n">midi_ci_version</span><span class="p">:</span> <span class="nb">int</span><span class="p">,</span> <span class="n">sysex8_streams</span><span class="p">:</span> <span class="nb">int</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">StreamMessage</span></code>
+
+<a href="#middy.ump.function_block_info" class="headerlink" title="Permanent link">&para;</a></h2>
+
+
+    <div class="doc doc-contents ">
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h2 id="middy.ump.start_of_clip" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">start_of_clip</span><span class="p">()</span> <span class="o">-&gt;</span> <span class="n">StreamMessage</span></code>
+
+<a href="#middy.ump.start_of_clip" class="headerlink" title="Permanent link">&para;</a></h2>
+
+
+    <div class="doc doc-contents ">
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h2 id="middy.ump.end_of_clip" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">end_of_clip</span><span class="p">()</span> <span class="o">-&gt;</span> <span class="n">StreamMessage</span></code>
+
+<a href="#middy.ump.end_of_clip" class="headerlink" title="Permanent link">&para;</a></h2>
+
+
+    <div class="doc doc-contents ">
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h2 id="middy.ump.word_count" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">word_count</span><span class="p">(</span><span class="n">first</span><span class="p">:</span> <span class="nb">int</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">int</span></code>
+
+<a href="#middy.ump.word_count" class="headerlink" title="Permanent link">&para;</a></h2>
+
+
+    <div class="doc doc-contents ">
+
+
+    </div>
+
+</div>
+
+
+
+  </div>
+
+    </div>
+
+</div>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://zensical.org/" target="_blank" rel="noopener">
+      Zensical
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog" role="status" aria-atomic="true">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      
+      
+        
+        
+      <script id="__config" type="application/json">{"annotate":null,"base":"../../..","features":["navigation.indexes","content.code.copy"],"redirect":null,"search":"../../../assets/javascripts/workers/search.719e0d91.min.js","tags":null,"translations":{"clipboard.copied":"Copied to clipboard","clipboard.copy":"Copy to clipboard","clipboard.error":"Could not copy to clipboard","search.result.more.one":"1 more on this page","search.result.more.other":"# more on this page","search.result.none":"No matching documents","search.result.one":"1 matching document","search.result.other":"# matching documents","search.result.placeholder":"Type to start searching","search.result.term.missing":"Missing","select.version":"Select version"},"version":null}</script>
+    
+    
+      <script src="../../../assets/javascripts/bundle.d31f0ffa.min.js"></script>
+      
+    
+  </body>
+</html>

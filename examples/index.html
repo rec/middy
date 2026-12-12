@@ -6,29 +6,29 @@
       <meta charset="utf-8">
       <meta name="viewport" content="width=device-width,initial-scale=1">
       
-        <meta name="description" content="Python bindings for the meedee Rust MIDI toolkit">
+        <meta name="description" content="Python bindings for the middy Rust MIDI toolkit">
       
       
       
-        <link rel="canonical" href="https://rec.github.io/meedee/examples/">
+        <link rel="canonical" href="https://rec.github.io/middy/examples/">
       
       
       
-        <link rel="prev" href="./..">
+        <link rel="prev" href="../archive-format/">
       
       
-        <link rel="next" href="../rust-examples/">
+        <link rel="next" href="../files/">
       
       
         
       
       
       <link rel="icon" href="../assets/images/favicon.png">
-      <meta name="generator" content="zensical-0.0.73">
+      <meta name="generator" content="zensical-0.0.74">
     
     
       
-        <title>Practical Python MIDI examples - meedee</title>
+        <title>Play notes in Python - middy</title>
       
     
     
@@ -85,7 +85,7 @@
 
 <header class="md-header md-header--shadow" data-md-component="header">
   <nav class="md-header__inner md-grid" aria-label="Header">
-    <a href="./.." title="meedee" class="md-header__button md-logo" aria-label="meedee" data-md-component="logo">
+    <a href="./.." title="middy" class="md-header__button md-logo" aria-label="middy" data-md-component="logo">
       
   
   <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-book-open" viewBox="0 0 24 24"><path d="M12 5v16M20.001 19A2 2 0 0 0 22 17V5a2 2 0 0 0-1.999-2L16 3.002A5 5 0 0 0 12 5a5 5 0 0 0-4-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 1.999 2H8a5 5 0 0 1 4 2 5 5 0 0 1 4-2z"/></svg>
@@ -100,13 +100,13 @@
       <div class="md-header__ellipsis">
         <div class="md-header__topic">
           <span class="md-ellipsis">
-            meedee
+            middy
           </span>
         </div>
         <div class="md-header__topic" data-md-component="header-topic">
           <span class="md-ellipsis">
             
-              Practical Python MIDI examples
+              Play notes in Python
             
           </span>
         </div>
@@ -160,13 +160,13 @@
 
 <nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
   <label class="md-nav__title" for="__drawer">
-    <a href="./.." title="meedee" class="md-nav__button md-logo" aria-label="meedee" data-md-component="logo">
+    <a href="./.." title="middy" class="md-nav__button md-logo" aria-label="middy" data-md-component="logo">
       
   
   <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-book-open" viewBox="0 0 24 24"><path d="M12 5v16M20.001 19A2 2 0 0 0 22 17V5a2 2 0 0 0-1.999-2L16 3.002A5 5 0 0 0 12 5a5 5 0 0 0-4-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 1.999 2H8a5 5 0 0 1 4 2 5 5 0 0 1 4-2z"/></svg>
 
     </a>
-    meedee
+    middy
   </label>
   
   <ul class="md-nav__list" data-md-scrollfix>
@@ -185,7 +185,33 @@
   <span class="md-ellipsis">
     
   
-  meedee
+  middy
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../archive-format/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Record and replay a performance
 
     
   </span>
@@ -220,7 +246,7 @@
   <span class="md-ellipsis">
     
   
-  Practical Python MIDI examples
+  Play notes in Python
 
     
   </span>
@@ -237,7 +263,7 @@
   <span class="md-ellipsis">
     
   
-  Practical Python MIDI examples
+  Play notes in Python
 
     
   </span>
@@ -263,10 +289,10 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
-  <a href="#1-play-one-note" class="md-nav__link">
+  <a href="#play-in-beats" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        1. Play one note
+        Play in beats
       </span>
     </span>
   </a>
@@ -274,109 +300,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#2-play-a-tune-in-beats" class="md-nav__link">
+  <a href="#set-the-pitch-bend-range" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        2. Play a tune in beats
-      </span>
-    </span>
-  </a>
-  
-</li>
-      
-        <li class="md-nav__item">
-  <a href="#3-see-what-your-keyboard-sends" class="md-nav__link">
-    <span class="md-ellipsis">
-      <span class="md-typeset">
-        3. See what your keyboard sends
-      </span>
-    </span>
-  </a>
-  
-</li>
-      
-        <li class="md-nav__item">
-  <a href="#4-transpose-a-keyboard-up-an-octave" class="md-nav__link">
-    <span class="md-ellipsis">
-      <span class="md-typeset">
-        4. Transpose a keyboard up an octave
-      </span>
-    </span>
-  </a>
-  
-</li>
-      
-        <li class="md-nav__item">
-  <a href="#5-split-a-keyboard-into-bass-and-lead" class="md-nav__link">
-    <span class="md-ellipsis">
-      <span class="md-typeset">
-        5. Split a keyboard into bass and lead
-      </span>
-    </span>
-  </a>
-  
-</li>
-      
-        <li class="md-nav__item">
-  <a href="#6-record-and-replay-a-performance" class="md-nav__link">
-    <span class="md-ellipsis">
-      <span class="md-typeset">
-        6. Record and replay a performance
-      </span>
-    </span>
-  </a>
-  
-</li>
-      
-        <li class="md-nav__item">
-  <a href="#7-transpose-a-midi-file" class="md-nav__link">
-    <span class="md-ellipsis">
-      <span class="md-typeset">
-        7. Transpose a MIDI file
-      </span>
-    </span>
-  </a>
-  
-</li>
-      
-        <li class="md-nav__item">
-  <a href="#8-back-up-and-restore-sysex" class="md-nav__link">
-    <span class="md-ellipsis">
-      <span class="md-typeset">
-        8. Back up and restore SysEx
-      </span>
-    </span>
-  </a>
-  
-</li>
-      
-        <li class="md-nav__item">
-  <a href="#9-export-a-just-intonation-tuning" class="md-nav__link">
-    <span class="md-ellipsis">
-      <span class="md-typeset">
-        9. Export a just-intonation tuning
-      </span>
-    </span>
-  </a>
-  
-</li>
-      
-        <li class="md-nav__item">
-  <a href="#10-bend-one-note-of-an-mpe-chord" class="md-nav__link">
-    <span class="md-ellipsis">
-      <span class="md-typeset">
-        10. Bend one note of an MPE chord
-      </span>
-    </span>
-  </a>
-  
-</li>
-      
-        <li class="md-nav__item">
-  <a href="#11-discover-midi-ci-devices" class="md-nav__link">
-    <span class="md-ellipsis">
-      <span class="md-typeset">
-        11. Discover MIDI-CI devices
+        Set the pitch bend range
       </span>
     </span>
   </a>
@@ -398,6 +325,58 @@
   
   
     <li class="md-nav__item">
+      <a href="../files/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Play and transpose a MIDI file
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../input/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Route a keyboard
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../rust-examples/" class="md-nav__link">
         
   
@@ -405,7 +384,59 @@
   <span class="md-ellipsis">
     
   
-  Practical Rust MIDI examples
+  Play notes in Rust
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sysex-dumps/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Back up and restore an instrument
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tuning/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Tune individual keys
 
     
   </span>
@@ -436,10 +467,10 @@
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_9" >
         
           
-          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="0">
+          <label class="md-nav__link" for="__nav_9" id="__nav_9_label" tabindex="0">
             
   
   
@@ -457,8 +488,8 @@
           </label>
         
         
-          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
-            <label class="md-nav__title" for="__nav_4">
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_9_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_9">
               <span class="md-nav__icon md-icon"></span>
               
   
@@ -478,10 +509,6 @@
       
         
           
-        
-      
-        
-      
         
       
         
@@ -582,18 +609,18 @@
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4_1" >
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_9_1" >
         
           
           <div class="md-nav__link md-nav__container">
-            <a href="../reference/meedee/" class="md-nav__link ">
+            <a href="../reference/middy/" class="md-nav__link ">
               
   
   
   <span class="md-ellipsis">
     
   
-  meedee
+  middy
 
     
   </span>
@@ -603,19 +630,19 @@
             </a>
             
               
-              <label class="md-nav__link " for="__nav_4_1" id="__nav_4_1_label" tabindex="0">
+              <label class="md-nav__link " for="__nav_9_1" id="__nav_9_1_label" tabindex="0">
                 <span class="md-nav__icon md-icon"></span>
               </label>
             
           </div>
         
         
-          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_4_1_label" aria-expanded="false">
-            <label class="md-nav__title" for="__nav_4_1">
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_9_1_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_9_1">
               <span class="md-nav__icon md-icon"></span>
               
   
-  meedee
+  middy
 
             </label>
             <ul class="md-nav__list" data-md-scrollfix>
@@ -629,7 +656,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../reference/meedee/_ci_cli/" class="md-nav__link">
+      <a href="../reference/middy/_ci_cli/" class="md-nav__link">
         
   
   
@@ -656,7 +683,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../reference/meedee/_cli/" class="md-nav__link">
+      <a href="../reference/middy/_cli/" class="md-nav__link">
         
   
   
@@ -683,7 +710,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../reference/meedee/_clients/" class="md-nav__link">
+      <a href="../reference/middy/_clients/" class="md-nav__link">
         
   
   
@@ -710,7 +737,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../reference/meedee/_core/" class="md-nav__link">
+      <a href="../reference/middy/_core/" class="md-nav__link">
         
   
   
@@ -737,7 +764,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../reference/meedee/_errors/" class="md-nav__link">
+      <a href="../reference/middy/_errors/" class="md-nav__link">
         
   
   
@@ -764,7 +791,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../reference/meedee/_monitor/" class="md-nav__link">
+      <a href="../reference/middy/_monitor/" class="md-nav__link">
         
   
   
@@ -791,7 +818,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../reference/meedee/_native/" class="md-nav__link">
+      <a href="../reference/middy/_native/" class="md-nav__link">
         
   
   
@@ -818,34 +845,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../reference/meedee/_output_state/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-  _output_state
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-                
-              
-                
-                  
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../reference/meedee/_patch/" class="md-nav__link">
+      <a href="../reference/middy/_patch/" class="md-nav__link">
         
   
   
@@ -872,7 +872,61 @@
   
   
     <li class="md-nav__item">
-      <a href="../reference/meedee/_routing_cli/" class="md-nav__link">
+      <a href="../reference/middy/_playback/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  _playback
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/middy/_resource/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  _resource
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/middy/_routing_cli/" class="md-nav__link">
         
   
   
@@ -899,7 +953,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../reference/meedee/_topology_cli/" class="md-nav__link">
+      <a href="../reference/middy/_topology_cli/" class="md-nav__link">
         
   
   
@@ -926,7 +980,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../reference/meedee/_transfer_cli/" class="md-nav__link">
+      <a href="../reference/middy/_transfer_cli/" class="md-nav__link">
         
   
   
@@ -953,7 +1007,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../reference/meedee/_transport/" class="md-nav__link">
+      <a href="../reference/middy/_transport/" class="md-nav__link">
         
   
   
@@ -980,7 +1034,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../reference/meedee/_tuning_cli/" class="md-nav__link">
+      <a href="../reference/middy/_tuning_cli/" class="md-nav__link">
         
   
   
@@ -1007,7 +1061,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../reference/meedee/_ufor_cli/" class="md-nav__link">
+      <a href="../reference/middy/_ufor_cli/" class="md-nav__link">
         
   
   
@@ -1034,7 +1088,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../reference/meedee/_units/" class="md-nav__link">
+      <a href="../reference/middy/_units/" class="md-nav__link">
         
   
   
@@ -1061,34 +1115,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../reference/meedee/_wire/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-  _wire
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-                
-              
-                
-                  
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../reference/meedee/_worker/" class="md-nav__link">
+      <a href="../reference/middy/_worker/" class="md-nav__link">
         
   
   
@@ -1115,7 +1142,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../reference/meedee/archive/" class="md-nav__link">
+      <a href="../reference/middy/archive/" class="md-nav__link">
         
   
   
@@ -1142,7 +1169,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../reference/meedee/ci/" class="md-nav__link">
+      <a href="../reference/middy/ci/" class="md-nav__link">
         
   
   
@@ -1169,34 +1196,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../reference/meedee/ci_live/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-  ci_live
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-                
-              
-                
-                  
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../reference/meedee/cli/" class="md-nav__link">
+      <a href="../reference/middy/cli/" class="md-nav__link">
         
   
   
@@ -1223,7 +1223,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../reference/meedee/clip/" class="md-nav__link">
+      <a href="../reference/middy/clip/" class="md-nav__link">
         
   
   
@@ -1250,7 +1250,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../reference/meedee/codecs/" class="md-nav__link">
+      <a href="../reference/middy/codecs/" class="md-nav__link">
         
   
   
@@ -1277,7 +1277,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../reference/meedee/controls/" class="md-nav__link">
+      <a href="../reference/middy/controls/" class="md-nav__link">
         
   
   
@@ -1304,7 +1304,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../reference/meedee/discovery/" class="md-nav__link">
+      <a href="../reference/middy/discovery/" class="md-nav__link">
         
   
   
@@ -1331,7 +1331,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../reference/meedee/events/" class="md-nav__link">
+      <a href="../reference/middy/events/" class="md-nav__link">
         
   
   
@@ -1358,7 +1358,34 @@
   
   
     <li class="md-nav__item">
-      <a href="../reference/meedee/gm/" class="md-nav__link">
+      <a href="../reference/middy/file_io/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  file_io
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/middy/gm/" class="md-nav__link">
         
   
   
@@ -1385,7 +1412,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../reference/meedee/inspection/" class="md-nav__link">
+      <a href="../reference/middy/inspection/" class="md-nav__link">
         
   
   
@@ -1412,7 +1439,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../reference/meedee/messages/" class="md-nav__link">
+      <a href="../reference/middy/messages/" class="md-nav__link">
         
   
   
@@ -1439,7 +1466,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../reference/meedee/metrics/" class="md-nav__link">
+      <a href="../reference/middy/metrics/" class="md-nav__link">
         
   
   
@@ -1466,7 +1493,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../reference/meedee/midi/" class="md-nav__link">
+      <a href="../reference/middy/midi/" class="md-nav__link">
         
   
   
@@ -1493,7 +1520,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../reference/meedee/mpe/" class="md-nav__link">
+      <a href="../reference/middy/mpe/" class="md-nav__link">
         
   
   
@@ -1520,7 +1547,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../reference/meedee/notes/" class="md-nav__link">
+      <a href="../reference/middy/notes/" class="md-nav__link">
         
   
   
@@ -1547,7 +1574,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../reference/meedee/routing/" class="md-nav__link">
+      <a href="../reference/middy/routing/" class="md-nav__link">
         
   
   
@@ -1574,7 +1601,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../reference/meedee/smf/" class="md-nav__link">
+      <a href="../reference/middy/smf/" class="md-nav__link">
         
   
   
@@ -1601,14 +1628,14 @@
   
   
     <li class="md-nav__item">
-      <a href="../reference/meedee/syx/" class="md-nav__link">
+      <a href="../reference/middy/sysex/" class="md-nav__link">
         
   
   
   <span class="md-ellipsis">
     
   
-  syx
+  sysex
 
     
   </span>
@@ -1628,7 +1655,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../reference/meedee/testing/" class="md-nav__link">
+      <a href="../reference/middy/testing/" class="md-nav__link">
         
   
   
@@ -1655,7 +1682,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../reference/meedee/timecode/" class="md-nav__link">
+      <a href="../reference/middy/timecode/" class="md-nav__link">
         
   
   
@@ -1682,7 +1709,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../reference/meedee/topology/" class="md-nav__link">
+      <a href="../reference/middy/topology/" class="md-nav__link">
         
   
   
@@ -1709,14 +1736,14 @@
   
   
     <li class="md-nav__item">
-      <a href="../reference/meedee/transfer/" class="md-nav__link">
+      <a href="../reference/middy/translation/" class="md-nav__link">
         
   
   
   <span class="md-ellipsis">
     
   
-  transfer
+  translation
 
     
   </span>
@@ -1736,61 +1763,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../reference/meedee/transfer_input/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-  transfer_input
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-                
-              
-                
-                  
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../reference/meedee/transfer_output/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-  transfer_output
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-                
-              
-                
-                  
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../reference/meedee/tuning/" class="md-nav__link">
+      <a href="../reference/middy/tuning/" class="md-nav__link">
         
   
   
@@ -1817,34 +1790,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../reference/meedee/tuning_live/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-  tuning_live
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-                
-              
-                
-                  
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../reference/meedee/ump/" class="md-nav__link">
+      <a href="../reference/middy/ump/" class="md-nav__link">
         
   
   
@@ -1871,7 +1817,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../reference/meedee/universal/" class="md-nav__link">
+      <a href="../reference/middy/universal/" class="md-nav__link">
         
   
   
@@ -1879,6 +1825,33 @@
     
   
   universal
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/middy/universe/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  universe
 
     
   </span>
@@ -1949,10 +1922,10 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
-  <a href="#1-play-one-note" class="md-nav__link">
+  <a href="#play-in-beats" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        1. Play one note
+        Play in beats
       </span>
     </span>
   </a>
@@ -1960,109 +1933,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#2-play-a-tune-in-beats" class="md-nav__link">
+  <a href="#set-the-pitch-bend-range" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        2. Play a tune in beats
-      </span>
-    </span>
-  </a>
-  
-</li>
-      
-        <li class="md-nav__item">
-  <a href="#3-see-what-your-keyboard-sends" class="md-nav__link">
-    <span class="md-ellipsis">
-      <span class="md-typeset">
-        3. See what your keyboard sends
-      </span>
-    </span>
-  </a>
-  
-</li>
-      
-        <li class="md-nav__item">
-  <a href="#4-transpose-a-keyboard-up-an-octave" class="md-nav__link">
-    <span class="md-ellipsis">
-      <span class="md-typeset">
-        4. Transpose a keyboard up an octave
-      </span>
-    </span>
-  </a>
-  
-</li>
-      
-        <li class="md-nav__item">
-  <a href="#5-split-a-keyboard-into-bass-and-lead" class="md-nav__link">
-    <span class="md-ellipsis">
-      <span class="md-typeset">
-        5. Split a keyboard into bass and lead
-      </span>
-    </span>
-  </a>
-  
-</li>
-      
-        <li class="md-nav__item">
-  <a href="#6-record-and-replay-a-performance" class="md-nav__link">
-    <span class="md-ellipsis">
-      <span class="md-typeset">
-        6. Record and replay a performance
-      </span>
-    </span>
-  </a>
-  
-</li>
-      
-        <li class="md-nav__item">
-  <a href="#7-transpose-a-midi-file" class="md-nav__link">
-    <span class="md-ellipsis">
-      <span class="md-typeset">
-        7. Transpose a MIDI file
-      </span>
-    </span>
-  </a>
-  
-</li>
-      
-        <li class="md-nav__item">
-  <a href="#8-back-up-and-restore-sysex" class="md-nav__link">
-    <span class="md-ellipsis">
-      <span class="md-typeset">
-        8. Back up and restore SysEx
-      </span>
-    </span>
-  </a>
-  
-</li>
-      
-        <li class="md-nav__item">
-  <a href="#9-export-a-just-intonation-tuning" class="md-nav__link">
-    <span class="md-ellipsis">
-      <span class="md-typeset">
-        9. Export a just-intonation tuning
-      </span>
-    </span>
-  </a>
-  
-</li>
-      
-        <li class="md-nav__item">
-  <a href="#10-bend-one-note-of-an-mpe-chord" class="md-nav__link">
-    <span class="md-ellipsis">
-      <span class="md-typeset">
-        10. Bend one note of an MPE chord
-      </span>
-    </span>
-  </a>
-  
-</li>
-      
-        <li class="md-nav__item">
-  <a href="#11-discover-midi-ci-devices" class="md-nav__link">
-    <span class="md-ellipsis">
-      <span class="md-typeset">
-        11. Discover MIDI-CI devices
+        Set the pitch bend range
       </span>
     </span>
   </a>
@@ -2086,323 +1960,36 @@
                   
 
 
-<h1 id="practical-python-midi-examples">Practical Python MIDI examples<a class="headerlink" href="#practical-python-midi-examples" title="Permanent link">&para;</a></h1>
-<p>For the Rust API, see the <a href="../rust-examples/">practical Rust examples</a>.</p>
-<p>Start with one note, then work through timing, live input, files and instrument
-management. Each code block is a separate script. Use Python 3.13 and install
-with <code>uv sync --locked</code>; the tuning example also needs <code>--extra ufor</code>.
-See <a href="https://github.com/rec/meedee/blob/main/README.md#build-and-qualification">build requirements</a>.</p>
-<p>The live examples use the <strong>first available port</strong> and hard-coded settings.
-Connect a suitable keyboard or synth before running them. MIDI carries messages,
-not audio; configure the synth's sound and audio output separately. Channels are
-1..16, notes and velocities are 0..127, and program numbers are 1..128.</p>
-<p>Inputs and outputs run in-process by default. Use <code>isolated=True</code> for worker failure
-containment; neither mode requires a main guard. Native MIDI 1 output tracks notes and selected controls for cleanup
-when explicitly closed or when leaving its context.</p>
-<h2 id="1-play-one-note">1. Play one note<a class="headerlink" href="#1-play-one-note" title="Permanent link">&para;</a></h2>
-<p>Play middle C for half a second on the first output.</p>
-<div class="language-python highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">meedee.messages</span><span class="w"> </span><span class="kn">import</span> <span class="n">Note</span>
-</span><span id="__span-0-2"><a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="kn">from</span><span class="w"> </span><span class="nn">meedee.midi</span><span class="w"> </span><span class="kn">import</span> <span class="n">Output</span>
-</span><span id="__span-0-3"><a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>
-</span><span id="__span-0-4"><a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a><span class="k">with</span> <span class="n">Output</span><span class="p">()</span> <span class="k">as</span> <span class="n">out</span><span class="p">:</span>
-</span><span id="__span-0-5"><a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">out</span><span class="p">(</span><span class="n">Note</span><span class="p">(</span><span class="s2">"500 ms"</span><span class="p">,</span> <span class="mi">60</span><span class="p">))</span>
+<h1 id="play-notes-in-python">Play notes in Python<a class="headerlink" href="#play-notes-in-python" title="Permanent link">&para;</a></h1>
+<p>Install middy with Python 3.13 or later.</p>
+<div class="language-sh highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>python<span class="w"> </span>-m<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>--only-binary<span class="o">=</span>:all:<span class="w"> </span>middy
 </span></code></pre></div>
-<p><code>Note</code> sends both the attack and release. Velocity defaults to 90; the channel
-comes from the output, which defaults to 1. Use <code>Output(channel=2)</code> to change it.</p>
-<h2 id="2-play-a-tune-in-beats">2. Play a tune in beats<a class="headerlink" href="#2-play-a-tune-in-beats" title="Permanent link">&para;</a></h2>
-<p>Set tempo once. Each note or rest advances the tune by its duration.</p>
-<div class="language-python highlight"><pre><span></span><code><span id="__span-1-1"><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">meedee.messages</span><span class="w"> </span><span class="kn">import</span> <span class="n">Note</span><span class="p">,</span> <span class="n">Rest</span>
-</span><span id="__span-1-2"><a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="kn">from</span><span class="w"> </span><span class="nn">meedee.midi</span><span class="w"> </span><span class="kn">import</span> <span class="n">Output</span>
-</span><span id="__span-1-3"><a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a>
-</span><span id="__span-1-4"><a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a><span class="k">with</span> <span class="n">Output</span><span class="p">(</span><span class="n">bpm</span><span class="o">=</span><span class="mi">120</span><span class="p">)</span> <span class="k">as</span> <span class="n">out</span><span class="p">:</span>  <span class="c1"># Numeric durations are beats.</span>
-</span><span id="__span-1-5"><a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a>    <span class="n">out</span><span class="p">(</span>
-</span><span id="__span-1-6"><a id="__codelineno-1-6" name="__codelineno-1-6" href="#__codelineno-1-6"></a>        <span class="n">Note</span><span class="p">(</span><span class="n">duration</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span> <span class="n">note</span><span class="o">=</span><span class="mi">60</span><span class="p">,</span> <span class="n">velocity</span><span class="o">=</span><span class="mi">90</span><span class="p">),</span>
-</span><span id="__span-1-7"><a id="__codelineno-1-7" name="__codelineno-1-7" href="#__codelineno-1-7"></a>        <span class="n">Note</span><span class="p">(</span><span class="mf">0.5</span><span class="p">,</span> <span class="mi">62</span><span class="p">,</span> <span class="mi">70</span><span class="p">),</span>
-</span><span id="__span-1-8"><a id="__codelineno-1-8" name="__codelineno-1-8" href="#__codelineno-1-8"></a>        <span class="n">Note</span><span class="p">(</span><span class="mf">0.5</span><span class="p">,</span> <span class="mi">64</span><span class="p">,</span> <span class="mi">100</span><span class="p">),</span>
-</span><span id="__span-1-9"><a id="__codelineno-1-9" name="__codelineno-1-9" href="#__codelineno-1-9"></a>        <span class="n">Rest</span><span class="p">(</span><span class="s2">"1 beat"</span><span class="p">),</span>
-</span><span id="__span-1-10"><a id="__codelineno-1-10" name="__codelineno-1-10" href="#__codelineno-1-10"></a>        <span class="n">Note</span><span class="p">(</span><span class="mi">2</span><span class="p">,</span> <span class="mi">64</span><span class="p">,</span> <span class="mi">100</span><span class="p">),</span>
-</span><span id="__span-1-11"><a id="__codelineno-1-11" name="__codelineno-1-11" href="#__codelineno-1-11"></a>    <span class="p">)</span>
+<p>Play middle C for half a second on the first output. The note ends automatically.</p>
+<div class="language-python highlight"><pre><span></span><code><span id="__span-1-1"><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">middy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">md</span>
+</span><span id="__span-1-2"><a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>
+</span><span id="__span-1-3"><a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a><span class="n">md</span><span class="o">.</span><span class="n">Output</span><span class="p">()</span><span class="o">.</span><span class="n">send</span><span class="p">(</span><span class="n">md</span><span class="o">.</span><span class="n">Note</span><span class="p">(</span><span class="s1">'500 ms'</span><span class="p">,</span> <span class="mi">60</span><span class="p">))</span>  <span class="c1"># 0.5 also works</span>
 </span></code></pre></div>
-<p>One beat is a quarter note. Without <code>bpm</code>, numeric durations mean seconds.
-Explicit time units keep their meaning at any tempo; explicit beats require
-<code>bpm</code>. The clock and scheduling are automatic, without explicit clocks or sleeps.</p>
-<p><code>Output(port="FLOW 8")</code> selects a unique name substring; <code>*</code> and <code>?</code> support
-wildcard matching. Input supports the same selection. Two-stage <code>client.connect(client.ports()[0])</code>
-returns the same object. Closing is terminal; create a new object to reconnect.
-For overlapping attacks, use <code>NoteOn</code> with delays and explicit <code>NoteOff</code> releases;
-<code>Note</code> instead releases before the next item starts. Numeric delays follow the
-same tempo rule as notes and rests.</p>
-<p>Context exit releases outstanding tracked MIDI 1 notes and resets changed pitch
-bend, modulation, sustain, sostenuto, soft pedal and channel/polyphonic pressure.
-Volume, pan, expression, programs and tuning are left alone. Reserve the channels
-for these examples; transport failure can prevent cleanup. UMP requires explicit
-addressing and does not support these full-note values or automatic cleanup.</p>
-<h2 id="3-see-what-your-keyboard-sends">3. See what your keyboard sends<a class="headerlink" href="#3-see-what-your-keyboard-sends" title="Permanent link">&para;</a></h2>
-<p>Print messages from the first input. Stop with Ctrl-C.</p>
-<div class="language-python highlight"><pre><span></span><code><span id="__span-2-1"><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">meedee.midi</span><span class="w"> </span><span class="kn">import</span> <span class="n">Input</span>
+<p>To choose a synth, use <code>md.Output(port='Synth')</code>. Every output with
+<code>Synth</code> in its name receives the notes.</p>
+<h2 id="play-in-beats">Play in beats<a class="headerlink" href="#play-in-beats" title="Permanent link">&para;</a></h2>
+<p>With a tempo, numbers count beats. A duration like <code>'500 ms'</code> still measures time.</p>
+<div class="language-python highlight"><pre><span></span><code><span id="__span-2-1"><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">middy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">md</span>
 </span><span id="__span-2-2"><a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>
-</span><span id="__span-2-3"><a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="k">for</span> <span class="n">message</span> <span class="ow">in</span> <span class="n">Input</span><span class="p">():</span>
-</span><span id="__span-2-4"><a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a>    <span class="nb">print</span><span class="p">(</span><span class="n">message</span><span class="p">)</span>
+</span><span id="__span-2-3"><a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="n">md</span><span class="o">.</span><span class="n">Output</span><span class="p">(</span><span class="n">bpm</span><span class="o">=</span><span class="mi">120</span><span class="p">)</span><span class="o">.</span><span class="n">send</span><span class="p">(</span>
+</span><span id="__span-2-4"><a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a>    <span class="n">md</span><span class="o">.</span><span class="n">Note</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="mi">60</span><span class="p">),</span>  <span class="c1"># 1 beat</span>
+</span><span id="__span-2-5"><a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a>    <span class="n">md</span><span class="o">.</span><span class="n">Note</span><span class="p">(</span><span class="mf">0.5</span><span class="p">,</span> <span class="mi">62</span><span class="p">),</span>
+</span><span id="__span-2-6"><a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a>    <span class="n">md</span><span class="o">.</span><span class="n">Note</span><span class="p">(</span><span class="mf">0.5</span><span class="p">,</span> <span class="mi">64</span><span class="p">),</span>
+</span><span id="__span-2-7"><a id="__codelineno-2-7" name="__codelineno-2-7" href="#__codelineno-2-7"></a>    <span class="n">md</span><span class="o">.</span><span class="n">Rest</span><span class="p">(</span><span class="s1">'1 beat'</span><span class="p">),</span>
+</span><span id="__span-2-8"><a id="__codelineno-2-8" name="__codelineno-2-8" href="#__codelineno-2-8"></a>    <span class="n">md</span><span class="o">.</span><span class="n">Note</span><span class="p">(</span><span class="mi">2</span><span class="p">,</span> <span class="mi">64</span><span class="p">),</span>
+</span><span id="__span-2-9"><a id="__codelineno-2-9" name="__codelineno-2-9" href="#__codelineno-2-9"></a><span class="p">)</span>
 </span></code></pre></div>
-<p>Iteration yields individual MIDI messages, never <code>Note</code> values. Recoverable input
-errors are printed to stderr and reception continues; a terminal input failure
-is reported and ends iteration. Setup, close and output failures still raise.
-Each message carries optional <code>timestamp</code>, <code>stream</code> and <code>span</code> fields.
-<code>replace()</code> and <code>transpose()</code> preserve them. Use <code>Input(raw=True)</code> for raw
-transport packets.</p>
-<h2 id="4-transpose-a-keyboard-up-an-octave">4. Transpose a keyboard up an octave<a class="headerlink" href="#4-transpose-a-keyboard-up-an-octave" title="Permanent link">&para;</a></h2>
-<p>Use separate input and output devices to avoid a feedback loop.</p>
-<div class="language-python highlight"><pre><span></span><code><span id="__span-3-1"><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">meedee.messages</span><span class="w"> </span><span class="kn">import</span> <span class="n">NoteOff</span><span class="p">,</span> <span class="n">NoteOn</span>
-</span><span id="__span-3-2"><a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="kn">from</span><span class="w"> </span><span class="nn">meedee.midi</span><span class="w"> </span><span class="kn">import</span> <span class="n">Input</span><span class="p">,</span> <span class="n">Output</span>
-</span><span id="__span-3-3"><a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a>
-</span><span id="__span-3-4"><a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a><span class="k">with</span> <span class="n">Input</span><span class="p">()</span> <span class="k">as</span> <span class="nb">input</span><span class="p">,</span> <span class="n">Output</span><span class="p">()</span> <span class="k">as</span> <span class="n">output</span><span class="p">:</span>
-</span><span id="__span-3-5"><a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a>    <span class="k">for</span> <span class="n">m</span> <span class="ow">in</span> <span class="nb">input</span><span class="p">:</span>
-</span><span id="__span-3-6"><a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a>        <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">m</span><span class="p">,</span> <span class="p">(</span><span class="n">NoteOn</span><span class="p">,</span> <span class="n">NoteOff</span><span class="p">)):</span>
-</span><span id="__span-3-7"><a id="__codelineno-3-7" name="__codelineno-3-7" href="#__codelineno-3-7"></a>            <span class="n">output</span><span class="p">(</span><span class="n">m</span><span class="o">.</span><span class="n">transpose</span><span class="p">(</span><span class="mi">12</span><span class="p">))</span>
-</span><span id="__span-3-8"><a id="__codelineno-3-8" name="__codelineno-3-8" href="#__codelineno-3-8"></a>        <span class="k">else</span><span class="p">:</span>
-</span><span id="__span-3-9"><a id="__codelineno-3-9" name="__codelineno-3-9" href="#__codelineno-3-9"></a>            <span class="n">output</span><span class="p">(</span><span class="n">m</span><span class="p">)</span>
+<h2 id="set-the-pitch-bend-range">Set the pitch bend range<a class="headerlink" href="#set-the-pitch-bend-range" title="Permanent link">&para;</a></h2>
+<p>On synths that support registered parameter 0, set how far the wheel bends a note.</p>
+<div class="language-python highlight"><pre><span></span><code><span id="__span-3-1"><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">middy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">md</span>
+</span><span id="__span-3-2"><a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>
+</span><span id="__span-3-3"><a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="k">with</span> <span class="n">md</span><span class="o">.</span><span class="n">Output</span><span class="p">()</span> <span class="k">as</span> <span class="n">out</span><span class="p">:</span>
+</span><span id="__span-3-4"><a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a>    <span class="n">out</span><span class="o">.</span><span class="n">send</span><span class="p">(</span><span class="n">md</span><span class="o">.</span><span class="n">ParameterSet</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">2</span> <span class="o">&lt;&lt;</span> <span class="mi">7</span><span class="p">))</span>  <span class="c1"># Pitch-bend range: 2 semitones.</span>
 </span></code></pre></div>
-<p><code>transpose()</code> returns a new message and clamps the note to 0..127. To handle
-input diagnostics yourself, use <code>with_errors()</code>:</p>
-<div class="language-python highlight"><pre><span></span><code><span id="__span-4-1"><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">sys</span>
-</span><span id="__span-4-2"><a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a>
-</span><span id="__span-4-3"><a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a><span class="kn">from</span><span class="w"> </span><span class="nn">meedee.messages</span><span class="w"> </span><span class="kn">import</span> <span class="n">Message</span><span class="p">,</span> <span class="n">NoteOff</span><span class="p">,</span> <span class="n">NoteOn</span>
-</span><span id="__span-4-4"><a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a><span class="kn">from</span><span class="w"> </span><span class="nn">meedee.midi</span><span class="w"> </span><span class="kn">import</span> <span class="n">Input</span><span class="p">,</span> <span class="n">Output</span>
-</span><span id="__span-4-5"><a id="__codelineno-4-5" name="__codelineno-4-5" href="#__codelineno-4-5"></a>
-</span><span id="__span-4-6"><a id="__codelineno-4-6" name="__codelineno-4-6" href="#__codelineno-4-6"></a><span class="k">with</span> <span class="n">Input</span><span class="p">()</span> <span class="k">as</span> <span class="nb">input</span><span class="p">,</span> <span class="n">Output</span><span class="p">()</span> <span class="k">as</span> <span class="n">output</span><span class="p">:</span>
-</span><span id="__span-4-7"><a id="__codelineno-4-7" name="__codelineno-4-7" href="#__codelineno-4-7"></a>    <span class="k">for</span> <span class="n">m</span> <span class="ow">in</span> <span class="nb">input</span><span class="o">.</span><span class="n">with_errors</span><span class="p">():</span>
-</span><span id="__span-4-8"><a id="__codelineno-4-8" name="__codelineno-4-8" href="#__codelineno-4-8"></a>        <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">m</span><span class="p">,</span> <span class="p">(</span><span class="n">NoteOn</span><span class="p">,</span> <span class="n">NoteOff</span><span class="p">)):</span>
-</span><span id="__span-4-9"><a id="__codelineno-4-9" name="__codelineno-4-9" href="#__codelineno-4-9"></a>            <span class="n">output</span><span class="p">(</span><span class="n">m</span><span class="o">.</span><span class="n">transpose</span><span class="p">(</span><span class="mi">12</span><span class="p">))</span>
-</span><span id="__span-4-10"><a id="__codelineno-4-10" name="__codelineno-4-10" href="#__codelineno-4-10"></a>        <span class="k">elif</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">m</span><span class="p">,</span> <span class="n">Message</span><span class="p">):</span>
-</span><span id="__span-4-11"><a id="__codelineno-4-11" name="__codelineno-4-11" href="#__codelineno-4-11"></a>            <span class="n">output</span><span class="p">(</span><span class="n">m</span><span class="p">)</span>
-</span><span id="__span-4-12"><a id="__codelineno-4-12" name="__codelineno-4-12" href="#__codelineno-4-12"></a>        <span class="k">else</span><span class="p">:</span>
-</span><span id="__span-4-13"><a id="__codelineno-4-13" name="__codelineno-4-13" href="#__codelineno-4-13"></a>            <span class="nb">print</span><span class="p">(</span><span class="s2">"ERROR"</span><span class="p">,</span> <span class="n">m</span><span class="p">,</span> <span class="n">file</span><span class="o">=</span><span class="n">sys</span><span class="o">.</span><span class="n">stderr</span><span class="p">)</span>
-</span></code></pre></div>
-<h2 id="5-split-a-keyboard-into-bass-and-lead">5. Split a keyboard into bass and lead<a class="headerlink" href="#5-split-a-keyboard-into-bass-and-lead" title="Permanent link">&para;</a></h2>
-<p>Receive channel 1 and split at middle C. Other channel messages, such as sustain
-and pitch bend, go to both parts.</p>
-<div class="language-python highlight"><pre><span></span><code><span id="__span-5-1"><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">meedee.messages</span><span class="w"> </span><span class="kn">import</span> <span class="n">NoteOff</span><span class="p">,</span> <span class="n">NoteOn</span><span class="p">,</span> <span class="n">ProgramChange</span>
-</span><span id="__span-5-2"><a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a><span class="kn">from</span><span class="w"> </span><span class="nn">meedee.midi</span><span class="w"> </span><span class="kn">import</span> <span class="n">Input</span><span class="p">,</span> <span class="n">Output</span>
-</span><span id="__span-5-3"><a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a>
-</span><span id="__span-5-4"><a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a><span class="k">with</span> <span class="n">Input</span><span class="p">(</span><span class="n">channel</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span> <span class="k">as</span> <span class="nb">input</span><span class="p">,</span> <span class="n">Output</span><span class="p">()</span> <span class="k">as</span> <span class="n">out</span><span class="p">:</span>
-</span><span id="__span-5-5"><a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a>    <span class="n">out</span><span class="p">(</span><span class="n">ProgramChange</span><span class="p">(</span><span class="mi">34</span><span class="p">,</span> <span class="n">channel</span><span class="o">=</span><span class="mi">2</span><span class="p">))</span>
-</span><span id="__span-5-6"><a id="__codelineno-5-6" name="__codelineno-5-6" href="#__codelineno-5-6"></a>    <span class="n">out</span><span class="p">(</span><span class="n">ProgramChange</span><span class="p">(</span><span class="mi">81</span><span class="p">,</span> <span class="n">channel</span><span class="o">=</span><span class="mi">3</span><span class="p">))</span>
-</span><span id="__span-5-7"><a id="__codelineno-5-7" name="__codelineno-5-7" href="#__codelineno-5-7"></a>
-</span><span id="__span-5-8"><a id="__codelineno-5-8" name="__codelineno-5-8" href="#__codelineno-5-8"></a>    <span class="k">for</span> <span class="n">m</span> <span class="ow">in</span> <span class="nb">input</span><span class="p">:</span>
-</span><span id="__span-5-9"><a id="__codelineno-5-9" name="__codelineno-5-9" href="#__codelineno-5-9"></a>        <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">m</span><span class="p">,</span> <span class="p">(</span><span class="n">NoteOn</span><span class="p">,</span> <span class="n">NoteOff</span><span class="p">)):</span>
-</span><span id="__span-5-10"><a id="__codelineno-5-10" name="__codelineno-5-10" href="#__codelineno-5-10"></a>            <span class="k">if</span> <span class="n">m</span><span class="o">.</span><span class="n">note</span> <span class="o">&lt;</span> <span class="mi">60</span><span class="p">:</span>
-</span><span id="__span-5-11"><a id="__codelineno-5-11" name="__codelineno-5-11" href="#__codelineno-5-11"></a>                <span class="n">out</span><span class="p">(</span><span class="n">m</span><span class="o">.</span><span class="n">replace</span><span class="p">(</span><span class="n">channel</span><span class="o">=</span><span class="mi">2</span><span class="p">))</span>
-</span><span id="__span-5-12"><a id="__codelineno-5-12" name="__codelineno-5-12" href="#__codelineno-5-12"></a>            <span class="k">else</span><span class="p">:</span>
-</span><span id="__span-5-13"><a id="__codelineno-5-13" name="__codelineno-5-13" href="#__codelineno-5-13"></a>                <span class="n">out</span><span class="p">(</span><span class="n">m</span><span class="o">.</span><span class="n">replace</span><span class="p">(</span><span class="n">channel</span><span class="o">=</span><span class="mi">3</span><span class="p">))</span>
-</span><span id="__span-5-14"><a id="__codelineno-5-14" name="__codelineno-5-14" href="#__codelineno-5-14"></a>        <span class="k">elif</span> <span class="nb">getattr</span><span class="p">(</span><span class="n">m</span><span class="p">,</span> <span class="s2">"channel"</span><span class="p">,</span> <span class="kc">None</span><span class="p">)</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
-</span><span id="__span-5-15"><a id="__codelineno-5-15" name="__codelineno-5-15" href="#__codelineno-5-15"></a>            <span class="n">out</span><span class="p">(</span><span class="n">m</span><span class="o">.</span><span class="n">replace</span><span class="p">(</span><span class="n">channel</span><span class="o">=</span><span class="mi">2</span><span class="p">))</span>
-</span><span id="__span-5-16"><a id="__codelineno-5-16" name="__codelineno-5-16" href="#__codelineno-5-16"></a>            <span class="n">out</span><span class="p">(</span><span class="n">m</span><span class="o">.</span><span class="n">replace</span><span class="p">(</span><span class="n">channel</span><span class="o">=</span><span class="mi">3</span><span class="p">))</span>
-</span><span id="__span-5-17"><a id="__codelineno-5-17" name="__codelineno-5-17" href="#__codelineno-5-17"></a>        <span class="k">else</span><span class="p">:</span>
-</span><span id="__span-5-18"><a id="__codelineno-5-18" name="__codelineno-5-18" href="#__codelineno-5-18"></a>            <span class="n">out</span><span class="p">(</span><span class="n">m</span><span class="p">)</span>
-</span></code></pre></div>
-<p><code>Input(channel=1)</code> selects channel-1 voice messages. A container such as
-<code>Input(channel=[1, 4])</code> selects several channels. System messages, including clock
-and SysEx, pass through and are forwarded once. Diagnostics are always retained. <code>replace()</code> returns a new message.</p>
-<p>Alternatively, give each output a channel. An explicitly configured output
-channel overrides the channel on every MIDI 1 channel message sent through it:</p>
-<div class="language-python highlight"><pre><span></span><code><span id="__span-6-1"><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">meedee.messages</span><span class="w"> </span><span class="kn">import</span> <span class="n">NoteOff</span><span class="p">,</span> <span class="n">NoteOn</span><span class="p">,</span> <span class="n">ProgramChange</span>
-</span><span id="__span-6-2"><a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a><span class="kn">from</span><span class="w"> </span><span class="nn">meedee.midi</span><span class="w"> </span><span class="kn">import</span> <span class="n">Input</span><span class="p">,</span> <span class="n">Output</span>
-</span><span id="__span-6-3"><a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a>
-</span><span id="__span-6-4"><a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a><span class="k">with</span> <span class="n">Input</span><span class="p">()</span> <span class="k">as</span> <span class="nb">input</span><span class="p">,</span> <span class="n">Output</span><span class="p">(</span><span class="n">channel</span><span class="o">=</span><span class="mi">2</span><span class="p">)</span> <span class="k">as</span> <span class="n">out2</span><span class="p">,</span> <span class="n">Output</span><span class="p">(</span><span class="n">channel</span><span class="o">=</span><span class="mi">3</span><span class="p">)</span> <span class="k">as</span> <span class="n">out3</span><span class="p">:</span>
-</span><span id="__span-6-5"><a id="__codelineno-6-5" name="__codelineno-6-5" href="#__codelineno-6-5"></a>    <span class="n">out2</span><span class="p">(</span><span class="n">ProgramChange</span><span class="p">(</span><span class="mi">34</span><span class="p">))</span>
-</span><span id="__span-6-6"><a id="__codelineno-6-6" name="__codelineno-6-6" href="#__codelineno-6-6"></a>    <span class="n">out3</span><span class="p">(</span><span class="n">ProgramChange</span><span class="p">(</span><span class="mi">81</span><span class="p">))</span>
-</span><span id="__span-6-7"><a id="__codelineno-6-7" name="__codelineno-6-7" href="#__codelineno-6-7"></a>
-</span><span id="__span-6-8"><a id="__codelineno-6-8" name="__codelineno-6-8" href="#__codelineno-6-8"></a>    <span class="k">for</span> <span class="n">m</span> <span class="ow">in</span> <span class="nb">input</span><span class="p">:</span>
-</span><span id="__span-6-9"><a id="__codelineno-6-9" name="__codelineno-6-9" href="#__codelineno-6-9"></a>        <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">m</span><span class="p">,</span> <span class="p">(</span><span class="n">NoteOn</span><span class="p">,</span> <span class="n">NoteOff</span><span class="p">)):</span>
-</span><span id="__span-6-10"><a id="__codelineno-6-10" name="__codelineno-6-10" href="#__codelineno-6-10"></a>            <span class="k">if</span> <span class="n">m</span><span class="o">.</span><span class="n">note</span> <span class="o">&lt;</span> <span class="mi">60</span><span class="p">:</span>
-</span><span id="__span-6-11"><a id="__codelineno-6-11" name="__codelineno-6-11" href="#__codelineno-6-11"></a>                <span class="n">out2</span><span class="p">(</span><span class="n">m</span><span class="p">)</span>
-</span><span id="__span-6-12"><a id="__codelineno-6-12" name="__codelineno-6-12" href="#__codelineno-6-12"></a>            <span class="k">else</span><span class="p">:</span>
-</span><span id="__span-6-13"><a id="__codelineno-6-13" name="__codelineno-6-13" href="#__codelineno-6-13"></a>                <span class="n">out3</span><span class="p">(</span><span class="n">m</span><span class="p">)</span>
-</span><span id="__span-6-14"><a id="__codelineno-6-14" name="__codelineno-6-14" href="#__codelineno-6-14"></a>        <span class="k">elif</span> <span class="nb">getattr</span><span class="p">(</span><span class="n">m</span><span class="p">,</span> <span class="s2">"channel"</span><span class="p">,</span> <span class="kc">None</span><span class="p">)</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
-</span><span id="__span-6-15"><a id="__codelineno-6-15" name="__codelineno-6-15" href="#__codelineno-6-15"></a>            <span class="n">out2</span><span class="p">(</span><span class="n">m</span><span class="p">)</span>
-</span><span id="__span-6-16"><a id="__codelineno-6-16" name="__codelineno-6-16" href="#__codelineno-6-16"></a>            <span class="n">out3</span><span class="p">(</span><span class="n">m</span><span class="p">)</span>
-</span><span id="__span-6-17"><a id="__codelineno-6-17" name="__codelineno-6-17" href="#__codelineno-6-17"></a>        <span class="k">else</span><span class="p">:</span>
-</span><span id="__span-6-18"><a id="__codelineno-6-18" name="__codelineno-6-18" href="#__codelineno-6-18"></a>            <span class="n">out2</span><span class="p">(</span><span class="n">m</span><span class="p">)</span>
-</span></code></pre></div>
-<p>Use <code>Output()</code> for multiple channels: it preserves assigned message channels
-and uses channel 1 for unassigned messages. <code>Output(channel=1)</code> explicitly forces
-channel 1. The override applies to MIDI 1 message objects, full notes and compound
-commands, including messages sent by <code>play()</code>; encoded packets retain their addressing.</p>
-<h2 id="6-record-and-replay-a-performance">6. Record and replay a performance<a class="headerlink" href="#6-record-and-replay-a-performance" title="Permanent link">&para;</a></h2>
-<p>Record ten seconds in memory, then replay it through the first output.</p>
-<div class="language-python highlight"><pre><span></span><code><span id="__span-7-1"><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">meedee.midi</span><span class="w"> </span><span class="kn">import</span> <span class="n">Input</span><span class="p">,</span> <span class="n">Output</span>
-</span><span id="__span-7-2"><a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a>
-</span><span id="__span-7-3"><a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a><span class="n">Output</span><span class="p">()</span><span class="o">.</span><span class="n">play</span><span class="p">(</span><span class="n">Input</span><span class="p">()</span><span class="o">.</span><span class="n">record</span><span class="p">(</span><span class="mi">10</span><span class="p">))</span>
-</span></code></pre></div>
-<p>Or save the recording and play it later:</p>
-<div class="language-python highlight"><pre><span></span><code><span id="__span-8-1"><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">meedee.archive</span><span class="w"> </span><span class="kn">import</span> <span class="n">Reader</span>
-</span><span id="__span-8-2"><a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a><span class="kn">from</span><span class="w"> </span><span class="nn">meedee.midi</span><span class="w"> </span><span class="kn">import</span> <span class="n">Input</span><span class="p">,</span> <span class="n">Output</span>
-</span><span id="__span-8-3"><a id="__codelineno-8-3" name="__codelineno-8-3" href="#__codelineno-8-3"></a>
-</span><span id="__span-8-4"><a id="__codelineno-8-4" name="__codelineno-8-4" href="#__codelineno-8-4"></a><span class="n">filename</span> <span class="o">=</span> <span class="s2">"rec.meedee"</span>
-</span><span id="__span-8-5"><a id="__codelineno-8-5" name="__codelineno-8-5" href="#__codelineno-8-5"></a><span class="n">Input</span><span class="p">()</span><span class="o">.</span><span class="n">record</span><span class="p">(</span><span class="mi">10</span><span class="p">,</span> <span class="n">output</span><span class="o">=</span><span class="n">filename</span><span class="p">,</span> <span class="n">overwrite</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
-</span><span id="__span-8-6"><a id="__codelineno-8-6" name="__codelineno-8-6" href="#__codelineno-8-6"></a>
-</span><span id="__span-8-7"><a id="__codelineno-8-7" name="__codelineno-8-7" href="#__codelineno-8-7"></a><span class="c1"># Later:</span>
-</span><span id="__span-8-8"><a id="__codelineno-8-8" name="__codelineno-8-8" href="#__codelineno-8-8"></a><span class="n">Output</span><span class="p">()</span><span class="o">.</span><span class="n">play</span><span class="p">(</span><span class="n">Reader</span><span class="p">(</span><span class="n">filename</span><span class="p">))</span>
-</span></code></pre></div>
-<p><code>record()</code> returns messages with their timing and source information, together
-with archive declarations and any diagnostics. File output
-writes the same capture; existing files are protected unless <code>overwrite=True</code>.
-Playback preserves timing between messages and trims initial silence. <code>record()</code> closes its input; the temporary output is finalized after playback.
-For an output kept in a variable, use a context or explicit <code>close()</code>. <code>play()</code>
-closes an archive reader.</p>
-<h2 id="7-transpose-a-midi-file">7. Transpose a MIDI file<a class="headerlink" href="#7-transpose-a-midi-file" title="Permanent link">&para;</a></h2>
-<p>Read <code>song.mid</code> and write <code>song-up.mid</code>, preserving tracks, timing and metadata.
-Channel 10 is left unchanged under the GM drum convention. This opens no ports.</p>
-<div class="language-python highlight"><pre><span></span><code><span id="__span-9-1"><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">pathlib</span><span class="w"> </span><span class="kn">import</span> <span class="n">Path</span>
-</span><span id="__span-9-2"><a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a>
-</span><span id="__span-9-3"><a id="__codelineno-9-3" name="__codelineno-9-3" href="#__codelineno-9-3"></a><span class="kn">from</span><span class="w"> </span><span class="nn">meedee</span><span class="w"> </span><span class="kn">import</span> <span class="n">inspection</span><span class="p">,</span> <span class="n">messages</span><span class="p">,</span> <span class="n">smf</span>
-</span><span id="__span-9-4"><a id="__codelineno-9-4" name="__codelineno-9-4" href="#__codelineno-9-4"></a>
-</span><span id="__span-9-5"><a id="__codelineno-9-5" name="__codelineno-9-5" href="#__codelineno-9-5"></a><span class="nb">print</span><span class="p">(</span><span class="n">inspection</span><span class="o">.</span><span class="n">inspect_file</span><span class="p">(</span><span class="s2">"song.mid"</span><span class="p">,</span> <span class="nb">format</span><span class="o">=</span><span class="s2">"smf"</span><span class="p">))</span>
-</span><span id="__span-9-6"><a id="__codelineno-9-6" name="__codelineno-9-6" href="#__codelineno-9-6"></a><span class="n">reader</span> <span class="o">=</span> <span class="n">smf</span><span class="o">.</span><span class="n">Reader</span><span class="p">(</span><span class="s2">"song.mid"</span><span class="p">)</span>
-</span><span id="__span-9-7"><a id="__codelineno-9-7" name="__codelineno-9-7" href="#__codelineno-9-7"></a><span class="k">try</span><span class="p">:</span>
-</span><span id="__span-9-8"><a id="__codelineno-9-8" name="__codelineno-9-8" href="#__codelineno-9-8"></a>    <span class="n">transformed</span><span class="p">:</span> <span class="nb">list</span><span class="p">[</span><span class="n">smf</span><span class="o">.</span><span class="n">Event</span><span class="p">]</span> <span class="o">=</span> <span class="p">[]</span>
-</span><span id="__span-9-9"><a id="__codelineno-9-9" name="__codelineno-9-9" href="#__codelineno-9-9"></a>    <span class="k">for</span> <span class="n">event</span> <span class="ow">in</span> <span class="n">reader</span><span class="p">:</span>
-</span><span id="__span-9-10"><a id="__codelineno-9-10" name="__codelineno-9-10" href="#__codelineno-9-10"></a>        <span class="n">message</span> <span class="o">=</span> <span class="n">event</span><span class="o">.</span><span class="n">record</span>
-</span><span id="__span-9-11"><a id="__codelineno-9-11" name="__codelineno-9-11" href="#__codelineno-9-11"></a>        <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span>
-</span><span id="__span-9-12"><a id="__codelineno-9-12" name="__codelineno-9-12" href="#__codelineno-9-12"></a>            <span class="n">message</span><span class="p">,</span> <span class="p">(</span><span class="n">messages</span><span class="o">.</span><span class="n">NoteOn</span><span class="p">,</span> <span class="n">messages</span><span class="o">.</span><span class="n">NoteOff</span><span class="p">,</span> <span class="n">messages</span><span class="o">.</span><span class="n">PolyPressure</span><span class="p">)</span>
-</span><span id="__span-9-13"><a id="__codelineno-9-13" name="__codelineno-9-13" href="#__codelineno-9-13"></a>        <span class="p">):</span>
-</span><span id="__span-9-14"><a id="__codelineno-9-14" name="__codelineno-9-14" href="#__codelineno-9-14"></a>            <span class="k">if</span> <span class="n">message</span><span class="o">.</span><span class="n">channel</span> <span class="o">!=</span> <span class="mi">10</span><span class="p">:</span>
-</span><span id="__span-9-15"><a id="__codelineno-9-15" name="__codelineno-9-15" href="#__codelineno-9-15"></a>                <span class="n">event</span> <span class="o">=</span> <span class="n">event</span><span class="o">.</span><span class="n">replace</span><span class="p">(</span><span class="n">record</span><span class="o">=</span><span class="n">message</span><span class="o">.</span><span class="n">replace</span><span class="p">(</span><span class="n">note</span><span class="o">=</span><span class="n">message</span><span class="o">.</span><span class="n">note</span> <span class="o">+</span> <span class="mi">12</span><span class="p">))</span>
-</span><span id="__span-9-16"><a id="__codelineno-9-16" name="__codelineno-9-16" href="#__codelineno-9-16"></a>        <span class="n">transformed</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">event</span><span class="p">)</span>
-</span><span id="__span-9-17"><a id="__codelineno-9-17" name="__codelineno-9-17" href="#__codelineno-9-17"></a>    <span class="k">with</span> <span class="n">Path</span><span class="p">(</span><span class="s2">"song-up.mid"</span><span class="p">)</span><span class="o">.</span><span class="n">open</span><span class="p">(</span><span class="s2">"xb"</span><span class="p">)</span> <span class="k">as</span> <span class="n">stream</span><span class="p">:</span>
-</span><span id="__span-9-18"><a id="__codelineno-9-18" name="__codelineno-9-18" href="#__codelineno-9-18"></a>        <span class="n">writer</span> <span class="o">=</span> <span class="n">smf</span><span class="o">.</span><span class="n">Writer</span><span class="p">(</span><span class="n">stream</span><span class="p">,</span> <span class="n">header</span><span class="o">=</span><span class="n">reader</span><span class="o">.</span><span class="n">header</span><span class="p">)</span>
-</span><span id="__span-9-19"><a id="__codelineno-9-19" name="__codelineno-9-19" href="#__codelineno-9-19"></a>        <span class="k">for</span> <span class="n">event</span> <span class="ow">in</span> <span class="n">transformed</span><span class="p">:</span>
-</span><span id="__span-9-20"><a id="__codelineno-9-20" name="__codelineno-9-20" href="#__codelineno-9-20"></a>            <span class="n">writer</span><span class="o">.</span><span class="n">write</span><span class="p">(</span><span class="n">event</span><span class="p">)</span>
-</span><span id="__span-9-21"><a id="__codelineno-9-21" name="__codelineno-9-21" href="#__codelineno-9-21"></a>        <span class="n">writer</span><span class="o">.</span><span class="n">finish</span><span class="p">()</span>
-</span><span id="__span-9-22"><a id="__codelineno-9-22" name="__codelineno-9-22" href="#__codelineno-9-22"></a><span class="k">finally</span><span class="p">:</span>
-</span><span id="__span-9-23"><a id="__codelineno-9-23" name="__codelineno-9-23" href="#__codelineno-9-23"></a>    <span class="n">reader</span><span class="o">.</span><span class="n">close</span><span class="p">()</span>
-</span><span id="__span-9-24"><a id="__codelineno-9-24" name="__codelineno-9-24" href="#__codelineno-9-24"></a><span class="nb">print</span><span class="p">(</span><span class="n">inspection</span><span class="o">.</span><span class="n">inspect_file</span><span class="p">(</span><span class="s2">"song-up.mid"</span><span class="p">,</span> <span class="nb">format</span><span class="o">=</span><span class="s2">"smf"</span><span class="p">))</span>
-</span></code></pre></div>
-<p>The example holds the file in memory and rejects out-of-range notes before
-creating the destination. Exclusive creation preserves an existing destination.</p>
-<h2 id="8-back-up-and-restore-sysex">8. Back up and restore SysEx<a class="headerlink" href="#8-back-up-and-restore-sysex" title="Permanent link">&para;</a></h2>
-<p>Start a dump on the instrument after launching this capture script. It expects
-one complete SysEx message within 30 seconds and creates <code>backup.syx</code> only after
-successful capture, refusing overwrite. Adjust the count for your instrument.</p>
-<div class="language-python highlight"><pre><span></span><code><span id="__span-10-1"><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">meedee</span><span class="w"> </span><span class="kn">import</span> <span class="n">midi</span><span class="p">,</span> <span class="n">transfer</span><span class="p">,</span> <span class="n">transfer_input</span>
-</span><span id="__span-10-2"><a id="__codelineno-10-2" name="__codelineno-10-2" href="#__codelineno-10-2"></a>
-</span><span id="__span-10-3"><a id="__codelineno-10-3" name="__codelineno-10-3" href="#__codelineno-10-3"></a><span class="n">client</span> <span class="o">=</span> <span class="n">midi</span><span class="o">.</span><span class="n">Input</span><span class="p">(</span><span class="n">isolated</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span>
-</span><span id="__span-10-4"><a id="__codelineno-10-4" name="__codelineno-10-4" href="#__codelineno-10-4"></a><span class="k">with</span> <span class="n">client</span><span class="o">.</span><span class="n">connect</span><span class="p">(</span><span class="n">client</span><span class="o">.</span><span class="n">ports</span><span class="p">()[</span><span class="mi">0</span><span class="p">])</span> <span class="k">as</span> <span class="n">receiver</span><span class="p">:</span>
-</span><span id="__span-10-5"><a id="__codelineno-10-5" name="__codelineno-10-5" href="#__codelineno-10-5"></a>    <span class="n">capture</span> <span class="o">=</span> <span class="n">transfer</span><span class="o">.</span><span class="n">Capture</span><span class="p">(</span><span class="n">stream</span><span class="o">=</span><span class="n">receiver</span><span class="o">.</span><span class="n">stream</span><span class="p">,</span> <span class="n">expected_messages</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span> <span class="n">timeout</span><span class="o">=</span><span class="mi">30</span><span class="p">)</span>
-</span><span id="__span-10-6"><a id="__codelineno-10-6" name="__codelineno-10-6" href="#__codelineno-10-6"></a>    <span class="n">report</span> <span class="o">=</span> <span class="n">transfer_input</span><span class="o">.</span><span class="n">run</span><span class="p">(</span><span class="n">capture</span><span class="p">,</span> <span class="n">receiver</span><span class="p">)</span>
-</span><span id="__span-10-7"><a id="__codelineno-10-7" name="__codelineno-10-7" href="#__codelineno-10-7"></a><span class="nb">print</span><span class="p">(</span><span class="n">report</span><span class="p">)</span>
-</span><span id="__span-10-8"><a id="__codelineno-10-8" name="__codelineno-10-8" href="#__codelineno-10-8"></a><span class="k">if</span> <span class="n">report</span><span class="o">.</span><span class="n">status</span> <span class="o">!=</span> <span class="s2">"completed"</span><span class="p">:</span>
-</span><span id="__span-10-9"><a id="__codelineno-10-9" name="__codelineno-10-9" href="#__codelineno-10-9"></a>    <span class="k">raise</span> <span class="ne">RuntimeError</span><span class="p">(</span><span class="n">report</span><span class="o">.</span><span class="n">reason</span><span class="p">)</span>
-</span><span id="__span-10-10"><a id="__codelineno-10-10" name="__codelineno-10-10" href="#__codelineno-10-10"></a><span class="n">capture</span><span class="o">.</span><span class="n">write</span><span class="p">(</span><span class="s2">"backup.syx"</span><span class="p">)</span>
-</span></code></pre></div>
-<p>Run this separate script to restore it. The first output must be the intended
-instrument, ready to receive this dump: restoration can replace sounds/settings.
-The 100 ms gap is transfer pacing, not musical timing; use the device's documented
-requirement. Successful handoff does not prove the device accepted the dump.</p>
-<div class="language-python highlight"><pre><span></span><code><span id="__span-11-1"><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">meedee</span><span class="w"> </span><span class="kn">import</span> <span class="n">midi</span><span class="p">,</span> <span class="n">transfer</span><span class="p">,</span> <span class="n">transfer_output</span>
-</span><span id="__span-11-2"><a id="__codelineno-11-2" name="__codelineno-11-2" href="#__codelineno-11-2"></a>
-</span><span id="__span-11-3"><a id="__codelineno-11-3" name="__codelineno-11-3" href="#__codelineno-11-3"></a><span class="n">plan</span> <span class="o">=</span> <span class="n">transfer</span><span class="o">.</span><span class="n">read_file</span><span class="p">(</span><span class="s2">"backup.syx"</span><span class="p">,</span> <span class="n">gap</span><span class="o">=</span><span class="mf">0.1</span><span class="p">)</span>
-</span><span id="__span-11-4"><a id="__codelineno-11-4" name="__codelineno-11-4" href="#__codelineno-11-4"></a><span class="nb">print</span><span class="p">(</span><span class="n">plan</span><span class="p">)</span>
-</span><span id="__span-11-5"><a id="__codelineno-11-5" name="__codelineno-11-5" href="#__codelineno-11-5"></a><span class="n">client</span> <span class="o">=</span> <span class="n">midi</span><span class="o">.</span><span class="n">Output</span><span class="p">()</span>
-</span><span id="__span-11-6"><a id="__codelineno-11-6" name="__codelineno-11-6" href="#__codelineno-11-6"></a><span class="k">with</span> <span class="n">client</span><span class="o">.</span><span class="n">connect</span><span class="p">(</span><span class="n">client</span><span class="o">.</span><span class="n">ports</span><span class="p">()[</span><span class="mi">0</span><span class="p">])</span> <span class="k">as</span> <span class="n">output</span><span class="p">:</span>
-</span><span id="__span-11-7"><a id="__codelineno-11-7" name="__codelineno-11-7" href="#__codelineno-11-7"></a>    <span class="nb">print</span><span class="p">(</span><span class="n">transfer_output</span><span class="o">.</span><span class="n">run</span><span class="p">(</span><span class="n">transfer</span><span class="o">.</span><span class="n">Session</span><span class="p">(</span><span class="n">plan</span><span class="p">),</span> <span class="n">output</span><span class="p">))</span>
-</span></code></pre></div>
-<h2 id="9-export-a-just-intonation-tuning">9. Export a just-intonation tuning<a class="headerlink" href="#9-export-a-just-intonation-tuning" title="Permanent link">&para;</a></h2>
-<p>Create <code>just-three.syx</code> with keys 69, 70 and 71 tuned to 440, 660 and 880 Hz.
-Install the <code>ufor</code> extra first. The dump targets MTS device ID 0, tuning program 2;
-unselected keys use NoChange. Send it with the restore example when the receiving
-synth supports these features and is configured for that device ID.</p>
-<div class="language-python highlight"><pre><span></span><code><span id="__span-12-1"><a id="__codelineno-12-1" name="__codelineno-12-1" href="#__codelineno-12-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">pathlib</span><span class="w"> </span><span class="kn">import</span> <span class="n">Path</span>
-</span><span id="__span-12-2"><a id="__codelineno-12-2" name="__codelineno-12-2" href="#__codelineno-12-2"></a>
-</span><span id="__span-12-3"><a id="__codelineno-12-3" name="__codelineno-12-3" href="#__codelineno-12-3"></a><span class="kn">from</span><span class="w"> </span><span class="nn">ufor.tuning</span><span class="w"> </span><span class="kn">import</span> <span class="n">RatioTable</span><span class="p">,</span> <span class="n">Tuning</span>
-</span><span id="__span-12-4"><a id="__codelineno-12-4" name="__codelineno-12-4" href="#__codelineno-12-4"></a>
-</span><span id="__span-12-5"><a id="__codelineno-12-5" name="__codelineno-12-5" href="#__codelineno-12-5"></a><span class="kn">from</span><span class="w"> </span><span class="nn">meedee</span><span class="w"> </span><span class="kn">import</span> <span class="n">codecs</span><span class="p">,</span> <span class="n">messages</span><span class="p">,</span> <span class="n">syx</span><span class="p">,</span> <span class="n">tuning</span>
-</span><span id="__span-12-6"><a id="__codelineno-12-6" name="__codelineno-12-6" href="#__codelineno-12-6"></a>
-</span><span id="__span-12-7"><a id="__codelineno-12-7" name="__codelineno-12-7" href="#__codelineno-12-7"></a><span class="n">source</span> <span class="o">=</span> <span class="n">Tuning</span><span class="p">(</span><span class="n">source</span><span class="o">=</span><span class="n">RatioTable</span><span class="p">(</span><span class="n">values</span><span class="o">=</span><span class="p">[</span><span class="s2">"1"</span><span class="p">,</span> <span class="s2">"3/2"</span><span class="p">,</span> <span class="s2">"2"</span><span class="p">]),</span> <span class="n">root_note</span><span class="o">=</span><span class="mi">69</span><span class="p">)</span>
-</span><span id="__span-12-8"><a id="__codelineno-12-8" name="__codelineno-12-8" href="#__codelineno-12-8"></a><span class="n">pitches</span> <span class="o">=</span> <span class="p">[</span><span class="n">tuning</span><span class="o">.</span><span class="n">convert</span><span class="p">(</span><span class="n">source</span><span class="p">,</span> <span class="n">n</span><span class="p">)</span> <span class="k">for</span> <span class="n">n</span> <span class="ow">in</span> <span class="p">[</span><span class="mi">69</span><span class="p">,</span> <span class="mi">70</span><span class="p">,</span> <span class="mi">71</span><span class="p">]]</span>
-</span><span id="__span-12-9"><a id="__codelineno-12-9" name="__codelineno-12-9" href="#__codelineno-12-9"></a><span class="nb">print</span><span class="p">(</span><span class="n">pitches</span><span class="p">)</span>
-</span><span id="__span-12-10"><a id="__codelineno-12-10" name="__codelineno-12-10" href="#__codelineno-12-10"></a><span class="n">dump</span> <span class="o">=</span> <span class="n">tuning</span><span class="o">.</span><span class="n">bulk_dump</span><span class="p">(</span>
-</span><span id="__span-12-11"><a id="__codelineno-12-11" name="__codelineno-12-11" href="#__codelineno-12-11"></a>    <span class="n">pitches</span><span class="p">,</span>
-</span><span id="__span-12-12"><a id="__codelineno-12-12" name="__codelineno-12-12" href="#__codelineno-12-12"></a>    <span class="n">device_id</span><span class="o">=</span><span class="mi">0</span><span class="p">,</span>
-</span><span id="__span-12-13"><a id="__codelineno-12-13" name="__codelineno-12-13" href="#__codelineno-12-13"></a>    <span class="n">program</span><span class="o">=</span><span class="mi">2</span><span class="p">,</span>
-</span><span id="__span-12-14"><a id="__codelineno-12-14" name="__codelineno-12-14" href="#__codelineno-12-14"></a>    <span class="n">name</span><span class="o">=</span><span class="s2">"Just three"</span><span class="p">,</span>
-</span><span id="__span-12-15"><a id="__codelineno-12-15" name="__codelineno-12-15" href="#__codelineno-12-15"></a>    <span class="n">preserve_unmapped</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
-</span><span id="__span-12-16"><a id="__codelineno-12-16" name="__codelineno-12-16" href="#__codelineno-12-16"></a><span class="p">)</span>
-</span><span id="__span-12-17"><a id="__codelineno-12-17" name="__codelineno-12-17" href="#__codelineno-12-17"></a><span class="k">with</span> <span class="n">Path</span><span class="p">(</span><span class="s2">"just-three.syx"</span><span class="p">)</span><span class="o">.</span><span class="n">open</span><span class="p">(</span><span class="s2">"xb"</span><span class="p">)</span> <span class="k">as</span> <span class="n">stream</span><span class="p">:</span>
-</span><span id="__span-12-18"><a id="__codelineno-12-18" name="__codelineno-12-18" href="#__codelineno-12-18"></a>    <span class="n">syx</span><span class="o">.</span><span class="n">write</span><span class="p">(</span><span class="n">stream</span><span class="p">,</span> <span class="p">[</span><span class="n">messages</span><span class="o">.</span><span class="n">SysEx</span><span class="p">(</span><span class="n">data</span><span class="o">=</span><span class="n">codecs</span><span class="o">.</span><span class="n">encode</span><span class="p">(</span><span class="n">dump</span><span class="p">)[</span><span class="mi">1</span><span class="p">:</span><span class="o">-</span><span class="mi">1</span><span class="p">])])</span>
-</span></code></pre></div>
-<p>After the instrument has loaded it, select the tuning with
-<code>output(controls.tuning_program(channel=1, program=2))</code>, importing <code>controls</code>
-from <code>meedee</code>. Then use the beat-based tune example with notes 69, 70 and 71.
-MTS program numbers are 0..127, unlike ordinary program changes.</p>
-<h2 id="10-bend-one-note-of-an-mpe-chord">10. Bend one note of an MPE chord<a class="headerlink" href="#10-bend-one-note-of-an-mpe-chord" title="Permanent link">&para;</a></h2>
-<p>Hold C and E for two beats, bending only E up two semitones after the first beat.
-This configures an MPE lower zone on channels 2 and 3 with a 48-semitone bend
-range. Use an MPE synth and reserve these channels; the configuration remains.</p>
-<div class="language-python highlight"><pre><span></span><code><span id="__span-13-1"><a id="__codelineno-13-1" name="__codelineno-13-1" href="#__codelineno-13-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">meedee</span><span class="w"> </span><span class="kn">import</span> <span class="n">controls</span><span class="p">,</span> <span class="n">events</span><span class="p">,</span> <span class="n">messages</span><span class="p">,</span> <span class="n">midi</span><span class="p">,</span> <span class="n">mpe</span>
-</span><span id="__span-13-2"><a id="__codelineno-13-2" name="__codelineno-13-2" href="#__codelineno-13-2"></a>
-</span><span id="__span-13-3"><a id="__codelineno-13-3" name="__codelineno-13-3" href="#__codelineno-13-3"></a><span class="n">zone</span> <span class="o">=</span> <span class="n">mpe</span><span class="o">.</span><span class="n">ZoneConfiguration</span><span class="p">(</span><span class="n">manager_channel</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span> <span class="n">members</span><span class="o">=</span><span class="mi">2</span><span class="p">)</span>
-</span><span id="__span-13-4"><a id="__codelineno-13-4" name="__codelineno-13-4" href="#__codelineno-13-4"></a><span class="n">allocator</span> <span class="o">=</span> <span class="n">mpe</span><span class="o">.</span><span class="n">Allocator</span><span class="p">(</span><span class="n">zone</span><span class="o">=</span><span class="n">zone</span><span class="p">)</span>
-</span><span id="__span-13-5"><a id="__codelineno-13-5" name="__codelineno-13-5" href="#__codelineno-13-5"></a><span class="n">root</span> <span class="o">=</span> <span class="n">allocator</span><span class="o">.</span><span class="n">allocate</span><span class="p">(</span><span class="n">note</span><span class="o">=</span><span class="mi">60</span><span class="p">,</span> <span class="n">velocity</span><span class="o">=</span><span class="mi">90</span><span class="p">)</span>
-</span><span id="__span-13-6"><a id="__codelineno-13-6" name="__codelineno-13-6" href="#__codelineno-13-6"></a><span class="n">moving</span> <span class="o">=</span> <span class="n">allocator</span><span class="o">.</span><span class="n">allocate</span><span class="p">(</span><span class="n">note</span><span class="o">=</span><span class="mi">64</span><span class="p">,</span> <span class="n">velocity</span><span class="o">=</span><span class="mi">75</span><span class="p">)</span>
-</span><span id="__span-13-7"><a id="__codelineno-13-7" name="__codelineno-13-7" href="#__codelineno-13-7"></a><span class="n">bpm</span> <span class="o">=</span> <span class="mi">120</span>
-</span><span id="__span-13-8"><a id="__codelineno-13-8" name="__codelineno-13-8" href="#__codelineno-13-8"></a><span class="n">clock</span> <span class="o">=</span> <span class="n">events</span><span class="o">.</span><span class="n">Clock</span><span class="p">(</span><span class="n">identity</span><span class="o">=</span><span class="s2">"mpe"</span><span class="p">,</span> <span class="n">tick_numerator</span><span class="o">=</span><span class="mi">60</span><span class="p">,</span> <span class="n">tick_denominator</span><span class="o">=</span><span class="n">bpm</span><span class="p">)</span>
-</span><span id="__span-13-9"><a id="__codelineno-13-9" name="__codelineno-13-9" href="#__codelineno-13-9"></a><span class="n">origin</span> <span class="o">=</span> <span class="n">events</span><span class="o">.</span><span class="n">Timestamp</span><span class="p">(</span><span class="n">ticks</span><span class="o">=</span><span class="mi">0</span><span class="p">,</span> <span class="n">clock</span><span class="o">=</span><span class="n">clock</span><span class="p">)</span>
-</span><span id="__span-13-10"><a id="__codelineno-13-10" name="__codelineno-13-10" href="#__codelineno-13-10"></a><span class="n">releases</span> <span class="o">=</span> <span class="p">[</span><span class="n">allocator</span><span class="o">.</span><span class="n">release</span><span class="p">(</span><span class="n">voice_id</span><span class="o">=</span><span class="n">v</span><span class="o">.</span><span class="n">id</span><span class="p">,</span> <span class="n">velocity</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span> <span class="k">for</span> <span class="n">v</span> <span class="ow">in</span> <span class="p">[</span><span class="n">root</span><span class="p">,</span> <span class="n">moving</span><span class="p">]]</span>
-</span><span id="__span-13-11"><a id="__codelineno-13-11" name="__codelineno-13-11" href="#__codelineno-13-11"></a><span class="n">ending</span> <span class="o">=</span> <span class="p">[</span><span class="o">*</span><span class="n">releases</span><span class="p">,</span> <span class="n">messages</span><span class="o">.</span><span class="n">PitchBend</span><span class="p">(</span><span class="n">channel</span><span class="o">=</span><span class="n">moving</span><span class="o">.</span><span class="n">channel</span><span class="p">,</span> <span class="n">value</span><span class="o">=</span><span class="mi">0</span><span class="p">)]</span>
-</span><span id="__span-13-12"><a id="__codelineno-13-12" name="__codelineno-13-12" href="#__codelineno-13-12"></a><span class="n">sequence</span> <span class="o">=</span> <span class="p">[</span>
-</span><span id="__span-13-13"><a id="__codelineno-13-13" name="__codelineno-13-13" href="#__codelineno-13-13"></a>    <span class="n">m</span><span class="o">.</span><span class="n">replace</span><span class="p">(</span><span class="n">stream</span><span class="o">=</span><span class="s2">"mpe"</span><span class="p">,</span> <span class="n">timestamp</span><span class="o">=</span><span class="n">events</span><span class="o">.</span><span class="n">Timestamp</span><span class="p">(</span><span class="n">ticks</span><span class="o">=</span><span class="n">b</span><span class="p">,</span> <span class="n">clock</span><span class="o">=</span><span class="n">clock</span><span class="p">))</span>
-</span><span id="__span-13-14"><a id="__codelineno-13-14" name="__codelineno-13-14" href="#__codelineno-13-14"></a>    <span class="k">for</span> <span class="n">b</span><span class="p">,</span> <span class="n">m</span> <span class="ow">in</span> <span class="p">[</span>
-</span><span id="__span-13-15"><a id="__codelineno-13-15" name="__codelineno-13-15" href="#__codelineno-13-15"></a>        <span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="n">root</span><span class="o">.</span><span class="n">note_on</span><span class="p">),</span>
-</span><span id="__span-13-16"><a id="__codelineno-13-16" name="__codelineno-13-16" href="#__codelineno-13-16"></a>        <span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="n">moving</span><span class="o">.</span><span class="n">note_on</span><span class="p">),</span>
-</span><span id="__span-13-17"><a id="__codelineno-13-17" name="__codelineno-13-17" href="#__codelineno-13-17"></a>        <span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="n">messages</span><span class="o">.</span><span class="n">PitchBend</span><span class="p">(</span><span class="n">channel</span><span class="o">=</span><span class="n">moving</span><span class="o">.</span><span class="n">channel</span><span class="p">,</span> <span class="n">value</span><span class="o">=</span><span class="nb">round</span><span class="p">(</span><span class="mi">8192</span> <span class="o">*</span> <span class="mi">2</span> <span class="o">/</span> <span class="mi">48</span><span class="p">))),</span>
-</span><span id="__span-13-18"><a id="__codelineno-13-18" name="__codelineno-13-18" href="#__codelineno-13-18"></a>        <span class="o">*</span><span class="p">((</span><span class="mi">2</span><span class="p">,</span> <span class="n">m</span><span class="p">)</span> <span class="k">for</span> <span class="n">m</span> <span class="ow">in</span> <span class="n">ending</span><span class="p">),</span>
-</span><span id="__span-13-19"><a id="__codelineno-13-19" name="__codelineno-13-19" href="#__codelineno-13-19"></a>    <span class="p">]</span>
-</span><span id="__span-13-20"><a id="__codelineno-13-20" name="__codelineno-13-20" href="#__codelineno-13-20"></a><span class="p">]</span>
-</span><span id="__span-13-21"><a id="__codelineno-13-21" name="__codelineno-13-21" href="#__codelineno-13-21"></a><span class="n">client</span> <span class="o">=</span> <span class="n">midi</span><span class="o">.</span><span class="n">Output</span><span class="p">()</span>
-</span><span id="__span-13-22"><a id="__codelineno-13-22" name="__codelineno-13-22" href="#__codelineno-13-22"></a><span class="k">with</span> <span class="n">client</span><span class="o">.</span><span class="n">connect</span><span class="p">(</span><span class="n">client</span><span class="o">.</span><span class="n">ports</span><span class="p">()[</span><span class="mi">0</span><span class="p">])</span> <span class="k">as</span> <span class="n">output</span><span class="p">:</span>
-</span><span id="__span-13-23"><a id="__codelineno-13-23" name="__codelineno-13-23" href="#__codelineno-13-23"></a>    <span class="n">output</span><span class="p">(</span><span class="n">zone</span><span class="p">)</span>
-</span><span id="__span-13-24"><a id="__codelineno-13-24" name="__codelineno-13-24" href="#__codelineno-13-24"></a>    <span class="k">for</span> <span class="n">voice</span> <span class="ow">in</span> <span class="p">[</span><span class="n">root</span><span class="p">,</span> <span class="n">moving</span><span class="p">]:</span>
-</span><span id="__span-13-25"><a id="__codelineno-13-25" name="__codelineno-13-25" href="#__codelineno-13-25"></a>        <span class="n">output</span><span class="p">(</span>
-</span><span id="__span-13-26"><a id="__codelineno-13-26" name="__codelineno-13-26" href="#__codelineno-13-26"></a>            <span class="n">controls</span><span class="o">.</span><span class="n">pitch_bend_sensitivity</span><span class="p">(</span>
-</span><span id="__span-13-27"><a id="__codelineno-13-27" name="__codelineno-13-27" href="#__codelineno-13-27"></a>                <span class="n">channel</span><span class="o">=</span><span class="n">voice</span><span class="o">.</span><span class="n">channel</span><span class="p">,</span> <span class="n">semitones</span><span class="o">=</span><span class="mi">48</span><span class="p">,</span> <span class="n">cents</span><span class="o">=</span><span class="mi">0</span>
-</span><span id="__span-13-28"><a id="__codelineno-13-28" name="__codelineno-13-28" href="#__codelineno-13-28"></a>            <span class="p">)</span>
-</span><span id="__span-13-29"><a id="__codelineno-13-29" name="__codelineno-13-29" href="#__codelineno-13-29"></a>        <span class="p">)</span>
-</span><span id="__span-13-30"><a id="__codelineno-13-30" name="__codelineno-13-30" href="#__codelineno-13-30"></a>        <span class="n">output</span><span class="p">(</span><span class="n">messages</span><span class="o">.</span><span class="n">PitchBend</span><span class="p">(</span><span class="n">channel</span><span class="o">=</span><span class="n">voice</span><span class="o">.</span><span class="n">channel</span><span class="p">,</span> <span class="n">value</span><span class="o">=</span><span class="mi">0</span><span class="p">))</span>
-</span><span id="__span-13-31"><a id="__codelineno-13-31" name="__codelineno-13-31" href="#__codelineno-13-31"></a>    <span class="nb">print</span><span class="p">(</span><span class="n">output</span><span class="o">.</span><span class="n">play</span><span class="p">(</span><span class="n">sequence</span><span class="p">,</span> <span class="n">origin</span><span class="o">=</span><span class="n">origin</span><span class="p">))</span>
-</span></code></pre></div>
-<p>The allocator supplies separate member channels and the corresponding releases.
-The explicit beat positions here describe expression within a held chord.</p>
-<h2 id="11-discover-midi-ci-devices">11. Discover MIDI-CI devices<a class="headerlink" href="#11-discover-midi-ci-devices" title="Permanent link">&para;</a></h2>
-<p>Connect a MIDI-CI device in both directions. This sends Discovery and Product
-Instance ID inquiries, then prints the complete inventory report. The local
-identity below is explicitly experimental, using manufacturer ID 0x7D; it does
-not identify a commercial product. A fresh local MUID is generated for each scan.</p>
-<div class="language-python highlight"><pre><span></span><code><span id="__span-14-1"><a id="__codelineno-14-1" name="__codelineno-14-1" href="#__codelineno-14-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">secrets</span><span class="w"> </span><span class="kn">import</span> <span class="n">randbelow</span>
-</span><span id="__span-14-2"><a id="__codelineno-14-2" name="__codelineno-14-2" href="#__codelineno-14-2"></a>
-</span><span id="__span-14-3"><a id="__codelineno-14-3" name="__codelineno-14-3" href="#__codelineno-14-3"></a><span class="kn">from</span><span class="w"> </span><span class="nn">meedee</span><span class="w"> </span><span class="kn">import</span> <span class="n">ci</span><span class="p">,</span> <span class="n">ci_live</span><span class="p">,</span> <span class="n">midi</span>
-</span><span id="__span-14-4"><a id="__codelineno-14-4" name="__codelineno-14-4" href="#__codelineno-14-4"></a>
-</span><span id="__span-14-5"><a id="__codelineno-14-5" name="__codelineno-14-5" href="#__codelineno-14-5"></a><span class="n">identity</span> <span class="o">=</span> <span class="n">ci</span><span class="o">.</span><span class="n">Identity</span><span class="p">(</span>
-</span><span id="__span-14-6"><a id="__codelineno-14-6" name="__codelineno-14-6" href="#__codelineno-14-6"></a>    <span class="n">manufacturer</span><span class="o">=</span><span class="sa">b</span><span class="s2">"</span><span class="se">\x7d\x00\x00</span><span class="s2">"</span><span class="p">,</span> <span class="n">family</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span> <span class="n">model</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span> <span class="n">revision</span><span class="o">=</span><span class="sa">b</span><span class="s2">"</span><span class="se">\x00</span><span class="s2">"</span> <span class="o">*</span> <span class="mi">4</span>
-</span><span id="__span-14-7"><a id="__codelineno-14-7" name="__codelineno-14-7" href="#__codelineno-14-7"></a><span class="p">)</span>
-</span><span id="__span-14-8"><a id="__codelineno-14-8" name="__codelineno-14-8" href="#__codelineno-14-8"></a><span class="k">with</span> <span class="n">midi</span><span class="o">.</span><span class="n">Input</span><span class="p">()</span> <span class="k">as</span> <span class="n">receiver</span><span class="p">,</span> <span class="n">midi</span><span class="o">.</span><span class="n">Output</span><span class="p">()</span> <span class="k">as</span> <span class="n">output</span><span class="p">:</span>
-</span><span id="__span-14-9"><a id="__codelineno-14-9" name="__codelineno-14-9" href="#__codelineno-14-9"></a>    <span class="n">browser</span> <span class="o">=</span> <span class="n">ci</span><span class="o">.</span><span class="n">Browser</span><span class="p">(</span>
-</span><span id="__span-14-10"><a id="__codelineno-14-10" name="__codelineno-14-10" href="#__codelineno-14-10"></a>        <span class="n">local_muid</span><span class="o">=</span><span class="n">randbelow</span><span class="p">(</span><span class="n">ci</span><span class="o">.</span><span class="n">MAX_MUID</span> <span class="o">+</span> <span class="mi">1</span><span class="p">),</span>
-</span><span id="__span-14-11"><a id="__codelineno-14-11" name="__codelineno-14-11" href="#__codelineno-14-11"></a>        <span class="n">identity</span><span class="o">=</span><span class="n">identity</span><span class="p">,</span>
-</span><span id="__span-14-12"><a id="__codelineno-14-12" name="__codelineno-14-12" href="#__codelineno-14-12"></a>        <span class="n">route</span><span class="o">=</span><span class="n">ci</span><span class="o">.</span><span class="n">Route</span><span class="p">(</span><span class="nb">input</span><span class="o">=</span><span class="n">receiver</span><span class="o">.</span><span class="n">stream</span><span class="p">,</span> <span class="n">output</span><span class="o">=</span><span class="s2">"device"</span><span class="p">),</span>
-</span><span id="__span-14-13"><a id="__codelineno-14-13" name="__codelineno-14-13" href="#__codelineno-14-13"></a>        <span class="n">discovery_timeout</span><span class="o">=</span><span class="mi">3</span><span class="p">,</span>
-</span><span id="__span-14-14"><a id="__codelineno-14-14" name="__codelineno-14-14" href="#__codelineno-14-14"></a>        <span class="n">endpoint_timeout</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span>
-</span><span id="__span-14-15"><a id="__codelineno-14-15" name="__codelineno-14-15" href="#__codelineno-14-15"></a>        <span class="n">timeout</span><span class="o">=</span><span class="mi">30</span><span class="p">,</span>
-</span><span id="__span-14-16"><a id="__codelineno-14-16" name="__codelineno-14-16" href="#__codelineno-14-16"></a>    <span class="p">)</span>
-</span><span id="__span-14-17"><a id="__codelineno-14-17" name="__codelineno-14-17" href="#__codelineno-14-17"></a>    <span class="nb">print</span><span class="p">(</span><span class="n">ci_live</span><span class="o">.</span><span class="n">run</span><span class="p">(</span><span class="n">browser</span><span class="p">,</span> <span class="n">receiver</span><span class="p">,</span> <span class="n">output</span><span class="p">))</span>
-</span></code></pre></div>
-<p>The browser handles management replies but performs no Profiles, Property
-Exchange or instrument configuration writes. An empty inventory does not prove
-the device is offline. For native UMP, set both clients' protocol to
-<code>midi.Protocol.Ump</code> and set <code>group=1</code> on the route; backend support is required.</p>
-<p>See the <a href="https://github.com/rec/meedee/blob/main/plan/api.md">API contract</a> and
-<a href="https://github.com/rec/meedee/blob/main/plan/ci.md">MIDI-CI contract</a> for ownership,
-bounds and failure behavior.</p>
 
 
 
@@ -2458,10 +2045,10 @@ bounds and failure behavior.</p>
       
         
         
-      <script id="__config" type="application/json">{"annotate":null,"base":"..","features":["navigation.indexes","content.code.copy"],"redirect":null,"search":"../assets/javascripts/workers/search.c47bb847.min.js","tags":null,"translations":{"clipboard.copied":"Copied to clipboard","clipboard.copy":"Copy to clipboard","clipboard.error":"Could not copy to clipboard","search.result.more.one":"1 more on this page","search.result.more.other":"# more on this page","search.result.none":"No matching documents","search.result.one":"1 matching document","search.result.other":"# matching documents","search.result.placeholder":"Type to start searching","search.result.term.missing":"Missing","select.version":"Select version"},"version":null}</script>
+      <script id="__config" type="application/json">{"annotate":null,"base":"..","features":["navigation.indexes","content.code.copy"],"redirect":null,"search":"../assets/javascripts/workers/search.719e0d91.min.js","tags":null,"translations":{"clipboard.copied":"Copied to clipboard","clipboard.copy":"Copy to clipboard","clipboard.error":"Could not copy to clipboard","search.result.more.one":"1 more on this page","search.result.more.other":"# more on this page","search.result.none":"No matching documents","search.result.one":"1 matching document","search.result.other":"# matching documents","search.result.placeholder":"Type to start searching","search.result.term.missing":"Missing","select.version":"Select version"},"version":null}</script>
     
     
-      <script src="../assets/javascripts/bundle.77dd0ce9.min.js"></script>
+      <script src="../assets/javascripts/bundle.d31f0ffa.min.js"></script>
       
     
   </body>
