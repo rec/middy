@@ -7,3 +7,4 @@ __pycache__/
 /middy/*.so
 /middy/*.pyd
 /site/
+/.cache/reccy-docs/

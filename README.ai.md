@@ -23,7 +23,7 @@ to another thread and avoid waiting for close from inside a callback.
 In memory, `start()` retains up to 128 records including declarations and
 8 MiB by default. File recording uses those limits for pending writes. The
 duration shortcut raises the record count to 65,536. See the [recording
-examples](doc/examples.md) for sizing and reporting incomplete takes. For
+examples](doc/archive-format.md) for sizing and reporting incomplete takes. For
 instrument backups, [check the dump result](doc/sysex-dumps.md) before saving.
 
 For a timed SysEx capture, run
@@ -60,7 +60,7 @@ with md.Reader("damaged.middy", recover=True) as reader, md.Writer("salvage.midd
 
 In Rust iterate with `reader.by_ref()` and use
 `writer.finish_with_status(false, reason)?` when `reader.problem()` returns
-`Some(reason)`. The [archive format](doc/archive-format.md) distinguishes
+`Some(reason)`. The [archive format](crates/middy/tests/fixtures/archive-format.md) distinguishes
 structural completion from recorded gaps.
 
 Python readers let you correct invalid merge or timing options before reading.
