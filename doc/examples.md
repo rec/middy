@@ -43,3 +43,16 @@ import middy as md
 with md.Output() as out:
     out.send(md.ParameterSet(0, 2 << 7))  # Pitch-bend range: 2 semitones.
 ```
+
+## MIDI 1 pitch bend
+
+Signed wheel values run from -8192 to 8191. Both reach full scale.
+Half steps round toward the higher wheel value.
+
+```python
+from middy import controls
+
+assert controls.normalize_pitch_bend(value=8191) == 1.0
+assert controls.pitch_bend_from_normalized(value=-1.0) == -8192
+assert controls.pitch_bend_from_ratio(numerator=1, denominator=2) == 4096
+```

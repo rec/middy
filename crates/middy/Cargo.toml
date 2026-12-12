@@ -8,6 +8,9 @@ repository = "https://github.com/rec/middy"
 license = "MIT"
 readme = "../../README.md"
 
+[dependencies]
+middy-pitch = { path = "../middy-pitch", version = "0.1.0" }
+
 [lib]
 path = "src/lib.rs"
 

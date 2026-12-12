@@ -9,6 +9,23 @@ import pytest
 from middy import codecs, controls, events, messages, translation, ump
 
 
+def test_signed_pitch_bend_round_trips_and_rounds_ties_upward() -> None:
+    for value in range(-8192, 8192):
+        normalized = controls.normalize_pitch_bend(value=value)
+        assert controls.pitch_bend_from_normalized(value=normalized) == value
+    assert controls.normalize_pitch_bend(value=-8192) == -1.0
+    assert controls.normalize_pitch_bend(value=8191) == 1.0
+    assert controls.pitch_bend_from_normalized(value=-0.5 / 8192) == 0
+    assert controls.pitch_bend_from_ratio(numerator=-1, denominator=16384) == 0
+    assert controls.pitch_bend_from_ratio(numerator=1, denominator=16382) == 1
+    with pytest.raises(ValueError):
+        controls.normalize_pitch_bend(value=8192)
+    with pytest.raises(ValueError):
+        controls.pitch_bend_from_normalized(value=float("nan"))
+    with pytest.raises(ValueError):
+        controls.pitch_bend_from_ratio(numerator=1, denominator=0)
+
+
 def test_tuning_program_defaults_to_zero_and_accepts_an_explicit_program() -> None:
     assert controls.tuning_program(channel=1) == messages.ParameterSet(
         3, 0, resolution=7, channel=1

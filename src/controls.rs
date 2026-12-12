@@ -109,7 +109,42 @@ pub(crate) fn to_python(
         .collect()
 }
 
+#[pyfunction]
+#[pyo3(signature=(*,value))]
+fn normalize_pitch_bend(value: &Bound<'_, PyAny>) -> PyResult<f64> {
+    controls::normalize_pitch_bend(crate::messages::integer(value, "value")?)
+        .map_err(pyo3::exceptions::PyValueError::new_err)
+}
+
+#[pyfunction]
+#[pyo3(signature=(*,value))]
+fn pitch_bend_from_normalized(value: &Bound<'_, PyAny>) -> PyResult<i16> {
+    if value.is_instance_of::<pyo3::types::PyBool>() {
+        return Err(pyo3::exceptions::PyTypeError::new_err(
+            "value must be a number",
+        ));
+    }
+    controls::pitch_bend_from_normalized(value.extract()?)
+        .map_err(pyo3::exceptions::PyValueError::new_err)
+}
+
+#[pyfunction]
+#[pyo3(signature=(*,numerator,denominator))]
+fn pitch_bend_from_ratio(
+    numerator: &Bound<'_, PyAny>,
+    denominator: &Bound<'_, PyAny>,
+) -> PyResult<i16> {
+    controls::pitch_bend_from_ratio(
+        crate::messages::integer(numerator, "numerator")?,
+        crate::messages::integer(denominator, "denominator")?,
+    )
+    .map_err(pyo3::exceptions::PyValueError::new_err)
+}
+
 pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
+    module.add_function(wrap_pyfunction!(normalize_pitch_bend, module)?)?;
+    module.add_function(wrap_pyfunction!(pitch_bend_from_normalized, module)?)?;
+    module.add_function(wrap_pyfunction!(pitch_bend_from_ratio, module)?)?;
     register_helpers(module)?;
     register_enums(module)?;
     register_observations(module)?;
