@@ -1020,6 +1020,10 @@ impl AnyMessage {
                 _ => 4,
             };
         }
+        self.midi1_len()
+    }
+
+    pub(crate) fn midi1_len(&self) -> usize {
         match self {
             Self::SysEx(v) => v.data().len() + 2,
             Self::ControlChange(v) if v.resolution() == 14 => 6,
@@ -1044,7 +1048,7 @@ impl AnyMessage {
 pub struct SysEx {
     metadata: Option<std::sync::Arc<crate::messages::Metadata>>,
     group: Option<u8>,
-    data: Box<[u8]>,
+    data: std::sync::Arc<[u8]>,
 }
 crate::messages::value_metadata!(SysEx { group, data });
 
@@ -1113,13 +1117,17 @@ fn validate_resolution(value: i64, resolution: i64) -> Result<(), ValueError> {
 impl SysEx {
     group_methods!();
     pub fn new(data: Vec<u8>) -> Result<Self, ValueError> {
-        if data.iter().any(|value| *value > 127) {
+        Self::from_slice(&data)
+    }
+
+    pub(crate) fn from_slice(data: &[u8]) -> Result<Self, ValueError> {
+        if !data.is_ascii() {
             return Err(ValueError("SysEx payload bytes must be in 0..=127".into()));
         }
         Ok(Self {
             metadata: None,
             group: None,
-            data: data.into_boxed_slice(),
+            data: data.into(),
         })
     }
 

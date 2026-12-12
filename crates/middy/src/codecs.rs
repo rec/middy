@@ -84,34 +84,62 @@ impl Decoder {
     /// a longer message that began earlier. Chunk boundaries have no semantics.
     /// Returned storage is proportional to this feed's input, not the SysEx cap.
     pub fn feed(&mut self, bytes: &[u8]) -> Vec<DecodeItem> {
-        self.feed_spanned(bytes)
-            .into_iter()
-            .map(|(v, _, _)| v)
-            .collect()
+        self.decode(bytes, |item, _, _| item)
     }
     /// Absolute byte offsets for contributing bytes, inclusive. Realtime messages
     /// have their own span and do not consume the pending message's start.
     pub fn feed_spanned(&mut self, bytes: &[u8]) -> Vec<(DecodeItem, usize, usize)> {
+        self.decode(bytes, |item, start, end| (item, start, end))
+    }
+
+    fn decode<T>(
+        &mut self,
+        mut bytes: &[u8],
+        map: impl Fn(DecodeItem, usize, usize) -> T,
+    ) -> Vec<T> {
         let mut result = Vec::new();
-        let mut items = Vec::new();
-        for &byte in bytes {
-            if byte < 128
-                && self.pending.is_none()
-                && !matches!(self.sysex, SysExState::Collecting(_))
-                || (128..248).contains(&byte) && byte != 247
-            {
+        while let Some((&byte, rest)) = bytes.split_first() {
+            if byte < 128 && !matches!(self.sysex, SysExState::Idle) {
+                // A status (including realtime) must still go through normal decoding.
+                let count = if bytes.is_ascii() {
+                    bytes.len()
+                } else {
+                    bytes.iter().position(|&b| b >= 128).unwrap()
+                };
+                if let SysExState::Collecting(data) = &mut self.sysex {
+                    let remaining = self.sysex_limit - data.len();
+                    if count > remaining {
+                        self.sysex = SysExState::Discarding;
+                        let offset = self.offset.saturating_add(remaining);
+                        let item = DecodeItem::Diagnostic(Diagnostic {
+                            kind: DiagnosticKind::SysExTooLarge,
+                            offset,
+                            byte: Some(bytes[remaining]),
+                        });
+                        result.push(map(item, offset, offset));
+                    } else {
+                        data.extend_from_slice(&bytes[..count]);
+                    }
+                }
+                self.offset = self.offset.saturating_add(count);
+                bytes = &bytes[count..];
+                continue;
+            }
+            if byte < 128 && self.pending.is_none() || (128..247).contains(&byte) {
                 self.message_start = self.offset;
             }
-            self.accept(byte, &mut items);
-            for item in items.drain(..) {
-                let start = if byte >= 248 || matches!(item, DecodeItem::Diagnostic(_)) {
-                    self.offset
+            let start = self.message_start;
+            let end = self.offset;
+            self.accept(byte, &mut |item| {
+                let first = if byte >= 248 || matches!(item, DecodeItem::Diagnostic(_)) {
+                    end
                 } else {
-                    self.message_start
+                    start
                 };
-                result.push((item, start, self.offset));
-            }
+                result.push(map(item, first, end));
+            });
             self.offset = self.offset.saturating_add(1);
+            bytes = rest;
         }
         result
     }
@@ -132,9 +160,9 @@ impl Decoder {
     pub fn finish(&mut self) -> Vec<DecodeItem> {
         let mut output = Vec::new();
         if matches!(self.sysex, SysExState::Collecting(_)) {
-            self.report(&mut output, DiagnosticKind::TruncatedSysEx, None);
+            output.push(self.diagnostic(DiagnosticKind::TruncatedSysEx, None));
         } else if self.pending.is_some() {
-            self.report(&mut output, DiagnosticKind::TruncatedMessage, None);
+            output.push(self.diagnostic(DiagnosticKind::TruncatedMessage, None));
         }
         self.reset();
         output
@@ -149,15 +177,15 @@ impl Decoder {
         self.sysex = SysExState::Idle;
     }
 
-    fn report(&self, output: &mut Vec<DecodeItem>, kind: DiagnosticKind, byte: Option<u8>) {
-        output.push(DecodeItem::Diagnostic(Diagnostic {
+    fn diagnostic(&self, kind: DiagnosticKind, byte: Option<u8>) -> DecodeItem {
+        DecodeItem::Diagnostic(Diagnostic {
             kind,
             offset: self.offset,
             byte,
-        }));
+        })
     }
 
-    fn accept(&mut self, byte: u8, output: &mut Vec<DecodeItem>) {
+    fn accept(&mut self, byte: u8, output: &mut impl FnMut(DecodeItem)) {
         // All real-time statuses, including reserved ones, preserve unfinished
         // messages, SysEx and running status. SystemReset is a wire value here;
         // interpreting its effects on an instrument is outside the codec.
@@ -182,37 +210,24 @@ impl Decoder {
                 _ => None,
             };
             if let Some(message) = message {
-                output.push(DecodeItem::Message(message));
+                output(DecodeItem::Message(message));
             } else {
-                self.report(output, DiagnosticKind::UndefinedStatus, Some(byte));
+                output(self.diagnostic(DiagnosticKind::UndefinedStatus, Some(byte)));
             }
             return;
         }
         if byte < 0x80 {
-            match &mut self.sysex {
-                SysExState::Collecting(data) if data.len() < self.sysex_limit => {
-                    data.push(byte);
-                    return;
-                }
-                SysExState::Collecting(_) => {
-                    self.sysex = SysExState::Discarding;
-                    self.report(output, DiagnosticKind::SysExTooLarge, Some(byte));
-                    return;
-                }
-                SysExState::Discarding => return,
-                SysExState::Idle => {}
-            }
             if self.pending.is_none() {
                 self.pending = self.running;
             }
             let Some(status) = self.pending else {
-                self.report(output, DiagnosticKind::UnexpectedData, Some(byte));
+                output(self.diagnostic(DiagnosticKind::UnexpectedData, Some(byte)));
                 return;
             };
             self.data[self.length] = byte;
             self.length += 1;
             if self.length == data_length(status) {
-                output.push(DecodeItem::Message(short_message(status, self.data)));
+                output(DecodeItem::Message(short_message(status, self.data)));
                 self.pending = None;
                 self.length = 0;
             }
@@ -222,29 +237,29 @@ impl Decoder {
         match std::mem::replace(&mut self.sysex, SysExState::Idle) {
             SysExState::Collecting(data) if byte == 0xf7 => {
                 // Only seven-bit bytes are admitted above.
-                output.push(DecodeItem::Message(AnyMessage::SysEx(
+                output(DecodeItem::Message(AnyMessage::SysEx(
                     SysEx::new(data).expect("decoder admits only seven-bit SysEx payload"),
                 )));
                 return;
             }
             SysExState::Discarding if byte == 0xf7 => return,
             SysExState::Collecting(_) => {
-                self.report(output, DiagnosticKind::InterruptedSysEx, Some(byte));
+                output(self.diagnostic(DiagnosticKind::InterruptedSysEx, Some(byte)));
             }
             _ => {}
         }
         if self.pending.take().is_some() {
-            self.report(output, DiagnosticKind::InterruptedMessage, Some(byte));
+            output(self.diagnostic(DiagnosticKind::InterruptedMessage, Some(byte)));
         }
         self.length = 0;
         self.running = (byte < 0xf0).then_some(byte);
         match byte {
             0xf0 => self.sysex = SysExState::Collecting(Vec::new()),
-            0xf4 | 0xf5 => self.report(output, DiagnosticKind::UndefinedStatus, Some(byte)),
-            0xf6 => output.push(DecodeItem::Message(AnyMessage::TuneRequest(
+            0xf4 | 0xf5 => output(self.diagnostic(DiagnosticKind::UndefinedStatus, Some(byte))),
+            0xf6 => output(DecodeItem::Message(AnyMessage::TuneRequest(
                 TuneRequest::new().expect("valid system message"),
             ))),
-            0xf7 => self.report(output, DiagnosticKind::UnexpectedEnd, Some(byte)),
+            0xf7 => output(self.diagnostic(DiagnosticKind::UnexpectedEnd, Some(byte))),
             _ => self.pending = Some(byte),
         }
     }
@@ -340,13 +355,19 @@ macro_rules! encode_short {
     };
 }
 
+impl SysEx {
+    pub(crate) fn append_midi1(&self, bytes: &mut Vec<u8>) {
+        bytes.push(0xf0);
+        bytes.extend_from_slice(self.data());
+        bytes.push(0xf7);
+    }
+}
+
 impl PrimitiveMessage for SysEx {
     fn encode(&self) -> Result<Vec<u8>, ValueError> {
         require_ungrouped(self.group())?;
         let mut bytes = Vec::with_capacity(self.data().len() + 2);
-        bytes.push(0xf0);
-        bytes.extend_from_slice(self.data());
-        bytes.push(0xf7);
+        self.append_midi1(&mut bytes);
         Ok(bytes)
     }
 }
@@ -358,19 +379,18 @@ fn cc(channel: u8, controller: u8, value: u8) -> ControlChange {
 }
 
 fn parameter_command(channel: u8, parameter: u16, msb: u8, data: &[(u8, u8)]) -> Vec<AnyMessage> {
-    let mut messages = vec![
-        cc(channel, msb, (parameter >> 7) as u8),
-        cc(channel, msb - 1, (parameter & 127) as u8),
-    ];
-    messages.extend(
-        data.iter()
-            .map(|&(controller, value)| cc(channel, controller, value)),
-    );
-    messages.extend([cc(channel, 101, 127), cc(channel, 100, 127)]);
+    let mut messages = Vec::with_capacity(data.len() + 4);
+    let mut push = |controller, value| {
+        messages.push(AnyMessage::ControlChange(cc(channel, controller, value)));
+    };
+    push(msb, (parameter >> 7) as u8);
+    push(msb - 1, (parameter & 127) as u8);
+    for &(controller, value) in data {
+        push(controller, value);
+    }
+    push(101, 127);
+    push(100, 127);
     messages
-        .into_iter()
-        .map(AnyMessage::ControlChange)
-        .collect()
 }
 
 impl Command for ControlChange {
@@ -408,10 +428,10 @@ impl Command for ControlChange {
 
 impl Command for ParameterSet {
     fn expand(&self) -> Result<Vec<AnyMessage>, ValueError> {
-        let data = if self.resolution() == 7 {
-            vec![(6, self.value() as u8)]
+        let data: &[(u8, u8)] = if self.resolution() == 7 {
+            &[(6, self.value() as u8)]
         } else {
-            vec![
+            &[
                 (6, (self.value() >> 7) as u8),
                 (38, (self.value() & 127) as u8),
             ]
@@ -423,7 +443,7 @@ impl Command for ParameterSet {
         inherit_command(
             self,
             self.group(),
-            parameter_command(self.resolved_channel()?, self.parameter(), selector, &data),
+            parameter_command(self.resolved_channel()?, self.parameter(), selector, data),
         )
     }
 }

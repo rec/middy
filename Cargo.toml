@@ -23,3 +23,11 @@ pyo3 = "=0.29.3"
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 middy-coremidi-fixture = { path = "crates/middy/tests/coremidi-fixture" }
+
+# Keep file and line information for test failures without full type debug data.
+[profile.test]
+debug = "line-tables-only"
+
+# Omit private linker symbols from the distributed Python extension.
+[profile.release.package.middy-python]
+strip = "symbols"

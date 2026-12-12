@@ -245,3 +245,25 @@ fn commands_resolve_channels_before_expansion_and_builders_validate_ranges() {
         .with_value(128)
         .is_err());
 }
+
+#[test]
+fn sysex_runs_preserve_offsets_across_realtime_and_limit_boundaries() {
+    let wire = [0xf0, 1, 2, 0xf8, 3, 4, 5, 6, 0xf7, 0xf0, 7, 8, 0xf7];
+    for cut in 0..=wire.len() {
+        let mut decoder = Decoder::new(4).unwrap();
+        let mut items = decoder.feed_spanned(&wire[..cut]);
+        items.extend(decoder.feed_spanned(&wire[cut..]));
+        assert_eq!(items.len(), 3);
+        assert!(matches!(
+            items[0],
+            (DecodeItem::Message(AnyMessage::TimingClock(_)), 3, 3)
+        ));
+        assert!(matches!(&items[1], (DecodeItem::Diagnostic(d), 6, 6)
+            if d.kind == DiagnosticKind::SysExTooLarge && d.offset == 6 && d.byte == Some(5)));
+        assert!(
+            matches!(&items[2], (DecodeItem::Message(AnyMessage::SysEx(v)), 9, 12) if v.data() == [7, 8])
+        );
+        assert_eq!(decoder.offset(), wire.len());
+        assert!(decoder.finish().is_empty());
+    }
+}
