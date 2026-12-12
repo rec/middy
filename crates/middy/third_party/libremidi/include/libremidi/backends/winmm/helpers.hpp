@@ -2,10 +2,23 @@
 #include <libremidi/backends/winmm/error_domain.hpp>
 #include <libremidi/detail/midi_api.hpp>
 
+#include <libremidi/port_information.hpp>
+#include <algorithm>
 #include <string>
 
 NAMESPACE_LIBREMIDI
 {
+
+// A numbered display name may have disappeared or been reassigned since
+// enumeration. Never substitute a raw-name match for the selected snapshot.
+inline bool matches_winmm_snapshot(const port_information& selected, const auto& ports)
+{
+  return std::ranges::count_if(ports, [&](const auto& current) {
+    return current.port == selected.port && current.device == selected.device
+           && current.port_name == selected.port_name
+           && current.display_name == selected.display_name;
+  }) == 1;
+}
 
 // Convert a nullptr-terminated wide string or ANSI-encoded string to UTF-8.
 inline std::string ConvertToUTF8(const TCHAR* str)

@@ -7,6 +7,31 @@ from pathlib import Path
 import pytest
 
 import middy as md
+from middy import archive
+
+
+def test_copy_refuses_recovered_prefix_and_preserves_previous_file(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "take.middy"
+    md.write([archive.Metadata(key="title", data=b"take")], path)
+    damaged = bytearray(path.read_bytes())
+    damaged[-1] ^= 1
+    path.write_bytes(damaged)
+    with md.Reader(path, recover=True) as reader:
+        with pytest.raises(OSError):
+            md.write(reader, path, overwrite=True)
+        assert reader.problem and not reader.complete
+    assert path.read_bytes() == damaged
+    salvage = tmp_path / "salvage.middy"
+    with md.Reader(path, recover=True) as reader, md.Writer(salvage) as writer:
+        for record in reader:
+            writer.write(record)
+        assert reader.problem
+        writer.finish(complete=False, reason=reader.problem)
+    with md.Reader(salvage, recover=True) as reader:
+        assert len(list(reader)) == 1
+        assert reader.problem and not reader.complete
 
 
 def test_write_streams_midi_reader_results_and_preserves_overwrite_policy(

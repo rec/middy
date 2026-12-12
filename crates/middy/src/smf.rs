@@ -33,6 +33,31 @@ impl Header {
             extra,
         })
     }
+    pub(crate) fn validate_merge(
+        &self,
+        sequence: Option<u16>,
+        track_limit: usize,
+        byte_limit: usize,
+    ) -> io::Result<()> {
+        if track_limit == 0 || byte_limit == 0 {
+            return Err(invalid(0, "merge limits must be positive"));
+        }
+        if usize::from(self.tracks) > track_limit {
+            return Err(invalid(0, "track merge limit"));
+        }
+        if self.format == 2 {
+            if sequence.is_none_or(|n| n >= self.tracks) {
+                return Err(invalid(
+                    0,
+                    "type 2 requires an explicit valid sequence index",
+                ));
+            }
+        } else if sequence.is_some() {
+            return Err(invalid(0, "sequence selection applies only to type 2"));
+        }
+        Ok(())
+    }
+
     pub fn format(&self) -> u8 {
         self.format
     }
@@ -479,27 +504,12 @@ impl<R: Read + Seek> MergedReader<R> {
         byte_limit: usize,
         sequence: Option<u16>,
     ) -> io::Result<Self> {
-        if track_limit == 0 || byte_limit == 0 {
-            return Err(invalid(0, "merge limits must be positive"));
-        }
         let base = inner.stream_position()?;
         let file_end = inner.seek(SeekFrom::End(0))?;
         inner.seek(SeekFrom::Start(base))?;
         let mut reader = Reader::new(inner, limit)?;
         let header = reader.header.clone();
-        if usize::from(header.tracks) > track_limit {
-            return Err(invalid(0, "track merge limit"));
-        }
-        if header.format == 2 {
-            if sequence.is_none_or(|n| n >= header.tracks) {
-                return Err(invalid(
-                    0,
-                    "type 2 requires an explicit valid sequence index",
-                ));
-            }
-        } else if sequence.is_some() {
-            return Err(invalid(0, "sequence selection applies only to type 2"));
-        }
+        header.validate_merge(sequence, track_limit, byte_limit)?;
         let mut tracks = vec![];
         while let Some(first) = reader.source.optional_byte()? {
             let t = reader.source.array::<3>()?;

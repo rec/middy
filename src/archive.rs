@@ -153,7 +153,7 @@ pub fn to_python(py: Python<'_>, r: model::Record) -> PyResult<Py<PyAny>> {
     }
 }
 #[pyclass(module = "middy.archive")]
-struct Reader {
+pub(crate) struct Reader {
     value: Option<model::Reader<IoStream>>,
     complete: bool,
     problem: Option<String>,
@@ -227,7 +227,7 @@ impl Writer {
         Ok(Self {
             value: Some(
                 model::Writer::new(
-                    IoStream::output(destination)?,
+                    IoStream::truncating_output(destination)?,
                     model::Limits {
                         payload_limit,
                         descriptor_limit,
@@ -257,7 +257,6 @@ impl Writer {
     }
 }
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
-    m.add_function(wrap_pyfunction!(port_record, m)?)?;
     m.add_class::<Stream>()?;
     m.add_class::<Gap>()?;
     m.add_class::<Discontinuity>()?;
@@ -265,15 +264,4 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<Opaque>()?;
     m.add_class::<Reader>()?;
     m.add_class::<Writer>()
-}
-#[pyfunction(name = "_port_record")]
-fn port_record(
-    py: Python<'_>,
-    stream: &str,
-    port: PyRef<'_, crate::ports::PortInfo>,
-) -> PyResult<Py<PyAny>> {
-    to_python(
-        py,
-        model::port_record(stream, &port.value).map_err(os_error)?,
-    )
 }

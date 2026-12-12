@@ -5,13 +5,72 @@ import weakref
 from collections.abc import Callable, Iterable, Iterator
 from io import BytesIO
 from pathlib import Path
-from threading import Thread
+from threading import Event, Thread
 from typing import Self, cast
 
 import pytest
 from pydantic import PrivateAttr
 
 from middy import _native, archive, events, file_io, messages, midi, ump
+
+
+def test_close_during_open_retires_late_connection(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    opening, resume = Event(), Event()
+    capture_clock = clock()
+    closed: list[bool] = []
+    errors: list[str] = []
+
+    class Connection:
+        clock = capture_clock
+        dropped_packets = 0
+        worker_failure = None
+        last_message_time = None
+        closed = False
+
+        def close(self) -> None:
+            self.closed = True
+            closed.append(True)
+
+    class Client:
+        def __init__(self, **kwargs: object) -> None:
+            pass
+
+        def create_virtual(self, *args: object) -> Connection:
+            opening.set()
+            assert resume.wait(5)
+            return Connection()
+
+    monkeypatch.setattr(_native, "Input", Client)
+    source = midi.Input()
+
+    def connect() -> None:
+        try:
+            source.create_virtual("test")
+        except midi.StateError as error:
+            errors.append(str(error))
+
+    thread = Thread(target=connect)
+    thread.start()
+    try:
+        assert opening.wait(5)
+        with pytest.raises(midi.StateError):
+            source.create_virtual("second")
+        source.close()
+    finally:
+        resume.set()
+        thread.join(5)
+    assert source.closed and closed == [True]
+    assert errors == ["input closed during open"]
+
+
+def test_invalid_recording_limits_leave_previous_take_intact(tmp_path: Path) -> None:
+    path = tmp_path / "take.middy"
+    path.write_bytes(b"previous")
+    with pytest.raises(OSError, match="limit"):
+        archive.Recorder(path, clock=clock(), stream="s", payload_limit=1)
+    assert path.read_bytes() == b"previous"
 
 
 def test_unopened_diagnostics_remain_readable_without_native_initialization(
@@ -972,8 +1031,8 @@ def test_stopping_recording_can_be_retried_after_timeout_and_input_close(
             self.inner = original(destination, **settings)
             self.attempts = 0
 
-        def record(self, value: object) -> bool:
-            return cast(Callable[[object], bool], self.inner.record)(value)
+        def _record_item(self, value: object) -> None:
+            self.inner._record_item(value)
 
         def fail(self, reason: str) -> None:
             self.inner.fail(reason)

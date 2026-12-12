@@ -108,7 +108,7 @@ fn main() {
     io::stdout().write_all(wire::MAGIC).unwrap();
     io::stdout().flush().unwrap();
     loop {
-        let request = match wire::read(&mut source) {
+        let request = match wire::read(&mut source, i32::MAX as usize) {
             Ok(v) => tuple(v),
             Err(_) => return,
         };

@@ -187,7 +187,7 @@ pub fn serve() -> Result<()> {
                 std::process::exit(2);
             }
             loop {
-                match wire::read(&mut stream) {
+                match wire::read(&mut stream, i32::MAX as usize) {
                     Ok(value) => {
                         if requests.send(value).is_err() {
                             return;

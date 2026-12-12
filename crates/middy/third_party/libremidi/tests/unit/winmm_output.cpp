@@ -8,6 +8,22 @@ namespace
 MMRESULT open_status = MMSYSERR_NOERROR;
 int closes{};
 DWORD sent{};
+MMRESULT send_status{}, release_status{}, close_status{};
+LPMIDIHDR prepared{};
+MMRESULT WINAPI fake_prepare(HMIDIOUT, LPMIDIHDR header, UINT)
+{
+  prepared = header;
+  return MMSYSERR_NOERROR;
+}
+MMRESULT WINAPI fake_send(HMIDIOUT, LPMIDIHDR, UINT) { return send_status; }
+MMRESULT WINAPI fake_release(HMIDIOUT, LPMIDIHDR header, UINT)
+{
+  if (header != prepared)
+    return MMSYSERR_INVALPARAM;
+  if (release_status == MMSYSERR_NOERROR)
+    prepared = nullptr;
+  return release_status;
+}
 
 MMRESULT WINAPI fake_output_open(LPHMIDIOUT out, UINT, DWORD_PTR, DWORD_PTR, DWORD)
 {
@@ -18,7 +34,7 @@ MMRESULT WINAPI fake_output_open(LPHMIDIOUT out, UINT, DWORD_PTR, DWORD_PTR, DWO
 MMRESULT WINAPI fake_output_close(HMIDIOUT)
 {
   ++closes;
-  return MMSYSERR_NOERROR;
+  return close_status;
 }
 MMRESULT WINAPI fake_short_message(HMIDIOUT, DWORD packet)
 {
@@ -29,10 +45,16 @@ MMRESULT WINAPI fake_short_message(HMIDIOUT, DWORD packet)
 
 // Only this translation unit substitutes device calls. Do not link the
 // production backend's different inline definition into this executable.
+#define midiOutPrepareHeader fake_prepare
+#define midiOutLongMsg fake_send
+#define midiOutUnprepareHeader fake_release
 #define midiOutOpen fake_output_open
 #define midiOutClose fake_output_close
 #define midiOutShortMsg fake_short_message
 #include <libremidi/backends/winmm/midi_out.hpp>
+#undef midiOutPrepareHeader
+#undef midiOutLongMsg
+#undef midiOutUnprepareHeader
 #undef midiOutOpen
 #undef midiOutClose
 #undef midiOutShortMsg
@@ -71,4 +93,28 @@ TEST_CASE("WinMM short output zeroes every unused DWORD byte", "[winmm]")
     REQUIRE(sent == 0x00643c90);
   }
   REQUIRE(closes == 1);
+}
+
+TEST_CASE("WinMM releases failed submissions and retains unresolved buffers", "[winmm]")
+{
+  open_status = send_status = release_status = close_status = MMSYSERR_NOERROR;
+  libremidi::midi_out_winmm output{{}, {}};
+  REQUIRE(output.do_open(0) == stdx::error{});
+  const std::array<uint8_t, 3> dump{0xf0, 0x7d, 0xf7};
+  send_status = MMSYSERR_ERROR;
+  REQUIRE(output.send_message(dump.data(), dump.size()) != stdx::error{});
+  REQUIRE(prepared == nullptr);
+  send_status = MMSYSERR_NOERROR;
+  SECTION("failed unprepare") { release_status = MMSYSERR_ERROR; }
+  SECTION("driver never finishes") { release_status = MIDIERR_STILLPLAYING; }
+  REQUIRE(output.send_message(dump.data(), dump.size()) != stdx::error{});
+  REQUIRE(prepared != nullptr);
+  REQUIRE(prepared->lpData[1] == 0x7d);
+  REQUIRE(output.close_port() != stdx::error{});
+  release_status = MMSYSERR_NOERROR;
+  close_status = MMSYSERR_ERROR;
+  REQUIRE(output.close_port() != stdx::error{});
+  REQUIRE(prepared == nullptr);
+  close_status = MMSYSERR_NOERROR;
+  REQUIRE(output.close_port() == stdx::error{});
 }

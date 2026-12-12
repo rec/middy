@@ -280,7 +280,7 @@ impl Session {
         let weak = Arc::downgrade(&process);
         thread::Builder::new()
             .name("middy worker results".into())
-            .spawn(move || read_results(stdout, reply, weak))
+            .spawn(move || read_results(stdout, reply, weak, limit))
             .map_err(worker_error)?;
         let session = Self {
             process,
@@ -498,6 +498,7 @@ fn read_results(
     stream: impl Read,
     replies: mpsc::SyncSender<Result<Value>>,
     process: Weak<Process>,
+    packet_limit: usize,
 ) {
     let mut stream = std::io::BufReader::new(stream);
     let result = (|| -> Result<()> {
@@ -507,7 +508,7 @@ fn read_results(
             return Err(worker_error("worker protocol version mismatch"));
         }
         loop {
-            let value = wire::read(&mut stream).map_err(worker_error)?;
+            let value = wire::read(&mut stream, packet_limit).map_err(worker_error)?;
             let Some(process) = process.upgrade() else {
                 return Ok(());
             };

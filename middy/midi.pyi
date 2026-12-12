@@ -117,8 +117,8 @@ class Port:
 
 class Input[T = messages.Message | events.StreamDiagnostic](ResourceModel):
     raw: bool
-    channel: int | list[int | None] | None
-    port: str | list[str] | None
+    channel: int | tuple[int | None, ...] | None
+    port: str | tuple[str, ...] | None
     event_limit: int
     sysex_limit: int
     encoding: Encoding
@@ -268,7 +268,7 @@ class Output(ResourceModel):
     bpm: int | float | None
     sequence_limit: int
     sequence_byte_limit: int
-    port: str | list[str] | None
+    port: str | tuple[str, ...] | None
     encoding: Encoding
     backend: Backend | None
     run_in_subprocess: bool

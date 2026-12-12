@@ -4,42 +4,39 @@ Use existing connections. Supplying an output requests a dump; omitting it
 captures a dump you start on the instrument. The payload remains opaque.
 
 ```python
-from middy import file_io, midi, sysex
+import middy as md
 
-with midi.Input(port="VL70") as receiver, midi.Output(port="VL70") as output:
-    result = sysex.dump_sysex(receiver, output)
-    print(result.status, result.reason)
-    with file_io.Writer("vl70.syx") as writer:
-        for m in result.messages:
-            writer.write(m)
+receiver = md.Input()
+output = md.Output()
+source, = (p for p in receiver.ports() if 'VL70' in p.name)
+target, = (p for p in output.ports() if 'VL70' in p.name)
+with receiver.connect(source), output.connect(target):
+    result = md.dump_sysex(receiver, output)
+    if result.complete:
+        md.write(result.messages, 'vl70.syx')
+    else:
+        print(result.status, result.reason)
 ```
 
-For a manual dump, start capture first and then trigger the instrument's dump:
+Require one matching port in each direction. A failed request can retain a
+partial or invalid reply. Only `complete` confirms the expected dump sequence.
+
+For a manual dump, start capture first and trigger the instrument. Silence
+cannot prove completion. Save the result separately only if you accept that risk.
 
 ```python
-with midi.Input(port="Subsequent") as receiver:
-    result = sysex.dump_sysex(receiver, model="moog/subsequent-37")
-    with file_io.Writer("subsequent.syx") as writer:
-        for m in result.messages:
-            writer.write(m)
+import middy as md
+
+receiver = md.Input()
+source, = (p for p in receiver.ports() if "Subsequent" in p.name)
+with receiver.connect(source):
+    result = md.dump_sysex(receiver, model="moog/subsequent-37")
+    print(result.status, result.reason)
+    if result.status == "unverified" and input("Keep unverified data? [y/N] ") == "y":
+        md.write(result.messages, "subsequent-unverified.syx")
 ```
 
-The equivalent Rust API uses an optional output and options with defaults:
-
-```rust,no_run
-use middy::{midi, sysex};
-
-# fn main() -> Result<(), Box<dyn std::error::Error>> {
-let mut receiver = midi::Input::new().with_port("VL70")?;
-let mut output = midi::Output::new().with_port("VL70")?;
-let result = sysex::dump_sysex(
-    &mut receiver, Some(&mut output), None, &Default::default(),
-)?;
-println!("{}: {:?}", result.status, result.reason);
-// Manual capture: output None and model Some("moog/subsequent-37").
-# Ok(())
-# }
-```
+See the [Rust example](rust-examples.md#request-or-capture-an-opaque-instrument-dump).
 
 `sysex.models()` lists the exact model keys. Connections remain open and belong
 to the caller. The operation consumes input, including discarding already buffered

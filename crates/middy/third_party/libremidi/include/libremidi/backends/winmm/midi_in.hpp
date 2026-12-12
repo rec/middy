@@ -6,6 +6,7 @@
 #include <libremidi/detail/midi_stream_decoder.hpp>
 
 #include <libremidi/detail/callback_lifetime.hpp>
+#include <memory>
 
 NAMESPACE_LIBREMIDI
 {
@@ -89,14 +90,14 @@ public:
 
     // Allocate and init the sysex buffers.
     const auto bufferCount = static_cast<std::size_t>(configuration.sysex_buffer_count);
-    this->sysexBuffer.assign(bufferCount, nullptr);
+    this->sysexBuffer.resize(bufferCount);
     for (std::size_t i = 0; i < bufferCount; ++i)
     {
       // WinMM requires the reserved members to be zeroed.
-      auto* const hdr = new MIDIHDR{};
-      this->sysexBuffer[i] = hdr;
-
-      hdr->lpData = new char[configuration.sysex_buffer_size];
+      auto& slot = this->sysexBuffer[i];
+      auto* const hdr = &slot.header;
+      slot.data = std::make_unique<char[]>(configuration.sysex_buffer_size);
+      hdr->lpData = slot.data.get();
       hdr->dwBufferLength = static_cast<DWORD>(configuration.sysex_buffer_size);
       hdr->dwUser = i; // We use the dwUser parameter as buffer indicator
       hdr->dwFlags = 0;
@@ -145,18 +146,8 @@ public:
     observer_winmm obs{{}, winmm_observer_configuration{}};
     auto ports = obs.get_input_ports();
 
-    // First check with the display name, e.g. MIDI KEYBOARD 2 will match MIDI KEYBOARD 2
-    for (auto& port : ports)
-    {
-      if (p.display_name == port.display_name)
-        return do_open(port.port);
-    }
-    // If nothing is found, try to check with the raw name
-    for (auto& port : ports)
-    {
-      if (p.port_name == port.port_name)
-        return do_open(port.port);
-    }
+    if (matches_winmm_snapshot(p, ports))
+      return do_open(p.port);
     libremidi_handle_error(configuration, "port not found: " + p.port_name);
     return std::errc::invalid_argument;
   }
@@ -227,10 +218,11 @@ private:
       }
     };
 
-    for (LPMIDIHDR hdr : this->sysexBuffer)
+    for (auto& slot : this->sysexBuffer)
     {
+      auto* hdr = &slot.header;
       // do_open() may have failed halfway through preparing the buffers.
-      if (!handle || !hdr || !(hdr->dwFlags & MHDR_PREPARED))
+      if (!handle || !(hdr->dwFlags & MHDR_PREPARED))
         continue;
 
       const MMRESULT res = retry_while_playing(
@@ -273,13 +265,6 @@ private:
       return std::errc::timed_out;
     }
 
-    for (LPMIDIHDR hdr : this->sysexBuffer)
-    {
-      if (!hdr)
-        continue;
-      delete[] hdr->lpData;
-      delete hdr;
-    }
     this->sysexBuffer.clear();
 
     return stdx::error{};
@@ -333,7 +318,7 @@ private:
       HMIDIIN /*hmin*/, UINT inputStatus, DWORD_PTR instancePtr, DWORD_PTR midiMessage,
       DWORD_PTR timestamp)
   {
-    if (inputStatus != MIM_DATA && inputStatus != MIM_LONGDATA && inputStatus != MIM_LONGERROR)
+    if (inputStatus != MIM_ERROR && inputStatus != MIM_DATA && inputStatus != MIM_LONGDATA && inputStatus != MIM_LONGERROR)
       return;
 
     auto& self = *reinterpret_cast<midi_in_winmm*>(instancePtr);
@@ -350,8 +335,13 @@ private:
         .has_samples = false,
     };
 
-    const auto to_ns = [timestamp] { return timestamp * 1'000'000; };
+    const auto to_ns = [timestamp] { return static_cast<int64_t>(timestamp) * 1'000'000; };
 
+    if (inputStatus == MIM_ERROR)
+    {
+      error_handler{}.libremidi_handle_error(self.configuration, "WinMM invalid input message");
+      return;
+    }
     if (inputStatus == MIM_DATA)
     {
       // Channel or system message
@@ -371,15 +361,21 @@ private:
     // Sysex message ( MIM_LONGDATA or MIM_LONGERROR )
     auto* const sysex = reinterpret_cast<MIDIHDR*>(midiMessage);
 
-    // dwUser comes back from the driver: only trust it if it still designates
-    // one of our own buffers.
-    const auto index = static_cast<std::size_t>(sysex->dwUser);
-    if (index >= self.sysexBuffer.size() || self.sysexBuffer[index] != sysex)
+    // Do not dereference a driver-supplied pointer before recognizing it.
+    const auto slot = std::ranges::find_if(self.sysexBuffer, [=](const auto& candidate) {
+      return &candidate.header == sysex;
+    });
+    if (slot == self.sysexBuffer.end() || sysex->lpData != slot->data.get()
+        || sysex->dwBytesRecorded > static_cast<DWORD>(self.configuration.sysex_buffer_size)
+        || sysex->dwBufferLength != static_cast<DWORD>(self.configuration.sysex_buffer_size))
+    {
+      error_handler{}.libremidi_handle_error(self.configuration, "WinMM invalid SysEx buffer");
       return;
-
+    }
     if (inputStatus == MIM_LONGERROR)
     {
       self.m_processing.reset();
+      error_handler{}.libremidi_handle_error(self.configuration, "WinMM lost SysEx input");
     }
     else if (!self.configuration.ignore_sysex)
     {
@@ -408,9 +404,7 @@ private:
     {
       if (midiInAddBuffer(self.inHandle, sysex, sizeof(MIDIHDR)) != MMSYSERR_NOERROR)
       {
-        LIBREMIDI_LOG(
-            "error sending sysex to "
-            "Midi device!!");
+        error_handler{}.libremidi_handle_error(self.configuration, "WinMM could not requeue SysEx input");
       }
     }
   }
@@ -421,7 +415,12 @@ private:
 
   HMIDIIN inHandle{}; // Handle to Midi Input Device, null when the port is closed
 
-  std::vector<LPMIDIHDR> sysexBuffer;
+  struct Buffer
+  {
+    MIDIHDR header{};
+    std::unique_ptr<char[]> data;
+  };
+  std::vector<Buffer> sysexBuffer;
   // [Patrice] see
   // https://groups.google.com/forum/#!topic/mididev/6OUjHutMpEo
   CRITICAL_SECTION _mutex;

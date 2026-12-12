@@ -547,7 +547,8 @@ int libremidi_midi_out_free(libremidi_midi_out_handle* ptr)
   {
     const auto api = ptr->self.get_current_api();
     // Only these output backends have checked, idempotent port disposal.
-    if (api == libremidi::API::COREMIDI || api == libremidi::API::COREMIDI_UMP)
+    if (api == libremidi::API::COREMIDI || api == libremidi::API::COREMIDI_UMP
+        || api == libremidi::API::WINDOWS_MM)
     {
       if (ptr->self.close_port() != stdx::error{})
         return -EIO;

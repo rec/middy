@@ -228,8 +228,8 @@ impl Input<Payload> {
                 descriptor_limit: options.descriptor_limit,
             }
             .validate()?;
-            Recorder::new(
-                std::fs::File::create(path)?,
+            Recorder::create(
+                path,
                 descriptors,
                 limits,
                 options.record_limit,

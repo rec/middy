@@ -135,3 +135,16 @@ TEST_CASE("WinMM concurrent query errors do not invoke the hook concurrently", "
   REQUIRE(outputs.empty());
   REQUIRE(errors == 1);
 }
+
+TEST_CASE("WinMM rejects stale numbered snapshots", "[winmm]")
+{
+  names = {name{TEXT("Synth")}, name{TEXT("Synth")}};
+  libremidi::observer_winmm observer{{}, {}};
+  const auto inputs = observer.get_input_ports();
+  const auto outputs = observer.get_output_ports();
+  REQUIRE(libremidi::matches_winmm_snapshot(inputs.at(1), inputs));
+  REQUIRE(libremidi::matches_winmm_snapshot(outputs.at(1), outputs));
+  names.pop_back();
+  REQUIRE_FALSE(libremidi::matches_winmm_snapshot(inputs.at(1), observer.get_input_ports()));
+  REQUIRE_FALSE(libremidi::matches_winmm_snapshot(outputs.at(1), observer.get_output_ports()));
+}

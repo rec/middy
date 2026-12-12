@@ -513,8 +513,9 @@ impl Input {
         };
         let receiver = Arc::new(Receiver::new(clock, self.limit, callback));
         let context = Arc::clone(&receiver);
+        let failure = Arc::clone(&self.failure);
         self.worker
-            .call(move |native| native.open_input(port.as_ref(), &name, context))?;
+            .call(move |native| native.open_input(port.as_ref(), &name, context, failure))?;
         Ok(InputConnection {
             failure: self.failure,
             worker: Some(self.worker),

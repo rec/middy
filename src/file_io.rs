@@ -66,12 +66,30 @@ impl Reader {
         }
         result
     }
-    fn select(&mut self) -> PyResult<model::Reader<Stream>> {
+    fn select(
+        &mut self,
+        stream: Option<&str>,
+        sequence: Option<u16>,
+        track_limit: usize,
+        buffer_limit: usize,
+        include_configuration: bool,
+    ) -> PyResult<model::Reader<Stream>> {
         self.value.as_ref().ok_or_else(closed)?;
         if self.started || !matches!(self.value, Some(ReaderState::Records(_))) {
             return Err(PyValueError::new_err(
                 "select a reading mode before iteration starts; a mode is already selected",
             ));
+        }
+        if let Some(ReaderState::Records(reader)) = &self.value {
+            reader
+                .validate_view(
+                    stream,
+                    sequence,
+                    track_limit,
+                    buffer_limit,
+                    include_configuration,
+                )
+                .map_err(os_error)?;
         }
         let Some(ReaderState::Records(reader)) = self.value.take() else {
             unreachable!()
@@ -90,11 +108,11 @@ impl MergedEvents {
         slf
     }
     fn __next__(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
-        self.owner.borrow_mut(py).next_item(py)
+        self.owner.try_borrow_mut(py)?.next_item(py)
     }
     #[getter]
     fn header(&self, py: Python<'_>) -> PyResult<crate::files::Header> {
-        let owner = self.owner.borrow(py);
+        let owner = self.owner.try_borrow(py)?;
         let Some(ReaderState::Merged(reader)) = &owner.value else {
             return Err(closed());
         };
@@ -114,11 +132,11 @@ impl TimedMessages {
         slf
     }
     fn __next__(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
-        self.owner.borrow_mut(py).next_item(py)
+        self.owner.try_borrow_mut(py)?.next_item(py)
     }
     #[getter]
     fn header(&self, py: Python<'_>) -> PyResult<Option<crate::files::Header>> {
-        let owner = self.owner.borrow(py);
+        let owner = self.owner.try_borrow(py)?;
         let Some(ReaderState::Timed(reader)) = &owner.value else {
             return Err(closed());
         };
@@ -129,7 +147,7 @@ impl TimedMessages {
     }
     #[getter]
     fn clock(&self, py: Python<'_>) -> PyResult<crate::packets::Clock> {
-        let owner = self.owner.borrow(py);
+        let owner = self.owner.try_borrow(py)?;
         let Some(ReaderState::Timed(reader)) = &owner.value else {
             return Err(closed());
         };
@@ -139,7 +157,7 @@ impl TimedMessages {
     }
     #[getter]
     fn origin(&self, py: Python<'_>) -> PyResult<crate::event_values::Timestamp> {
-        let owner = self.owner.borrow(py);
+        let owner = self.owner.try_borrow(py)?;
         let Some(ReaderState::Timed(reader)) = &owner.value else {
             return Err(closed());
         };
@@ -211,7 +229,7 @@ impl Reader {
         #[pyo3(from_py_with=crate::units::bytes)] buffer_limit: usize,
     ) -> PyResult<MergedEvents> {
         let sequence = sequence_index(sequence)?;
-        let reader = slf.select()?;
+        let reader = slf.select(None, sequence, track_limit, buffer_limit, false)?;
         slf.value = Some(ReaderState::Merged(Box::new(
             py.detach(|| reader.merged(sequence, track_limit, buffer_limit))
                 .map_err(os_error)?,
@@ -230,7 +248,13 @@ impl Reader {
         #[pyo3(from_py_with=crate::ump::boolean)] include_configuration: bool,
     ) -> PyResult<TimedMessages> {
         let sequence = sequence_index(sequence)?;
-        let reader = slf.select()?;
+        let reader = slf.select(
+            Some(&stream),
+            sequence,
+            track_limit,
+            buffer_limit,
+            include_configuration,
+        )?;
         slf.value = Some(ReaderState::Timed(Box::new(
             py.detach(|| {
                 reader.timed(
@@ -407,19 +431,22 @@ pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
 /// SYX output selects SysEx messages, discards timing and other MIDI traffic,
 /// and rejects empty selections, recorded gaps and discontinuities.
 #[pyfunction]
-#[pyo3(signature=(records,filename,overwrite=false,*,descriptor_limit=DEFAULT_DESCRIPTOR_LIMIT))]
+#[pyo3(signature=(records,filename,overwrite=false,*,payload_limit=1_048_576,descriptor_limit=DEFAULT_DESCRIPTOR_LIMIT))]
 fn write(
     py: Python<'_>,
     records: &Bound<'_, PyAny>,
     filename: PathBuf,
     #[pyo3(from_py_with=crate::ump::boolean)] overwrite: bool,
+    #[pyo3(from_py_with=crate::units::bytes)] payload_limit: usize,
     #[pyo3(from_py_with=crate::files::limit)] descriptor_limit: usize,
 ) -> PyResult<()> {
-    let records = records.try_iter()?;
+    let source = records;
+    let records = source.try_iter()?;
     model::write_file(
         &filename,
         model::WriteOptions {
             overwrite,
+            payload_limit,
             descriptor_limit,
         },
         |error| {
@@ -437,6 +464,13 @@ fn write(
             for record in records {
                 let record = record_value(&record?)?;
                 py.detach(|| writer.write(&record)).map_err(os_error)?;
+            }
+            if source.is_instance_of::<Reader>()
+                || source.is_instance_of::<crate::archive::Reader>()
+            {
+                if let Some(problem) = source.getattr("problem")?.extract::<Option<String>>()? {
+                    return Err(pyo3::exceptions::PyOSError::new_err(problem));
+                }
             }
             Ok(())
         },

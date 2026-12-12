@@ -132,12 +132,16 @@ with md.Output() as out:
 
 ## 6. Record and replay a performance
 
-Record ten seconds in memory, then replay the captured events:
+Use one input so the performance has one clock. These examples expect one
+available input. For several sources, select the desired port or supply
+[clock mappings](../README.ai.md#replaying-several-clocks) to playback.
 
 ```python
 import middy as md
 
-md.Output().send(md.Input().record(10))
+source = md.Input()
+port, = source.ports()
+md.Output().send(source.connect(port).record(10))
 ```
 
 To save the capture and replay it later:
@@ -145,7 +149,9 @@ To save the capture and replay it later:
 ```python
 import middy as md
 
-md.write(md.Input().record('10 s'), 'rec.middy')
+source = md.Input()
+port, = source.ports()
+md.write(source.connect(port).record('10 s'), 'rec.middy')
 
 # later
 md.Output().send(md.Reader('rec.middy'))
@@ -166,10 +172,15 @@ with md.Writer('song-up.mid') as writer:
 
 ## 8. Back up and restore SysEx
 
+A timed capture saves traffic without checking the instrument’s dump format.
+For a verified backup, use the model-specific request below.
+
 ```python
 import middy as md
 
-md.write(md.Input().record('30 s'), 'backup.syx')
+source = md.Input()
+port, = source.ports()
+md.write(source.connect(port).record('30 s'), 'backup.syx')
 ```
 
 ```python
@@ -190,15 +201,16 @@ md.Output().send(
 ```python
 import middy as md
 
-with (
-    md.Input(port='VL70') as receiver,
-    md.Output(port='VL70') as output,
-    md.Writer('vl70.syx') as writer,
-):
+receiver = md.Input()
+output = md.Output()
+source, = (p for p in receiver.ports() if 'VL70' in p.name)
+target, = (p for p in output.ports() if 'VL70' in p.name)
+with receiver.connect(source), output.connect(target):
     result = md.dump_sysex(receiver, output)
-    print(result.status, result.reason)
-    for m in result.messages:
-        writer.write(m)
+    if result.complete:
+        md.write(result.messages, 'vl70.syx')
+    else:
+        print(result.status, result.reason)
 ```
 
 ## 9. Export a just-intonation tuning
@@ -836,21 +848,25 @@ loss, unfinished messages, callback failure or writer failure can make it incomp
 Starting creates or truncates the destination file. Raw inputs cannot attach a
 decoded archive recorder.
 
-Omit the destination to capture in memory, with no total retention limit:
+Memory capture defaults to 128 records including declarations and 8 MiB total.
+Raise both limits for longer takes. For file recording they bound queued work.
 
 ```python
 import middy as md
 
 with md.Input() as source:
-    recorder = source.start()
+    recorder = source.start(record_limit=4096, byte_limit=16 * 1024 * 1024)
     print(source.receive(timeout=10))
     report = source.stop()
+    if not report.complete:
+        print(report.failure)
     records = recorder.records
 ```
 
 Memory capture retains diagnostics and continues after them, marking the final
 report incomplete. `Input.record(duration)` uses the same attached memory
-recorder, closes the input and returns the captured records.
+recorder with 65,536 records and 8 MiB. It closes the input and returns the
+accepted prefix. A terminal discontinuity can add one record beyond the limit.
 
 If stop times out, it stops admitting records but retains the recorder.
 Call stop again to obtain the final report, even after closing the input.

@@ -5,7 +5,6 @@ use middy::messages::Message;
 use middy::{archive as model, archive::Record};
 use pyo3::exceptions::{PyTimeoutError, PyValueError};
 use pyo3::prelude::*;
-use std::fs::File;
 use std::path::PathBuf;
 use std::time::Duration;
 #[pyclass(frozen, module = "middy.archive")]
@@ -42,6 +41,7 @@ impl RecordingReport {
 pub struct Recorder {
     pub value: model::Recorder,
     stream: String,
+    sources: std::sync::Mutex<model::RecordingSources>,
 }
 #[pymethods]
 impl Recorder {
@@ -81,8 +81,8 @@ impl Recorder {
                         metrics,
                     );
                 };
-                model::Recorder::new(
-                    File::create(destination)?,
+                model::Recorder::create(
+                    destination,
                     descriptors,
                     middy::archive::Limits {
                         payload_limit,
@@ -95,7 +95,15 @@ impl Recorder {
                 )
             })
             .map_err(os_error)?;
-        Ok(Self { value, stream })
+        let sources = std::sync::Mutex::new(model::RecordingSources::new(
+            stream.clone(),
+            clock.value.identity(),
+        ));
+        Ok(Self {
+            value,
+            stream,
+            sources,
+        })
     }
     #[getter]
     fn records(&self, py: Python<'_>) -> PyResult<Option<Vec<Py<PyAny>>>> {
@@ -109,6 +117,21 @@ impl Recorder {
         self.value
             .pressure()
             .map(|value| crate::metrics::Pressure { value })
+    }
+    fn _record_item(&self, record: &Bound<'_, PyAny>) -> PyResult<()> {
+        use middy::events::InputItem;
+        let item = if let Ok(d) = record.extract::<PyRef<'_, crate::live::StreamDiagnostic>>() {
+            InputItem::Diagnostic(d.value.clone())
+        } else if let Record::Event(event) = crate::archive::extract(record)? {
+            InputItem::Message(event)
+        } else {
+            return Err(PyValueError::new_err("expected a live event or diagnostic"));
+        };
+        self.sources
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .record(&self.value, &item);
+        Ok(())
     }
     fn record(&self, record: &Bound<'_, PyAny>) -> PyResult<bool> {
         if let Ok(d) = record.extract::<PyRef<'_, crate::live::StreamDiagnostic>>() {

@@ -3,6 +3,8 @@ use crate::events::{Clock, Payload, SourceSpan, Timestamp};
 use crate::file_io::{invalid, Source};
 use crate::messages::Message;
 use crate::messages::{self as m, PrimitiveMessage};
+#[doc(hidden)]
+pub use crate::recording::RecordingSources;
 pub use crate::recording::{Recorder, RecordingReport};
 use crate::ump::{self, UmpValue};
 use std::collections::BTreeMap;
@@ -316,12 +318,24 @@ impl Registry {
     }
 }
 pub fn crc32(bytes: &[u8]) -> u32 {
+    const TABLE: [u32; 256] = {
+        let mut table = [0; 256];
+        let mut i = 0;
+        while i < table.len() {
+            let mut crc = i as u32;
+            let mut bit = 0;
+            while bit < 8 {
+                crc = (crc >> 1) ^ if crc & 1 != 0 { 0xedb88320 } else { 0 };
+                bit += 1;
+            }
+            table[i] = crc;
+            i += 1;
+        }
+        table
+    };
     let mut crc = !0u32;
     for &b in bytes {
-        crc ^= u32::from(b);
-        for _ in 0..8 {
-            crc = (crc >> 1) ^ if crc & 1 != 0 { 0xedb88320 } else { 0 };
-        }
+        crc = (crc >> 8) ^ TABLE[usize::from(crc as u8 ^ b)];
     }
     !crc
 }

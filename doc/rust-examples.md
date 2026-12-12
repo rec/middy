@@ -235,11 +235,16 @@ leave its channel unset and use message builders such as `.with_channel(2)?`.
 
 ## 6. Record and replay
 
+Select one port for one clock. For several sources, use [clock mappings](../README.ai.md#replaying-several-clocks).
+
 ```rust
 use middy::midi::{Input, Output};
 use std::time::Duration;
 
-Output::new().send(Input::new().record(Duration::from_secs(10))?)?;
+let mut input = Input::new();
+let ports = input.ports()?;
+let [port] = ports.as_slice() else { return Err("select one input".into()) };
+Output::new().send(input.connect(port)?.record(Duration::from_secs(10))?)?;
 ```
 
 Recording closes the input and returns a `Recording` containing declarations,
@@ -253,7 +258,10 @@ use middy::midi::{Input, Output};
 use middy::{write, Reader};
 use std::time::Duration;
 
-write(Input::new().record(Duration::from_secs(10))?, "rec.middy", false)?;
+let mut input = Input::new();
+let ports = input.ports()?;
+let [port] = ports.as_slice() else { return Err("select one input".into()) };
+write(input.connect(port)?.record(Duration::from_secs(10))?, "rec.middy", false)?;
 let report = Output::new().send(Reader::open("rec.middy")?)?;
 println!("{report:?}");
 ```
@@ -505,7 +513,10 @@ discontinuities cause an error.
 use middy::{midi::Input, write};
 use std::time::Duration;
 
-write(Input::new().record(Duration::from_secs(10))?, "backup.syx", false)?;
+let mut input = Input::new();
+let ports = input.ports()?;
+let [port] = ports.as_slice() else { return Err("select one input".into()) };
+write(input.connect(port)?.record(Duration::from_secs(10))?, "backup.syx", false)?;
 ```
 
 Run this separately to restore the backup. Choose the wait duration from the
@@ -523,19 +534,24 @@ output.close()?;
 ### Request or capture an opaque instrument dump
 
 ```rust
-use middy::{dump_sysex, Input, Output, Writer};
+use middy::{dump_sysex, write, Input, Output};
 
-let mut receiver = Input::new().with_port("VL70")?;
-let mut output = Output::new().with_port("VL70")?;
+let mut receiver = Input::new();
+let mut output = Output::new();
+let inputs = receiver.ports()?;
+let outputs = output.ports()?;
+let [source] = inputs.as_slice() else { return Err("select one input".into()) };
+let [target] = outputs.as_slice() else { return Err("select one output".into()) };
+let mut receiver = receiver.connect(source)?;
+let mut output = output.connect(target)?;
 let result = dump_sysex(&mut receiver, Some(&mut output), None, &Default::default())?;
 println!("{}: {:?}", result.status, result.reason);
-let mut writer = Writer::create("vl70.syx")?;
-for message in &result.messages {
-    writer.write(message)?;
+if result.complete {
+    write(result.messages.into_iter().map(Ok), "vl70.syx", false)?;
 }
-writer.finish()?;
 ```
 
+Use the intended instrument as the sole input and output in this example.
 The call sends an identity request and requires exactly one supported reply
 before requesting the dump. Pass `Some("yamaha/vl70-m")` for the model to skip
 detection. For a dump started on the instrument, pass `None` for the output and

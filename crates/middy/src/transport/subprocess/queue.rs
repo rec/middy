@@ -58,12 +58,32 @@ impl Delivery {
             generation,
             |_| {},
             move |event, dropped| {
-                let native = diagnostics
+                let diagnostics = diagnostics
                     .lock()
                     .unwrap_or_else(|p| p.into_inner())
+                    .clone();
+                let native = diagnostics
                     .as_ref()
                     .map_or(0, super::super::InputDiagnostics::dropped_packets);
                 let dropped = dropped.saturating_add(native);
+                if let Some(error) = diagnostics
+                    .as_ref()
+                    .and_then(super::super::InputDiagnostics::worker_failure)
+                {
+                    let mut stream = sender.lock().unwrap_or_else(|p| p.into_inner());
+                    let value = Value::Tuple(vec![
+                        text("error"),
+                        Value::Tuple(vec![
+                            error_value(&error),
+                            Value::Bool(true),
+                            integer(dropped),
+                        ]),
+                    ]);
+                    wire::write(&mut *stream, &value)
+                        .and_then(|_| stream.flush())
+                        .map_err(worker_error)?;
+                    return Err(error);
+                }
                 if event.is_none() && reported == Some(dropped) {
                     return Ok(());
                 }

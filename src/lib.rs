@@ -33,6 +33,7 @@ mod playback;
 mod ports;
 mod profiles;
 mod recording;
+mod streams;
 mod sysex;
 mod translation;
 mod tuning;

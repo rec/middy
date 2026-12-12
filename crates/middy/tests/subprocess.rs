@@ -1052,7 +1052,7 @@ fn standalone_worker_can_start_and_exit_without_creating_a_native_client() {
     output.read_exact(&mut magic).unwrap();
     assert_eq!(&magic, wire::MAGIC);
     assert_eq!(
-        wire::read(&mut output).unwrap(),
+        wire::read(&mut output, 8_388_608).unwrap(),
         wire::Value::Tuple(vec![
             wire::Value::String("shutdown".into()),
             wire::Value::Tuple(vec![wire::Value::Null, wire::Value::Integer(0)])

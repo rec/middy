@@ -12,6 +12,12 @@ use super::{
 
 type Handler = Box<dyn FnMut(ReceivedPacket) + Send>;
 
+#[derive(Default)]
+struct Admission {
+    sequence: u64,
+    admitted: u64,
+}
+
 pub(super) struct Receiver {
     pub clock: super::Clock,
     handler: Mutex<Option<Handler>>,
@@ -21,7 +27,8 @@ pub(super) struct Receiver {
     pub panicked: AtomicBool,
     pub dropped: AtomicU64,
     pub transport_dropped: AtomicU64,
-    sequence: AtomicU64,
+    admission: Mutex<Admission>,
+    serving: AtomicU64,
     limit: usize,
     used: AtomicUsize,
 }
@@ -41,29 +48,37 @@ impl Receiver {
             panicked: AtomicBool::new(false),
             dropped: AtomicU64::new(0),
             transport_dropped: AtomicU64::new(0),
-            sequence: AtomicU64::new(0),
+            admission: Mutex::default(),
+            serving: AtomicU64::new(0),
             limit,
             used: AtomicUsize::new(0),
         }
     }
 
-    fn next_sequence(&self) -> Option<u64> {
-        let mut n = self.sequence.load(Ordering::Relaxed);
-        loop {
-            let Some(next) = n.checked_add(1) else {
-                self.retired.store(true, Ordering::SeqCst);
-                self.dropped.fetch_add(1, Ordering::Relaxed);
-                return None;
-            };
-            match self
-                .sequence
-                .compare_exchange_weak(n, next, Ordering::Relaxed, Ordering::Relaxed)
-            {
-                Ok(_) => return Some(n),
-                Err(current) => n = current,
-            }
+    // Only admitted packets take a turn. A rejection still consumes a sequence
+    // number, so decoders can distinguish loss from callback contention.
+    fn receive(&self, timestamp: i64, size: usize, packet: impl FnOnce() -> Option<Packet>) {
+        let mut admission = self.admission.lock().unwrap_or_else(|p| p.into_inner());
+        if self.retired.load(Ordering::SeqCst) {
+            return;
         }
+        let sequence = admission.sequence;
+        let Some(next) = sequence.checked_add(1) else {
+            self.retired.store(true, Ordering::SeqCst);
+            self.dropped.fetch_add(1, Ordering::Relaxed);
+            return;
+        };
+        admission.sequence = next;
+        let Some(_reservation) = self.admit(size) else {
+            self.dropped.fetch_add(1, Ordering::Relaxed);
+            return;
+        };
+        let turn = admission.admitted;
+        admission.admitted += 1;
+        drop(admission);
+        self.dispatch(sequence, Some(timestamp), packet(), Some(turn));
     }
+
     fn admit(&self, size: usize) -> Option<Payload<'_>> {
         let mut used = self.used.load(Ordering::Relaxed);
         loop {
@@ -88,18 +103,38 @@ impl Receiver {
     }
 
     pub(super) fn deliver(&self, sequence: u64, timestamp: Option<i64>, packet: Packet) {
+        self.dispatch(sequence, timestamp, Some(packet), None);
+    }
+
+    fn dispatch(
+        &self,
+        sequence: u64,
+        timestamp: Option<i64>,
+        packet: Option<Packet>,
+        turn: Option<u64>,
+    ) {
         if self.retired.load(Ordering::SeqCst) {
             self.dropped.fetch_add(1, Ordering::Relaxed);
             return;
         }
         let mut slot = self.handler.lock().unwrap_or_else(|p| p.into_inner());
-        while slot.is_none() && !self.retired.load(Ordering::SeqCst) {
+        while (slot.is_none() || turn.is_some_and(|n| n != self.serving.load(Ordering::Relaxed)))
+            && !self.retired.load(Ordering::SeqCst)
+        {
             slot = self.changed.wait(slot).unwrap_or_else(|p| p.into_inner());
         }
         if self.retired.load(Ordering::SeqCst) {
             self.dropped.fetch_add(1, Ordering::Relaxed);
             return;
         }
+        if turn.is_some() {
+            self.serving.fetch_add(1, Ordering::Relaxed);
+        }
+        let Some(packet) = packet else {
+            self.dropped.fetch_add(1, Ordering::Relaxed);
+            self.changed.notify_all();
+            return;
+        };
         let Some(mut handler) = slot.take() else {
             return;
         };
@@ -178,11 +213,14 @@ impl Drop for Payload<'_> {
 }
 
 #[derive(Default)]
-struct Diagnostics(Mutex<Option<String>>);
+struct Diagnostics {
+    error: Mutex<Option<String>>,
+    input: Option<(std::sync::Weak<Receiver>, Arc<super::FailureState>)>,
+}
 
 impl Diagnostics {
     fn check(&self, code: i32, consume: bool) -> Result<()> {
-        let mut diagnostic = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        let mut diagnostic = self.error.lock().unwrap_or_else(|p| p.into_inner());
         if diagnostic.is_none() && code != 0 {
             *diagnostic = Some(format!("native MIDI operation failed ({code})"));
         }
@@ -381,6 +419,7 @@ impl Native {
         port: Option<&Port>,
         name: &CString,
         receiver: Arc<Receiver>,
+        failure: Arc<super::FailureState>,
     ) -> Result<()> {
         if let Some(remote) = &mut self.remote {
             let index = match Self::remote_index(&self.identity, self.generation, port) {
@@ -402,6 +441,7 @@ impl Native {
             );
         }
         let port = self.port(port)?;
+        self.diagnostics.input = Some((Arc::downgrade(&receiver), failure));
         self.receiver = Some(receiver);
         let receiver = self.receiver.as_mut().unwrap();
         let config = ffi::InputConfig {
@@ -725,9 +765,9 @@ unsafe extern "C" fn on_error(
     let _ = catch_unwind(AssertUnwindSafe(|| {
         // SAFETY: native error callbacks borrow the boxed diagnostics and text.
         let diagnostics = unsafe { &*ctx.cast::<Diagnostics>() };
-        let mut error = diagnostics.0.lock().unwrap_or_else(|p| p.into_inner());
+        let mut error = diagnostics.error.lock().unwrap_or_else(|p| p.into_inner());
         if error.is_none() {
-            *error = Some(if size == 0 || text.is_null() {
+            let reason = if size == 0 || text.is_null() {
                 "native backend reported an error".into()
             } else {
                 // SAFETY: native text is valid for size bytes during callback.
@@ -735,7 +775,21 @@ unsafe extern "C" fn on_error(
                     std::slice::from_raw_parts(text.cast::<u8>(), size.min(4096))
                 })
                 .into_owned()
-            });
+            };
+            if let Some((receiver, failure)) = &diagnostics.input {
+                if let Some(receiver) = receiver.upgrade() {
+                    receiver.retired.store(true, Ordering::SeqCst);
+                    receiver.dropped.fetch_add(1, Ordering::Relaxed);
+                    let _slot = receiver.handler.lock().unwrap_or_else(|p| p.into_inner());
+                    receiver.changed.notify_all();
+                }
+                failure
+                    .error
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .get_or_insert_with(|| Error::Native(reason.clone()));
+            }
+            *error = Some(reason);
         }
     }));
 }
@@ -754,65 +808,35 @@ unsafe fn borrow_receiver(ctx: *mut c_void) -> Arc<Receiver> {
 unsafe extern "C" fn on_bytes(ctx: *mut c_void, timestamp: i64, bytes: *const u8, size: usize) {
     // SAFETY: the boxed Arc context outlives all registered native callbacks.
     let receiver = unsafe { borrow_receiver(ctx) };
-    if receiver.retired.load(Ordering::SeqCst) {
-        return;
-    }
-    let Some(sequence) = receiver.next_sequence() else {
-        return;
-    };
-    if size > receiver.limit || size > isize::MAX as usize || (size != 0 && bytes.is_null()) {
-        receiver.dropped.fetch_add(1, Ordering::Relaxed);
-        return;
-    }
-    // SAFETY: native callback buffer is borrowed for this call; empty buffers
-    // need no slice construction and are forwarded as empty raw packets.
-    let data = if size == 0 {
-        &[][..]
-    } else {
-        unsafe { std::slice::from_raw_parts(bytes, size) }
-    };
-    let Some(_payload) = receiver.admit(size) else {
-        receiver.dropped.fetch_add(1, Ordering::Relaxed);
-        return;
-    };
-    match copy(data) {
-        Ok(data) => receiver.deliver(sequence, Some(timestamp), Packet::Bytes(data)),
-        Err(_) => {
-            receiver.dropped.fetch_add(1, Ordering::Relaxed);
+    receiver.receive(timestamp, size, || {
+        if size > isize::MAX as usize || (size != 0 && bytes.is_null()) {
+            return None;
         }
-    }
+        // SAFETY: libremidi keeps this byte buffer valid until callback return.
+        let data = if size == 0 {
+            &[][..]
+        } else {
+            unsafe { std::slice::from_raw_parts(bytes, size) }
+        };
+        copy(data).ok().map(Packet::Bytes)
+    });
 }
 
 unsafe extern "C" fn on_words(ctx: *mut c_void, timestamp: i64, words: *const u32, size: usize) {
     // SAFETY: same ownership contract as on_bytes; size is a word count.
     let receiver = unsafe { borrow_receiver(ctx) };
-    if receiver.retired.load(Ordering::SeqCst) {
-        return;
-    }
-    let Some(sequence) = receiver.next_sequence() else {
-        return;
-    };
-    if size > receiver.limit / 4 || size > isize::MAX as usize / 4 || (size != 0 && words.is_null())
-    {
-        receiver.dropped.fetch_add(1, Ordering::Relaxed);
-        return;
-    }
-    // SAFETY: a native UMP callback supplies aligned u32 words valid during call.
-    let data = if size == 0 {
-        &[][..]
-    } else {
-        unsafe { std::slice::from_raw_parts(words, size) }
-    };
-    let Some(_payload) = receiver.admit(size * 4) else {
-        receiver.dropped.fetch_add(1, Ordering::Relaxed);
-        return;
-    };
-    match copy(data) {
-        Ok(data) => receiver.deliver(sequence, Some(timestamp), Packet::Ump(data)),
-        Err(_) => {
-            receiver.dropped.fetch_add(1, Ordering::Relaxed);
+    receiver.receive(timestamp, size.saturating_mul(4), || {
+        if size > isize::MAX as usize / 4 || (size != 0 && words.is_null()) {
+            return None;
         }
-    }
+        // SAFETY: libremidi keeps this aligned word buffer valid until callback return.
+        let data = if size == 0 {
+            &[][..]
+        } else {
+            unsafe { std::slice::from_raw_parts(words, size) }
+        };
+        copy(data).ok().map(Packet::Ump)
+    });
 }
 
 fn retain_thread() -> ! {
@@ -861,6 +885,107 @@ mod tests {
             limit,
             handler,
         ))
+    }
+
+    #[test]
+    fn native_input_failure_retires_delivery_and_persists_the_reason() {
+        let (send, received) = mpsc::channel();
+        let receiver = receiver(TimestampMode::Absolute, 32, move |p| {
+            send.send(p.sequence).unwrap()
+        });
+        let failure = Arc::new(super::super::FailureState::default());
+        let mut diagnostics = Diagnostics {
+            input: Some((Arc::downgrade(&receiver), failure.clone())),
+            ..Default::default()
+        };
+        receiver.receive(0, 1, || Some(Packet::Bytes(vec![1])));
+        let reason = b"overrun";
+        // SAFETY: diagnostics and reason outlive the synchronous callback.
+        unsafe {
+            on_error(
+                std::ptr::from_mut(&mut diagnostics).cast(),
+                reason.as_ptr().cast(),
+                reason.len(),
+                std::ptr::null(),
+            )
+        };
+        receiver.receive(1, 1, || Some(Packet::Bytes(vec![2])));
+        assert_eq!(received.try_iter().collect::<Vec<_>>(), [0]);
+        assert_eq!(receiver.dropped.load(Ordering::Relaxed), 1);
+        assert!(
+            matches!(failure.error.lock().unwrap().as_ref(),Some(Error::Native(reason)) if reason=="overrun")
+        );
+    }
+
+    #[test]
+    fn concurrent_copies_deliver_in_admission_order_and_skip_failed_copies() {
+        let (send, received) = mpsc::channel();
+        let receiver = receiver(TimestampMode::Absolute, 32, move |p| {
+            send.send(p.sequence).unwrap()
+        });
+        let (entered, ready) = mpsc::channel();
+        let (resume, wait) = mpsc::channel();
+        std::thread::scope(|scope| {
+            let first = &receiver;
+            scope.spawn(move || {
+                first.receive(0, 1, || {
+                    entered.send(()).unwrap();
+                    wait.recv().unwrap();
+                    Some(Packet::Bytes(vec![1]))
+                })
+            });
+            ready.recv().unwrap();
+            let second = &receiver;
+            let (copied, done) = mpsc::channel();
+            scope.spawn(move || {
+                second.receive(1, 1, || {
+                    copied.send(()).unwrap();
+                    Some(Packet::Bytes(vec![2]))
+                })
+            });
+            done.recv().unwrap();
+            assert!(received.try_recv().is_err());
+            resume.send(()).unwrap();
+        });
+        receiver.receive(2, 1, || None);
+        receiver.receive(3, 1, || Some(Packet::Bytes(vec![3])));
+        assert_eq!(received.try_iter().collect::<Vec<_>>(), [0, 1, 3]);
+        assert_eq!(receiver.dropped.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn retirement_releases_a_later_copy_while_the_first_is_still_pending() {
+        let (send, received) = mpsc::channel();
+        let receiver = receiver(TimestampMode::Absolute, 32, move |p| {
+            send.send(p.sequence).unwrap()
+        });
+        let (entered, ready) = mpsc::channel();
+        let (resume, wait) = mpsc::channel();
+        std::thread::scope(|scope| {
+            let first = &receiver;
+            scope.spawn(move || {
+                first.receive(0, 1, || {
+                    entered.send(()).unwrap();
+                    wait.recv().unwrap();
+                    Some(Packet::Bytes(vec![1]))
+                })
+            });
+            ready.recv().unwrap();
+            let second = &receiver;
+            let (copied, done) = mpsc::channel();
+            let later = scope.spawn(move || {
+                second.receive(1, 1, || {
+                    copied.send(()).unwrap();
+                    Some(Packet::Bytes(vec![2]))
+                })
+            });
+            done.recv().unwrap();
+            receiver.drain();
+            later.join().unwrap();
+            resume.send(()).unwrap();
+        });
+        assert!(received.try_recv().is_err());
+        assert_eq!(receiver.dropped.load(Ordering::Relaxed), 2);
     }
 
     #[test]

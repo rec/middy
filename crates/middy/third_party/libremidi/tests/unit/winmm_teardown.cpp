@@ -31,7 +31,13 @@ MMRESULT WINAPI fake_unprepare(HMIDIIN, LPMIDIHDR header, UINT)
   header->dwFlags &= ~MHDR_PREPARED;
   return MMSYSERR_NOERROR;
 }
-MMRESULT WINAPI fake_add_buffer(HMIDIIN, LPMIDIHDR, UINT) { return MMSYSERR_NOERROR; }
+LPMIDIHDR registered_header{};
+MMRESULT add_status{};
+MMRESULT WINAPI fake_add_buffer(HMIDIIN, LPMIDIHDR header, UINT)
+{
+  registered_header = header;
+  return add_status;
+}
 MMRESULT WINAPI fake_close(HMIDIIN)
 {
   ++closes;
@@ -126,4 +132,30 @@ TEST_CASE("WinMM rejects callback self-close before native disposal", "[winmm]")
   REQUIRE(closes == 0);
   REQUIRE(input.close_port() == stdx::error{});
   REQUIRE(closes == 1);
+}
+
+TEST_CASE("WinMM reports bad packets without reading outside its pool", "[winmm]")
+{
+  close_status = add_status = MMSYSERR_NOERROR;
+  int errors{}, messages{};
+  libremidi::input_configuration config{};
+  config.on_message = [&](const libremidi::message&) { ++messages; };
+  config.on_error = [&](std::string_view, const libremidi::source_location&) { ++errors; };
+  config.ignore_sysex = false;
+  libremidi::midi_in_winmm input{std::move(config), {}};
+  REQUIRE(input.do_open(0) == stdx::error{});
+  const auto callback = [](UINT event, LPMIDIHDR header) {
+    registered_callback(nullptr, event, registered_instance, reinterpret_cast<DWORD_PTR>(header), 0);
+  };
+  callback(MIM_ERROR, nullptr);
+  callback(MIM_LONGDATA, nullptr);
+  registered_header->dwBytesRecorded = registered_header->dwBufferLength + 1;
+  callback(MIM_LONGDATA, registered_header);
+  registered_header->dwBytesRecorded = 1;
+  add_status = MMSYSERR_ERROR;
+  callback(MIM_LONGERROR, registered_header);
+  add_status = MMSYSERR_NOERROR;
+  REQUIRE(errors == 5);
+  REQUIRE(messages == 0);
+  REQUIRE(input.close_port() == stdx::error{});
 }
