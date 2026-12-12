@@ -10,7 +10,7 @@ pytest.importorskip("pydantic", reason="install middy[cli] for monitor tests")
 
 from middy import events, inspection, messages, midi
 from middy._cli import Monitor
-from middy._monitor import Session, select_port, watch
+from middy._monitor import Session, monitor_checks, select_port, watch
 
 
 def event(message: messages.Message, ticks: int = 0) -> messages.Message:
@@ -31,6 +31,7 @@ def test_filters_keep_interpretation_context_but_loss_resets_it() -> None:
     assert entry is not None and "12813" in str(entry.observations)
     session.present(entry)
     monitor.feed(prefix)
+    assert monitor_checks(monitor.snapshot()).ok
     decoder = events.PacketDecoder(stream="s", encoding=midi.Encoding.Bytes)
     entry = monitor.feed(decoder.loss(lost=2, reason="lost input"))
     assert entry is not None and entry.diagnostic is not None
@@ -42,6 +43,10 @@ def test_filters_keep_interpretation_context_but_loss_resets_it() -> None:
     entry = monitor.counter(7)
     assert entry is not None and entry.transport_drop_total == 7
     assert monitor.counter(7) is None
+    assert [r.key for r in monitor_checks(monitor.snapshot()).failures] == [
+        "transport",
+        "diagnostics",
+    ]
     report = monitor.snapshot().inspection
     assert report.lost_events == 2 and report.gap_records == 1
     assert monitor.snapshot().filtered == 2 and len(session.history) == 2
