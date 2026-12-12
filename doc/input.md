@@ -1,0 +1,38 @@
+# Route a keyboard
+
+Play a few notes to find your keyboard's port name. Stop with Ctrl+C.
+
+```python
+import middy as md
+
+for message in md.Input():
+    print(message.port, message)
+```
+
+To listen to one channel, use `md.Input(channel=1)`. That excludes messages
+without a channel, such as MIDI clock. Use `channel=(1, None)` to include them.
+
+## Split at middle C
+
+Set your keyboard to send on channel 1. Set the synth to play bass on channel 2
+and lead on channel 3. Replace `Keyboard` with part of your input port's name.
+
+```python
+import middy as md
+
+with md.Output() as out:
+    for m in md.Input(port='Keyboard', channel=1):
+        if hasattr(m, 'note'):
+            if m.note < 60:
+                # Below middle C goes to channel 2
+                out.send(m.replace(channel=2))
+            else:
+                # At or above middle C goes to channel 3
+                out.send(m.replace(channel=3))
+        else:
+            # Pitch bends, controllers, etc, go to both channels
+            out.send(m.replace(channel=2))
+            out.send(m.replace(channel=3))
+```
+
+Keep the synth's output out of the input selection to avoid a MIDI feedback loop.

@@ -1,18 +1,21 @@
 # middy
 
-middy is a Rust MIDI toolkit with Python bindings for sending, receiving,
-recording and processing MIDI on macOS, Windows and Linux. It supports MIDI 1
-and MIDI 2.0/UMP, with tools for playback, routing, SysEx transfers and tuning.
+Send, receive and record MIDI in Python or Rust on macOS, Linux and Windows.
+Connect a hardware or software synthesizer to hear the notes.
 
-Start with the [practical Python examples](examples.md) or
-[practical Rust examples](rust-examples.md). These examples
-progress from playing a melody on a synthesizer to recording performances,
-transferring instrument dumps and discovering MIDI-CI devices.
+- [Play notes in Python](examples.md)
+- [Play notes in Rust](rust-examples.md)
+- [Route a keyboard by channel and pitch](input.md)
+- [Record and replay a performance](archive-format.md)
+- [Play and transpose a MIDI file](files.md)
+- [Back up and restore an instrument](sysex-dumps.md)
+- [Tune individual keys](tuning.md)
 
-For detailed transfer behavior, see [opaque SysEx dumps](sysex-dumps.md).
-The [archive format](archive-format.md) describes `.middy` files, and
-[specification baselines](specifications.md) records codec/vector provenance.
+To see which MIDI outputs Python can use, run
 
-For module, class and function details, use the Python stubs and generated Rust
-documentation. Installation and source-build requirements are in the
-[build instructions](https://github.com/rec/middy/blob/main/README.ai.md#build-and-qualification).
+```python
+import middy as md
+
+for port in md.Output().ports():
+    print(port.name)
+```
