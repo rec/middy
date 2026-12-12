@@ -33,3 +33,13 @@ out.close()?;
 
 Use `Beats::new(1, 2)?` for half a beat. Use `Duration` when the note
 length should stay the same as the tempo changes.
+
+## MIDI 1 pitch bend
+
+```rust
+use middy::controls;
+
+assert_eq!(controls::normalize_pitch_bend(8191), Ok(1.0));
+assert_eq!(controls::pitch_bend_from_normalized(-1.0), Ok(-8192));
+assert_eq!(controls::pitch_bend_from_ratio(1, 2), Ok(4096));
+```

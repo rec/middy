@@ -8,6 +8,7 @@ pub use crate::event_views::{ControlInterpreter, VelocityInterpreter};
 use crate::file_io::invalid;
 use crate::messages::{AnyMessage, ControlChange};
 pub use crate::velocity::VelocityObservation;
+pub use middy_pitch::{normalize_pitch_bend, pitch_bend_from_normalized, pitch_bend_from_ratio};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ParameterFamily {
