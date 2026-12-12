@@ -2,6 +2,8 @@
 
 from collections import deque
 
+from reccy.checks import Outcome, Report, Result
+
 from . import events, inspection, messages, midi, ump
 from ._cli import Monitor, channel_state_data, emit, inspection_data
 
@@ -196,14 +198,24 @@ def watch(connection: midi.Input, config: Monitor) -> int:
             },
         }
     emit(data, config.output)
-    return (
-        2
-        if failure is not None
-        else int(
-            bool(
-                summary.transport_drops
-                or summary.diagnostics
-                or report.timestamp_regressions
+    return 2 if failure is not None else int(not monitor_checks(summary).ok)
+
+
+def monitor_checks(summary: inspection.MonitorReport) -> Report:
+    """Evaluate the completed interval without counting filtered events as loss."""
+    counts = {
+        "transport": summary.transport_drops,
+        "diagnostics": summary.diagnostics,
+        "timestamp_regressions": summary.inspection.timestamp_regressions,
+    }
+    return Report(
+        required=list(counts),
+        results=[
+            Result(
+                key=k,
+                outcome=Outcome.failed if n else Outcome.passed,
+                detail=f"{k}: {n}",
             )
-        )
+            for k, n in counts.items()
+        ],
     )
