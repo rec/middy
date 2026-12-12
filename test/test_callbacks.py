@@ -26,7 +26,8 @@ def test_native_callback_lifecycle_completes_without_deadlock() -> None:
             check=False,
             stdout=subprocess.PIPE,
             text=True,
-            timeout=60,
+            # Cold compilation can exceed a minute. Bound the test processes separately.
+            timeout=600,
         )
         messages = [json.loads(x) for x in build.stdout.splitlines()]
         assert build.returncode == 0, "\n".join(

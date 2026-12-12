@@ -39,11 +39,15 @@ def test_unit_values_and_iterable_channels_become_validated_fields() -> None:
         channel=iter(source), timeout="250 ms", receive_byte_limit="1 KiB"
     )
     source.append(5)
-    assert resource.channel == [1, 3, None]
+    ports = ["first"]
+    output = midi.Output(port=ports)
+    ports.append("second")
+    assert output.port == ("first",)
+    assert resource.channel == (1, 3, None)
     assert resource.timeout == 0.25 and resource.receive_byte_limit == 1024
-    assert resource.model_dump()["channel"] == [1, 3, None]
+    assert resource.model_dump()["channel"] == (1, 3, None)
     restored = midi.Input(**resource.model_dump())
-    assert restored.channel == [1, 3, None]
+    assert restored.channel == (1, 3, None)
     output = midi.Output(bpm=2**53 + 1)
     assert output.bpm == 2**53 + 1
 

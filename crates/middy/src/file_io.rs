@@ -12,6 +12,7 @@ pub const DEFAULT_LIMIT: usize = 1_048_576;
 #[derive(Clone, Copy, Debug)]
 pub struct WriteOptions {
     pub overwrite: bool,
+    pub payload_limit: usize,
     pub descriptor_limit: usize,
 }
 
@@ -25,12 +26,16 @@ impl From<bool> for WriteOptions {
     fn from(overwrite: bool) -> Self {
         Self {
             overwrite,
+            payload_limit: DEFAULT_LIMIT,
             descriptor_limit: DEFAULT_DESCRIPTOR_LIMIT,
         }
     }
 }
 
 /// Write a fallible record stream, choosing the format from the filename.
+/// Copy archives with `Reader::open` (strict). A recovering iterator hides
+/// errors at EOF. To salvage data, check `Reader::problem` after iteration
+/// and preserve any failure with `Writer::finish_with_status`.
 /// With overwrite enabled, replace the destination only after successful completion.
 /// Both creation modes publish the file only after successful finalization.
 /// SYX output selects SysEx messages, discards timing and other MIDI traffic,
@@ -65,7 +70,7 @@ pub fn write_file<E>(
     let extension = path_extension(&path);
     validate_extension(extension).map_err(&map_error)?;
     let limits = Limits {
-        payload_limit: DEFAULT_LIMIT,
+        payload_limit: options.payload_limit,
         descriptor_limit: options.descriptor_limit,
     }
     .validate()
@@ -484,6 +489,51 @@ impl<R: Read + Seek> Iterator for TimedMessages<R> {
 }
 
 impl<R: Read + Seek> Reader<R> {
+    /// Check view options without consuming the cursor in language bindings.
+    #[doc(hidden)]
+    pub fn validate_view(
+        &self,
+        stream: Option<&str>,
+        sequence: Option<u16>,
+        track_limit: usize,
+        buffer_limit: usize,
+        include_configuration: bool,
+    ) -> io::Result<()> {
+        if self.started {
+            return Err(invalid(0, "select a reading mode before iteration starts"));
+        }
+        if stream == Some("") {
+            return Err(invalid(0, "empty source"));
+        }
+        match &self.input {
+            Input::Smf(reader) => {
+                if include_configuration {
+                    return Err(invalid(
+                        0,
+                        "include_configuration applies only to Clip files",
+                    ));
+                }
+                reader
+                    .header
+                    .validate_merge(sequence, track_limit, buffer_limit)
+            }
+            _ if stream.is_none() => Err(invalid(0, "merged requires a Standard MIDI File")),
+            Input::Clip(_) => {
+                if sequence.is_some() {
+                    return Err(invalid(0, "sequence applies only to Standard MIDI Files"));
+                }
+                if track_limit != 128 || buffer_limit != 8_388_608 {
+                    return Err(invalid(0, "merge limits apply only to Standard MIDI Files"));
+                }
+                Ok(())
+            }
+            _ => Err(invalid(
+                0,
+                "timed requires a Standard MIDI File or MIDI Clip",
+            )),
+        }
+    }
+
     /// Select merged SMF events before reading begins. Consumes this reader.
     pub fn merged(
         self,
@@ -523,17 +573,15 @@ impl<R: Read + Seek> Reader<R> {
         buffer_limit: usize,
         include_configuration: bool,
     ) -> io::Result<TimedMessages<R>> {
-        if self.started {
-            return Err(invalid(0, "select a reading mode before iteration starts"));
-        }
+        self.validate_view(
+            Some(&stream),
+            sequence,
+            track_limit,
+            buffer_limit,
+            include_configuration,
+        )?;
         let input = match self.input {
             Input::Smf(_) => {
-                if include_configuration {
-                    return Err(invalid(
-                        0,
-                        "include_configuration applies only to Clip files",
-                    ));
-                }
                 let limit = self.limit;
                 let merged = self.merged(sequence, track_limit, buffer_limit)?;
                 TimedInput::Smf(crate::file_timing::SmfReader::new(
@@ -543,19 +591,11 @@ impl<R: Read + Seek> Reader<R> {
                     limit,
                 )?)
             }
-            Input::Clip(reader) => {
-                if sequence.is_some() {
-                    return Err(invalid(0, "sequence applies only to Standard MIDI Files"));
-                }
-                if track_limit != 128 || buffer_limit != 8_388_608 {
-                    return Err(invalid(0, "merge limits apply only to Standard MIDI Files"));
-                }
-                TimedInput::Clip(crate::file_timing::ClipReader::new(
-                    reader,
-                    stream,
-                    include_configuration,
-                )?)
-            }
+            Input::Clip(reader) => TimedInput::Clip(crate::file_timing::ClipReader::new(
+                reader,
+                stream,
+                include_configuration,
+            )?),
             _ => {
                 return Err(invalid(
                     0,

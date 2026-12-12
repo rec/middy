@@ -156,6 +156,28 @@ def test_reader_allows_only_one_consumption_mode(mode: str) -> None:
                 next(reader)
 
 
+@pytest.mark.parametrize("timed", [True, False])
+def test_reentrant_read_reports_busy_without_panicking(timed: bool) -> None:
+    class Source(BytesIO):
+        active = False
+
+        def read(self, size: int | None = -1) -> bytes:
+            if self.active:
+                self.active = False
+                with pytest.raises(RuntimeError, match="borrow"):
+                    next(view)
+                with pytest.raises(RuntimeError, match="borrow"):
+                    _ = view.header
+            return super().read(size)
+
+    stream = Source(song())
+    with file_io.Reader(stream) as owner:
+        view = owner.timed(stream="song") if timed else owner.merged()
+        stream.active = True
+        assert list(view)
+        assert not stream.active
+
+
 def test_merged_uses_open_stream_and_respects_its_start_offset(tmp_path: Path) -> None:
     path = tmp_path / "song.mid"
     path.write_bytes(song())
@@ -238,8 +260,9 @@ def test_merged_tempo_map_is_exact_and_keeps_leading_silence() -> None:
 def test_independent_sequences_and_smpte_export_have_explicit_loss_reports() -> None:
     data = song(format=2, division=0xE328)
     with pytest.raises(OSError, match="sequence"):
-        file_io.Reader(BytesIO(data)).timed(stream="s")
-    reader = file_io.Reader(BytesIO(data)).timed(stream="s", sequence=1)
+        source = file_io.Reader(BytesIO(data))
+        source.timed(stream="s")
+    reader = source.timed(stream="s", sequence=1)
     values = list(reader)
     value = values[0]
     assert isinstance(value, messages.Message)

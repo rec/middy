@@ -8,6 +8,7 @@
 #include <alsa/asoundlib.h>
 
 #include <chrono>
+#include <cerrno>
 #include <thread>
 
 NAMESPACE_LIBREMIDI::alsa_raw
@@ -92,12 +93,16 @@ public:
   {
     const int num_fds = snd.rawmidi.poll_descriptors_count(this->midiport_);
 
+    if (num_fds <= 0)
+      return std::errc::io_error;
     this->fds_.clear();
     this->fds_.resize(num_fds);
 
     int ret = snd.rawmidi.poll_descriptors(this->midiport_, fds_.data(), num_fds);
     if (ret < 0)
       return from_errc(ret);
+    if (ret != num_fds)
+      return std::errc::io_error;
     return stdx::error{};
   }
 
@@ -117,7 +122,7 @@ public:
         return err;
 
       // Did we encounter an error during polling
-      if (res & (POLLERR | POLLHUP))
+      if (res & (POLLERR | POLLHUP | POLLNVAL))
         return -EIO;
 
       // Is there data to read
@@ -141,7 +146,7 @@ public:
 
     ssize_t err = 0;
     // err is the amount of bytes read
-    while ((err = snd.rawmidi.read(this->midiport_, bytes, nbytes)) > 0)
+    for (int batch = 0; batch < 32 && (err = snd.rawmidi.read(this->midiport_, bytes, nbytes)) > 0; ++batch)
     {
       const auto to_ns = [this] { return absolute_timestamp(); };
       m_processing.on_bytes(
@@ -165,7 +170,7 @@ public:
 
     ssize_t err = 0;
     // err is the amount of bytes read
-    while ((err = snd.rawmidi.tread(this->midiport_, &ts, bytes, nbytes)) > 0)
+    for (int batch = 0; batch < 32 && (err = snd.rawmidi.tread(this->midiport_, &ts, bytes, nbytes)) > 0; ++batch)
     {
       const auto to_ns = [ts] {
         return static_cast<int64_t>(ts.tv_sec) * 1'000'000'000 + static_cast<int64_t>(ts.tv_nsec);
@@ -229,18 +234,24 @@ private:
     {
       // Poll
       ssize_t err = poll(fds_.data(), fds_.size(), static_cast<int32_t>(period));
-      if (err == -EAGAIN)
-        continue;
-      else if (err < 0)
+      if (err < 0)
+      {
+        if (errno == EINTR || errno == EAGAIN)
+          continue;
+        error_handler{}.libremidi_handle_error(this->configuration, "ALSA raw input poll failed");
         return;
+      }
       else if (m_termination_event.ready(fds_.back()))
         break;
 
       err = do_read_events(parse_func, {fds_.data(), fds_.size() - 1});
-      if (err == -EAGAIN)
+      if (err == -EAGAIN || err == -EINTR)
         continue;
-      else if (err < 0)
+      if (err < 0)
+      {
+        error_handler{}.libremidi_handle_error(this->configuration, "ALSA raw MIDI input failed");
         return;
+      }
     }
   }
 

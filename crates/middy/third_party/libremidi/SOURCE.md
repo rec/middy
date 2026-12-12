@@ -9,6 +9,11 @@ on `master` at `53a94516cc280fa63f6de12bfe279ba3c26d02b9`. This is a commit pin,
 not the previously audited upstream v5.4.3 release archive. The fork already
 contained other changes at base `996a73c216756de2dd6d58e66245ecae4830f9ff`.
 
+Local Middy changes after this pin check WinMM snapshots, input buffers,
+output ownership and error propagation. ALSA input reports terminal errors
+and checks shutdown during sustained traffic. The WinMM fixtures cover
+stale snapshots, invalid buffers, failed submission, release and close.
+
 The fork fixes are separate commits:
 
 - [a3d7d16](https://github.com/rec/libremidi/commit/a3d7d168615675f1257b5f5bc480cae2e75b5510):

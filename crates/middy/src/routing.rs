@@ -348,14 +348,19 @@ impl Router {
             .received
             .checked_add(1)
             .ok_or_else(|| invalid("event count exhausted"))?;
-        let mut selected = Vec::new();
-        for (i, r) in self
+        let mut candidates = self
             .routes
             .iter()
             .enumerate()
             .filter(|(_, r)| crate::events::source_matches(&r.source, event.stream()))
-        {
-            let info = classify(event)?;
+            .peekable();
+        if candidates.peek().is_none() {
+            self.report.filtered += 1;
+            return Ok(());
+        }
+        let info = classify(event)?;
+        let mut selected = Vec::new();
+        for (i, r) in candidates {
             if info.encoding != r.encoding
                 || r.group.is_some_and(|g| Some(g) != info.group)
                 || info
@@ -374,7 +379,12 @@ impl Router {
             self.report.filtered += 1;
             return Ok(());
         }
-        let bytes = wire_bytes(event)?;
+        let bytes = match event {
+            events::Payload::Message(v) if info.group.is_some() => ump::encode(v)?.len() * 4,
+            events::Payload::Message(v) => v.encode()?.len(),
+            events::Payload::Ump(_) => info.ump_bytes,
+            events::Payload::Command(_) => unreachable!("commands rejected during selection"),
+        };
         let total = bytes
             .checked_mul(selected.len())
             .and_then(|v| self.report.queued_bytes.checked_add(v));
@@ -405,8 +415,8 @@ impl Router {
         let mut deliveries = Vec::with_capacity(selected.len());
         for (n, i) in selected.into_iter().enumerate() {
             let r = &self.routes[i];
-            let outgoing =
-                remap(event, r)?.with_metadata(event.metadata().cloned().unwrap_or_default())?;
+            let outgoing = remap(event, r, &info)?
+                .with_metadata(event.metadata().cloned().unwrap_or_default())?;
             deliveries.push(Delivery {
                 id: self.report.admitted + n as u64,
                 route: r.name.clone(),
@@ -522,6 +532,7 @@ pub(crate) struct Info {
     pub(crate) group: Option<u8>,
     pub(crate) channel: Option<u8>,
     forwardable: bool,
+    ump_bytes: usize,
 }
 pub(crate) fn classify(payload: &events::Payload) -> io::Result<Info> {
     match payload {
@@ -534,6 +545,7 @@ pub(crate) fn classify(payload: &events::Payload) -> io::Result<Info> {
             group: v.group(),
             channel: v.channel(),
             forwardable: true,
+            ump_bytes: 0,
         }),
         events::Payload::Command(_) => Err(invalid(
             "compound commands must be explicitly expanded before routing",
@@ -543,6 +555,7 @@ pub(crate) fn classify(payload: &events::Payload) -> io::Result<Info> {
             let kind = words[0] >> 28;
             Ok(Info {
                 encoding: Encoding::Ump,
+                ump_bytes: words.len() * 4,
                 group: matches!(kind, 1..=5 | 13).then_some(((words[0] >> 24) & 15) as u8 + 1),
                 channel: matches!(kind, 2 | 4).then_some(((words[0] >> 16) & 15) as u8 + 1),
                 forwardable: !matches!(
@@ -555,8 +568,7 @@ pub(crate) fn classify(payload: &events::Payload) -> io::Result<Info> {
         }
     }
 }
-fn remap(payload: &events::Payload, route: &Route) -> io::Result<events::Payload> {
-    let info = classify(payload)?;
+fn remap(payload: &events::Payload, route: &Route, info: &Info) -> io::Result<events::Payload> {
     match payload {
         events::Payload::Message(v) => {
             let mut v = v.clone();
@@ -579,14 +591,6 @@ fn remap(payload: &events::Payload, route: &Route) -> io::Result<events::Payload
     }
 }
 
-fn wire_bytes(payload: &events::Payload) -> io::Result<usize> {
-    Ok(match payload {
-        events::Payload::Message(v) if v.group().is_some() => ump::encode(v)?.len() * 4,
-        events::Payload::Message(v) => v.encode()?.len(),
-        events::Payload::Ump(v) => ump::encode(v)?.len() * 4,
-        events::Payload::Command(_) => unreachable!("commands rejected during selection"),
-    })
-}
 fn invalid(reason: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, reason)
 }

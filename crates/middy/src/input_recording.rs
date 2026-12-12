@@ -1,17 +1,16 @@
 //! In-memory capture with the same records used by file archives and replay.
 use super::{Core, Input};
 use crate::archive::Record;
-use crate::live::{DiagnosticKind, Item};
-use crate::messages::Message;
-use std::collections::BTreeSet;
+use crate::archive::RecordingSources;
+use crate::live::Item;
 use std::io;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// A capture, including clock/source declarations and any receive diagnostics.
-/// Retained records grow with capture size; receive-queue limits do not bound this
-/// application-owned memory. Pass the capture to `Output::send` or `file_io::write`.
+/// `Input::record` accepts up to 65,536 records and 8 MiB including declarations.
+/// A terminal discontinuity can follow the accepted prefix.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Recording {
     pub records: Vec<Record>,
@@ -32,7 +31,10 @@ impl Input {
     /// use middy::midi::{Input, Output};
     /// use std::time::Duration;
     /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
-    /// Output::new().send(Input::new().record(Duration::from_secs(10))?)?;
+    /// let mut input = Input::new();
+    /// let ports = input.ports()?;
+    /// let [port] = ports.as_slice() else { return Err("select one input".into()) };
+    /// Output::new().send(input.connect(port)?.record(Duration::from_secs(10))?)?;
     /// # Ok(())
     /// # }
     /// ```
@@ -75,10 +77,9 @@ impl Input {
     }
 }
 pub(super) struct Attachment {
-    sources: std::collections::BTreeMap<String, Option<crate::events::PortInfo>>,
+    sources: RecordingSources,
     pub recorder: Arc<crate::archive::Recorder>,
     stopping: bool,
-    clocks: BTreeSet<String>,
 }
 impl Core {
     pub(super) fn attach_recording(
@@ -93,13 +94,12 @@ impl Core {
         }
         let clock = self.clock.as_ref().expect("opened clock");
         self.recording = Some(Attachment {
-            sources: std::collections::BTreeMap::from([(
+            sources: RecordingSources::new(
                 self.stream.clone().expect("opened stream"),
-                None,
-            )]),
+                clock.identity(),
+            ),
             recorder: recorder.clone(),
             stopping: false,
-            clocks: BTreeSet::from([clock.identity().into()]),
         });
         if recorder.is_memory() {
             let pending: Vec<_> = self
@@ -121,62 +121,7 @@ impl Core {
         if attachment.stopping {
             return;
         }
-        let (stream, port) = match item {
-            Item::Message(message) => (message.stream().unwrap_or_default(), message.port()),
-            Item::Diagnostic(diagnostic) => (diagnostic.stream.as_str(), None),
-        };
-        if !attachment.sources.contains_key(stream) {
-            if !attachment.recorder.record(Record::Stream {
-                id: stream.into(),
-                label: port.map_or("", |p| p.name.as_str()).into(),
-                clock_identity: None,
-            }) {
-                return;
-            }
-            attachment.sources.insert(stream.into(), None);
-        }
-        if let Some(port) = port {
-            if attachment.sources.get(stream).and_then(|p| p.as_ref()) != Some(port) {
-                match crate::archive::port_record(stream, port) {
-                    Ok(record) => {
-                        attachment.recorder.record(record);
-                    }
-                    Err(error) => attachment.recorder.fail(error.to_string()),
-                }
-                attachment.sources.insert(stream.into(), Some(port.clone()));
-            }
-        }
-        let record = match item {
-            Item::Message(message) => {
-                if let Some(timestamp) = message.timestamp() {
-                    if !attachment.clocks.contains(timestamp.clock.identity()) {
-                        if !attachment
-                            .recorder
-                            .record(Record::Clock(timestamp.clock.clone()))
-                        {
-                            return;
-                        }
-                        attachment.clocks.insert(timestamp.clock.identity().into());
-                    }
-                }
-                Record::Event(message.clone())
-            }
-            Item::Diagnostic(diagnostic) => {
-                if diagnostic.kind == DiagnosticKind::ClockChange {
-                    Record::Discontinuity {
-                        stream: diagnostic.stream.clone(),
-                        reason: diagnostic.reason.clone(),
-                    }
-                } else {
-                    Record::Gap {
-                        stream: diagnostic.stream.clone(),
-                        lost: diagnostic.lost,
-                        reason: diagnostic.reason.clone(),
-                    }
-                }
-            }
-        };
-        attachment.recorder.record(record);
+        attachment.sources.record(&attachment.recorder, item);
     }
     pub(super) fn stop_recording_admission(&mut self) -> Option<Arc<crate::archive::Recorder>> {
         let attachment = self.recording.as_ref()?;
@@ -239,7 +184,7 @@ mod tests {
     use crate::{
         events,
         live::Decoder,
-        messages::{AnyMessage, NoteOn},
+        messages::{AnyMessage, Message, NoteOn},
         midi,
         transport::Encoding,
     };
@@ -317,10 +262,9 @@ mod tests {
         core.clock = Some(clock);
         core.decoder = Some(Decoder::new("retry".into(), Encoding::Bytes, 1024).unwrap());
         core.recording = Some(Attachment {
-            sources: std::collections::BTreeMap::from([("retry".into(), None)]),
+            sources: RecordingSources::new("retry".into(), "retry"),
             recorder,
             stopping: false,
-            clocks: BTreeSet::from(["retry".into()]),
         });
         let mut input = Input::decoded(core);
         assert!(

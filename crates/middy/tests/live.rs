@@ -583,6 +583,22 @@ fn a_blocked_file_cannot_block_record_admission_or_exceed_stop_deadline() {
     let report = r.stop(Duration::from_secs(2)).unwrap();
     assert!(!report.complete && report.failure.is_some());
     assert_eq!(report.pressure, Some(pressure));
+    assert_eq!(report.records, 4);
+    let bytes = bytes.lock().unwrap();
+    let mut reader = archive::Reader::new(&bytes[..], 1024, true, false).unwrap();
+    let saved = reader.by_ref().collect::<io::Result<Vec<_>>>().unwrap();
+    assert_eq!(saved[3], Record::Event(Box::new(event(1))));
+    assert!(!reader.complete);
+}
+
+#[test]
+fn recording_allocates_only_for_admitted_records() {
+    let recorder =
+        recording::Recorder::new(io::sink(), vec![], 1024, usize::MAX, 1024, false, false).unwrap();
+    assert!(recorder.record(Record::Clock(clock())));
+    let report = recorder.stop(Duration::from_secs(2)).unwrap();
+    assert!(report.complete);
+    assert_eq!(report.records, 1);
 }
 
 #[test]

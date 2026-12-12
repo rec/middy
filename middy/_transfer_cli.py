@@ -1,6 +1,10 @@
 """SysEx preview, paced sending and duration-based recording commands."""
 
-from . import archive, events, file_io, messages
+from collections.abc import Generator
+from contextlib import closing
+from time import monotonic
+
+from . import events, file_io, messages, midi
 from ._cli import SysexReceive, TransferPreview, TransferSend, emit
 
 
@@ -43,7 +47,6 @@ def run_transfer(config: TransferPreview) -> int:
         )
         return 0
 
-    from . import midi
     from ._monitor import select_port
 
     failure: str | None = None
@@ -112,17 +115,30 @@ def run_transfer(config: TransferPreview) -> int:
     return 2 if failure else 0 if completed and not interrupted else 1
 
 
+def _capture(receiver: midi.Input, duration: float) -> Generator[object]:
+    # Closing flushes decoder diagnostics before publication.
+    with receiver:
+        deadline = monotonic() + duration
+        while (remaining := deadline - monotonic()) > 0:
+            item = receiver.receive(timeout=remaining)
+            if item is None:
+                break
+            yield item
+    yield from receiver.with_errors()
+
+
 def run_receive(config: SysexReceive) -> int:
-    from . import midi
     from ._monitor import select_port
 
     failure: str | None = None
     interrupted = False
     exported = False
-    values: list[messages.SysEx] = []
+    received = 0
     ignored = 0
     wire_bytes = 0
     try:
+        if config.destination.suffix.lower() != ".syx":
+            raise ValueError("SysEx capture requires a .syx destination")
         if config.destination.exists():
             raise FileExistsError("capture destination already exists")
         client = midi.Input(
@@ -137,25 +153,28 @@ def run_receive(config: SysexReceive) -> int:
             sysex_limit=config.payload_limit,
         )
         port = select_port(client.ports(), config.port)
-        with client.connect(port) as receiver:
-            records = receiver.record(config.duration)
-        for r in records:
-            if isinstance(r, (archive.Gap, archive.Discontinuity)):
-                raise ValueError(f"incomplete recording: {r}")
-            if isinstance(r, messages.SysEx):
-                wire_bytes += len(r.data) + 2
-                if wire_bytes > config.byte_limit:
-                    raise ValueError("SysEx export byte limit exceeded")
-                values.append(r)
-            elif isinstance(r, messages.Message):
-                ignored += 1
-        if not values:
-            raise ValueError("recording contained no SysEx messages")
-        with file_io.Writer(
-            config.destination, payload_limit=config.payload_limit
-        ) as destination:
-            for m in values:
-                destination.write(m)
+
+        def selected() -> Generator[messages.SysEx]:
+            nonlocal ignored, wire_bytes, received
+            with closing(_capture(client.connect(port), config.duration)) as records:
+                for r in records:
+                    if isinstance(r, Exception):
+                        raise r
+                    if isinstance(r, events.StreamDiagnostic):
+                        raise ValueError(f"incomplete recording: {r}")
+                    if isinstance(r, messages.SysEx):
+                        wire_bytes += len(r.data) + 2
+                        if wire_bytes > config.byte_limit:
+                            raise ValueError("SysEx export byte limit exceeded")
+                        received += 1
+                        yield r
+                    elif isinstance(r, messages.Message):
+                        ignored += 1
+
+        with closing(selected()) as records:
+            file_io.write(
+                records, config.destination, payload_limit=config.payload_limit
+            )
         exported = True
     except KeyboardInterrupt:
         interrupted = True
@@ -186,7 +205,7 @@ def run_receive(config: SysexReceive) -> int:
             else "cancelled"
             if interrupted
             else "failed",
-            "received_messages": len(values),
+            "received_messages": received,
             "wire_bytes": wire_bytes,
             "ignored_events": ignored,
         },

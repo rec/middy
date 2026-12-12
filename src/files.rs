@@ -1,163 +1,11 @@
-//! Python stream adapters and Rust file codecs. Caller-owned streams stay open.
+//! SMF and Clip bindings and common file value conversions.
 use crate::messages;
+pub(crate) use crate::streams::{os_error, Stream};
 use middy::{clip, smf};
 use pyo3::buffer::PyBuffer;
-use pyo3::exceptions::{PyOSError, PyTypeError, PyValueError};
+use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyDict, PyTuple};
-use std::fs::File;
-use std::io::{self, Read, Seek, SeekFrom, Write};
-use std::path::PathBuf;
-
-pub enum Stream {
-    File(File),
-    Python(Py<PyAny>),
-}
-impl Stream {
-    pub fn exclusive_output(value: &Bound<'_, PyAny>) -> PyResult<Self> {
-        if value.hasattr("write")? {
-            Ok(Self::Python(value.clone().unbind()))
-        } else {
-            Ok(Self::File(
-                std::fs::OpenOptions::new()
-                    .write(true)
-                    .create_new(true)
-                    .open(value.extract::<PathBuf>()?)
-                    .map_err(os_error)?,
-            ))
-        }
-    }
-    pub fn input(value: &Bound<'_, PyAny>) -> PyResult<Self> {
-        if value.hasattr("read")? {
-            Ok(Self::Python(value.clone().unbind()))
-        } else {
-            Ok(Self::File(
-                File::open(value.extract::<PathBuf>()?).map_err(os_error)?,
-            ))
-        }
-    }
-    pub fn output(value: &Bound<'_, PyAny>) -> PyResult<Self> {
-        if value.hasattr("write")? {
-            Ok(Self::Python(value.clone().unbind()))
-        } else {
-            Ok(Self::File(
-                File::create(value.extract::<PathBuf>()?).map_err(os_error)?,
-            ))
-        }
-    }
-}
-fn stream_error(e: PyErr) -> io::Error {
-    io::Error::other(e)
-}
-impl Read for Stream {
-    fn read(&mut self, b: &mut [u8]) -> io::Result<usize> {
-        match self {
-            Self::File(f) => f.read(b),
-            Self::Python(o) => Python::attach(|py| {
-                let value = o
-                    .bind(py)
-                    .call_method1("read", (b.len(),))
-                    .map_err(stream_error)?;
-                let buffer = PyBuffer::<u8>::get(&value).map_err(stream_error)?;
-                if buffer.dimensions() != 1 || buffer.len_bytes() > b.len() {
-                    return Err(io::Error::other("read returned more bytes than requested"));
-                }
-                let bytes = buffer.to_vec(py).map_err(stream_error)?;
-                b[..bytes.len()].copy_from_slice(&bytes);
-                Ok(bytes.len())
-            }),
-        }
-    }
-}
-impl Write for Stream {
-    fn write(&mut self, b: &[u8]) -> io::Result<usize> {
-        match self {
-            Self::File(f) => f.write(b),
-            Self::Python(o) => Python::attach(|py| {
-                let result = o
-                    .bind(py)
-                    .call_method1("write", (PyBytes::new(py, b),))
-                    .map_err(stream_error)?;
-                if !result.is_exact_instance_of::<pyo3::types::PyInt>() {
-                    return Err(io::Error::other(
-                        "write must return a built-in integer byte count",
-                    ));
-                }
-                let n = result.extract::<usize>().map_err(stream_error)?;
-                if n > b.len() {
-                    return Err(io::Error::other("write returned an invalid byte count"));
-                }
-                Ok(n)
-            }),
-        }
-    }
-    fn flush(&mut self) -> io::Result<()> {
-        match self {
-            Self::File(f) => f.flush(),
-            Self::Python(o) => Python::attach(|py| {
-                o.bind(py)
-                    .call_method0("flush")
-                    .map(|_| ())
-                    .map_err(stream_error)
-            }),
-        }
-    }
-}
-impl Seek for Stream {
-    fn seek(&mut self, p: SeekFrom) -> io::Result<u64> {
-        match self {
-            Self::File(f) => f.seek(p),
-            Self::Python(o) => Python::attach(|py| {
-                let (a, b) = match p {
-                    SeekFrom::Start(n) => (i128::from(n), 0),
-                    SeekFrom::Current(n) => (i128::from(n), 1),
-                    SeekFrom::End(n) => (i128::from(n), 2),
-                };
-                let result = o
-                    .bind(py)
-                    .call_method1("seek", (a, b))
-                    .map_err(stream_error)?;
-                if !result.is_exact_instance_of::<pyo3::types::PyInt>() {
-                    return Err(io::Error::other(
-                        "seek must return a built-in integer position",
-                    ));
-                }
-                result.extract().map_err(stream_error)
-            }),
-        }
-    }
-}
-pub fn os_error(e: io::Error) -> PyErr {
-    let mut cause: &(dyn std::error::Error + 'static) = &e;
-    loop {
-        if let Some(io) = cause.downcast_ref::<io::Error>() {
-            if let Some(code) = io.raw_os_error() {
-                #[cfg(unix)]
-                return PyOSError::new_err((code, e.to_string()));
-                #[cfg(windows)]
-                return PyOSError::new_err((0, e.to_string(), None::<String>, code));
-                #[cfg(not(any(unix, windows)))]
-                return PyErr::from(io::Error::from_raw_os_error(code));
-            }
-            if let Some(inner) = io.get_ref() {
-                cause = inner;
-                continue;
-            }
-        }
-        if let Some(error) = cause.downcast_ref::<PyErr>() {
-            return Python::attach(|py| {
-                let reported = PyOSError::new_err(e.to_string());
-                reported.set_cause(py, Some(error.clone_ref(py)));
-                reported
-            });
-        }
-        match cause.source() {
-            Some(source) => cause = source,
-            None => break,
-        }
-    }
-    PyOSError::new_err(e.to_string())
-}
 pub fn bytes(value: &Bound<'_, PyAny>, limit: usize) -> PyResult<Vec<u8>> {
     let b = PyBuffer::<u8>::get(value)?;
     if b.dimensions() != 1 {
@@ -198,43 +46,172 @@ pub(crate) use frozen;
 pub struct Header {
     pub(crate) value: smf::Header,
 }
-frozen!(Header;format,tracks,division,extra;{
-#[new]#[pyo3(signature=(*,format,tracks,division,extra=None))]fn new(format:&Bound<'_,PyAny>,tracks:&Bound<'_,PyAny>,division:&Bound<'_,PyAny>,extra:Option<&Bound<'_,PyAny>>)->PyResult<Self>{Ok(Self{value:smf::Header::new(uint(format)?.try_into().map_err(|_|PyValueError::new_err("format out of range"))?,uint(tracks)?.try_into().map_err(|_|PyValueError::new_err("tracks out of range"))?,uint(division)?.try_into().map_err(|_|PyValueError::new_err("division out of range"))?,extra.map(|v|bytes(v,usize::MAX)).transpose()?.unwrap_or_default()).map_err(|e|PyValueError::new_err(e.to_string()))?})}
-#[getter]fn format(&self)->u8{self.value.format()}#[getter]fn tracks(&self)->u16{self.value.tracks()}#[getter]fn division(&self)->u16{self.value.division()}#[getter]fn extra<'py>(&self,py:Python<'py>)->Bound<'py,PyBytes>{PyBytes::new(py,self.value.extra())}
+frozen!(Header; format,tracks,division,extra; {
+    #[new]
+    #[pyo3(signature=(*,format,tracks,division,extra=None))]
+    fn new(
+        format: &Bound<'_, PyAny>,
+        tracks: &Bound<'_, PyAny>,
+        division: &Bound<'_, PyAny>,
+        extra: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        Ok(Self {
+            value: smf::Header::new(
+                uint(format)?
+                    .try_into()
+                    .map_err(|_| PyValueError::new_err("format out of range"))?,
+                uint(tracks)?
+                    .try_into()
+                    .map_err(|_| PyValueError::new_err("tracks out of range"))?,
+                uint(division)?
+                    .try_into()
+                    .map_err(|_| PyValueError::new_err("division out of range"))?,
+                extra
+                    .map(|v| bytes(v, usize::MAX))
+                    .transpose()?
+                    .unwrap_or_default(),
+            )
+            .map_err(|e| PyValueError::new_err(e.to_string()))?,
+        })
+    }
+    #[getter]
+    fn format(&self) -> u8 {
+        self.value.format()
+    }
+    #[getter]
+    fn tracks(&self) -> u16 {
+        self.value.tracks()
+    }
+    #[getter]
+    fn division(&self) -> u16 {
+        self.value.division()
+    }
+    #[getter]
+    fn extra<'py>(&self, py: Python<'py>) -> Bound<'py, PyBytes> {
+        PyBytes::new(py, self.value.extra())
+    }
 });
 #[pyclass(frozen, module = "middy.smf")]
 pub struct Meta {
     value: (u8, Vec<u8>),
 }
-frozen!(Meta;kind,data;{
-#[new]#[pyo3(signature=(*,kind,data))]fn new(kind:&Bound<'_,PyAny>,data:&Bound<'_,PyAny>)->PyResult<Self>{let kind=uint(kind)?.try_into().map_err(|_|PyValueError::new_err("meta kind out of range"))?;let data=bytes(data,usize::MAX)?;smf::validate_meta(kind,&data,0).map_err(|e|PyValueError::new_err(e.to_string()))?;Ok(Self{value:(kind,data)})}
-#[getter]fn kind(&self)->u8{self.value.0}#[getter]fn data<'py>(&self,py:Python<'py>)->Bound<'py,PyBytes>{PyBytes::new(py,&self.value.1)}
+frozen!(Meta; kind,data; {
+    #[new]
+    #[pyo3(signature=(*,kind,data))]
+    fn new(kind: &Bound<'_, PyAny>, data: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let kind = uint(kind)?
+            .try_into()
+            .map_err(|_| PyValueError::new_err("meta kind out of range"))?;
+        let data = bytes(data, usize::MAX)?;
+        smf::validate_meta(kind, &data, 0).map_err(|e| PyValueError::new_err(e.to_string()))?;
+        Ok(Self {
+            value: (kind, data),
+        })
+    }
+    #[getter]
+    fn kind(&self) -> u8 {
+        self.value.0
+    }
+    #[getter]
+    fn data<'py>(&self, py: Python<'py>) -> Bound<'py, PyBytes> {
+        PyBytes::new(py, &self.value.1)
+    }
 });
 #[pyclass(frozen, module = "middy.smf")]
 pub struct SysExFragment {
     value: (u8, Vec<u8>),
 }
-frozen!(SysExFragment;status,data;{
-#[new]#[pyo3(signature=(*,status,data))]fn new(status:&Bound<'_,PyAny>,data:&Bound<'_,PyAny>)->PyResult<Self>{let status=uint(status)?;if status!=240&&status!=247{return Err(PyValueError::new_err("status must be F0 or F7"));}Ok(Self{value:(status as u8,bytes(data,usize::MAX)?)})}
-#[getter]fn status(&self)->u8{self.value.0}#[getter]fn data<'py>(&self,py:Python<'py>)->Bound<'py,PyBytes>{PyBytes::new(py,&self.value.1)}
+frozen!(SysExFragment; status,data; {
+    #[new]
+    #[pyo3(signature=(*,status,data))]
+    fn new(status: &Bound<'_, PyAny>, data: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let status = uint(status)?;
+        if status != 240 && status != 247 {
+            return Err(PyValueError::new_err("status must be F0 or F7"));
+        }
+        Ok(Self {
+            value: (status as u8, bytes(data, usize::MAX)?),
+        })
+    }
+    #[getter]
+    fn status(&self) -> u8 {
+        self.value.0
+    }
+    #[getter]
+    fn data<'py>(&self, py: Python<'py>) -> Bound<'py, PyBytes> {
+        PyBytes::new(py, &self.value.1)
+    }
 });
 #[pyclass(frozen, module = "middy.smf")]
 pub struct UnknownChunk {
     value: ([u8; 4], Vec<u8>),
 }
-frozen!(UnknownChunk;id,data;{
-#[new]#[pyo3(signature=(*,id,data))]fn new(id:&Bound<'_,PyAny>,data:&Bound<'_,PyAny>)->PyResult<Self>{let id=bytes(id,4)?.try_into().map_err(|_|PyValueError::new_err("chunk id must be four bytes"))?;if id==*b"MThd"||id==*b"MTrk"{return Err(PyValueError::new_err("known chunk ID"));}Ok(Self{value:(id,bytes(data,usize::MAX)?)})}
-#[getter]fn id<'py>(&self,py:Python<'py>)->Bound<'py,PyBytes>{PyBytes::new(py,&self.value.0)}#[getter]fn data<'py>(&self,py:Python<'py>)->Bound<'py,PyBytes>{PyBytes::new(py,&self.value.1)}
+frozen!(UnknownChunk; id,data; {
+    #[new]
+    #[pyo3(signature=(*,id,data))]
+    fn new(id: &Bound<'_, PyAny>, data: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let id = bytes(id, 4)?
+            .try_into()
+            .map_err(|_| PyValueError::new_err("chunk id must be four bytes"))?;
+        if id == *b"MThd" || id == *b"MTrk" {
+            return Err(PyValueError::new_err("known chunk ID"));
+        }
+        Ok(Self {
+            value: (id, bytes(data, usize::MAX)?),
+        })
+    }
+    #[getter]
+    fn id<'py>(&self, py: Python<'py>) -> Bound<'py, PyBytes> {
+        PyBytes::new(py, &self.value.0)
+    }
+    #[getter]
+    fn data<'py>(&self, py: Python<'py>) -> Bound<'py, PyBytes> {
+        PyBytes::new(py, &self.value.1)
+    }
 });
 #[pyclass(frozen, module = "middy.smf")]
 pub struct Event {
     pub value: smf::Event,
 }
-frozen!(Event;track,tick,record;{
-#[new]#[pyo3(signature=(*,track,tick,record))]fn new(track:&Bound<'_,PyAny>,tick:&Bound<'_,PyAny>,record:&Bound<'_,PyAny>)->PyResult<Self>{Ok(Self{value:smf::Event{track:uint(track)?.try_into().map_err(|_|PyValueError::new_err("track out of range"))?,tick:uint(&crate::units::field(tick,"tick")?)?,record:extract_record(record)?}})}
-#[getter]fn track(&self)->u16{self.value.track}#[getter]fn tick(&self)->u64{self.value.tick}#[getter]fn record(&self,py:Python<'_>)->PyResult<Py<PyAny>>{record_python(py,self.value.record.clone())}
-#[getter]fn channel(&self)->Option<u8>{self.value.channel()}
-fn transpose(&self,#[pyo3(from_py_with=crate::units::semitones)] semitones:i64)->Self{Self{value:self.value.clone().transpose(semitones)}}
+frozen!(Event; track,tick,record; {
+    #[new]
+    #[pyo3(signature=(*,track,tick,record))]
+    fn new(
+        track: &Bound<'_, PyAny>,
+        tick: &Bound<'_, PyAny>,
+        record: &Bound<'_, PyAny>,
+    ) -> PyResult<Self> {
+        Ok(Self {
+            value: smf::Event {
+                track: uint(track)?
+                    .try_into()
+                    .map_err(|_| PyValueError::new_err("track out of range"))?,
+                tick: uint(&crate::units::field(tick, "tick")?)?,
+                record: extract_record(record)?,
+            },
+        })
+    }
+    #[getter]
+    fn track(&self) -> u16 {
+        self.value.track
+    }
+    #[getter]
+    fn tick(&self) -> u64 {
+        self.value.tick
+    }
+    #[getter]
+    fn record(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        record_python(py, self.value.record.clone())
+    }
+    #[getter]
+    fn channel(&self) -> Option<u8> {
+        self.value.channel()
+    }
+    fn transpose(&self, #[pyo3(from_py_with=crate::units::semitones)] semitones: i64) -> Self {
+        Self {
+            value: self.value.clone().transpose(semitones),
+        }
+    }
 });
 fn extract_record(v: &Bound<'_, PyAny>) -> PyResult<smf::Record> {
     if let Ok(v) = v.extract::<PyRef<'_, Meta>>() {
@@ -330,7 +307,7 @@ impl Writer {
         Ok(Self {
             value: Some(
                 smf::Writer::new(
-                    Stream::output(destination)?,
+                    Stream::truncating_output(destination)?,
                     header.value.clone(),
                     payload_limit,
                 )
@@ -413,7 +390,9 @@ impl ClipWriter {
     #[new]
     fn new(destination: &Bound<'_, PyAny>) -> PyResult<Self> {
         Ok(Self {
-            value: Some(clip::Writer::new(Stream::output(destination)?).map_err(os_error)?),
+            value: Some(
+                clip::Writer::new(Stream::truncating_output(destination)?).map_err(os_error)?,
+            ),
         })
     }
     fn write(&mut self, py: Python<'_>, message: &Bound<'_, PyAny>) -> PyResult<()> {

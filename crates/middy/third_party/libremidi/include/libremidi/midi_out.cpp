@@ -174,14 +174,15 @@ LIBREMIDI_INLINE
 stdx::error midi_out::close_port() const
 {
   const auto api = get_current_api();
-  const bool checked_core = api == API::COREMIDI || api == API::COREMIDI_UMP;
-  if (!checked_core)
+  const bool checked_close = api == API::COREMIDI || api == API::COREMIDI_UMP
+                             || api == API::WINDOWS_MM;
+  if (!checked_close)
     if (auto err = m_impl->is_client_open(); err != stdx::error{})
       return std::errc::not_connected;
 
   stdx::error ret = std::errc::operation_not_supported;
-  // CoreMIDI cleanup must also inspect resources after a failed open.
-  if (m_impl->is_port_open() || checked_core)
+  // Checked cleanup must also inspect resources after a failed open.
+  if (m_impl->is_port_open() || checked_close)
     ret = m_impl->close_port();
 
   if (ret != stdx::error{})

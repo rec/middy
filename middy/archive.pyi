@@ -6,8 +6,6 @@ from typing import BinaryIO
 
 from . import events, messages, metrics
 
-def _port_record(stream: str, port: events.PortInfo) -> Metadata: ...
-
 class Stream:
     def __init__(
         self, *, id: str, label: str, clock_identity: str | None = None
@@ -186,6 +184,7 @@ class Recorder:
         byte_limit: int | str = 8_388_608,
         metrics: bool = False,
     ) -> None: ...
+    def _record_item(self, item: object) -> None: ...
     def record(
         self,
         record: events.Clock

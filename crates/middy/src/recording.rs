@@ -1,13 +1,13 @@
 //! Bounded asynchronous archive recording. Native callbacks only admit owned records.
+use crate::live::{DiagnosticKind, Item};
+use crate::messages::Message;
 use crate::{
     archive::{self, Record},
     file_io::invalid,
 };
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io::{self, Write};
-use std::sync::{
-    mpsc::{self, RecvTimeoutError, TrySendError},
-    Arc, Condvar, Mutex,
-};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -19,6 +19,7 @@ pub struct RecordingReport {
     pub pressure: Option<crate::metrics::Pressure>,
 }
 struct Admission {
+    pending: VecDeque<(Record, usize)>,
     captured: Option<Vec<Record>>,
     diagnostic_failure: Option<String>,
     used: usize,
@@ -54,7 +55,7 @@ struct Shared {
 }
 pub struct Recorder {
     shared: Arc<Shared>,
-    sender: Option<mpsc::SyncSender<(Record, usize)>>,
+    memory: bool,
     record_limit: usize,
     byte_limit: usize,
     payload_limit: usize,
@@ -106,6 +107,7 @@ impl Recorder {
         Ok(Self {
             shared: Arc::new(Shared {
                 state: Mutex::new(Admission {
+                    pending: VecDeque::new(),
                     captured: Some(descriptors),
                     diagnostic_failure: None,
                     used,
@@ -118,7 +120,7 @@ impl Recorder {
                 }),
                 changed: Condvar::new(),
             }),
-            sender: None,
+            memory: true,
             record_limit,
             byte_limit,
             payload_limit,
@@ -132,8 +134,54 @@ impl Recorder {
         s.captured.clone()
     }
     pub(crate) fn is_memory(&self) -> bool {
-        self.sender.is_none()
+        self.memory
     }
+    /// Validate the initial archive before truncating a path.
+    #[doc(hidden)]
+    pub fn create(
+        path: impl AsRef<std::path::Path>,
+        descriptors: Vec<Record>,
+        limits: archive::Limits,
+        record_limit: usize,
+        byte_limit: usize,
+        best_effort: bool,
+        collect_metrics: bool,
+    ) -> io::Result<Self> {
+        Self::begin(io::sink(), &descriptors, limits, record_limit, byte_limit)?;
+        Self::new(
+            std::fs::File::create(path)?,
+            descriptors,
+            limits,
+            record_limit,
+            byte_limit,
+            best_effort,
+            collect_metrics,
+        )
+    }
+
+    fn begin<W: Write>(
+        writer: W,
+        descriptors: &[Record],
+        limits: archive::Limits,
+        record_limit: usize,
+        byte_limit: usize,
+    ) -> io::Result<archive::Writer<W>> {
+        if record_limit == 0 || byte_limit == 0 {
+            return Err(invalid(0, "recording limits must be positive"));
+        }
+        let mut writer = archive::Writer::new(writer, limits)?;
+        for d in descriptors {
+            if !matches!(d, Record::Clock(_) | Record::Stream { .. }) {
+                return Err(invalid(
+                    0,
+                    "recording descriptors must be clocks or streams",
+                ));
+            }
+            writer.write(d)?;
+        }
+        Ok(writer)
+    }
+
     pub fn new(
         writer: impl Write + Send + 'static,
         descriptors: Vec<Record>,
@@ -143,23 +191,12 @@ impl Recorder {
         best_effort: bool,
         collect_metrics: bool,
     ) -> io::Result<Self> {
-        let limits = limits.into().validate()?;
-        if record_limit == 0 || byte_limit == 0 {
-            return Err(invalid(0, "recording limits must be positive"));
-        }
-        let mut writer = archive::Writer::new(writer, limits)?;
-        for d in &descriptors {
-            if !matches!(d, Record::Clock(_) | Record::Stream { .. }) {
-                return Err(invalid(
-                    0,
-                    "recording descriptors must be clocks or streams",
-                ));
-            }
-            writer.write(d)?;
-        }
-        let (sender, receiver) = mpsc::sync_channel::<(Record, usize)>(record_limit);
+        let limits = limits.into();
+        let mut writer = Self::begin(writer, &descriptors, limits, record_limit, byte_limit)?;
+        let mut count = descriptors.len() as u64;
         let shared = Arc::new(Shared {
             state: Mutex::new(Admission {
+                pending: VecDeque::new(),
                 captured: None,
                 diagnostic_failure: None,
                 used: 0,
@@ -176,32 +213,34 @@ impl Recorder {
         thread::Builder::new()
             .name("middy recording".into())
             .spawn(move || {
-                let mut count = descriptors.len() as u64;
                 let mut gaps = 0;
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     loop {
-                        match receiver.recv_timeout(Duration::from_millis(20)) {
-                            Ok((record, size)) => {
-                                let gap = matches!(record, Record::Gap { .. });
-                                let result = writer.write(&record);
-                                let mut s = worker.state.lock().unwrap_or_else(|p| p.into_inner());
-                                s.used -= size;
-                                s.records -= 1;
-                                if let Err(e) = result {
-                                    s.failure.get_or_insert_with(|| e.to_string());
-                                    break;
-                                }
-                                count += 1;
-                                gaps += u64::from(gap);
-                            }
-                            Err(RecvTimeoutError::Timeout) => {
-                                let s = worker.state.lock().unwrap_or_else(|p| p.into_inner());
-                                if s.stopping || s.failure.is_some() {
-                                    break;
-                                }
-                            }
-                            Err(RecvTimeoutError::Disconnected) => break,
+                        // Test emptiness and the end of admission under the same lock.
+                        // Reservations include the record currently being written.
+                        let (record, size) = {
+                            let s = worker.state.lock().unwrap_or_else(|p| p.into_inner());
+                            let mut s = worker
+                                .changed
+                                .wait_while(s, |s| {
+                                    s.pending.is_empty() && !s.stopping && s.failure.is_none()
+                                })
+                                .unwrap_or_else(|p| p.into_inner());
+                            let Some(item) = s.pending.pop_front() else {
+                                break;
+                            };
+                            item
+                        };
+                        let result = writer.write(&record);
+                        let mut s = worker.state.lock().unwrap_or_else(|p| p.into_inner());
+                        s.used -= size;
+                        s.records -= 1;
+                        if let Err(e) = result {
+                            s.failure.get_or_insert_with(|| e.to_string());
+                            break;
                         }
+                        count += 1;
+                        gaps += u64::from(matches!(record, Record::Gap { .. }));
                     }
                     let failure = {
                         let mut s = worker.state.lock().unwrap_or_else(|p| p.into_inner());
@@ -227,7 +266,7 @@ impl Recorder {
             })?;
         Ok(Self {
             shared,
-            sender: Some(sender),
+            memory: false,
             record_limit,
             byte_limit,
             payload_limit: limits.payload_limit,
@@ -240,7 +279,7 @@ impl Recorder {
                 self.fail(reason.clone());
                 return false;
             }
-            Record::Discontinuity { reason, .. } if self.sender.is_some() => {
+            Record::Discontinuity { reason, .. } if !self.memory => {
                 self.fail(reason.clone());
                 return false;
             }
@@ -281,45 +320,18 @@ impl Recorder {
                 s.diagnostic_failure.get_or_insert_with(|| reason.clone());
             }
             s.captured.as_mut().unwrap().push(record);
-            let (records, bytes) = (s.records, s.used);
-            if let Some(p) = &mut s.pressure {
-                p.accepted_records += 1;
-                p.peak_reserved_records = records;
-                p.peak_reserved_bytes = bytes;
-            }
-            return true;
+        } else {
+            // Allocate only for admitted records, never for a caller-supplied ceiling.
+            s.pending.push_back((record, size));
+            self.shared.changed.notify_one();
         }
-        match self
-            .sender
-            .as_ref()
-            .expect("file recorder")
-            .try_send((record, size))
-        {
-            Ok(()) => {
-                let (records, bytes) = (s.records, s.used);
-                if let Some(p) = &mut s.pressure {
-                    p.accepted_records += 1;
-                    p.peak_reserved_records = p.peak_reserved_records.max(records);
-                    p.peak_reserved_bytes = p.peak_reserved_bytes.max(bytes);
-                }
-                true
-            }
-            Err(TrySendError::Full(_)) => {
-                s.used -= size;
-                s.records -= 1;
-                s.failure = Some("recording queue is full".into());
-                if let Some(p) = &mut s.pressure {
-                    p.capacity_rejections += 1;
-                }
-                false
-            }
-            Err(TrySendError::Disconnected(_)) => {
-                s.used -= size;
-                s.records -= 1;
-                s.failure = Some("recording writer stopped".into());
-                false
-            }
+        let (records, bytes) = (s.records, s.used);
+        if let Some(p) = &mut s.pressure {
+            p.accepted_records += 1;
+            p.peak_reserved_records = p.peak_reserved_records.max(records);
+            p.peak_reserved_bytes = p.peak_reserved_bytes.max(bytes);
         }
+        true
     }
     pub fn fail(&self, reason: String) {
         let mut s = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
@@ -351,7 +363,8 @@ impl Recorder {
             .ok_or_else(|| invalid(0, "timeout overflow"))?;
         let mut s = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
         s.stopping = true;
-        if s.result.is_none() && self.sender.is_none() {
+        self.shared.changed.notify_all();
+        if s.result.is_none() && self.memory {
             let captured = s.captured.as_ref().expect("memory recorder");
             let records = captured.len() as u64;
             let gap_records = captured
@@ -394,5 +407,81 @@ impl Drop for Recorder {
             s.stopping = true;
             self.shared.changed.notify_all();
         }
+    }
+}
+
+#[doc(hidden)]
+pub struct RecordingSources {
+    sources: BTreeMap<String, Option<crate::events::PortInfo>>,
+    clocks: BTreeSet<String>,
+}
+
+impl RecordingSources {
+    pub fn new(stream: String, clock: &str) -> Self {
+        Self {
+            sources: BTreeMap::from([(stream, None)]),
+            clocks: BTreeSet::from([clock.into()]),
+        }
+    }
+
+    pub fn record(&mut self, recorder: &Recorder, item: &Item) {
+        let (stream, port) = match item {
+            Item::Message(message) => (message.stream().unwrap_or_default(), message.port()),
+            Item::Diagnostic(diagnostic) => (diagnostic.stream.as_str(), None),
+        };
+        if !self.sources.contains_key(stream) {
+            if !recorder.record(Record::Stream {
+                id: stream.into(),
+                label: port.map_or("", |p| p.name.as_str()).into(),
+                clock_identity: None,
+            }) {
+                return;
+            }
+            self.sources.insert(stream.into(), None);
+        }
+        if let Some(port) = port {
+            if self.sources.get(stream).and_then(|p| p.as_ref()) != Some(port) {
+                match crate::archive::port_record(stream, port) {
+                    Ok(record) => {
+                        if !recorder.record(record) {
+                            return;
+                        }
+                    }
+                    Err(error) => {
+                        recorder.fail(error.to_string());
+                        return;
+                    }
+                }
+                self.sources.insert(stream.into(), Some(port.clone()));
+            }
+        }
+        let record = match item {
+            Item::Message(message) => {
+                if let Some(timestamp) = message.timestamp() {
+                    if !self.clocks.contains(timestamp.clock.identity()) {
+                        if !recorder.record(Record::Clock(timestamp.clock.clone())) {
+                            return;
+                        }
+                        self.clocks.insert(timestamp.clock.identity().into());
+                    }
+                }
+                Record::Event(message.clone())
+            }
+            Item::Diagnostic(diagnostic) => {
+                if diagnostic.kind == DiagnosticKind::ClockChange {
+                    Record::Discontinuity {
+                        stream: diagnostic.stream.clone(),
+                        reason: diagnostic.reason.clone(),
+                    }
+                } else {
+                    Record::Gap {
+                        stream: diagnostic.stream.clone(),
+                        lost: diagnostic.lost,
+                        reason: diagnostic.reason.clone(),
+                    }
+                }
+            }
+        };
+        recorder.record(record);
     }
 }

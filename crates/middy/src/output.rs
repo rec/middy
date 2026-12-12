@@ -995,13 +995,21 @@ impl Default for OutputState {
 impl OutputState {
     const HELD_LIMIT: usize = 4096;
 
+    // A complete seven-bit dump clears running status but cannot attack a note.
+    // Embedded status bytes still need the full decoder.
+    fn complete_dump(bytes: &[u8]) -> bool {
+        matches!(bytes, [0xf0, data @ .., 0xf7] if data.is_ascii())
+    }
+
     /// Preflight raw bytes, including running status and compound sends. Only
     /// simulate decoding when the bytes could exhaust the remaining budget.
     pub fn check_packets<'a>(
         &self,
         packets: impl Iterator<Item = &'a [u8]> + Clone,
     ) -> io::Result<()> {
-        if packets.clone().map(<[u8]>::len).sum::<usize>() <= Self::HELD_LIMIT - self.outstanding {
+        if packets.clone().map(<[u8]>::len).sum::<usize>() <= Self::HELD_LIMIT - self.outstanding
+            || packets.clone().all(Self::complete_dump)
+        {
             return Ok(());
         }
         let mut preview = self.clone();
@@ -1011,6 +1019,10 @@ impl OutputState {
         Ok(())
     }
     pub fn feed(&mut self, bytes: &[u8]) -> io::Result<()> {
+        if Self::complete_dump(bytes) {
+            self.decoder.reset();
+            return Ok(());
+        }
         for item in self.decoder.feed(bytes) {
             let DecodeItem::Message(message) = item else {
                 continue;
@@ -1743,6 +1755,20 @@ mod tests {
             ])
             .is_err());
         assert_eq!(f.sink.borrow().snapshot().attempts, 0);
+    }
+
+    #[test]
+    fn complete_dumps_clear_running_status_and_embedded_attacks_still_count() {
+        let mut state = OutputState::default();
+        state.feed(&[0x90, 60, 100]).unwrap();
+        let mut dump = vec![0; 65536];
+        dump[0] = 0xf0;
+        *dump.last_mut().unwrap() = 0xf7;
+        state.feed(&dump).unwrap();
+        state.feed(&[61, 100]).unwrap();
+        state.feed(&[0xf0, 0x90, 62, 100, 0xf7]).unwrap();
+        let notes: Vec<_> = state.cleanup().map(|m| m.encode().unwrap()[1]).collect();
+        assert_eq!(notes, [60, 62]);
     }
 
     #[test]

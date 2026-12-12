@@ -1,5 +1,6 @@
 """File record fidelity and bounded streaming independent of MIDI services."""
 
+from collections.abc import Buffer
 from errno import EEXIST, ENOENT, ENOSPC
 from io import BytesIO
 from pathlib import Path
@@ -95,12 +96,12 @@ def test_clip_preserves_big_endian_words_and_requires_completion() -> None:
 
 
 class ShortWriter(BytesIO):
-    def write(self, data: bytes) -> int:  # ty: ignore[invalid-method-override]
-        return super().write(data[:1])
+    def write(self, data: Buffer, /) -> int:
+        return super().write(memoryview(data).cast("B")[:1])
 
 
 class FullDisk(BytesIO):
-    def write(self, data: bytes) -> int:  # ty: ignore[invalid-method-override]
+    def write(self, data: Buffer, /) -> int:
         raise OSError(ENOSPC, "disk full")
 
 

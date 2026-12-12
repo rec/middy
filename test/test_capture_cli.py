@@ -1,12 +1,13 @@
 """Duration-based SysEx export rejects incomplete recordings and overwrite."""
 
 import json
+from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-from middy import archive, cli, messages, midi
+from middy import cli, events, messages, midi
 
 
 def invoke(path: Path, *args: str) -> int:
@@ -40,10 +41,13 @@ def install(
         def __exit__(self, *args: object) -> None:
             actions.append("closed")
 
-        def record(self, duration: float) -> list[object]:
-            assert duration == 0.1
+        def receive(self, *, timeout: float) -> None:
+            assert 0 < timeout <= 0.1
             actions.append("recorded")
-            return records
+
+        def with_errors(self) -> Iterator[object]:
+            assert actions[-1] == "closed"
+            yield from records
 
     class Client:
         def __init__(self, **kwargs: object) -> None:
@@ -90,8 +94,12 @@ def test_recording_exports_only_sysex_after_closing_and_refuses_overwrite(
     "records",
     [
         [],
-        [archive.Gap(stream="s", lost=1, reason="loss")],
-        [archive.Discontinuity(stream="s", reason="failed")],
+        [
+            events.PacketDecoder(stream="s", encoding=midi.Encoding.Bytes).loss(
+                lost=1, reason="loss"
+            )
+        ],
+        [OSError("capture failed")],
     ],
 )
 def test_empty_or_incomplete_recording_never_creates_file(
@@ -104,6 +112,19 @@ def test_empty_or_incomplete_recording_never_creates_file(
     path = tmp_path / "failed.syx"
     assert invoke(path) == 2 and not path.exists()
     assert not json.loads(capsys.readouterr().out)["exported"]
+
+
+def test_export_respects_configured_payload_limit_and_publishes_only_on_success(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    data = bytes(1_048_577)
+    install(monkeypatch, [messages.SysEx(b"1"), messages.SysEx(data)], ["synth"])
+    path = tmp_path / "test.syx"
+    assert invoke(path) == 2
+    assert not list(tmp_path.iterdir())
+    assert invoke(path, "--payload-limit", "2 MiB") == 0
+    assert path.read_bytes() == b"\xf01\xf7\xf0" + data + b"\xf7"
 
 
 def test_ambiguous_port_precedes_recording(

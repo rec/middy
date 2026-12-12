@@ -112,6 +112,42 @@ fn write_propagates_source_failure_without_claiming_completion() {
 }
 
 #[test]
+fn bad_trailer_prevents_copy_and_salvage_stays_incomplete() {
+    let source = output_path("middy");
+    let destination = output_path("middy");
+    let record = archive::Record::Metadata {
+        stream: None,
+        timestamp: None,
+        key: "title".into(),
+        data: vec![1],
+    };
+    middy::write([Ok(record)], &source, false).unwrap();
+    let mut damaged = std::fs::read(&source).unwrap();
+    *damaged.last_mut().unwrap() ^= 1;
+    std::fs::write(&source, &damaged).unwrap();
+    assert!(middy::write(Reader::open(&source).unwrap(), &destination, false).is_err());
+    assert!(!destination.exists());
+
+    let mut reader =
+        Reader::new(Cursor::new(damaged), file_io::DEFAULT_LIMIT, true, false).unwrap();
+    let mut writer = Writer::create(&destination).unwrap();
+    for record in reader.by_ref() {
+        writer.write(&record.unwrap()).unwrap();
+    }
+    writer
+        .finish_with_status(false, reader.problem().unwrap())
+        .unwrap();
+    drop(writer);
+    let mut copy = Reader::open(&destination).unwrap();
+    assert!(copy.next().unwrap().is_ok());
+    assert!(copy.next().unwrap().is_err());
+    assert!(!copy.complete());
+    drop(copy);
+    std::fs::remove_file(source).unwrap();
+    std::fs::remove_file(destination).unwrap();
+}
+
+#[test]
 fn write_checks_the_format_before_overwriting() {
     let path = output_path("txt");
     std::fs::write(&path, b"keep").unwrap();

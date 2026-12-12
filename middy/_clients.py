@@ -39,7 +39,7 @@ class _Client(ResourceModel, frozen=True):
     backend: midi.Backend | None = None
     port: (
         Annotated[str, Field(min_length=1)]
-        | list[Annotated[str, Field(min_length=1)]]
+        | tuple[Annotated[str, Field(min_length=1)], ...]
         | None
     ) = None
     run_in_subprocess: bool = False
@@ -52,12 +52,34 @@ class _Client(ResourceModel, frozen=True):
     _closed: bool = PrivateAttr(default=False)
     _failure: Exception | None = PrivateAttr(default=None)
 
+    def _native_settings(self) -> dict[str, object]:
+        settings: dict[str, object] = dict(self._settings)
+        if self.run_in_subprocess:
+            settings.update(
+                worker_program=self.subprocess_executable
+                or (
+                    sys.executable
+                    if self.subprocess_worker == "python"
+                    else "middy-worker"
+                ),
+                worker_args=["-P", "-m", "middy._worker"]
+                if self.subprocess_worker == "python"
+                else [],
+                worker_timeout=self.timeout,
+            )
+        return settings
+
+    def _patterns(self) -> list[str] | None:
+        if self.port is None:
+            return None
+        return [self.port] if isinstance(self.port, str) else list(self.port)
+
     @field_validator("port", mode="before")
     @classmethod
     def _port_values(cls, value: object) -> object:
         if value is None or isinstance(value, str):
             return value
-        return list(value) if isinstance(value, Iterable) else value
+        return tuple(value) if isinstance(value, Iterable) else value
 
     @model_validator(mode="before")
     @classmethod
@@ -95,7 +117,7 @@ class Input[T = messages.Message | events.StreamDiagnostic](_Client, frozen=True
     """
 
     raw: bool = False
-    channel: _Channel | list[_Channel | None] | None = None
+    channel: _Channel | tuple[_Channel | None, ...] | None = None
     event_limit: int = Field(default=128, gt=0)
     sysex_limit: int = Field(default=1_048_576, gt=0)
     timestamps: midi.TimestampMode = Field(
@@ -104,6 +126,7 @@ class Input[T = messages.Message | events.StreamDiagnostic](_Client, frozen=True
     receive_byte_limit: int = Field(default=DEFAULT_RECEIVE_BYTE_LIMIT, gt=0)
 
     _native_client: _native.Input | None = PrivateAttr(default=None)
+    _opening: _InputState[T] | None = PrivateAttr(default=None)
     _connection: _InputState[T] | None = PrivateAttr(default=None)
     _channels: frozenset[int | None] | None = PrivateAttr(default=None)
 
@@ -112,7 +135,7 @@ class Input[T = messages.Message | events.StreamDiagnostic](_Client, frozen=True
     def _channel_values(cls, value: object) -> object:
         if value is None or isinstance(value, int):
             return value
-        return list(value) if isinstance(value, Iterable) else value
+        return tuple(value) if isinstance(value, Iterable) else value
 
     @field_validator("event_limit", mode="before")
     @classmethod
@@ -145,35 +168,18 @@ class Input[T = messages.Message | events.StreamDiagnostic](_Client, frozen=True
             "receive_byte_limit": self.receive_byte_limit,
         }
 
-    def _initialize(self) -> None:
-        _native.check_thread()
-        with self._initialization:
-            if self._closed:
-                raise midi.StateError("client is closed")
-            if self._native_client is not None:
-                return
-            settings: dict[str, object] = dict(self._settings)
-            if self.run_in_subprocess:
-                settings.update(
-                    worker_program=self.subprocess_executable
-                    or (
-                        sys.executable
-                        if self.subprocess_worker == "python"
-                        else "middy-worker"
-                    ),
-                    worker_args=["-P", "-m", "middy._worker"]
-                    if self.subprocess_worker == "python"
-                    else [],
-                    worker_timeout=self.timeout,
-                )
-            self._native_client = _native.Input(**settings)
+    def _client_locked(self) -> _native.Input:
+        if self._closed or self._opening is not None or self._connection is not None:
+            raise midi.StateError("input is closed or already connected")
+        if self._native_client is None:
+            self._native_client = _native.Input(**self._native_settings())
+        return self._native_client
 
     def ports(self) -> list[midi.Port]:
-        if self._closed or self._connection is not None:
-            raise midi.StateError("client is connected or closed")
-        self._initialize()
-        assert self._native_client is not None
-        return self._native_client.ports()
+        _native.check_thread()
+        with self._initialization:
+            client = self._client_locked()
+        return client.ports()
 
     @property
     def worker_failure(self) -> Exception | None:
@@ -204,11 +210,8 @@ class Input[T = messages.Message | events.StreamDiagnostic](_Client, frozen=True
         name: str | None,
         callback: Callable[[T], object] | None,
     ) -> _InputState[T]:
-        if self._closed or self._connection is not None:
-            raise midi.StateError("input is closed or already connected")
+        _native.check_thread()
         validate_open(callback=callback)
-        self._initialize()
-        assert self._native_client is not None
         identity = uuid4().hex
         connection = _InputState[T]._create(self, callback)
         connection._all = port is None and name is None
@@ -222,24 +225,36 @@ class Input[T = messages.Message | events.StreamDiagnostic](_Client, frozen=True
                 identity=connection.stream,
             )
         transport = _InputTransport[T]._create(self)
-        transport._native = (
-            self._native_client.listen_all(
-                connection._deliver,
-                connection.stream,
-                self.sysex_limit,
-                self.raw,
-                [self.port] if isinstance(self.port, str) else self.port,
+        with self._initialization:
+            client = self._client_locked()
+            self._opening = connection
+        try:
+            transport._native = (
+                client.listen_all(
+                    connection._deliver,
+                    connection.stream,
+                    self.sysex_limit,
+                    self.raw,
+                    self._patterns(),
+                )
+                if connection._all
+                else client.connect(
+                    cast(midi.Port, port), connection._deliver, identity
+                )
+                if name is None
+                else client.create_virtual(name, connection._deliver, identity)
             )
-            if connection._all
-            else self._native_client.connect(
-                cast(midi.Port, port), connection._deliver, identity
-            )
-            if name is None
-            else self._native_client.create_virtual(name, connection._deliver, identity)
-        )
-        transport._closed = False
-        connection._raw = transport
-        self._connection = connection
+            transport._closed = False
+            connection._raw = transport
+            with self._initialization:
+                if not self._closed:
+                    self._connection = connection
+        finally:
+            with self._initialization:
+                self._opening = None
+        if self._connection is not connection:
+            connection.close()
+            raise midi.StateError("input closed during open")
         connection._schedule_callback_close()
         return connection
 
@@ -341,6 +356,8 @@ class Input[T = messages.Message | events.StreamDiagnostic](_Client, frozen=True
             if self._closed:
                 return
             self._closed = True
+            if self._opening is not None and self._connection is None:
+                self._opening._closing = True
         try:
             if self._connection is not None:
                 self._connection.close()
@@ -485,21 +502,7 @@ class Output(_Client, frozen=True):
         if self._closed or self._connection is not None:
             raise midi.StateError("output is closed or already connected")
         if self._native_client is None:
-            settings: dict[str, object] = dict(self._settings)
-            if self.run_in_subprocess:
-                settings.update(
-                    worker_program=self.subprocess_executable
-                    or (
-                        sys.executable
-                        if self.subprocess_worker == "python"
-                        else "middy-worker"
-                    ),
-                    worker_args=["-P", "-m", "middy._worker"]
-                    if self.subprocess_worker == "python"
-                    else [],
-                    worker_timeout=self.timeout,
-                )
-            self._native_client = _native.Output(**settings)
+            self._native_client = _native.Output(**self._native_settings())
         return self._native_client
 
     def ports(self) -> list[midi.Port]:
@@ -527,10 +530,8 @@ class Output(_Client, frozen=True):
     def _connect_locked(self, port: midi.Port | None) -> None:
         client = self._client_locked()
         connection = _OutputState._create(self)
-        if port is None and self.port is not None:
-            connection._native = client.connect_matching(
-                [self.port] if isinstance(self.port, str) else self.port
-            )
+        if port is None and (patterns := self._patterns()) is not None:
+            connection._native = client.connect_matching(patterns)
             connection._state = None
         else:
             if port is None:
@@ -742,8 +743,6 @@ class _OutputState:
         "_closed",
         "_state",
         "_encoding",
-        "_channel",
-        "_beat_period",
         "_failure",
         "_mpe_pending",
         "__weakref__",
@@ -758,8 +757,6 @@ class _OutputState:
         connection._failure = None
         connection._state = _native.OutputState()
         connection._encoding = client.encoding
-        connection._channel = client.channel
-        connection._beat_period = client._beat_period
         connection._native = cast(_native.OutputConnection | None, None)
         connection._closed = True
         connection._mpe_pending = False
@@ -881,7 +878,6 @@ class _InputState[T = messages.Message | events.StreamDiagnostic]:
     _port: events.PortInfo | None
     _port_name: str
     _port_id: int
-    _recording_sources: dict[str, events.PortInfo | None]
     _raw: _InputTransport[T] | None
     _channels: frozenset[int | None] | None
     _stream: str
@@ -893,7 +889,6 @@ class _InputState[T = messages.Message | events.StreamDiagnostic]:
     _failure: BaseException | None
     _recorder: archive.Recorder | None
     _recording_in_memory: bool
-    _recording_clocks: set[str]
     _recording_starting: bool
     _known_lost: int
     _ignored_on_close: int
@@ -936,8 +931,6 @@ class _InputState[T = messages.Message | events.StreamDiagnostic]:
         connection._failure = None
         connection._recorder = None
         connection._recording_in_memory = False
-        connection._recording_clocks = set()
-        connection._recording_sources = {}
         connection._all = False
         connection._port = None
         connection._port_name = ""
@@ -1010,12 +1003,7 @@ class _InputState[T = messages.Message | events.StreamDiagnostic]:
                 and not self._recording_stopping
                 and not isinstance(item, events.ReceivedPacket)
             ):
-                record_item(
-                    self._recorder,
-                    item,
-                    self._recording_clocks,
-                    self._recording_sources,
-                )
+                self._recorder._record_item(item)
             if self._bridge is None and self._failure is None:
                 try:
                     self._queue.put_nowait(cast(T, item))
@@ -1213,20 +1201,13 @@ class _InputState[T = messages.Message | events.StreamDiagnostic]:
             with self._lock:
                 closed = self._closing
                 if not closed:
-                    self._recording_clocks = {self.clock.identity}
-                    self._recording_sources = {self._stream: None}
                     self._recording_in_memory = destination is None
                     if destination is None:
                         # Memory capture includes events buffered before attachment.
                         with self._queue.mutex:
                             buffered = list(self._queue.queue)
                         for item in buffered:
-                            record_item(
-                                recorder,
-                                item,
-                                self._recording_clocks,
-                                self._recording_sources,
-                            )
+                            recorder._record_item(item)
                         if (failure := self.failure) is not None:
                             recorder.fail(str(failure))
                     self._recorder = recorder
@@ -1358,52 +1339,6 @@ class _InputState[T = messages.Message | events.StreamDiagnostic]:
             bridge.retire()
         if (recorder := getattr(self, "_recorder", None)) is not None:
             recorder.fail("input was abandoned during recording")
-
-
-def record_item(
-    recorder: archive.Recorder,
-    item: object,
-    clocks: set[str],
-    sources: dict[str, events.PortInfo | None],
-) -> None:
-    if (
-        isinstance(item, (messages.Message, events.StreamDiagnostic))
-        and item.stream is not None
-    ):
-        if item.stream not in sources:
-            if not recorder.record(
-                archive.Stream(
-                    id=item.stream,
-                    label=item.port.name
-                    if isinstance(item, messages.Message) and item.port is not None
-                    else "",
-                )
-            ):
-                return
-            sources[item.stream] = None
-        if (
-            isinstance(item, messages.Message)
-            and item.port is not None
-            and sources[item.stream] != item.port
-        ):
-            if not recorder.record(archive._port_record(item.stream, item.port)):
-                return
-            sources[item.stream] = item.port
-    if isinstance(item, messages.Message):
-        if item.timestamp is not None and item.timestamp.clock.identity not in clocks:
-            if not recorder.record(item.timestamp.clock):
-                return
-            clocks.add(item.timestamp.clock.identity)
-        recorder.record(item)
-    elif isinstance(item, events.StreamDiagnostic):
-        if item.kind == "clock_change":
-            recorder.record(
-                archive.Discontinuity(stream=item.stream, reason=item.reason)
-            )
-        else:
-            recorder.record(
-                archive.Gap(stream=item.stream, lost=item.lost, reason=item.reason)
-            )
 
 
 def close_context(close: Callable[[], None], body_error: BaseException | None) -> None:

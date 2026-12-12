@@ -1325,8 +1325,11 @@ def test_all_port_recording_detects_a_partial_message_without_a_completed_event(
 ) -> None:
     monkeypatch.setenv("MIDDY_TEST_MODE", "fragment")
     with midi.Input(run_in_subprocess=True) as source:
-        assert source.receive(timeout=0) is None
+        deadline = monotonic() + 3
+        while source.last_message_time is None and monotonic() < deadline:
+            sleep(0.01)
         assert source.last_message_time is not None
+        assert source.receive(timeout=0) is None
         source.start()
         report = source.stop()
         assert not report.complete

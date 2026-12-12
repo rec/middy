@@ -1,4 +1,7 @@
 #pragma once
+#include <algorithm>
+#include <atomic>
+#include <cerrno>
 #include <libremidi/backends/alsa_seq/config.hpp>
 #include <libremidi/backends/alsa_seq/helpers.hpp>
 #include <libremidi/backends/linux/helpers.hpp>
@@ -265,7 +268,7 @@ public:
       snd_seq_event_t* ev{};
       event_handle handle{snd};
       int64_t result = 0;
-      if ((result = snd.seq.event_input(seq, &ev)) > 0)
+      if ((result = snd.seq.event_input(seq, &ev)) >= 0 && ev)
       {
         handle.reset(ev);
         if (auto err = process_event(*ev); err < 0)
@@ -329,7 +332,7 @@ public:
     snd_seq_ump_event_t* ev{};
     event_handle handle{snd};
     int result = 0;
-    while ((result = snd.seq.ump.event_input(seq, &ev)) > 0)
+    if ((result = snd.seq.ump.event_input(seq, &ev)) >= 0 && ev)
     {
       handle.reset((snd_seq_event_t*)ev);
       if (int err = process_ump_event(*ev); err < 0)
@@ -360,7 +363,7 @@ public:
 
     if (this->m_termination_event < 0)
     {
-      this->libremidi_handle_error(this->configuration, "error creating eventfd.");
+      error_handler{}.libremidi_handle_error(this->configuration, "error creating eventfd.");
       return;
     }
 
@@ -404,6 +407,7 @@ private:
   {
     try
     {
+      stopping = false;
       this->m_thread = std::thread([this] { thread_handler(); });
       return stdx::error{};
     }
@@ -420,6 +424,7 @@ private:
 
   stdx::error stop_thread()
   {
+    stopping = true;
     m_termination_event.notify();
 
     if (this->m_thread.joinable())
@@ -431,27 +436,47 @@ private:
 
   void thread_handler()
   {
-    int poll_fd_count = alsa_data::snd.seq.poll_descriptors_count(this->seq, POLLIN) + 1;
-    auto poll_fds = (struct pollfd*)alloca(poll_fd_count * sizeof(struct pollfd));
+    const int count = alsa_data::snd.seq.poll_descriptors_count(this->seq, POLLIN);
+    if (count <= 0)
+    {
+      error_handler{}.libremidi_handle_error(this->configuration, "ALSA input has no poll descriptors");
+      return;
+    }
+    std::vector<pollfd> poll_fds(static_cast<std::size_t>(count) + 1);
     poll_fds[0] = this->m_termination_event;
-    alsa_data::snd.seq.poll_descriptors(this->seq, poll_fds + 1, poll_fd_count - 1, POLLIN);
+    if (alsa_data::snd.seq.poll_descriptors(this->seq, poll_fds.data() + 1, count, POLLIN) != count)
+    {
+      error_handler{}.libremidi_handle_error(this->configuration, "ALSA input poll setup failed");
+      return;
+    }
 
     const auto period
         = std::chrono::duration_cast<std::chrono::milliseconds>(this->configuration.poll_period)
               .count();
-    for (;;)
+    while (!stopping.load())
     {
-      if (alsa_data::snd.seq.event_input_pending(this->seq, 1) == 0)
+      const auto pending = alsa_data::snd.seq.event_input_pending(this->seq, 1);
+      if (pending == -EINTR)
+        continue;
+      if (pending < 0 && pending != -EAGAIN)
       {
-        // No data pending
-        if (poll(poll_fds, poll_fd_count, static_cast<int32_t>(period)) >= 0)
+        error_handler{}.libremidi_handle_error(this->configuration, this->snd.strerror(pending));
+        return;
+      }
+      if (pending <= 0)
+      {
+        const auto ready = poll(poll_fds.data(), poll_fds.size(), static_cast<int32_t>(period));
+        if (ready < 0 && (errno == EINTR || errno == EAGAIN))
+          continue;
+        if (ready < 0 || std::ranges::any_of(poll_fds, [](const auto& fd) {
+              return fd.revents & (POLLERR | POLLHUP | POLLNVAL);
+            }))
         {
-          // We got our stop-thread signal
-          if (m_termination_event.ready(poll_fds[0]))
-          {
-            break;
-          }
+          error_handler{}.libremidi_handle_error(this->configuration, "ALSA sequencer input poll failed");
+          return;
         }
+        if (m_termination_event.ready(poll_fds[0]))
+          break;
         continue;
       }
 
@@ -467,11 +492,15 @@ private:
       }
 #endif
 
-      if (res < 0)
-        LIBREMIDI_LOG("MIDI input error: ", this->snd.strerror(res));
+      if (res < 0 && res != -EAGAIN && res != -EINTR)
+      {
+        error_handler{}.libremidi_handle_error(this->configuration, this->snd.strerror(res));
+        return;
+      }
     }
   }
 
+  std::atomic<bool> stopping{};
   std::thread m_thread{};
   eventfd_notifier m_termination_event{};
 };
