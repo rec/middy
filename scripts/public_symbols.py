@@ -183,7 +183,7 @@ def main() -> None:
         output: Path = Path("public-symbols.txt")
         """Output path; existing annotations are read from public-symbols.txt."""
 
-    options = tyro.cli(Options)
+    options = tyro.cli(Options, prog="public_symbols.py")
     root = Path(__file__).resolve().parents[1]
     notes = read_notes(root / "public-symbols.txt")
     subprocess.run(

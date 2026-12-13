@@ -180,4 +180,4 @@ def archive(records: list[bytes]) -> bytes:
 
 
 if __name__ == "__main__":
-    tyro.cli(Generate).run()
+    tyro.cli(Generate, prog="archive_vectors.py").run()
