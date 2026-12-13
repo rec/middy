@@ -34,7 +34,7 @@ def main() -> None:
         samples: int = Field(default=5, ge=1)
         """Number of fresh processes per module."""
 
-    options = tyro.cli(Options)
+    options = tyro.cli(Options, prog="import_timings.py")
     root = Path(__file__).resolve().parents[1]
     files = {"middy": root / "middy" / "__init__.py"}
     files.update(
