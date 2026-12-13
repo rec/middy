@@ -1,8 +1,15 @@
 """Inventory parsing preserves public paths without importing package code."""
 
+from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 
-from scripts.public_symbols import python_symbols, read_notes, render, rust_symbols
+# Load the checkout tool without putting the source package on sys.path.
+spec = spec_from_file_location(
+    "public_symbols", Path(__file__).resolve().parents[1] / "scripts/public_symbols.py"
+)
+assert spec is not None and spec.loader is not None
+public_symbols = module_from_spec(spec)
+spec.loader.exec_module(public_symbols)
 
 
 def test_python_inventory_prefers_stubs_and_counts_only_module_declarations(
@@ -19,7 +26,7 @@ def test_python_inventory_prefers_stubs_and_counts_only_module_declarations(
     )
     (tmp_path / "extra.pyi").write_text("class Extra: ...\n")
     (tmp_path / "_private.py").write_text("class Hidden: ...\n")
-    assert python_symbols(tmp_path) == {
+    assert public_symbols.python_symbols(tmp_path) == {
         "extra.Extra": "C",
         "values.Value": "C",
         "values.convert": "F",
@@ -48,7 +55,7 @@ def test_rust_inventory_follows_reexports_and_aliases_without_recursing_cycles(
         '<a class="fn" href="fn.convert.html"'
         ' title="fn middy::nested::convert">convert</a>'
     )
-    assert rust_symbols(tmp_path / "index.html") == {
+    assert public_symbols.rust_symbols(tmp_path / "index.html") == {
         "RootValue": "S",
         "nested.Value": "S",
         "nested.Kind": "E",
@@ -67,11 +74,11 @@ def test_refresh_preserves_notes_and_removes_retired_rows(tmp_path: Path) -> Non
         "values.Retired [C] | -- | Old note\n"
         "values.Python [C] | -- | Python annotation\n"
     )
-    assert read_notes(tmp_path / "missing.txt") == {}
-    result = render(
+    assert public_symbols.read_notes(tmp_path / "missing.txt") == {}
+    result = public_symbols.render(
         {"values.Value": "C", "values.Python": "C"},
         {"values.Value": "S", "values.Rust": "E"},
-        read_notes(previous),
+        public_symbols.read_notes(previous),
         "abc123",
     )
     assert "values.Value [C] | values::Value [S] | Reviewed adaptation" in result
