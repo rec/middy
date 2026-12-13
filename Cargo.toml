@@ -19,7 +19,7 @@ resolver = "2"
 
 [dependencies]
 middy = { path = "crates/middy" }
-pyo3 = "=0.29.3"
+pyo3 = "=0.30.1"
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 middy-coremidi-fixture = { path = "crates/middy/tests/coremidi-fixture" }
