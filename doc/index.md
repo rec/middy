@@ -10,6 +10,7 @@ Connect a hardware or software synthesizer to hear the notes.
 - [Play and transpose a MIDI file](files.md)
 - [Back up and restore an instrument](sysex-dumps.md)
 - [Tune individual keys](tuning.md)
+- [Test a MIDI application without devices](testing.md)
 
 To see which MIDI outputs Python can use, run
 

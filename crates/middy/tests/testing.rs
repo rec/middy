@@ -2,9 +2,31 @@ use middy::messages::Message;
 use middy::{
     events::Clock,
     events::InputItem as Item,
-    testing::{Input, ManualClock, Output},
+    events::{Cancellation, PlaybackClock},
+    testing::{Input, ManualClock, Output, PlaybackTestClock},
     transport::{Encoding, Error, Packet},
 };
+use std::io::ErrorKind;
+use std::time::Duration;
+
+#[test]
+fn cancelled_waits_and_overflow_leave_playback_time_unchanged() {
+    let mut clock = PlaybackTestClock::new(u64::MAX - 2);
+    clock.advance(Duration::from_nanos(1)).unwrap();
+    assert_eq!(clock.now_ns(), u64::MAX - 1);
+    for duration in [Duration::from_nanos(2), Duration::from_secs(u64::MAX)] {
+        assert_eq!(
+            clock.advance(duration).unwrap_err().kind(),
+            ErrorKind::InvalidInput
+        );
+        assert_eq!(clock.now_ns(), u64::MAX - 1);
+    }
+    let cancel = Cancellation::default();
+    cancel.cancel();
+    assert!(!clock.wait_until(u64::MAX, &cancel).unwrap());
+    assert_eq!(clock.now_ns(), u64::MAX - 1);
+    assert!(clock.deadlines_ns().is_empty());
+}
 fn clock() -> Clock {
     Clock::new("simulation".into(), 1, 1_000_000_000, "manual".into(), None).unwrap()
 }

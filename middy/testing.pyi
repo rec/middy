@@ -16,7 +16,7 @@ class Input:
         self,
         *,
         stream: str,
-        encoding: Literal["bytes", "ump"],
+        encoding: Literal["bytes", "ump"] = "bytes",
         packet_limit: int = 128,
         event_limit: int = 128,
         byte_limit: int | str = 8_388_608,
@@ -77,7 +77,7 @@ class Output:
     def __init__(
         self,
         *,
-        encoding: Literal["bytes", "ump"],
+        encoding: Literal["bytes", "ump"] = "bytes",
         packet_limit: int = 128,
         byte_limit: int | str = 8_388_608,
     ) -> None: ...
@@ -88,6 +88,9 @@ class Output:
         self, *, accepted: bool = False, reason: str = "simulated send failure"
     ) -> None: ...
     def take_packet(self) -> bytes | midi.UmpPacket | None: ...
+    def drain_packets(self) -> list[bytes | midi.UmpPacket]:
+        """Remove and return all retained packets in send order, even after close."""
+        ...
     def close(self) -> None: ...
     @property
     def closed(self) -> bool: ...

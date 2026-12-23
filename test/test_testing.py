@@ -19,7 +19,7 @@ def clock() -> events.Clock:
 
 
 def test_fragments_reuse_running_status_and_preserve_signed_timestamp_spans() -> None:
-    i = testing.Input(stream="s", encoding="bytes")
+    i = testing.Input(stream="s")
     assert i.inject(b"\x90\x3c", clock=clock(), timestamp_ns=-10)
     assert i.receive(timeout=100) is None
     assert i.inject(b"\x64\x3d\x65", clock=clock(), timestamp_ns=20)
@@ -109,14 +109,14 @@ def test_worker_failure_is_visible_and_close_retires_input_without_devices() -> 
 def test_send_failure_records_explicit_sink_effect_without_claiming_a_returned_handoff(
     accepted: bool,
 ) -> None:
-    o = testing.Output(encoding="bytes")
+    o = testing.Output()
     o.fail_next_send(accepted=accepted, reason="uncertain")
     with pytest.raises(midi.SendError, match="uncertain"):
         o.send(messages.TimingClock())
     report = o.snapshot()
     assert report.attempts == 1 and report.accepted == int(accepted)
     o.close()
-    assert o.take_packet() == (b"\xf8" if accepted else None)
+    assert o.drain_packets() == ([b"\xf8"] if accepted else [])
     assert o.snapshot().accepted == int(accepted)
     with pytest.raises(midi.StateError):
         o.send(b"\xf8")
@@ -131,6 +131,35 @@ def test_output_capacity_never_discards_accepted_evidence() -> None:
     assert o.take_packet() == b"\x90\x3c\x64"
     o.send(b"\x80\x3c\x00")
     assert o.snapshot().accepted == 2
+
+
+def test_drain_packets_shares_the_fifo_and_releases_capacity() -> None:
+    o = testing.Output(packet_limit=3, byte_limit=9)
+    packets = [b"\x90\x3c\x64", b"\x90\x3d\x64", b"\x90\x3e\x64"]
+    for packet in packets:
+        o.send(packet)
+    assert o.take_packet() == packets[0]
+    assert o.drain_packets() == packets[1:]
+    assert o.drain_packets() == []
+    assert o.take_packet() is None
+    report = o.snapshot()
+    assert report.attempts == report.accepted == 3
+    assert report.queued_packets == report.queued_bytes == 0
+    for packet in packets:
+        o.send(packet)
+    o.close()
+    assert o.drain_packets() == packets
+
+
+def test_drain_packets_preserves_ump_words_and_send_order() -> None:
+    o = testing.Output(encoding="ump")
+    packets = [
+        midi.UmpPacket(words=[0x40903C00, 0xFFFF0000]),
+        midi.UmpPacket(words=[0x40803C00, 0xFEDC0000]),
+    ]
+    for packet in packets:
+        o.send(packet)
+    assert o.drain_packets() == packets
 
 
 def test_empty_receive_and_cancellation_never_advance_manual_time() -> None:

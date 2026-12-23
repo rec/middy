@@ -1,5 +1,9 @@
 # Testing applications that use middy
 
+The first delivery for each language is documented in the
+[testing guide](../doc/testing.md). The trace helper and high-level Rust output
+injection are follow-up proposals.
+
 ## Python
 
 Use ordinary pytest fixtures and assertions to test MIDI handling without a
@@ -39,7 +43,7 @@ def play_middle_c(send):
 
 
 def test_play_middle_c():
-    with testing.Output(encoding="bytes") as output:
+    with testing.Output() as output:
         play_middle_c(output.send)
     assert output.take_packet() == b"\x90\x3c\x64"
     assert output.take_packet() is None

@@ -2,10 +2,11 @@ use middy::messages::Message;
 use middy::{
     archive as recording,
     archive::{self, Record},
-    events::{self as playback, Cancellation, PlaybackClock},
+    events::{self as playback, Cancellation},
     events::{Clock, Payload, Rational, Timestamp},
     events::{InputItem as Item, PacketDecoder as Decoder, StreamDiagnosticKind as DiagnosticKind},
     messages::{AnyMessage, NoteOn},
+    testing::PlaybackTestClock,
     transport::{Encoding, Packet},
 };
 use std::io::{self, Write};
@@ -116,28 +117,10 @@ fn gaps_protocol_errors_and_clock_changes_cannot_join_old_fragments() {
     let Item::Message(e) = &out[0] else { panic!() };
     assert_eq!(e.span().unwrap().first_packet, 0);
 }
-#[derive(Default)]
-struct FakeClock {
-    now: u64,
-    waits: Vec<u64>,
-}
-impl PlaybackClock for FakeClock {
-    fn now_ns(&mut self) -> u64 {
-        self.now
-    }
-    fn wait_until(&mut self, n: u64, c: &Cancellation) -> io::Result<bool> {
-        self.waits.push(n);
-        self.now = self.now.max(n);
-        Ok(!c.cancelled())
-    }
-}
 #[test]
 fn scheduler_keeps_absolute_order_reports_lateness_and_stops_at_failure() {
-    let mut clock = FakeClock {
-        now: 7,
-        waits: vec![],
-    };
-    let mut sent = 0;
+    let mut clock = PlaybackTestClock::new(7);
+    let mut sent = Vec::new();
     let report = playback::play(
         vec![Ok(event(100)), Ok(event(100)), Ok(event(120))].into_iter(),
         playback::PlaybackPlan::new(
@@ -151,17 +134,17 @@ fn scheduler_keeps_absolute_order_reports_lateness_and_stops_at_failure() {
         .unwrap(),
         &mut clock,
         &Cancellation::default(),
-        |_| {
-            sent += 1;
+        |item| {
+            sent.push(item.timestamp().unwrap().ticks);
             Ok::<_, io::Error>(())
         },
         true,
     )
     .unwrap();
-    assert_eq!(clock.waits, [0, 0, 20]);
+    assert_eq!(clock.deadlines_ns(), &[0, 0, 20]);
     assert_eq!(report.sent_events, 3);
     assert_eq!(report.max_lateness_ns, 7);
-    assert_eq!(sent, 3);
+    assert_eq!(sent, [100, 100, 120]);
     let lateness = report.lateness.as_ref().unwrap();
     assert_eq!(lateness.count(), 3);
     assert_eq!(lateness.sum_ns(), 14);
@@ -178,7 +161,7 @@ fn scheduler_keeps_absolute_order_reports_lateness_and_stops_at_failure() {
             false,
         )
         .unwrap(),
-        &mut FakeClock::default(),
+        &mut PlaybackTestClock::default(),
         &Cancellation::default(),
         |_| {
             sent += 1;
@@ -191,31 +174,35 @@ fn scheduler_keeps_absolute_order_reports_lateness_and_stops_at_failure() {
         true,
     )
     .unwrap_err();
+    assert!(matches!(failure.cause, playback::PlaybackCause::Send(_)));
     assert_eq!(failure.report.sent_events, 1);
     assert_eq!(failure.report.lateness.as_ref().unwrap().count(), 1);
     assert_eq!(sent, 2);
     let cancel = Cancellation::default();
-    cancel.cancel();
-    assert!(
-        playback::play(
-            std::iter::once(Ok(event(0))),
-            playback::PlaybackPlan::new(
-                Timestamp {
-                    ticks: 0,
-                    clock: self::clock()
-                },
-                vec![],
-                false
-            )
-            .unwrap(),
-            &mut FakeClock::default(),
-            &cancel,
-            |_| Ok::<_, io::Error>(()),
+    let mut clock = PlaybackTestClock::default();
+    let report = playback::play(
+        [Ok(event(0)), Ok(event(20))].into_iter(),
+        playback::PlaybackPlan::new(
+            Timestamp {
+                ticks: 0,
+                clock: self::clock(),
+            },
+            vec![],
             false,
         )
-        .unwrap()
-        .cancelled
-    );
+        .unwrap(),
+        &mut clock,
+        &cancel,
+        |_| {
+            cancel.cancel();
+            Ok::<_, io::Error>(())
+        },
+        false,
+    )
+    .unwrap();
+    assert!(report.cancelled);
+    assert_eq!(report.sent_events, 1);
+    assert_eq!(clock.deadlines_ns(), &[0]);
 }
 #[test]
 fn explicit_mappings_and_quantization_preserve_clock_boundaries() {
