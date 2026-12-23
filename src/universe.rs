@@ -21,7 +21,7 @@ macro_rules! enums {
 }
 enums! { Retention { Full, Minimum }; Category { Controls, Performance, Notes, System }; }
 
-#[pyclass(frozen, skip_from_py_object, module = "middy.universe")]
+#[pyclass(frozen, module = "middy.universe")]
 #[derive(Clone)]
 struct Scope {
     value: model::Scope,

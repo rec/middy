@@ -10,7 +10,7 @@ use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyDict, PyInt, PyTuple};
 
-#[pyclass(frozen, subclass, skip_from_py_object, module = "middy.messages")]
+#[pyclass(frozen, subclass, module = "middy.messages")]
 #[derive(Clone, Default)]
 pub(crate) struct Message {
     metadata: Option<std::sync::Arc<Metadata>>,

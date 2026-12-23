@@ -36,7 +36,7 @@ pub enum TimestampMode {
     Off,
 }
 
-#[pyclass(frozen, skip_from_py_object, module = "middy.midi")]
+#[pyclass(frozen, module = "middy.midi")]
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub struct UmpPacket {
     pub words: Vec<u32>,
@@ -82,7 +82,7 @@ impl UmpPacket {
     }
 }
 
-#[pyclass(frozen, skip_from_py_object, module = "middy.events")]
+#[pyclass(frozen, module = "middy.events")]
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub struct Clock {
     pub value: middy::events::Clock,
@@ -223,7 +223,7 @@ impl Clock {
     }
 }
 
-#[pyclass(frozen, skip_from_py_object, module = "middy.events")]
+#[pyclass(frozen, module = "middy.events")]
 #[derive(Clone)]
 pub struct ReceivedPacket {
     #[pyo3(get)]
