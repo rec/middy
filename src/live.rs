@@ -285,8 +285,8 @@ pub fn live_size(item: &Bound<'_, PyAny>) -> PyResult<usize> {
             }
         });
     }
-    if let Ok(v) = item.extract::<PyRef<'_, StreamDiagnostic>>() {
-        return Ok(v.value.reason.len());
+    if item.is_instance_of::<StreamDiagnostic>() {
+        return Ok(0);
     }
     Err(pyo3::exceptions::PyTypeError::new_err(
         "expected Message or StreamDiagnostic",

@@ -224,6 +224,15 @@ def test_v2_independent_vectors_check_future_headers_and_preserve_exact_bytes() 
         restored = list(reader)
         assert reader.complete and reader.failure is None, name
         assert save(restored) == data, name
+        if name == "unknown-backend":
+            clock, _, note = archive.Reader(BytesIO(data))
+            assert isinstance(clock, events.Clock)
+            assert isinstance(note, messages.Message) and note.timestamp is not None
+            assert note.timestamp.clock == clock
+            assert clock.mode == midi.TimestampMode.Absolute
+            with pytest.raises(ValueError, match="unknown saved native backend 12345"):
+                _ = clock.backend
+            continue
         if name.startswith("future-"):
             assert isinstance(restored[-1], archive.Opaque)
             assert restored[-1].kind == 3

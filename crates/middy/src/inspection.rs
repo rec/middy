@@ -581,10 +581,10 @@ impl Monitor {
             events::InputItem::Message(message) => {
                 let mut observations = Vec::new();
                 if let Some(view) = &mut self.controls {
-                    observations.extend(view.feed(message)?);
+                    observations.extend(view.feed(item)?);
                 }
                 if let Some(view) = &mut self.velocity {
-                    observations.extend(view.feed(message)?);
+                    observations.extend(view.feed(item)?);
                 }
                 let kind = match message.as_ref() {
                     events::Payload::Message(v) => midi1_kind(v),

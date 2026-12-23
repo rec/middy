@@ -1,5 +1,6 @@
 //! Deterministic, caller-driven transport doubles. No devices, threads or sleeps.
-use crate::events::{Cancellation, Clock, Payload, PlaybackClock, PlaybackError, PlaybackReport};
+use crate::events::{Cancellation, Clock, PlaybackClock, PlaybackError, PlaybackReport};
+use crate::input::decoded_size;
 use crate::live::{Decoder, Item};
 use crate::midi::{self, OutputSource, PlaybackOptions};
 use crate::transport::{validate_packet, Encoding, Error, Packet, Result};
@@ -122,14 +123,14 @@ pub struct Input {
     packet_limit: usize,
     event_limit: usize,
     byte_limit: usize,
-    bytes: usize,
+    packet_bytes: usize,
+    event_bytes: usize,
     sequence: u64,
     dropped: u64,
     reported_drops: u64,
     dropped_events: u64,
-    pending_event_loss: u64,
     closed: bool,
-    failure: Option<String>,
+    failure: Option<Error>,
 }
 impl Input {
     pub fn new(
@@ -161,12 +162,12 @@ impl Input {
             packet_limit,
             event_limit,
             byte_limit,
-            bytes: 0,
+            packet_bytes: 0,
+            event_bytes: 0,
             sequence: 0,
             dropped: 0,
             reported_drops: 0,
             dropped_events: 0,
-            pending_event_loss: 0,
             closed: false,
             failure: None,
         })
@@ -188,9 +189,9 @@ impl Input {
         ) {
             return Err(Error::Invalid("injected packet encoding mismatch".into()));
         }
-        if clock.numerator() != 1
-            || clock.denominator() != 1_000_000_000
-            || clock.mode() == Some(false) && timestamp_ns.is_some()
+        if clock.tick_numerator() != 1
+            || clock.tick_denominator() != 1_000_000_000
+            || clock.mode() == Some(crate::transport::TimestampMode::Off) && timestamp_ns.is_some()
         {
             return Err(Error::Invalid(
                 "injection requires a nanosecond clock and consistent timestamp mode".into(),
@@ -203,11 +204,11 @@ impl Input {
         let sequence = self.sequence;
         self.sequence = next;
         let size = packet_size(&packet);
-        if self.packets.len() == self.packet_limit || size > self.byte_limit - self.bytes {
+        if self.packets.len() == self.packet_limit || size > self.byte_limit - self.packet_bytes {
             self.dropped += 1;
             return Ok(false);
         }
-        self.bytes += size;
+        self.packet_bytes += size;
         self.packets.push_back(QueuedPacket {
             packet,
             clock,
@@ -234,24 +235,22 @@ impl Input {
         self.sequence = next;
         Ok(())
     }
-    pub fn receive(&mut self) -> Result<Option<Item>> {
+    /// Poll immediately. Cancellation consumes nothing. An event queue overflow
+    /// preserves the accepted prefix and then reports a terminal resource error.
+    pub fn receive(&mut self, cancel: Option<&Cancellation>) -> midi::Result<Option<Item>> {
+        if cancel.is_some_and(Cancellation::cancelled) {
+            return Err(midi::Error::Cancelled);
+        }
         if self.closed {
-            return Err(Error::Closed);
+            return Err(midi::Error::Closed);
         }
         loop {
             if let Some(item) = self.items.pop_front() {
-                self.bytes -= item_size(&item);
+                self.event_bytes -= decoded_size(&item);
                 return Ok(Some(item));
             }
-            if self.pending_event_loss != 0 {
-                let count = std::mem::take(&mut self.pending_event_loss);
-                return Ok(Some(self.decoder.loss(
-                    0,
-                    format!("simulated decoded queue overflow; {count} items dropped"),
-                )));
-            }
             if let Some(packet) = self.packets.pop_front() {
-                self.bytes -= packet_size(&packet.packet);
+                self.packet_bytes -= packet_size(&packet.packet);
                 self.reported_drops = packet.prior_drops;
                 let items = self
                     .decoder
@@ -261,21 +260,25 @@ impl Input {
                         packet.timestamp_ns,
                         Some(packet.sequence),
                     )
-                    .map_err(|e| Error::Native(e.to_string()))?;
-                let mut dropping = false;
-                for item in items {
-                    let size = item_size(&item);
-                    if dropping
-                        || self.items.len() == self.event_limit
-                        || size > self.byte_limit - self.bytes
+                    .map_err(midi::Error::Io)?;
+                let mut items = items.into_iter();
+                while let Some(item) = items.next() {
+                    let size = decoded_size(&item);
+                    if self.items.len() == self.event_limit
+                        || size > self.byte_limit - self.event_bytes
                     {
-                        dropping = true;
-                        self.dropped_events += 1;
-                        self.pending_event_loss += 1;
-                    } else {
-                        self.bytes += size;
-                        self.items.push_back(item);
+                        self.dropped_events += 1 + items.len() as u64;
+                        self.failure.get_or_insert_with(|| {
+                            Error::Resource("input receive queue overflowed".into())
+                        });
+                        self.dropped += self.packets.len() as u64;
+                        self.packets.clear();
+                        self.packet_bytes = 0;
+                        self.reported_drops = self.dropped;
+                        break;
                     }
+                    self.event_bytes += size;
+                    self.items.push_back(item);
                 }
                 continue;
             }
@@ -286,23 +289,26 @@ impl Input {
                 self.decoder.begin_at(self.sequence);
                 return Ok(Some(item));
             }
-            if let Some(reason) = &self.failure {
-                return Err(Error::Worker(reason.clone()));
+            if let Some(error) = &self.failure {
+                return Err(midi::Error::Transport(error.clone()));
             }
             return Ok(None);
         }
     }
     pub fn fail(&mut self, reason: &str) {
         if !self.closed && self.failure.is_none() {
-            self.failure = Some(reason.chars().take(1024).collect());
+            self.failure = Some(Error::Worker(reason.chars().take(1024).collect()));
         }
+    }
+    pub fn failure(&self) -> Option<&Error> {
+        self.failure.as_ref()
     }
     pub fn close(&mut self) {
         self.closed = true;
         self.packets.clear();
         self.items.clear();
-        self.bytes = 0;
-        self.pending_event_loss = 0;
+        self.packet_bytes = 0;
+        self.event_bytes = 0;
         self.decoder.reset();
     }
     pub fn snapshot(&self) -> InputReport {
@@ -312,17 +318,17 @@ impl Input {
             dropped_events: self.dropped_events,
             queued_packets: self.packets.len(),
             queued_events: self.items.len(),
-            queued_bytes: self.bytes,
+            queued_bytes: self.packet_bytes + self.event_bytes,
             closed: self.closed,
-            failure: self.failure.clone(),
+            failure: self.failure.as_ref().map(ToString::to_string),
         }
     }
     fn available(&self) -> Result<()> {
         if self.closed {
             return Err(Error::Closed);
         }
-        if let Some(reason) = &self.failure {
-            return Err(Error::Worker(reason.clone()));
+        if let Some(error) = &self.failure {
+            return Err(error.clone());
         }
         Ok(())
     }
@@ -343,7 +349,11 @@ pub struct Output {
     clock: ManualClock,
 }
 impl Output {
-    pub fn new(encoding: Encoding, packet_limit: usize, byte_limit: usize) -> Result<Self> {
+    pub fn new() -> Self {
+        Self::with_limits(Encoding::Midi1Bytes, 128, 8_388_608).expect("positive defaults")
+    }
+
+    pub fn with_limits(encoding: Encoding, packet_limit: usize, byte_limit: usize) -> Result<Self> {
         let sink = Arc::new(Mutex::new(PacketOutput::new(
             encoding,
             packet_limit,
@@ -426,7 +436,11 @@ impl Output {
         Ok(self)
     }
 
-    pub fn fail_next_send(&mut self, accepted: bool, reason: &str) -> Result<()> {
+    pub fn fail_next_send(&mut self) -> Result<()> {
+        self.fail_next_send_with(false, "simulated send failure")
+    }
+
+    pub fn fail_next_send_with(&mut self, accepted: bool, reason: &str) -> Result<()> {
         self.sink.lock().unwrap().fail_next_send(accepted, reason)
     }
 
@@ -440,6 +454,12 @@ impl Output {
 
     pub fn snapshot(&self) -> OutputReport {
         self.sink.lock().unwrap().snapshot()
+    }
+}
+
+impl Default for Output {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
@@ -559,15 +579,5 @@ fn packet_size(packet: &Packet) -> usize {
     match packet {
         Packet::Bytes(v) => v.len(),
         Packet::Ump(v) => v.len() * 4,
-    }
-}
-fn item_size(item: &Item) -> usize {
-    match item {
-        Item::Diagnostic(v) => v.reason.len(),
-        Item::Message(e) => match e.as_ref() {
-            Payload::Message(v) => v.encoded_len(),
-            Payload::Ump(v) => v.encoded_len() * 4,
-            Payload::Command(_) => 64,
-        },
     }
 }

@@ -228,16 +228,17 @@ struct Writer {
 #[pymethods]
 impl Writer {
     #[new]
-    #[pyo3(signature=(destination,*,payload_limit=1_048_576,descriptor_limit=model::DEFAULT_DESCRIPTOR_LIMIT))]
+    #[pyo3(signature=(destination,*,overwrite=false,payload_limit=1_048_576,descriptor_limit=model::DEFAULT_DESCRIPTOR_LIMIT))]
     fn new(
         destination: &Bound<'_, PyAny>,
+        #[pyo3(from_py_with=crate::ump::boolean)] overwrite: bool,
         #[pyo3(from_py_with=crate::units::bytes)] payload_limit: usize,
         #[pyo3(from_py_with=crate::files::limit)] descriptor_limit: usize,
     ) -> PyResult<Self> {
         Ok(Self {
             value: Some(
                 model::Writer::new(
-                    IoStream::truncating_output(destination)?,
+                    IoStream::output(destination, overwrite)?,
                     model::Limits {
                         payload_limit,
                         descriptor_limit,

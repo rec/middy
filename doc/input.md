@@ -18,6 +18,25 @@ diagnostics too. Both forms raise on a terminal failure. In Rust, handle the
 `Result` for each item. Breaking out of a loop leaves the input open until
 you close it or leave its scope.
 
+Use `Input(raw=True)` in Python or `Input::new().raw()?` in Rust to read
+received packets. Ordinary iteration yields packets. Use `items()`,
+`receive()` or a callback to see packet loss diagnostics as well.
+
+Input has separate packet and event queues. By default each can hold 128 items
+and 8 MiB of MIDI payload. Diagnostics count as items and carry no MIDI payload.
+Packet overflow drops incoming packets and reports their loss. The receiver
+can continue. The event queue fills only with selected messages, raw packets
+or diagnostics. Event overflow preserves the queued items and then reports a
+terminal receive error. An attached recorder has its own admission limits.
+
+Set `packet_limit`, `event_limit`, and `receive_byte_limit` on Python `Input`.
+In Rust use `with_receive_limits(packet_limit, event_limit, byte_limit, sysex_limit)`
+before discovery or opening. The SysEx limit bounds one assembled message.
+
+Single-port Python raw callbacks report packet loss before the next packet
+or when the connection closes. Poll `dropped_packets` to check for loss while
+that callback input is silent.
+
 To count notes and pedal changes across ports, pass each item to a tracker.
 A loss diagnostic tells the tracker when the counts become uncertain.
 
@@ -31,8 +50,20 @@ with md.Input() as receiver:
         print(tracker.snapshot().channels)
 ```
 
-Use `receiver.items()` to see stream diagnostics alongside messages. Both forms
-of iteration raise on terminal input failures.
+For one channel, use `tracker.channel_states(item.stream, channel=1)` when
+handling a message with a stream identity. This returns each MIDI version
+observed on that channel. Supply `group` for UMP.
+
+In Rust, pass the same input item to each observer that needs it.
+
+```rust
+let mut tracker = middy::notes::Tracker::default();
+for item in receiver.items() {
+    let item = item?;
+    tracker.feed(&item)?;
+    println!("{:?}", tracker.snapshot().channels);
+}
+```
 
 ## Split at middle C
 

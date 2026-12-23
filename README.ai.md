@@ -9,20 +9,22 @@ signatures use the [Python type stubs](middy/) or run
 ## Choosing an input
 
 Use `connect(port)` with a discovery snapshot for one endpoint. A name pattern
-follows every match, including future connections. Python stores pattern and
-channel collections as tuples. Channel 1 accepts only messages on channel 1.
+follows every match, including future connections. Use `open(callback=handler)`
+in Python or `with_callback(handler)?.open()?` in Rust to start following with
+a callback. Python stores pattern and channel collections as tuples.
+Channel 1 accepts only messages on channel 1.
 Use `channel=(1, None)` to include messages without a channel. Choose
 `md.Encoding.Ump` for UMP transport on a compatible backend. For MIDI 1 byte
 routes use `encoding=md.Encoding.Midi1Bytes`.
 
 A `Port` belongs to the client and discovery snapshot that produced it. Use
 `md.topology.Endpoint.from_port(port)` to compare observations across scans.
-Rust takes the direction as a second argument, for example
-`middy::topology::Endpoint::from_port(&port, "input")?`. Use
+The Rust equivalent is `middy::topology::Endpoint::from_port(&port)?`.
+Both take the direction from the port. Use
 `events.PortInfo.from_port(port)` to describe a new source in a recording.
 Each call assigns a fresh identity. Neither description can open a connection.
 
-A Rust callback runs serially. Close waits for it to return. Move lengthy work
+A callback runs serially. Close waits for it to return. Move lengthy work
 to another thread and avoid waiting for close from inside a callback.
 
 ## Recording and copying
@@ -51,9 +53,11 @@ with md.Reader("original.middy") as reader:
 ```
 
 In Rust use `middy::write(middy::Reader::open("original.middy")?, "copy.middy", false)?`.
-A reader yields verified records up to the first error. `write` propagates
-that error and abandons the copy. To salvage the verified prefix, write the
-records as you read them and mark the new archive incomplete if reading fails.
+A collection of records can also be passed directly to `write`.
+Readers and timed recordings yield retained records before reporting a terminal
+error. `write` propagates that error and abandons the copy. To salvage the
+verified prefix, write the records as you read them and mark the new archive
+incomplete if reading fails.
 
 ```python
 with md.Reader("damaged.middy") as reader, md.Writer("salvage.middy") as writer:
@@ -78,6 +82,13 @@ structural completion from recorded gaps.
 Python readers let you correct invalid merge or timing options before reading.
 Once a view takes the cursor, reopen the file if seeking or decoding fails.
 The caller closes the reader, including after playback fails or is cancelled.
+Check the view's completion status after iteration, the same way as for ordinary
+records.
+
+A streaming writer refuses to open an existing path by default. Opening it
+with `overwrite=True` in Python or `Writer::create_with(path, true)` in Rust
+replaces the old contents immediately. Use `write` to replace a file only after
+the new file has finished successfully.
 
 ## Playback failures
 
@@ -153,6 +164,8 @@ interpreter whose worker module enters the Rust service. Set
 `subprocess_worker="rust"` to launch `middy-worker` directly. The optional
 `subprocess_executable` selects the interpreter or worker executable; otherwise
 Python uses its current interpreter or searches PATH for `middy-worker`.
+Use a worker from the same release as the client. The private worker
+protocol now carries the packet limit as well as the byte limit.
 No application main guard is needed, and neither launcher maintains a second
 transport implementation.
 
@@ -201,9 +214,11 @@ before channel filtering, independently of receiving or callbacks. Python uses
 monotonic seconds and Rust uses Instant. It survives close and remains separate
 from optional native MIDI timestamps.
 
-Native receive admission bounds owned in-flight payloads to 8 MiB per input by
-default. Each isolated receive queue additionally holds at most 128 packets and
-8 MiB of payload. The same input byte-limit setting applies at each stage.
+Native admission and each isolated receive queue default to 128 packets.
+The receive queue holds up to 128 selected events by default. Each stage has
+its own 8 MiB payload budget. Set `packet_limit`, `event_limit` and
+`receive_byte_limit` to change these bounds. Reception continues after packet loss.
+Event overflow ends reception after the accepted events have been read.
 `dropped_packets` combines known native-admission and forwarding/dispatch queue
 drops. While input is idle, the existing forwarding thread checks for changed
 worker drop counts on its 100 ms queue wake-up and reports them without another

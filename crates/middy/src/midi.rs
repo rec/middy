@@ -27,6 +27,11 @@ pub enum Error {
     Cancelled,
     /// A retained failure also available through Input::failure().
     Shared(std::sync::Arc<Error>),
+    /// Cleanup failed after an earlier operation error.
+    Cleanup {
+        primary: std::sync::Arc<Error>,
+        cleanup: std::sync::Arc<Error>,
+    },
     Value(crate::messages::ValueError),
     /// A broadcast stopped after some destinations accepted the current event.
     BroadcastSend(Box<BroadcastSendError>),
@@ -61,9 +66,12 @@ impl std::fmt::Display for Error {
         match self {
             Self::Init(e) | Self::Connect(e) | Self::Send(e) | Self::Transport(e) => e.fmt(f),
             Self::Io(e) => e.fmt(f),
-            Self::Closed => f.write_str("input is closed"),
+            Self::Closed => f.write_str("MIDI connection is closed"),
             Self::Cancelled => f.write_str("MIDI receive cancelled"),
             Self::Shared(e) => e.fmt(f),
+            Self::Cleanup { primary, cleanup } => {
+                write!(f, "{primary}. Cleanup also failed with {cleanup}")
+            }
             Self::Value(e) => e.fmt(f),
             Self::BroadcastSend(error) => error.fmt(f),
         }
@@ -77,6 +85,7 @@ impl std::error::Error for Error {
             Self::Io(e) => e,
             Self::Closed | Self::Cancelled => return None,
             Self::Shared(e) => e.as_ref(),
+            Self::Cleanup { primary, .. } => primary.as_ref(),
             Self::Value(e) => e,
             Self::BroadcastSend(error) => error.as_ref(),
         })

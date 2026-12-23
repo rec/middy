@@ -3,24 +3,43 @@ use super::{Core, Input};
 use crate::archive::RecordingSources;
 use crate::archive::{Record, RecordingReport};
 use crate::live::Item;
+use std::io;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// A capture, including clock/source declarations and any receive diagnostics.
 /// `Input::record` accepts up to 65,536 records and 8 MiB including declarations.
-/// A terminal discontinuity can follow the accepted prefix.
+/// Iteration yields the retained records, then returns an error if the capture
+/// is incomplete. Use `records` to access the retained prefix directly.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Recording {
     pub records: Vec<Record>,
     pub report: RecordingReport,
 }
 impl IntoIterator for Recording {
-    type Item = std::io::Result<Record>;
-    type IntoIter =
-        std::iter::Map<std::vec::IntoIter<Record>, fn(Record) -> std::io::Result<Record>>;
+    type Item = io::Result<Record>;
+    type IntoIter = std::iter::Chain<
+        std::iter::Map<std::vec::IntoIter<Record>, fn(Record) -> Self::Item>,
+        std::option::IntoIter<Self::Item>,
+    >;
     fn into_iter(self) -> Self::IntoIter {
-        self.records.into_iter().map(Ok)
+        let failure = (!self.report.complete).then(|| {
+            let reason = self
+                .report
+                .failure
+                .as_deref()
+                .filter(|s| !s.is_empty())
+                .unwrap_or("unknown reason");
+            Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("incomplete capture: {reason}"),
+            ))
+        });
+        self.records
+            .into_iter()
+            .map(Ok as fn(Record) -> _)
+            .chain(failure)
     }
 }
 impl Input {
@@ -40,9 +59,6 @@ impl Input {
     /// # }
     /// ```
     pub fn record(mut self, duration: Duration) -> crate::midi::Result<Recording> {
-        if self.closed() {
-            return Err(crate::midi::Error::Closed);
-        }
         if self.callback_mode {
             return Err(super::invalid("recording is unavailable in callback mode").into());
         }

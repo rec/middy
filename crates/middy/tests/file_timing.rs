@@ -75,11 +75,13 @@ fn file() -> Vec<u8> {
 #[test]
 fn merged_tracks_apply_tempo_in_stable_order_and_preserve_leading_silence() {
     let bytes = file();
-    let merge = middy::Reader::new(Cursor::new(&bytes), 1024, false)
+    let mut merge = middy::Reader::new(Cursor::new(&bytes), 1024, false)
         .unwrap()
         .merged(None, 128, 8192)
         .unwrap();
-    let merged = merge.collect::<io::Result<Vec<_>>>().unwrap();
+    assert!(!merge.complete() && merge.failure().is_none());
+    let merged = merge.by_ref().collect::<io::Result<Vec<_>>>().unwrap();
+    assert!(merge.complete() && merge.failure().is_none());
     assert_eq!(
         merged.iter().map(|e| (e.tick, e.track)).collect::<Vec<_>>(),
         [(0, 0), (240, 0), (240, 1), (480, 0), (480, 1), (480, 1)]
@@ -104,7 +106,7 @@ fn merged_tracks_apply_tempo_in_stable_order_and_preserve_leading_silence() {
     assert_eq!(events.len(), 2);
     assert_eq!(events[0].timestamp().unwrap().ticks, 120_000_000);
     assert_eq!(
-        events[0].timestamp().unwrap().clock.denominator(),
+        events[0].timestamp().unwrap().clock.tick_denominator(),
         480_000_000
     );
     assert_eq!(

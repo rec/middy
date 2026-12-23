@@ -64,6 +64,26 @@ def test_polling_is_lazy_reuses_clients_and_keeps_only_observable_descriptors(
         poller.poll()
 
 
+def test_poller_shares_the_subprocess_timeout_across_both_directions(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    timeouts: list[object] = []
+
+    def client(**kwargs: object) -> Client:
+        timeouts.append(kwargs["timeout"])
+        return Client([[]])
+
+    monkeypatch.setattr(midi, "Input", client)
+    monkeypatch.setattr(midi, "Output", client)
+    with discovery.Poller(
+        encoding=midi.Encoding.Midi1Bytes, timeout="250 ms"
+    ) as poller:
+        assert not poller.poll().stopped
+    assert timeouts == [0.25, 0.25]
+    with pytest.raises(ValueError, match="timeout"):
+        discovery.Poller(encoding=midi.Encoding.Midi1Bytes, timeout=0)
+
+
 @pytest.mark.parametrize("failure", ["discovery", "overflow"])
 def test_partial_failed_scan_cannot_replace_trusted_baseline(
     failure: str, monkeypatch: pytest.MonkeyPatch

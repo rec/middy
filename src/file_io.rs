@@ -20,9 +20,12 @@ enum ReaderState {
 }
 impl Reader {
     fn next_item(&mut self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
-        self.value.as_ref().ok_or_else(closed)?;
+        let state = self.value.as_mut().ok_or_else(closed)?;
+        if self.failure.is_some() {
+            return Ok(None);
+        }
         self.started = true;
-        let result = (|| match self.value.as_mut().ok_or_else(closed)? {
+        let result = (|| match state {
             ReaderState::Records(reader) => {
                 let result = py.detach(|| reader.next().transpose());
                 self.complete = reader.complete();
@@ -43,26 +46,28 @@ impl Reader {
                     })
                     .transpose()
             }
-            ReaderState::Merged(reader) => py
-                .detach(|| reader.next().transpose())
-                .map_err(os_error)?
-                .map(|value| Ok(Py::new(py, crate::files::Event { value })?.into_any()))
-                .transpose(),
-            ReaderState::Timed(reader) => py
-                .detach(|| reader.next().transpose())
-                .map_err(os_error)?
-                .map(|value| crate::live::item(py, value))
-                .transpose(),
+            ReaderState::Merged(reader) => {
+                let result = py.detach(|| reader.next().transpose());
+                self.complete = reader.complete();
+                self.failure = reader.failure().map(str::to_owned);
+                result
+                    .map_err(os_error)?
+                    .map(|value| Ok(Py::new(py, crate::files::Event { value })?.into_any()))
+                    .transpose()
+            }
+            ReaderState::Timed(reader) => {
+                let result = py.detach(|| reader.next().transpose());
+                self.complete = reader.complete();
+                self.failure = reader.failure().map(str::to_owned);
+                result
+                    .map_err(os_error)?
+                    .map(|value| crate::live::item(py, value))
+                    .transpose()
+            }
         })();
-        match &result {
-            Err(error) => {
-                self.failure = Some(error.to_string());
-                self.complete = false;
-            }
-            Ok(None) if !matches!(self.value, Some(ReaderState::Records(_))) => {
-                self.complete = self.failure.is_none();
-            }
-            _ => {}
+        if let Err(error) = &result {
+            self.failure.get_or_insert_with(|| error.to_string());
+            self.complete = false;
         }
         result
     }
@@ -120,6 +125,14 @@ impl MergedEvents {
             value: reader.header().clone(),
         })
     }
+    #[getter]
+    fn complete(&self, py: Python<'_>) -> PyResult<bool> {
+        Ok(self.owner.try_borrow(py)?.complete)
+    }
+    #[getter]
+    fn failure(&self, py: Python<'_>) -> PyResult<Option<String>> {
+        Ok(self.owner.try_borrow(py)?.failure.clone())
+    }
 }
 
 #[pyclass(module = "middy.files")]
@@ -164,6 +177,14 @@ impl TimedMessages {
         Ok(crate::event_values::Timestamp {
             value: reader.origin(),
         })
+    }
+    #[getter]
+    fn complete(&self, py: Python<'_>) -> PyResult<bool> {
+        Ok(self.owner.try_borrow(py)?.complete)
+    }
+    #[getter]
+    fn failure(&self, py: Python<'_>) -> PyResult<Option<String>> {
+        Ok(self.owner.try_borrow(py)?.failure.clone())
     }
 }
 fn sequence_index(value: Option<&Bound<'_, PyAny>>) -> PyResult<Option<u16>> {
@@ -300,6 +321,7 @@ impl Writer {
     fn open(
         destination: &Bound<'_, PyAny>,
         format: Option<&str>,
+        overwrite: bool,
         limits: Limits,
     ) -> PyResult<Self> {
         let extension = if destination.hasattr("write")? {
@@ -322,7 +344,7 @@ impl Writer {
         }
         Ok(Self {
             value: Some(
-                model::Writer::new(Stream::exclusive_output(destination)?, &extension, limits)
+                model::Writer::new(Stream::output(destination, overwrite)?, &extension, limits)
                     .map_err(os_error)?,
             ),
         })
@@ -331,16 +353,18 @@ impl Writer {
 #[pymethods]
 impl Writer {
     #[new]
-    #[pyo3(signature=(destination,*,format=None,payload_limit=1_048_576,descriptor_limit=DEFAULT_DESCRIPTOR_LIMIT))]
+    #[pyo3(signature=(destination,*,format=None,overwrite=false,payload_limit=1_048_576,descriptor_limit=DEFAULT_DESCRIPTOR_LIMIT))]
     fn new(
         destination: &Bound<'_, PyAny>,
         format: Option<&str>,
+        #[pyo3(from_py_with=crate::ump::boolean)] overwrite: bool,
         #[pyo3(from_py_with=crate::units::bytes)] payload_limit: usize,
         #[pyo3(from_py_with=crate::files::limit)] descriptor_limit: usize,
     ) -> PyResult<Self> {
         Self::open(
             destination,
             format,
+            overwrite,
             Limits {
                 payload_limit,
                 descriptor_limit,

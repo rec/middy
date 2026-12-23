@@ -15,6 +15,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 To choose a synth, replace `Output::new()` with
 `Output::new().with_port("Synth")?`. Every matching output receives the notes.
+Call `open()?` to connect to the configured destination before sending, or
+`connect(&port)?` to open a single endpoint from `ports()?`.
 
 `middy::notes::number("C4", None)?` returns 60. If your keyboard calls middle C
 C3, use `middy::notes::number("C3", Some(3))?` and `middy::notes::name(60, Some(3))?`.

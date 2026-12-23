@@ -49,7 +49,10 @@ class Generate(BaseModel, frozen=True):
             pack(">H", 6) + blob(b"s") + blob(b"reset"),
             pack(">H", 100) + b"\x00\xff",
         ]
-        cases = [("all-records", "valid", records)]
+        cases = [
+            ("all-records", "valid", records),
+            ("unknown-backend", "valid", [clock("c", backend=12345), s, records[2]]),
+        ]
         for kind, payload in [
             ("representation", b"\x63\xde\xad"),
             ("command", b"\x03\x00\x00\x0a\xde\xad"),
@@ -128,7 +131,7 @@ def timestamp(ticks: int | None, identity: str = "c") -> bytes:
     )
 
 
-def clock(identity: str, *, disabled: bool = False) -> bytes:
+def clock(identity: str, *, disabled: bool = False, backend: int = 1) -> bytes:
     return (
         pack(">H", 1)
         + blob(identity.encode())
@@ -137,7 +140,7 @@ def clock(identity: str, *, disabled: bool = False) -> bytes:
         + b"\x01"
         + pack(">Q", 1)
         + b"\x01"
-        + pack(">i", 1)
+        + pack(">i", backend)
         + bytes([1 if disabled else 2])
     )
 

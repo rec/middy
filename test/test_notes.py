@@ -58,6 +58,10 @@ def test_repeated_notes_count_releases_without_pairing_instances() -> None:
     tracker.feed(event(on, stream="other"))
     other, original = tracker.snapshot().channels
     assert other.source == "other" and other.notes[0].held == 1
+    assert tracker.channel_states("other", channel=1)[0].notes[0].held == 1
+    assert tracker.channel_states("other", channel=2) == []
+    tracker.invalidate(source="other")
+    assert tracker.channel_states("other", channel=1)[0].uncertain
     assert original.unmatched_releases == 1
     with pytest.raises(ValueError, match="stream"):
         tracker.feed(on)

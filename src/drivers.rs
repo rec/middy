@@ -105,12 +105,15 @@ impl Receiver for Input<'_, '_> {
     }
     fn receive(&mut self, timeout: Duration) -> midi::Result<Option<InputItem>> {
         self.calls.check()?;
-        let kwargs = PyDict::new(self.calls.py);
-        self.calls
-            .convert(kwargs.set_item("timeout", timeout.as_secs_f64()))?;
-        let value = self
-            .calls
-            .convert(self.object.call_method("receive", (), Some(&kwargs)))?;
+        let value = if self.object.is_instance_of::<crate::testing::Input>() {
+            self.calls.convert(self.object.call_method0("receive"))?
+        } else {
+            let kwargs = PyDict::new(self.calls.py);
+            self.calls
+                .convert(kwargs.set_item("timeout", timeout.as_secs_f64()))?;
+            self.calls
+                .convert(self.object.call_method("receive", (), Some(&kwargs)))?
+        };
         if value.is_none() {
             return Ok(None);
         }

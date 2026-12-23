@@ -70,6 +70,20 @@ impl Header {
     pub fn extra(&self) -> &[u8] {
         &self.extra
     }
+
+    /// Validate the header before an output destination is opened.
+    #[doc(hidden)]
+    pub fn encoded_length(&self, limit: usize) -> io::Result<u32> {
+        if limit == 0 || self.extra.len() > limit {
+            return Err(invalid(0, "invalid payload limit/header size"));
+        }
+        self.extra
+            .len()
+            .try_into()
+            .ok()
+            .and_then(|length| 6u32.checked_add(length))
+            .ok_or_else(|| invalid(0, "header too large"))
+    }
 }
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Record {
@@ -327,23 +341,10 @@ pub struct Writer<W> {
 }
 impl<W: Write + Seek> Writer<W> {
     pub fn new(mut inner: W, header: Header, limit: usize) -> io::Result<Self> {
-        if limit == 0 || header.extra.len() > limit {
-            return Err(invalid(0, "invalid payload limit/header size"));
-        }
+        let length = header.encoded_length(limit)?;
         inner.stream_position()?;
         inner.write_all(b"MThd")?;
-        inner.write_all(
-            &(6u32
-                .checked_add(
-                    header
-                        .extra
-                        .len()
-                        .try_into()
-                        .map_err(|_| invalid(0, "header too large"))?,
-                )
-                .ok_or_else(|| invalid(0, "header too large"))?)
-            .to_be_bytes(),
-        )?;
+        inner.write_all(&length.to_be_bytes())?;
         inner.write_all(&[0, header.format])?;
         inner.write_all(&header.tracks.to_be_bytes())?;
         inner.write_all(&header.division.to_be_bytes())?;

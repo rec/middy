@@ -15,7 +15,7 @@ import pytest
 
 from middy import midi
 from middy._clients import Input, Output
-from middy.events import ReceivedPacket
+from middy.events import ReceivedPacket, StreamDiagnostic
 
 
 @pytest.fixture(params=[True, False], autouse=True)
@@ -29,15 +29,20 @@ def isolation(request: pytest.FixtureRequest) -> Iterator[bool]:
 
 class Collector:
     def __init__(self) -> None:
-        self.packets: Queue[ReceivedPacket] = Queue()
+        self.packets: Queue[ReceivedPacket | StreamDiagnostic] = Queue()
 
-    def __call__(self, packet: ReceivedPacket) -> None:
-        self.packets.put_nowait(packet)
+    def __call__(self, item: ReceivedPacket | StreamDiagnostic) -> None:
+        self.packets.put_nowait(item)
+
+    def receive(self) -> ReceivedPacket:
+        item = self.packets.get(timeout=5)
+        assert isinstance(item, ReceivedPacket), item
+        return item
 
     def bytes_until(self, size: int) -> bytes:
         received = bytearray()
         while len(received) < size:
-            packet = self.packets.get(timeout=5)
+            packet = self.receive()
             assert isinstance(packet.packet, bytes)
             received.extend(packet.packet)
         return bytes(received)
@@ -71,7 +76,7 @@ def test_virtual_loopback_preserves_raw_packets_and_clock_metadata(
             else midi.UmpPacket(words=[0x40903C00, 0xFFFFFFFF])
         )
         outgoing.send(data)
-        packet = receiver.packets.get(timeout=5)
+        packet = receiver.receive()
         assert packet.packet == data
         assert packet.clock == incoming.clock
         assert (packet.timestamp_ns is None) == (timestamps == midi.TimestampMode.Off)

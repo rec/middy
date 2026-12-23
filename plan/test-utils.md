@@ -128,11 +128,11 @@ This example checks MIDI 1 encoding and packet handoff with the existing
 
 ```rust
 use middy::messages::PrimitiveMessage;
-use middy::{testing, Encoding, NoteOn, Packet};
+use middy::{testing, NoteOn, Packet};
 
 #[test]
 fn captures_middle_c_on_channel_two() -> Result<(), Box<dyn std::error::Error>> {
-    let mut output = testing::Output::new(Encoding::Midi1Bytes, 8, 1024)?;
+    let mut output = testing::Output::new();
     let note = NoteOn::new(60)?.with_velocity(100)?.with_channel(2)?;
     output.send(Packet::Bytes(note.encode()?))?;
     assert_eq!(output.take_packet(), Some(Packet::Bytes(vec![0x91, 60, 100])));
@@ -143,8 +143,9 @@ fn captures_middle_c_on_channel_two() -> Result<(), Box<dyn std::error::Error>> 
 
 Use `testing::Input` for raw MIDI 1 fragments, UMP input and queue overflow.
 Match on `InputItem::Message` and `InputItem::Diagnostic` so a test fails if the
-fixture produces an unexpected diagnostic. Use `snapshot()` to distinguish
-packet loss from decoded-event loss. Both test and live outputs accept
+fixture produces an unexpected diagnostic. Poll with `receive(None)?`.
+Packet loss produces a diagnostic. Event queue overflow causes a terminal
+error after the accepted prefix. Both test and live outputs accept
 sequences and return a playback report.
 
 ### Supply a clock for playback tests

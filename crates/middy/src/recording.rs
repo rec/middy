@@ -136,26 +136,32 @@ impl Recorder {
     pub(crate) fn is_memory(&self) -> bool {
         self.memory
     }
-    /// Validate the initial archive before truncating a path.
+    /// Validate the initial archive before opening a path.
     #[doc(hidden)]
     pub fn create(
         path: impl AsRef<std::path::Path>,
         descriptors: Vec<Record>,
-        limits: archive::Limits,
-        record_limit: usize,
-        byte_limit: usize,
-        best_effort: bool,
-        collect_metrics: bool,
+        options: &crate::RecordingOptions,
     ) -> io::Result<Self> {
-        Self::begin(io::sink(), &descriptors, limits, record_limit, byte_limit)?;
+        let limits = archive::Limits {
+            payload_limit: options.payload_limit,
+            descriptor_limit: options.descriptor_limit,
+        };
+        Self::begin(
+            io::sink(),
+            &descriptors,
+            limits,
+            options.record_limit,
+            options.byte_limit,
+        )?;
         Self::new(
-            std::fs::File::create(path)?,
+            crate::files::open_output(path, options.overwrite)?,
             descriptors,
             limits,
-            record_limit,
-            byte_limit,
-            best_effort,
-            collect_metrics,
+            options.record_limit,
+            options.byte_limit,
+            options.best_effort,
+            options.metrics,
         )
     }
 
@@ -253,7 +259,15 @@ impl Recorder {
                 .unwrap_or_else(|_| Err(io::Error::other("recording writer panicked")));
                 let mut s = worker.state.lock().unwrap_or_else(|p| p.into_inner());
                 if let Err(e) = result {
-                    s.failure.get_or_insert_with(|| e.to_string());
+                    let reason = e.to_string();
+                    if let Some(first) = &mut s.failure {
+                        if *first != reason {
+                            first.push_str(". Recorder finalization also failed with ");
+                            first.push_str(&reason);
+                        }
+                    } else {
+                        s.failure = Some(reason);
+                    }
                 }
                 s.result = Some(RecordingReport {
                     complete: s.failure.is_none(),

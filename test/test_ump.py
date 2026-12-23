@@ -74,7 +74,9 @@ def test_shared_vectors_preserve_every_family_and_frozen_native_values() -> None
                     ),
                 )
                 assert value.family == (
-                    "assignable" if "Assignable" in name else "registered"
+                    messages.ControllerFamily.Assignable
+                    if "Assignable" in name
+                    else messages.ControllerFamily.Registered
                 )
     on = messages.NoteOn(
         version=2,
@@ -207,6 +209,8 @@ def test_sysex_assembly_is_scoped_bounded_and_discards_incomplete_payloads() -> 
         ump.packetize_sysex7(messages.SysEx(b"\x80", group=1))
     with pytest.raises(ValueError):
         ump.packetize_sysex8(group=1, stream_id=0, data=b"xx", message_limit=1)
+    with pytest.raises(ValueError):
+        ump.packetize_sysex8(group=1, stream_id=0, data=b"", message_limit=0)
     mutable = bytearray(b"abc")
     packet = ump.SysEx8Packet(group=1, format=0, stream_id=0, data=mutable)
     mutable.clear()

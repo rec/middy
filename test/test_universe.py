@@ -202,7 +202,12 @@ def test_native_parameters_per_note_state_and_tuning_fragments() -> None:
     scope = state.Scope(group=2, version=2)
     cache.feed(
         messages.ParameterController(
-            family="assignable", group=2, channel=1, bank=1, index=2, value=0xFEDCBA98
+            family=messages.ControllerFamily.Assignable,
+            group=2,
+            channel=1,
+            bank=1,
+            index=2,
+            value=0xFEDCBA98,
         )
     )
     parameter = known(
@@ -235,7 +240,12 @@ def test_native_parameters_per_note_state_and_tuning_fragments() -> None:
     assert pitch.semitone == 60
     cache.feed(
         messages.ParameterController(
-            family="assignable", group=2, channel=1, bank=1, index=2, value=1
+            family=messages.ControllerFamily.Assignable,
+            group=2,
+            channel=1,
+            bank=1,
+            index=2,
+            value=1,
         )
     )
     assert parameter.native == 0xFEDCBA98

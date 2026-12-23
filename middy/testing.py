@@ -1,13 +1,12 @@
 """Deterministic in-memory test connections, without devices, threads or sleeps."""
 
 import sys
-from typing import TYPE_CHECKING, Never
+from typing import TYPE_CHECKING
 
 from pydantic import PrivateAttr
 
 from . import _core, events, messages, midi, ump
-from ._clients import Output as _LiveOutput
-from ._clients import _OutputState
+from ._clients import _OutputState, _PlaybackOutput
 
 _core.populate_testing(sys.modules[__name__])
 
@@ -18,7 +17,7 @@ else:
     _PacketOutput = sys.modules[__name__]._PacketOutput
 
 
-class Output(_LiveOutput, frozen=True):
+class Output(_PlaybackOutput, frozen=True):
     """Run normal playback with manual time and an in-memory packet sink."""
 
     _sink: _PacketOutput = PrivateAttr()
@@ -58,9 +57,6 @@ class Output(_LiveOutput, frozen=True):
     def clock(self) -> ManualClock:
         assert self._playback_clock is not None
         return self._playback_clock
-
-    def _client_locked(self) -> Never:
-        raise midi.StateError("test output has no native MIDI client")
 
     def fail_next_send(
         self, *, accepted: bool = False, reason: str = "simulated send failure"

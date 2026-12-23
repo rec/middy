@@ -167,23 +167,37 @@ def test_midi2_controller_families_preserve_values_and_per_note_validation() -> 
             group=3, channel=2, note=60, controller=1, value=2**32 - 1
         ),
     ]:
-        assignable = registered.replace(family="assignable")
-        assert registered.family == "registered" and len({registered, assignable}) == 2
-        assert assignable.replace(family="registered") == registered
+        assignable = registered.replace(family=messages.ControllerFamily.Assignable)
+        assert (
+            registered.family == messages.ControllerFamily.Registered
+            and len({registered, assignable}) == 2
+        )
+        assert (
+            assignable.replace(family=messages.ControllerFamily.Registered)
+            == registered
+        )
         assert (ump.encode(registered)[0] ^ ump.encode(assignable)[0]) == 0x00100000
         for value in (registered, assignable):
             assert ump.decode(ump.encode(value)) == value
             marked = value.replace(timestamp=stamp, stream="keys")
             assert marked.replace(channel=4).timestamp == stamp
-            assert marked.replace(family="assignable").stream == "keys"
-        with pytest.raises(ValueError, match="family"):
+            assert (
+                marked.replace(family=messages.ControllerFamily.Assignable).stream
+                == "keys"
+            )
+        with pytest.raises(TypeError):
             registered.replace(family="other")
     per_note = messages.PerNoteController(
-        group=1, channel=1, note=60, controller=255, value=1, family="assignable"
+        group=1,
+        channel=1,
+        note=60,
+        controller=255,
+        value=1,
+        family=messages.ControllerFamily.Assignable,
     )
     with pytest.raises(ValueError):
-        per_note.replace(family="registered")
-    assert per_note.transpose(12).family == "assignable"
+        per_note.replace(family=messages.ControllerFamily.Registered)
+    assert per_note.transpose(12).family == messages.ControllerFamily.Assignable
     assert per_note.transpose(12).note == 72
 
 
@@ -452,7 +466,12 @@ def test_transpose_shifts_all_note_addresses_and_preserves_other_fields() -> Non
             group=3, channel=2, note=60, controller=1, value=1234
         ),
         messages.PerNoteController(
-            family="assignable", group=3, channel=2, note=60, controller=2, value=5678
+            family=messages.ControllerFamily.Assignable,
+            group=3,
+            channel=2,
+            note=60,
+            controller=2,
+            value=5678,
         ),
         messages.PerNotePitchBend(group=3, channel=2, note=60, value=-1234),
         messages.PerNoteManagement(group=3, channel=2, note=60, flags=3),

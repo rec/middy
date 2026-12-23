@@ -1,8 +1,10 @@
 """Immutable events and explicit clocks; transport nanoseconds do not imply accuracy."""
 
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 
 from . import messages, metrics, midi
+
+type InputItem = messages.Message | StreamDiagnostic
 
 class PortInfo:
     @staticmethod
@@ -26,7 +28,7 @@ class PortInfo:
     def __eq__(self, other: object) -> bool: ...
 
 def with_gap[T](
-    items: Iterator[T], gap: float | str
+    items: Iterable[T], gap: float | str
 ) -> Iterator[T | messages.Rest]: ...
 
 class Clock:
@@ -138,14 +140,12 @@ class PacketDecoder:
         encoding: midi.Encoding,
         sysex_limit: int | str = 1_048_576,
     ) -> None: ...
-    def feed(
-        self, packet: ReceivedPacket
-    ) -> list[messages.Message | StreamDiagnostic]: ...
+    def feed(self, packet: ReceivedPacket) -> list[InputItem]: ...
     def loss(self, *, lost: int, reason: str) -> StreamDiagnostic: ...
     @property
     def pending(self) -> bool: ...
     def reset(self) -> None: ...
-    def finish(self) -> list[messages.Message | StreamDiagnostic]: ...
+    def finish(self) -> list[InputItem]: ...
 
 class Cancellation:
     def __init__(self) -> None: ...

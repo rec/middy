@@ -22,7 +22,10 @@ def test_copy_refuses_recovered_prefix_and_preserves_previous_file(
     with md.Reader(path) as reader:
         with pytest.raises(OSError):
             md.write((record for record in reader), path, overwrite=True)
-        assert reader.failure and not reader.complete
+        failure = reader.failure
+        assert failure and not reader.complete
+        assert list(reader) == []
+        assert reader.failure == failure
     assert path.read_bytes() == damaged
     salvage = tmp_path / "salvage.middy"
     with md.Reader(path) as reader, md.Writer(salvage) as writer:

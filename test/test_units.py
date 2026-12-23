@@ -92,7 +92,7 @@ def test_simulated_receive_accepts_seconds_and_packet_timestamps() -> None:
     )
     clock = events.Clock(identity="test")
     source.inject(b"\x90\x3c\x40", clock=clock, timestamp_ns="2 ms")
-    assert source.receive(timeout="0 s") is not None
+    assert source.receive() is not None
 
 
 def test_encoded_units_retain_integral_ranges() -> None:

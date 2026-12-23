@@ -96,6 +96,16 @@ pub(crate) fn midi_error(error: &middy::midi::Error) -> PyErr {
         Error::Value(e) => pyo3::exceptions::PyValueError::new_err(e.to_string()),
         Error::Closed | Error::Cancelled => StateError::new_err(error.to_string()),
         Error::Shared(e) => midi_error(e),
+        Error::Cleanup { primary, cleanup } => Python::attach(|py| {
+            let errors = vec![
+                midi_error(primary).into_value(py),
+                midi_error(cleanup).into_value(py),
+            ];
+            PyModule::import(py, "builtins")
+                .and_then(|module| module.getattr("BaseExceptionGroup"))
+                .and_then(|class| class.call1(("MIDI cleanup also failed", errors)))
+                .map_or_else(std::convert::identity, PyErr::from_value)
+        }),
         Error::BroadcastSend(failure) => Python::attach(|py| {
             let middy::midi::BroadcastSendError {
                 completed_ports,

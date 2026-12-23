@@ -1,6 +1,6 @@
 //! Shared selected-output ownership, per-device cleanup and broadcast progress.
 use super::OutputState;
-use crate::{events::PortInfo, messages::PrimitiveMessage, midi, transport};
+use crate::{events::PortInfo, midi, transport};
 use std::sync::Arc;
 
 struct Destination {
@@ -13,11 +13,8 @@ struct Destination {
 impl Destination {
     fn close(mut self) -> midi::Result<()> {
         let mut result = Ok(());
-        for message in std::mem::take(&mut self.state).cleanup() {
-            if let Err(error) = self
-                .connection
-                .send(&transport::Packet::Bytes(message.encode()?))
-            {
+        for packet in std::mem::take(&mut self.state).cleanup() {
+            if let Err(error) = self.connection.send(&packet) {
                 if result.is_ok() {
                     result = Err(midi::Error::Send(error));
                 }
@@ -132,9 +129,7 @@ impl OutputGroup {
                     .send(packet)
                     .map_err(midi::Error::Send)
                     .and_then(|()| {
-                        if let transport::Packet::Bytes(bytes) = packet {
-                            destination.state.feed(bytes)?;
-                        }
+                        destination.state.feed_packet(packet)?;
                         Ok(())
                     });
                 if let Err(error) = result {
@@ -281,20 +276,13 @@ impl OutputGroup {
     pub fn send(&mut self, packet: &transport::Packet) -> midi::Result<()> {
         transport::validate_packet(self.encoding, packet).map_err(midi::Error::Send)?;
         self.broadcast(
-            |state| match packet {
-                transport::Packet::Bytes(bytes) => {
-                    state.check_packets(std::iter::once(bytes.as_slice()))
-                }
-                _ => Ok(()),
-            },
+            |state| state.check_packet(packet),
             |destination| {
                 destination
                     .connection
                     .send(packet)
                     .map_err(midi::Error::Send)?;
-                if let transport::Packet::Bytes(bytes) = packet {
-                    destination.state.feed(bytes)?;
-                }
+                destination.state.feed_packet(packet)?;
                 Ok(())
             },
         )

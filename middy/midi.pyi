@@ -126,6 +126,8 @@ type _Record = (
 )
 
 class Recording:
+    """Iteration raises OSError after the retained records if capture is incomplete."""
+
     records: list[_Record]
     report: archive.RecordingReport
     def __init__(
@@ -142,10 +144,11 @@ class AttachedRecording:
     @property
     def pressure(self) -> metrics.Pressure | None: ...
 
-class Input[T = messages.Message | events.StreamDiagnostic](ResourceModel):
+class Input[T = events.InputItem](ResourceModel):
     raw: bool
     channel: int | tuple[int | None, ...] | None
     port: str | tuple[str, ...] | None
+    packet_limit: int
     event_limit: int
     sysex_limit: int
     encoding: Encoding
@@ -159,7 +162,7 @@ class Input[T = messages.Message | events.StreamDiagnostic](ResourceModel):
 
     @overload
     def __init__(
-        self: Input[events.ReceivedPacket],
+        self: Input[events.ReceivedPacket | events.StreamDiagnostic],
         *,
         raw: Literal[True],
         channel: int | Iterable[int | None] | None = None,
@@ -172,12 +175,13 @@ class Input[T = messages.Message | events.StreamDiagnostic](ResourceModel):
         subprocess_executable: str | PathLike[str] | None = None,
         timeout: float | str = 5.0,
         receive_byte_limit: int | str = 8_388_608,
+        packet_limit: int = 128,
         event_limit: int = 128,
         sysex_limit: int | str = 1_048_576,
     ) -> None: ...
     @overload
     def __init__(
-        self: Input[messages.Message | events.StreamDiagnostic],
+        self: Input[events.InputItem],
         *,
         raw: Literal[False] = False,
         channel: int | Iterable[int | None] | None = None,
@@ -190,12 +194,13 @@ class Input[T = messages.Message | events.StreamDiagnostic](ResourceModel):
         subprocess_executable: str | PathLike[str] | None = None,
         timeout: float | str = 5.0,
         receive_byte_limit: int | str = 8_388_608,
+        packet_limit: int = 128,
         event_limit: int = 128,
         sysex_limit: int | str = 1_048_576,
     ) -> None: ...
     @overload
     def __init__(
-        self: Input[messages.Message | events.StreamDiagnostic | events.ReceivedPacket],
+        self: Input[events.InputItem | events.ReceivedPacket],
         *,
         raw: bool,
         channel: int | Iterable[int | None] | None = None,
@@ -208,6 +213,7 @@ class Input[T = messages.Message | events.StreamDiagnostic](ResourceModel):
         subprocess_executable: str | PathLike[str] | None = None,
         timeout: float | str = 5.0,
         receive_byte_limit: int | str = 8_388_608,
+        packet_limit: int = 128,
         event_limit: int = 128,
         sysex_limit: int | str = 1_048_576,
     ) -> None: ...
@@ -219,8 +225,9 @@ class Input[T = messages.Message | events.StreamDiagnostic](ResourceModel):
     @property
     def worker_failure(self) -> Exception | None: ...
     def connect(
-        self, port: Port | None = None, callback: Callable[[T], object] | None = None
+        self, port: Port, callback: Callable[[T], object] | None = None
     ) -> Input[T]: ...
+    def open(self, callback: Callable[[T], object] | None = None) -> Input[T]: ...
     def create_virtual(
         self, name: str, callback: Callable[[T], object] | None = None
     ) -> Input[T]: ...
@@ -233,21 +240,15 @@ class Input[T = messages.Message | events.StreamDiagnostic](ResourceModel):
     ) -> None: ...
     @overload
     def __iter__(
-        self: Input[events.ReceivedPacket],
+        self: Input[events.ReceivedPacket | events.StreamDiagnostic],
     ) -> Iterator[events.ReceivedPacket]: ...
     @overload
     def __iter__(
-        self: Input[messages.Message | events.StreamDiagnostic],
+        self: Input[events.InputItem],
     ) -> Iterator[messages.Message]: ...
     @overload
     def __iter__(self) -> Iterator[messages.Message | events.ReceivedPacket]: ...
-    def items(
-        self,
-    ) -> Generator[
-        messages.Message | events.ReceivedPacket | events.StreamDiagnostic,
-        None,
-        None,
-    ]: ...
+    def items(self) -> Generator[T]: ...
     @property
     def stream(self) -> str: ...
     @property
@@ -274,6 +275,7 @@ class Input[T = messages.Message | events.StreamDiagnostic](ResourceModel):
         *,
         label: str = "",
         best_effort: bool = False,
+        overwrite: bool = False,
         payload_limit: int | str = 1_048_576,
         descriptor_limit: int = 4_096,
         record_limit: int = 128,
@@ -338,7 +340,8 @@ class Output(ResourceModel):
     def ports(self) -> list[Port]: ...
     @property
     def worker_failure(self) -> Exception | None: ...
-    def connect(self, port: Port | None = None) -> Output: ...
+    def connect(self, port: Port) -> Output: ...
+    def open(self) -> Output: ...
     def create_virtual(self, name: str) -> Output: ...
     def __enter__(self) -> Output: ...
     def __exit__(

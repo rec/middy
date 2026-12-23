@@ -89,6 +89,16 @@ fn sent_to(log: &std::path::Path, name: &str) -> Vec<String> {
 fn discovery_poller_defaults_to_the_configured_worker() {
     let _serial = SERIAL.lock().unwrap();
     let (_, _, worker) = output_fixture("Synth\n");
+    let invalid = transport::subprocess::SubprocessOptions {
+        timeout: Duration::ZERO,
+        ..worker.clone()
+    };
+    assert!(
+        middy::discovery::Poller::new(transport::Encoding::Midi1Bytes)
+            .unwrap()
+            .with_subprocess_options(invalid)
+            .is_err()
+    );
     let mut poller = middy::discovery::Poller::new(transport::Encoding::Midi1Bytes)
         .unwrap()
         .with_subprocess_options(worker)
@@ -433,6 +443,12 @@ fn broadcast_failure_reports_destinations_and_partial_command_progress() {
         let PlaybackCause::Send(midi::Error::Shared(error)) = failure.cause else {
             panic!("broadcast error expected")
         };
+        assert!(output.closed());
+        assert!(std::sync::Arc::ptr_eq(
+            &output.worker_failure().unwrap(),
+            &error
+        ));
+        let retained = std::sync::Arc::clone(&error);
         let midi::Error::BroadcastSend(error) = error.as_ref() else {
             panic!("destination progress expected")
         };
@@ -456,6 +472,10 @@ fn broadcast_failure_reports_destinations_and_partial_command_progress() {
             ));
         }
         assert!(output.close().is_err());
+        assert!(std::sync::Arc::ptr_eq(
+            &output.worker_failure().unwrap(),
+            &retained
+        ));
         assert!(sent_to(&log, "Later").is_empty());
         assert!(sent_to(&log, "Good")
             .contains(&if compound { "b:b00100" } else { "b:803c00" }.to_owned()));
@@ -626,8 +646,9 @@ fn input_close_waits_for_serial_callbacks_from_two_sources() {
                 }
             }
         })
+        .unwrap()
+        .open()
         .unwrap();
-    input.stream().unwrap();
     let first = observed.recv_timeout(Duration::from_secs(2)).unwrap();
     let (closed, done) = mpsc::channel();
     std::thread::scope(|scope| {
@@ -645,7 +666,7 @@ fn input_close_waits_for_serial_callbacks_from_two_sources() {
 }
 
 #[test]
-fn default_output_stays_single_and_selected_ump_outputs_do_not_generate_midi1_cleanup() {
+fn default_output_stays_single_and_each_selected_ump_output_releases_its_notes() {
     let _serial = SERIAL.lock().unwrap();
     let (_, log, worker) = output_fixture("Synth\nSynth\nOther\n");
     let mut output = Output::new()
@@ -673,8 +694,8 @@ fn default_output_stays_single_and_selected_ump_outputs_do_not_generate_midi1_cl
         .send(transport::Packet::Ump(vec![0x20903c64]))
         .unwrap();
     output.close().unwrap();
-    assert_eq!(sent_to(&log, "Synth A"), ["u:20903c64"]);
-    assert_eq!(sent_to(&log, "Synth B"), ["u:20903c64"]);
+    assert_eq!(sent_to(&log, "Synth A"), ["u:20903c64", "u:20803c00"]);
+    assert_eq!(sent_to(&log, "Synth B"), ["u:20903c64", "u:20803c00"]);
     assert!(sent_to(&log, "Other").is_empty());
 }
 #[test]
@@ -726,6 +747,32 @@ fn selected_inputs_follow_the_union_of_patterns_without_duplicate_connections() 
         .receive(Some(Duration::from_millis(200)), None)
         .unwrap()
         .is_none());
+    input.close().unwrap();
+}
+
+#[test]
+fn excluded_channels_do_not_consume_following_input_queue_capacity() {
+    let _serial = SERIAL.lock().unwrap();
+    let path = fixture().with_extension("filtered-ports");
+    write_ports(&path, "Keys\nPads\nBass\n");
+    let mut worker = options("hotplug");
+    worker.args.push(path.into_os_string());
+    let mut input = Input::new()
+        .with_subprocess(true)
+        .unwrap()
+        .with_subprocess_options(worker)
+        .unwrap()
+        .with_channel(2)
+        .unwrap()
+        .with_receive_limits(8, 1, 128, 1024)
+        .unwrap()
+        .open()
+        .unwrap();
+    assert!(input
+        .receive(Some(Duration::from_millis(100)), None)
+        .unwrap()
+        .is_none());
+    assert!(input.last_packet_time().is_some());
     input.close().unwrap();
 }
 

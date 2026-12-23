@@ -7,7 +7,7 @@ from typing import Literal, Self
 
 from pydantic import Field, PrivateAttr, field_validator
 
-from . import _core, midi, topology
+from . import _core, _units, midi, topology
 from ._resource import ResourceModel
 
 
@@ -17,6 +17,7 @@ class Poller(ResourceModel, frozen=True):
     subprocess: bool = True
     subprocess_worker: Literal["python", "rust"] = "python"
     subprocess_executable: str | PathLike[str] | None = None
+    timeout: float = Field(default=5.0, gt=0, allow_inf_nan=False)
     port_limit: int = Field(default=256, gt=0)
     detail_limit: int = Field(default=128, gt=0)
     history_limit: int = Field(default=128, gt=0)
@@ -31,6 +32,13 @@ class Poller(ResourceModel, frozen=True):
         if type(value) is not int:
             raise ValueError("expected a built-in integer")
         return value
+
+    @field_validator("timeout", mode="before")
+    @classmethod
+    def _seconds(cls, value: object) -> object:
+        if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+            raise ValueError("timeout must be seconds or a unit expression")
+        return _units.real(value, "second")
 
     def model_post_init(self, context: object) -> None:
         self._state = _core.DiscoveryPollState(
@@ -74,6 +82,7 @@ class Poller(ResourceModel, frozen=True):
                     subprocess=self.subprocess,
                     subprocess_worker=self.subprocess_worker,
                     subprocess_executable=self.subprocess_executable,
+                    timeout=self.timeout,
                 )
             return self._input.ports()
         if self._output is None:
@@ -83,5 +92,6 @@ class Poller(ResourceModel, frozen=True):
                 subprocess=self.subprocess,
                 subprocess_worker=self.subprocess_worker,
                 subprocess_executable=self.subprocess_executable,
+                timeout=self.timeout,
             )
         return self._output.ports()

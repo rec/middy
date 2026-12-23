@@ -5,7 +5,7 @@ use crate::packets::{extract_packet, Clock, Encoding, UmpPacket};
 use middy::{testing, transport};
 use pyo3::exceptions::{PyInterruptedError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::{PyBool, PyBytes, PyInt, PyTuple};
+use pyo3::types::{PyBytes, PyInt, PyTuple};
 
 #[pyclass(module = "middy.testing")]
 pub(crate) struct ManualClock {
@@ -36,7 +36,7 @@ impl ManualClock {
     }
 }
 #[pyclass(module = "middy.testing")]
-struct Input {
+pub(crate) struct Input {
     value: testing::Input,
 }
 #[pymethods]
@@ -84,29 +84,18 @@ impl Input {
             .inject(extract_packet(packet)?, clock.value.clone(), timestamp)
             .map_err(error)
     }
-    #[pyo3(signature=(*,timeout=None,cancel=None))]
+    #[pyo3(signature=(*,cancel=None))]
     fn receive(
         &mut self,
         py: Python<'_>,
-        timeout: Option<&Bound<'_, PyAny>>,
-        cancel: Option<&Bound<'_, PyAny>>,
+        cancel: Option<PyRef<'_, crate::playback::Cancellation>>,
     ) -> PyResult<Option<Py<PyAny>>> {
-        if let Some(timeout) = timeout {
-            let v = crate::units::seconds(timeout)?;
-            if timeout.is_instance_of::<PyBool>() || !v.is_finite() || v < 0.0 {
-                return Err(PyValueError::new_err(
-                    "timeout must be finite and nonnegative",
-                ));
-            }
-        }
-        if let Some(cancel) = cancel {
-            if cancel.getattr("cancelled")?.extract::<bool>()? {
-                return Err(PyInterruptedError::new_err("simulated receive cancelled"));
-            }
-        }
         self.value
-            .receive()
-            .map_err(error)?
+            .receive(cancel.as_ref().map(|c| &c.value))
+            .map_err(|e| match e {
+                middy::midi::Error::Cancelled => PyInterruptedError::new_err(e.to_string()),
+                _ => crate::errors::midi_error(&e),
+            })?
             .map(|v| crate::live::item(py, v))
             .transpose()
     }
@@ -133,13 +122,9 @@ impl Input {
     }
     #[getter]
     fn failure(&self, py: Python<'_>) -> Option<Py<PyAny>> {
-        self.value.snapshot().failure.map(|r| {
-            crate::errors::WorkerError::new_err(r)
-                .value(py)
-                .clone()
-                .into_any()
-                .unbind()
-        })
+        self.value
+            .failure()
+            .map(|r| error(r.clone()).value(py).clone().into_any().unbind())
     }
     fn snapshot(&self) -> InputReport {
         InputReport {
@@ -236,13 +221,8 @@ impl PacketOutput {
             .send_byte_batch(&packets)
             .map_err(error)
     }
-    fn send_cleanup(&mut self, message: &Bound<'_, PyAny>) -> PyResult<()> {
-        self.sender
-            .test_sink()
-            .send(transport::Packet::Bytes(crate::messages::encode_message(
-                message,
-            )?))
-            .map_err(error)
+    fn send_cleanup(&mut self, packet: &Bound<'_, PyAny>) -> PyResult<()> {
+        self.send(packet)
     }
     fn send_mpe(
         &mut self,

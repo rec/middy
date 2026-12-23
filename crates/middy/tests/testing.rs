@@ -7,6 +7,7 @@ use middy::{
     testing::{Input, ManualClock, Output},
     transport::{Encoding, Error, Packet},
 };
+use std::io;
 use std::time::Duration;
 
 #[test]
@@ -34,7 +35,7 @@ fn dropped_new_packets_advance_sequence_and_silence_still_reports_loss() {
     assert!(!i
         .inject(Packet::Bytes(vec![100]), clock(), Some(0))
         .unwrap());
-    let Item::Diagnostic(loss) = i.receive().unwrap().unwrap() else {
+    let Item::Diagnostic(loss) = i.receive(None).unwrap().unwrap() else {
         panic!()
     };
     assert_eq!(loss.lost, 1);
@@ -42,11 +43,11 @@ fn dropped_new_packets_advance_sequence_and_silence_still_reports_loss() {
     assert!(i
         .inject(Packet::Bytes(vec![0x90, 61, 100]), clock(), Some(5))
         .unwrap());
-    let Item::Message(event) = i.receive().unwrap().unwrap() else {
+    let Item::Message(event) = i.receive(None).unwrap().unwrap() else {
         panic!()
     };
     assert_eq!(event.span().unwrap().first_packet, 2);
-    assert!(i.receive().unwrap().is_none());
+    assert!(i.receive(None).unwrap().is_none());
 }
 #[test]
 fn framing_and_overflow_are_shared_and_each_retained_stage_is_bounded() {
@@ -57,27 +58,54 @@ fn framing_and_overflow_are_shared_and_each_retained_stage_is_bounded() {
         Some(12),
     )
     .unwrap();
-    let Item::Message(event) = i.receive().unwrap().unwrap() else {
+    let Item::Message(event) = i.receive(None).unwrap().unwrap() else {
         panic!()
     };
     assert_eq!(event.timestamp().unwrap().ticks, 12);
-    let Item::Diagnostic(d) = i.receive().unwrap().unwrap() else {
-        panic!()
-    };
-    assert_eq!(d.lost, 0);
+    assert!(matches!(i.failure(), Some(Error::Resource(_))));
+    assert!(matches!(
+        i.receive(None),
+        Err(middy::Error::Transport(Error::Resource(_)))
+    ));
+    assert!(matches!(
+        i.inject(Packet::Bytes(vec![0xf8]), clock(), None),
+        Err(Error::Resource(_))
+    ));
     assert_eq!(i.snapshot().dropped_events, 1);
     assert!(i.snapshot().queued_bytes <= 128);
-    assert!(i.receive().unwrap().is_none());
+}
+
+#[test]
+fn polling_preserves_cancelled_input_and_bounds_each_queue_independently() {
+    let mut i = Input::new("s".into(), Encoding::Midi1Bytes, 8, 8, 3, 64).unwrap();
+    assert!(i
+        .inject(Packet::Bytes(vec![0xf8; 3]), clock(), None)
+        .unwrap());
+    let cancel = Cancellation::default();
+    cancel.cancel();
+    assert!(matches!(
+        i.receive(Some(&cancel)),
+        Err(middy::Error::Cancelled)
+    ));
+    assert!(matches!(i.receive(None).unwrap(), Some(Item::Message(_))));
+    assert!(i
+        .inject(Packet::Bytes(vec![0x90, 60, 100]), clock(), None)
+        .unwrap());
+    assert_eq!(i.snapshot().queued_bytes, 5);
+    for _ in 0..3 {
+        assert!(matches!(i.receive(None).unwrap(), Some(Item::Message(_))));
+    }
+    assert!(i.receive(None).unwrap().is_none());
     i.lose(2).unwrap();
-    let Item::Diagnostic(d) = i.receive().unwrap().unwrap() else {
+    let Item::Diagnostic(d) = i.receive(None).unwrap().unwrap() else {
         panic!()
     };
     assert_eq!(d.lost, 2);
 }
 #[test]
 fn output_failure_can_occur_after_acceptance_and_close_preserves_evidence() {
-    let mut o = Output::new(Encoding::Midi1Bytes, 1, 3).unwrap();
-    o.fail_next_send(true, "uncertain").unwrap();
+    let mut o = Output::with_limits(Encoding::Midi1Bytes, 1, 3).unwrap();
+    o.fail_next_send_with(true, "uncertain").unwrap();
     let failure = o.send(Packet::Bytes(vec![0x90, 60, 100])).unwrap_err();
     assert!(matches!(
         failure.cause,
@@ -103,11 +131,17 @@ fn failure_close_capacity_and_manual_time_are_explicit() {
         .inject(Packet::Bytes(vec![0x90, 60, 100]), clock(), None)
         .unwrap());
     i.fail("disconnected");
-    assert!(matches!(i.receive().unwrap(), Some(Item::Diagnostic(_))));
-    assert!(matches!(i.receive(), Err(Error::Worker(_))));
+    assert!(matches!(
+        i.receive(None).unwrap(),
+        Some(Item::Diagnostic(_))
+    ));
+    assert!(matches!(
+        i.receive(None),
+        Err(middy::Error::Transport(Error::Worker(_)))
+    ));
     i.close();
-    assert!(matches!(i.receive(), Err(Error::Closed)));
-    let mut o = Output::new(Encoding::Midi1Bytes, 1, 3).unwrap();
+    assert!(matches!(i.receive(None), Err(middy::Error::Closed)));
+    let mut o = Output::with_limits(Encoding::Midi1Bytes, 1, 3).unwrap();
     o.send(Packet::Bytes(vec![0x90, 60, 100])).unwrap();
     let failure = o.send(Packet::Bytes(vec![0x80, 60, 0])).unwrap_err();
     assert!(matches!(
@@ -123,8 +157,7 @@ fn failure_close_capacity_and_manual_time_are_explicit() {
 #[test]
 fn playback_schedules_notes_and_rest_then_cleans_up_held_notes() {
     let time = ManualClock::new(7);
-    let mut output = Output::new(Encoding::Midi1Bytes, 8, 1024)
-        .unwrap()
+    let mut output = Output::new()
         .with_channel(2)
         .unwrap()
         .with_clock(time.clone());
@@ -158,11 +191,167 @@ fn playback_schedules_notes_and_rest_then_cleans_up_held_notes() {
 }
 
 #[test]
-fn silence_defaults_to_all_channels_and_validates_the_selection() {
-    let mut output = Output::new(Encoding::Midi1Bytes, 16, 1024)
+fn untimed_batch_checks_absolute_deadline_before_sending() {
+    let time = ManualClock::new(u64::MAX - 1);
+    let mut output = Output::new().with_clock(time.clone());
+    let error = output
+        .send((NoteOn::new(60).unwrap(), Rest::new(Duration::from_nanos(2))))
+        .unwrap_err();
+    assert!(matches!(
+        error.cause,
+        middy::events::PlaybackCause::Source(_)
+    ));
+    assert_eq!(error.report.sent_events, 0);
+    assert!(time.deadlines_ns().is_empty());
+    assert!(output.drain_packets().is_empty());
+}
+
+#[test]
+fn with_gap_rejects_timestamped_items_before_sending() {
+    let mut output = Output::new();
+    let note = NoteOn::new(60)
         .unwrap()
-        .with_channel(2)
+        .with_timestamp(middy::events::Timestamp {
+            ticks: 0,
+            clock: clock(),
+        })
         .unwrap();
+    let error = output
+        .send(middy::events::with_gap([note], Duration::ZERO))
+        .unwrap_err();
+    assert_eq!(error.report.sent_events, 0);
+    assert!(error
+        .to_string()
+        .contains("with_gap requires untimestamped items"));
+    assert!(output.drain_packets().is_empty());
+}
+
+#[test]
+fn cancellation_during_source_pull_preserves_eof_and_errors() {
+    for timestamped in [false, true] {
+        for fails in [false, true] {
+            let cancel = Cancellation::default();
+            let options = middy::PlaybackOptions {
+                cancel: cancel.clone(),
+                ..Default::default()
+            };
+            let mut note = NoteOn::new(60).unwrap();
+            if timestamped {
+                note = note
+                    .with_timestamp(middy::events::Timestamp {
+                        ticks: 0,
+                        clock: clock(),
+                    })
+                    .unwrap();
+            }
+            let source = std::iter::once(Ok(note)).chain(std::iter::from_fn(|| {
+                cancel.cancel();
+                fails.then(|| Err(io::Error::other("source stopped with an error")))
+            }));
+            let mut output = Output::new();
+            let report = if fails {
+                let error = output.send_with(source, &options).unwrap_err();
+                let middy::events::PlaybackCause::Source(cause) = error.cause else {
+                    panic!("expected source failure");
+                };
+                assert_eq!(cause.to_string(), "source stopped with an error");
+                error.report
+            } else {
+                let report = output.send_with(source, &options).unwrap();
+                assert!(report.cancelled);
+                report
+            };
+            assert_eq!(report.sent_events, u64::from(timestamped));
+            assert_eq!(output.drain_packets().len(), usize::from(timestamped));
+        }
+    }
+}
+
+#[test]
+fn low_level_play_reports_cancel_at_eof_and_preserves_a_source_error() {
+    for fails in [false, true] {
+        let cancel = Cancellation::default();
+        let plan = middy::events::PlaybackPlan::new(
+            middy::events::Timestamp {
+                ticks: 0,
+                clock: clock(),
+            },
+            vec![],
+            false,
+        )
+        .unwrap();
+        let source = std::iter::from_fn(|| {
+            cancel.cancel();
+            fails.then(|| Err(io::Error::other("source stopped with an error")))
+        });
+        let result = middy::events::play(
+            source,
+            plan,
+            &mut ManualClock::default(),
+            &cancel,
+            |_| -> io::Result<()> {
+                panic!("the source yielded no events");
+            },
+            false,
+        );
+        if fails {
+            let error = result.unwrap_err();
+            assert!(matches!(
+                error.cause,
+                middy::events::PlaybackCause::Source(_)
+            ));
+            assert_eq!(error.report.sent_events, 0);
+        } else {
+            let report = result.unwrap();
+            assert!(report.cancelled);
+            assert_eq!(report.sent_events, 0);
+        }
+    }
+}
+
+#[test]
+fn ump_close_releases_only_notes_still_held_in_their_groups() {
+    let mut output = Output::with_limits(Encoding::Ump, 8, 1024).unwrap();
+    output
+        .send((
+            NoteOn::new(60)
+                .unwrap()
+                .with_channel(2)
+                .unwrap()
+                .with_group(4)
+                .unwrap(),
+            NoteOn::new_midi2(60)
+                .unwrap()
+                .with_channel(2)
+                .unwrap()
+                .with_group(7)
+                .unwrap(),
+            middy::messages::PitchBend::new_midi2()
+                .unwrap()
+                .with_value(100)
+                .unwrap()
+                .with_channel(2)
+                .unwrap()
+                .with_group(7)
+                .unwrap(),
+        ))
+        .unwrap();
+    output.drain_packets();
+    output.silence_with([2], 4).unwrap();
+    output.close().unwrap();
+    assert_eq!(
+        output.drain_packets(),
+        [
+            Packet::Ump(vec![0x23b1_7800]),
+            Packet::Ump(vec![0x4681_3c00, 0]),
+            Packet::Ump(vec![0x46e1_0000, 0x8000_0000]),
+        ]
+    );
+}
+
+#[test]
+fn silence_defaults_to_all_channels_and_validates_the_selection() {
+    let mut output = Output::new().with_channel(2).unwrap();
     output.send(NoteOn::new(60).unwrap()).unwrap();
     output.drain_packets();
     assert!(output.silence_with([2, 17], 1).is_err());
@@ -178,7 +367,7 @@ fn silence_defaults_to_all_channels_and_validates_the_selection() {
 
 #[test]
 fn silence_addresses_explicit_ump_group_and_channels() {
-    let mut output = Output::new(Encoding::Ump, 8, 1024).unwrap();
+    let mut output = Output::with_limits(Encoding::Ump, 8, 1024).unwrap();
     output.silence_with([16, 2], 3).unwrap();
     output.close().unwrap();
     assert_eq!(
@@ -191,14 +380,32 @@ fn silence_addresses_explicit_ump_group_and_channels() {
 }
 
 #[test]
-fn an_oversized_diagnostic_cannot_let_later_events_overtake_the_loss_boundary() {
+fn loss_diagnostics_precede_later_messages_even_with_a_tiny_byte_limit() {
     let mut i = Input::new("s".into(), Encoding::Midi1Bytes, 4, 8, 4, 64).unwrap();
     i.inject(Packet::Bytes(vec![0xf8]), clock(), None).unwrap();
     i.lose(1).unwrap();
-    assert!(matches!(i.receive().unwrap(), Some(Item::Message(_))));
+    assert!(matches!(i.receive(None).unwrap(), Some(Item::Message(_))));
     i.inject(Packet::Bytes(vec![0xf8]), clock(), None).unwrap();
-    assert!(matches!(i.receive().unwrap(), Some(Item::Diagnostic(_))));
-    assert_eq!(i.snapshot().dropped_events, 2);
+    let Some(Item::Diagnostic(loss)) = i.receive(None).unwrap() else {
+        panic!()
+    };
+    assert_eq!(loss.lost, 1);
+    assert!(matches!(i.receive(None).unwrap(), Some(Item::Message(_))));
+    assert!(i.receive(None).unwrap().is_none());
+    assert_eq!(i.snapshot().dropped_events, 0);
     assert_eq!(i.snapshot().dropped_packets, 1);
-    assert!(i.receive().unwrap().is_none());
+}
+
+#[test]
+fn running_status_can_exceed_the_decoded_byte_limit() {
+    let mut i = Input::new("s".into(), Encoding::Midi1Bytes, 4, 8, 5, 64).unwrap();
+    assert!(i
+        .inject(Packet::Bytes(vec![0x90, 60, 100, 61, 101]), clock(), None)
+        .unwrap());
+    assert!(matches!(i.receive(None).unwrap(), Some(Item::Message(_))));
+    assert!(matches!(
+        i.receive(None),
+        Err(middy::Error::Transport(Error::Resource(_)))
+    ));
+    assert_eq!(i.snapshot().dropped_events, 1);
 }

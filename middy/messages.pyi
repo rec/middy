@@ -1,8 +1,13 @@
 """Immutable values backed by the shared Rust MIDI toolkit."""
 
+from enum import Enum
 from typing import Literal, Self
 
 from . import controls, events
+
+class ControllerFamily(Enum):
+    Registered = ...
+    Assignable = ...
 
 class Note:
     """An attack and release separated by a duration, resolved during playback."""
@@ -575,7 +580,7 @@ class PerNoteController(Message):
         note: int,
         controller: int,
         value: int,
-        family: Literal["registered", "assignable"] = "registered",
+        family: ControllerFamily = ControllerFamily.Registered,
     ) -> None: ...
     @property
     def group(self) -> int: ...
@@ -588,7 +593,7 @@ class PerNoteController(Message):
     @property
     def value(self) -> int: ...
     @property
-    def family(self) -> Literal["registered", "assignable"]: ...
+    def family(self) -> ControllerFamily: ...
     def replace(self, **changes: object) -> PerNoteController: ...
 
 class PerNoteManagement(Message):
@@ -616,7 +621,7 @@ class ParameterController(Message):
         bank: int,
         index: int,
         value: int,
-        family: Literal["registered", "assignable"] = "registered",
+        family: ControllerFamily = ControllerFamily.Registered,
     ) -> None: ...
     @property
     def group(self) -> int: ...
@@ -629,7 +634,7 @@ class ParameterController(Message):
     @property
     def value(self) -> int: ...
     @property
-    def family(self) -> Literal["registered", "assignable"]: ...
+    def family(self) -> ControllerFamily: ...
     def replace(self, **changes: object) -> ParameterController: ...
 
 class RelativeParameterController(Message):
@@ -643,7 +648,7 @@ class RelativeParameterController(Message):
         bank: int,
         index: int,
         value: int,
-        family: Literal["registered", "assignable"] = "registered",
+        family: ControllerFamily = ControllerFamily.Registered,
     ) -> None: ...
     @property
     def group(self) -> int: ...
@@ -656,7 +661,7 @@ class RelativeParameterController(Message):
     @property
     def value(self) -> int: ...
     @property
-    def family(self) -> Literal["registered", "assignable"]: ...
+    def family(self) -> ControllerFamily: ...
     def replace(self, **changes: object) -> RelativeParameterController: ...
 
 class PerNotePitchBend(Message):

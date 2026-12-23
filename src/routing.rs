@@ -105,11 +105,7 @@ impl Router {
         if let Ok(e) = crate::event_values::extract(item) {
             self.value.feed(&e).map_err(error)
         } else if let Ok(d) = item.extract::<PyRef<'_, crate::live::StreamDiagnostic>>() {
-            self.value.boundary(
-                &d.value.stream,
-                &format!("input diagnostic: {}", d.value.reason),
-            );
-            Ok(())
+            self.value.feed(&d.value).map_err(error)
         } else {
             Err(PyTypeError::new_err("expected Message or StreamDiagnostic"))
         }

@@ -38,6 +38,15 @@ impl Poller {
         options: midi::SubprocessOptions,
     ) -> midi::Result<Self> {
         self.configure()?;
+        if options.timeout.is_zero()
+            || std::time::Instant::now()
+                .checked_add(options.timeout)
+                .is_none()
+        {
+            return Err(crate::drivers::invalid(
+                "worker timeout must be positive and representable",
+            ));
+        }
         self.subprocess_options = options;
         Ok(self)
     }
@@ -97,7 +106,7 @@ impl Poller {
             .map_err(midi::Error::Transport)?;
             ports
                 .into_iter()
-                .map(|p| topology::Endpoint::from_port(&p, direction).map_err(midi::Error::Io))
+                .map(|p| topology::Endpoint::from_port(&p).map_err(midi::Error::Io))
                 .collect()
         });
         match result {

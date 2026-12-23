@@ -2,7 +2,7 @@
 
 from enum import Enum
 
-from . import controls, events, messages, mpe, tuning
+from . import controls, events, mpe, tuning
 from .mpe import ChannelState
 from .timecode import TimecodeObservation
 
@@ -193,7 +193,7 @@ class Tracker:
     ) -> None: ...
     def feed(
         self,
-        event: messages.Message | events.StreamDiagnostic,
+        event: events.InputItem,
         *,
         now_ns: int | str | None = None,
     ) -> list[events.Observation]: ...

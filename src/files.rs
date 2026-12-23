@@ -310,16 +310,21 @@ struct Writer {
 #[pymethods]
 impl Writer {
     #[new]
-    #[pyo3(signature=(destination,*,header,payload_limit=1_048_576))]
+    #[pyo3(signature=(destination,*,header,overwrite=false,payload_limit=1_048_576))]
     fn new(
         destination: &Bound<'_, PyAny>,
         header: PyRef<'_, Header>,
+        #[pyo3(from_py_with=crate::ump::boolean)] overwrite: bool,
         #[pyo3(from_py_with=crate::units::bytes)] payload_limit: usize,
     ) -> PyResult<Self> {
+        header
+            .value
+            .encoded_length(payload_limit)
+            .map_err(os_error)?;
         Ok(Self {
             value: Some(
                 smf::Writer::new(
-                    Stream::truncating_output(destination)?,
+                    Stream::output(destination, overwrite)?,
                     header.value.clone(),
                     payload_limit,
                 )
@@ -412,10 +417,14 @@ struct ClipWriter {
 #[pymethods]
 impl ClipWriter {
     #[new]
-    fn new(destination: &Bound<'_, PyAny>) -> PyResult<Self> {
+    #[pyo3(signature=(destination,*,overwrite=false))]
+    fn new(
+        destination: &Bound<'_, PyAny>,
+        #[pyo3(from_py_with=crate::ump::boolean)] overwrite: bool,
+    ) -> PyResult<Self> {
         Ok(Self {
             value: Some(
-                clip::Writer::new(Stream::truncating_output(destination)?).map_err(os_error)?,
+                clip::Writer::new(Stream::output(destination, overwrite)?).map_err(os_error)?,
             ),
         })
     }

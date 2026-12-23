@@ -27,13 +27,14 @@ impl Input {
     #[new]
     // Match the Python keyword interface without introducing a second options type.
     #[allow(clippy::too_many_arguments)]
-    #[pyo3(signature = (*, identity, encoding=Encoding::Midi1Bytes, backend=None, timestamps=TimestampMode::Absolute, receive_byte_limit=8_388_608, worker_program=None, worker_args=None, worker_timeout=5.0))]
+    #[pyo3(signature = (*, identity, encoding=Encoding::Midi1Bytes, backend=None, timestamps=TimestampMode::Absolute, packet_limit=128, receive_byte_limit=8_388_608, worker_program=None, worker_args=None, worker_timeout=5.0))]
     fn new(
         py: Python<'_>,
         identity: String,
         encoding: Encoding,
         backend: Option<Backend>,
         timestamps: TimestampMode,
+        packet_limit: usize,
         receive_byte_limit: usize,
         worker_program: Option<std::path::PathBuf>,
         worker_args: Option<Vec<std::ffi::OsString>>,
@@ -63,6 +64,7 @@ impl Input {
                         encoding: encoding.native(),
                         backend: backend.map(Backend::native),
                         timestamps: timestamps.native(),
+                        packet_limit,
                         receive_byte_limit,
                     };
                     if let Some(subprocess) = &subprocess {

@@ -113,9 +113,9 @@ fn feed(
         )
     });
     let values = if let Ok(e) = message {
-        view.feed(&e, now)
+        view.feed((&e).into(), now)
     } else if let Ok(d) = value.extract::<PyRef<'_, StreamDiagnostic>>() {
-        view.boundary(&d.value)
+        view.feed((&d.value).into(), now)
     } else {
         return Err(PyTypeError::new_err("Message or StreamDiagnostic required"));
     };

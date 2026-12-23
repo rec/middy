@@ -16,7 +16,11 @@ md.Output().send(md.Reader('rec.middy'))
 ```
 
 The capture contains the records and the final recording report, available as
-`capture.records` and `capture.report`.
+`capture.records` and `capture.report`. If capture stops early or detects a gap,
+iteration yields the retained records and then raises an error. This prevents
+`write(capture, ...)` from publishing an incomplete take as complete. To save
+the retained prefix, write `capture.records` to an archive writer and finish it
+with `complete=False` and the reason from `capture.report.failure`.
 
 With several inputs, replace the port selection with a unique match.
 
@@ -27,8 +31,8 @@ port, = (p for p in source.ports() if 'Keyboard' in p.name)
 ## Record a longer take
 
 `record()` holds up to 65,536 records or 8 MiB in memory. For longer takes,
-write directly to a new file. **Starting a file recording replaces any
-existing contents.**
+write directly to a new file. Starting a recording with `overwrite=True`
+replaces any existing contents immediately.
 
 ```python
 import middy as md

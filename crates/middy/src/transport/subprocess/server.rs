@@ -11,7 +11,7 @@ struct Server {
     delivery: Option<Arc<queue::Delivery>>,
     diagnostics: Arc<Mutex<Option<super::super::InputDiagnostics>>>,
     sender: Arc<Mutex<Box<dyn Write + Send>>>,
-    limit: usize,
+    limits: ReceiveLimits,
     generation: u64,
 }
 impl Server {
@@ -41,19 +41,14 @@ impl Server {
     fn perform(&mut self, operation: &str, args: Value) -> Result<Value> {
         match operation {
             "init" => {
-                let [input, backend, timestamps, limit] = values(args)?;
-                let backend = match i32::try_from(number(backend)?).map_err(worker_error)? {
-                    1 => Backend::CoreMidi,
-                    2 => Backend::AlsaSeq,
-                    3 => Backend::AlsaRaw,
-                    5 => Backend::WinMm,
-                    0x1000 => Backend::AlsaRawUmp,
-                    0x1001 => Backend::AlsaSeqUmp,
-                    0x1002 => Backend::CoreMidiUmp,
-                    0x1003 => Backend::WindowsMidiServices,
-                    _ => return Err(bad()),
+                let [input, backend, timestamps, bytes, packets] = values(args)?;
+                let backend =
+                    Backend::from_id(i32::try_from(number(backend)?).map_err(worker_error)?)
+                        .ok_or_else(bad)?;
+                self.limits = ReceiveLimits {
+                    bytes: usize::try_from(unsigned(bytes)?).map_err(worker_error)?,
+                    packets: usize::try_from(unsigned(packets)?).map_err(worker_error)?,
                 };
-                self.limit = usize::try_from(unsigned(limit)?).map_err(worker_error)?;
                 if boolean(input)? {
                     self.input = Some(super::super::Input::new(super::super::InputOptions {
                         encoding: backend.encoding(),
@@ -63,7 +58,8 @@ impl Server {
                         } else {
                             TimestampMode::Off
                         },
-                        receive_byte_limit: self.limit,
+                        packet_limit: self.limits.packets,
+                        receive_byte_limit: self.limits.bytes,
                     })?);
                 } else {
                     self.output = Some(super::super::Output::new(super::super::OutputOptions {
@@ -109,7 +105,7 @@ impl Server {
                 if let Some(input) = self.input.take() {
                     let delivery = queue::Delivery::child(
                         Arc::clone(&self.sender),
-                        self.limit,
+                        self.limits,
                         self.generation,
                         Arc::clone(&self.diagnostics),
                     )?;
@@ -210,7 +206,7 @@ pub fn serve() -> Result<()> {
         delivery: None,
         diagnostics: Arc::new(Mutex::new(None)),
         sender: Arc::clone(&sender),
-        limit: 8_388_608,
+        limits: ReceiveLimits::default(),
         generation: 0,
     };
     for request in receiver {

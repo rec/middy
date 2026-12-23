@@ -254,23 +254,20 @@ impl Tracker {
             }
         }
     }
-    pub fn feed_diagnostic(
-        &mut self,
-        diagnostic: &StreamDiagnostic,
-    ) -> io::Result<Vec<Observation>> {
+    fn feed_diagnostic(&mut self, diagnostic: &StreamDiagnostic) -> io::Result<Vec<Observation>> {
         if self.bound && self.stream.as_deref() != Some(diagnostic.stream.as_str()) {
             return Err(invalid(0, "boundary belongs to another source"));
         }
         if let Some(assembly) = &mut self.assembly {
-            assembly.feed_diagnostic(diagnostic)?;
+            assembly.feed(diagnostic)?;
         }
         for group in self.groups.values_mut() {
-            group.controls.feed_diagnostic(diagnostic)?;
-            group.velocity.feed_diagnostic(diagnostic)?;
-            group.timecode.feed_diagnostic(diagnostic)?;
-            group.tuning.feed_diagnostic(diagnostic)?;
+            group.controls.feed(diagnostic)?;
+            group.velocity.feed(diagnostic)?;
+            crate::events::View::feed(&mut group.timecode, diagnostic.into(), None)?;
+            group.tuning.feed(diagnostic)?;
             if let Some(mpe) = &mut group.mpe {
-                mpe.feed_diagnostic(diagnostic)?;
+                mpe.feed(diagnostic)?;
             }
         }
         self.snapshot = Snapshot::default();
@@ -287,7 +284,15 @@ impl Tracker {
             value: ObservationValue::Boundary(diagnostic.clone()),
         }])
     }
-    pub fn feed(&mut self, event: &Payload, now_ns: Option<u64>) -> io::Result<Vec<Observation>> {
+    pub fn feed<'a>(
+        &mut self,
+        item: impl Into<crate::events::InputItemRef<'a>>,
+        now_ns: Option<u64>,
+    ) -> io::Result<Vec<Observation>> {
+        let event = match item.into() {
+            crate::events::InputItemRef::Message(event) => event,
+            crate::events::InputItemRef::Diagnostic(d) => return self.feed_diagnostic(d),
+        };
         let index = self.next_index;
         let following = index
             .checked_add(1)

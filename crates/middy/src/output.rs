@@ -53,6 +53,7 @@ pub struct Output {
     clock: Box<dyn PlaybackClock>,
     state: OutputState,
     mpe: Option<crate::mpe::PlaybackState>,
+    worker_failure: Option<Arc<crate::midi::Error>>,
     closed: bool,
 }
 
@@ -116,7 +117,18 @@ impl<T: Into<OutputValue>> OutputItem for io::Result<T> {
 impl<T: OutputItem> OutputItem for crate::events::GapItem<T> {
     fn output_item(self) -> io::Result<OutputValue> {
         match self {
-            Self::Item(i) => i.output_item(),
+            Self::Item(i) => {
+                let value = i.output_item()?;
+                let message = match &value {
+                    OutputValue::Message(message) => Some(message),
+                    OutputValue::Record(crate::archive::Record::Event(message)) => Some(&**message),
+                    _ => None,
+                };
+                if message.is_some_and(|m| m.timestamp().is_some()) {
+                    return Err(invalid("with_gap requires untimestamped items"));
+                }
+                Ok(value)
+            }
             Self::Rest(rest) => Ok(OutputValue::Rest(rest)),
         }
     }
@@ -233,6 +245,7 @@ impl Output {
             clock: Box::new(MonotonicClock::default()),
             state: OutputState::default(),
             mpe: None,
+            worker_failure: None,
             closed: false,
         }
     }
@@ -337,6 +350,12 @@ impl Output {
             })?));
         Ok(self)
     }
+    /// Open the configured destination immediately.
+    pub fn open(mut self) -> crate::midi::Result<Self> {
+        transport::ensure_control_thread().map_err(crate::midi::Error::Transport)?;
+        self.ensure_open()?;
+        Ok(self)
+    }
     /// Create a virtual output with the same sending, playback and cleanup
     /// lifecycle as a connected physical output.
     pub fn create_virtual(mut self, name: &str) -> crate::midi::Result<Self> {
@@ -355,6 +374,8 @@ impl Output {
     /// and untimestamped values inside one iterable is rejected. Tuples group
     /// consecutive scalar values into one preflighted sequence and preserve
     /// iterable boundaries. Empty sends open no ports. Always returns a report.
+    /// If cancellation arrives while pulling the source, a source error still
+    /// propagates and normal exhaustion reports cancellation.
     pub fn send<K>(
         &mut self,
         source: impl OutputSource<K>,
@@ -397,7 +418,9 @@ impl Output {
                 let mut values = std::iter::from_fn(|| {
                     while !cancel.cancelled() {
                         let next = match segment.next() {
-                            Some(value) => value,
+                            Some(Err(error)) => return Some(Err(error)),
+                            _ if cancel.cancelled() => return None,
+                            Some(Ok(value)) => value,
                             None if !timestamps
                                 && segments.peek().is_some_and(|(timed, _)| !timed) =>
                             {
@@ -406,14 +429,11 @@ impl Output {
                             }
                             None => return None,
                         };
-                        if cancel.cancelled() {
-                            return None;
-                        }
                         let value = match next {
-                            Ok(OutputValue::Record(record)) => {
+                            OutputValue::Record(record) => {
                                 replay_message(Ok(record)).map(|v| v.map(OutputValue::Message))
                             }
-                            value => Some(value),
+                            value => Some(Ok(value)),
                         };
                         if let Some(value) = value {
                             return Some(value.and_then(|v| {
@@ -449,16 +469,14 @@ impl Output {
                     let mut planner =
                         Planner::new(origin, options.mappings.clone(), options.allow_rounding)
                             .map_err(Cause::Source)?;
-                    self.prepare_message(first.clone()).map_err(Cause::Source)?;
-                    self.open().map_err(|e| Cause::Send(e.into()))?;
-                    let start = *origin_ns.get_or_insert_with(|| self.clock.now_ns());
                     let mut duration = Rational::from(0);
                     for value in std::iter::once(Ok(OutputValue::Message(first))).chain(values) {
+                        let value = value.map_err(Cause::Source)?;
                         if cancel.cancelled() {
                             report.cancelled = true;
                             break;
                         }
-                        let OutputValue::Message(message) = value.map_err(Cause::Source)? else {
+                        let OutputValue::Message(message) = value else {
                             unreachable!("source timing checked before dispatch");
                         };
                         let planned = planner.deadline(&message).map_err(Cause::Source)?;
@@ -469,6 +487,8 @@ impl Output {
                             .and_then(nanoseconds)
                             .map_err(Cause::Source)?;
                         let prepared = self.prepare_message(message).map_err(Cause::Source)?;
+                        self.ensure_open().map_err(|e| Cause::Send(e.into()))?;
+                        let start = *origin_ns.get_or_insert_with(|| self.clock.now_ns());
                         if !self.emit(
                             start,
                             (
@@ -495,7 +515,7 @@ impl Output {
                         break;
                     }
                     if plan.iter().any(|(_, p, _)| p.is_some()) {
-                        self.open().map_err(|e| Cause::Send(e.into()))?;
+                        self.ensure_open().map_err(|e| Cause::Send(e.into()))?;
                     }
                     let start = *origin_ns.get_or_insert_with(|| self.clock.now_ns());
                     let end = plan.last().expect("final sequence deadline").0;
@@ -544,7 +564,7 @@ impl Output {
         }
         let packets = silence_packets(self.options.encoding, channels, group)?;
         if !packets.is_empty() {
-            self.open()?;
+            self.ensure_open()?;
         }
         for packet in packets {
             self.transmit(Prepared::Packet(packet))?;
@@ -553,17 +573,29 @@ impl Output {
     }
 
     pub fn closed(&self) -> bool {
-        self.closed
-            || self
-                .client
-                .as_ref()
-                .is_some_and(|c| c.worker_failure().is_some())
-            || matches!(&self.connection, Some(Connection::Native(c)) if c.worker_failure().is_some())
-            || matches!(&self.connection, Some(Connection::Group(c)) if c.failure().is_some())
+        self.closed || self.worker_failure().is_some()
+    }
+    /// The terminal worker or broadcast failure, if any, including after close.
+    pub fn worker_failure(&self) -> Option<Arc<crate::midi::Error>> {
+        match &self.connection {
+            Some(Connection::Group(group)) => group.failure(),
+            Some(Connection::Native(connection)) => connection
+                .worker_failure()
+                .map(|e| Arc::new(crate::midi::Error::Transport(e))),
+            _ => None,
+        }
+        .or_else(|| {
+            self.client
+                .as_ref()?
+                .worker_failure()
+                .map(|e| Arc::new(crate::midi::Error::Transport(e)))
+        })
+        .or_else(|| self.worker_failure.clone())
     }
     /// Cleanup covers held note counts, pitch bend, CC1/64/66/67 and channel/poly
-    /// pressure changed by confirmed sends. Other controller/program state is
-    /// left alone. The transport closes even if a cleanup send fails.
+    /// pressure changed by confirmed sends, with separate state for each UMP
+    /// group. Other controller/program state is left alone. The transport closes
+    /// even if a cleanup send fails.
     pub fn close(&mut self) -> crate::midi::Result<()> {
         transport::ensure_control_thread().map_err(crate::midi::Error::Transport)?;
         if self.closed {
@@ -572,10 +604,8 @@ impl Output {
         self.closed = true;
         let mut result = self.finish_mpe().map_err(io::Error::from);
         if self.connection.is_some() {
-            for message in std::mem::take(&mut self.state).cleanup() {
-                if let Err(error) = self.transmit(Prepared::Packet(Packet::Bytes(
-                    message.encode().expect("cleanup channels are resolved"),
-                ))) {
+            for packet in std::mem::take(&mut self.state).cleanup() {
+                if let Err(error) = self.transmit(Prepared::Packet(packet)) {
                     if result.is_ok() {
                         result = Err(error);
                     }
@@ -586,6 +616,7 @@ impl Output {
                 }
             }
         }
+        self.worker_failure = self.worker_failure();
         self.client = None;
         if let Some(connection) = self.connection.take() {
             let closed = connection.close().map_err(io::Error::from);
@@ -613,7 +644,7 @@ impl Output {
         }
         Ok(self.client.as_ref().expect("initialized output client"))
     }
-    fn open(&mut self) -> io::Result<()> {
+    fn ensure_open(&mut self) -> io::Result<()> {
         if self.closed {
             return Err(io::Error::new(
                 io::ErrorKind::NotConnected,
@@ -858,17 +889,12 @@ impl Output {
         let tracked = !matches!(connection, Connection::Group(_));
         match prepared {
             Prepared::Packet(packet) => {
-                if let Packet::Bytes(bytes) = &packet {
-                    if tracked {
-                        self.state
-                            .check_packets(std::iter::once(bytes.as_slice()))?;
-                    }
+                if tracked {
+                    self.state.check_packet(&packet)?;
                 }
                 connection.send(&packet).map_err(io::Error::from)?;
-                if let Packet::Bytes(bytes) = packet {
-                    if tracked {
-                        self.state.feed(&bytes)?;
-                    }
+                if tracked {
+                    self.state.feed_packet(&packet)?;
                 }
                 Ok(())
             }
@@ -1045,8 +1071,15 @@ pub fn silence_packets(
 pub struct OutputState {
     decoder: Decoder,
     outstanding: usize,
-    held: BTreeMap<(u8, u8), usize>,
-    resets: BTreeMap<(u8, u8, u8), AnyMessage>,
+    held: BTreeMap<(ChannelAddress, u8), usize>,
+    resets: BTreeMap<(ChannelAddress, u8, u8), AnyMessage>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct ChannelAddress {
+    group: Option<u8>,
+    channel: u8,
+    version: u8,
 }
 impl Default for OutputState {
     fn default() -> Self {
@@ -1084,101 +1117,156 @@ impl OutputState {
         }
         Ok(())
     }
+    pub fn check_packet(&self, packet: &Packet) -> io::Result<()> {
+        match packet {
+            Packet::Bytes(bytes) => self.check_packets(std::iter::once(bytes.as_slice())),
+            Packet::Ump(words) => self.check_ump(words),
+        }
+    }
+    pub fn check_ump(&self, words: &[u32]) -> io::Result<()> {
+        if words.len() > Self::HELD_LIMIT - self.outstanding {
+            self.clone().feed_ump(words)?;
+        }
+        Ok(())
+    }
+    pub fn feed_packet(&mut self, packet: &Packet) -> io::Result<()> {
+        match packet {
+            Packet::Bytes(bytes) => self.feed(bytes),
+            Packet::Ump(words) => self.feed_ump(words),
+        }
+    }
+    pub fn feed_ump(&mut self, mut words: &[u32]) -> io::Result<()> {
+        while let Some(&first) = words.first() {
+            let (packet, remaining) = words
+                .split_at_checked(crate::ump::word_count(first))
+                .ok_or_else(|| invalid("incomplete UMP packet"))?;
+            words = remaining;
+            if !matches!(first >> 28, 1 | 2 | 4) {
+                continue;
+            }
+            if let Ok(Payload::Message(message)) = crate::ump::decode(packet, false) {
+                self.track(message)?;
+            }
+        }
+        Ok(())
+    }
     pub fn feed(&mut self, bytes: &[u8]) -> io::Result<()> {
         if Self::complete_dump(bytes) {
             self.decoder.reset();
             return Ok(());
         }
         for item in self.decoder.feed(bytes) {
-            let DecodeItem::Message(message) = item else {
-                continue;
-            };
-            use AnyMessage::*;
-            match message {
-                NoteOn(m) if m.velocity() != 0 => {
-                    if self.outstanding == Self::HELD_LIMIT {
-                        return Err(invalid("held note limit exceeded"));
-                    }
-                    self.outstanding += 1;
-                    let count = self
-                        .held
-                        .entry((m.channel().expect("decoded channel"), m.note()))
-                        .or_default();
-                    *count += 1;
-                }
-                NoteOn(m) => self.release(m.channel().expect("decoded channel"), m.note()),
-                NoteOff(m) => self.release(m.channel().expect("decoded channel"), m.note()),
-                ControlChange(m) => {
-                    let channel = m.channel().expect("decoded channel");
-                    match m.controller() {
-                        120 | 123 => {
-                            self.held.retain(|(c, _), _| *c != channel);
-                            self.outstanding = self.held.values().sum();
-                        }
-                        121 => self.resets.retain(|(c, _, _), _| *c != channel),
-                        1 | 64 | 66 | 67 => self.reset(
-                            (channel, 0, m.controller()),
-                            m.value() != 0,
-                            ControlChange(m.with_value(0)?),
-                        ),
-                        _ => {}
-                    }
-                }
-                PitchBend(m) => self.reset(
-                    (m.channel().expect("decoded channel"), 1, 0),
-                    m.value() != 0,
-                    PitchBend(m.with_value(0)?),
-                ),
-                ChannelPressure(m) => self.reset(
-                    (m.channel().expect("decoded channel"), 2, 0),
-                    m.pressure() != 0,
-                    ChannelPressure(m.with_pressure(0)?),
-                ),
-                PolyPressure(m) => self.reset(
-                    (m.channel().expect("decoded channel"), 3, m.note()),
-                    m.pressure() != 0,
-                    PolyPressure(m.with_pressure(0)?),
-                ),
-                SystemReset(_) => {
-                    self.held.clear();
-                    self.outstanding = 0;
-                    self.resets.clear();
-                }
-                _ => {}
+            if let DecodeItem::Message(message) = item {
+                self.track(message)?;
             }
         }
         Ok(())
     }
-    fn release(&mut self, channel: u8, note: u8) {
-        if let Some(count) = self.held.get_mut(&(channel, note)) {
+    fn track(&mut self, message: AnyMessage) -> io::Result<()> {
+        use AnyMessage::*;
+        let group = message.group();
+        if matches!(message, SystemReset(_)) {
+            self.held.retain(|(address, _), _| address.group != group);
+            self.outstanding = self.held.values().sum();
+            self.resets
+                .retain(|(address, _, _), _| address.group != group);
+            return Ok(());
+        }
+        let Some(channel) = message.channel() else {
+            return Ok(());
+        };
+        let address = ChannelAddress {
+            group,
+            channel,
+            version: message.version(),
+        };
+        let same_channel =
+            |current: &ChannelAddress| current.group == group && current.channel == channel;
+        match message {
+            NoteOn(m) if m.version() == 2 || m.velocity() != 0 => {
+                if self.outstanding == Self::HELD_LIMIT {
+                    return Err(invalid("held note limit exceeded"));
+                }
+                self.outstanding += 1;
+                let count = self.held.entry((address, m.note())).or_default();
+                *count += 1;
+            }
+            NoteOn(m) => self.release(address, m.note()),
+            NoteOff(m) => self.release(address, m.note()),
+            ControlChange(m) => match m.controller() {
+                120 | 123 => {
+                    self.held.retain(|(a, _), _| !same_channel(a));
+                    self.outstanding = self.held.values().sum();
+                }
+                121 => self.resets.retain(|(a, _, _), _| !same_channel(a)),
+                1 | 64 | 66 | 67 => self.reset(
+                    (address, 0, m.controller()),
+                    m.value() != 0,
+                    ControlChange(m.with_value(0)?),
+                ),
+                _ => {}
+            },
+            PitchBend(m) => {
+                self.reset((address, 1, 0), m.value() != 0, PitchBend(m.with_value(0)?))
+            }
+            ChannelPressure(m) => self.reset(
+                (address, 2, 0),
+                m.pressure() != 0,
+                ChannelPressure(m.with_pressure(0)?),
+            ),
+            PolyPressure(m) => self.reset(
+                (address, 3, m.note()),
+                m.pressure() != 0,
+                PolyPressure(m.with_pressure(0)?),
+            ),
+            _ => {}
+        }
+        Ok(())
+    }
+    fn release(&mut self, address: ChannelAddress, note: u8) {
+        if let Some(count) = self.held.get_mut(&(address, note)) {
             self.outstanding -= 1;
             *count -= 1;
             if *count == 0 {
-                self.held.remove(&(channel, note));
+                self.held.remove(&(address, note));
             }
         }
     }
-    fn reset(&mut self, key: (u8, u8, u8), active: bool, message: AnyMessage) {
+    fn reset(&mut self, key: (ChannelAddress, u8, u8), active: bool, message: AnyMessage) {
         if active {
             self.resets.insert(key, message);
         } else {
             self.resets.remove(&key);
         }
     }
-    pub fn cleanup(self) -> impl Iterator<Item = AnyMessage> {
+    pub fn cleanup(self) -> impl Iterator<Item = Packet> {
+        use crate::ump::UmpValue;
         self.held
             .into_iter()
-            .flat_map(|((channel, note), count)| {
-                (0..count).map(move |_| {
-                    AnyMessage::NoteOff(
-                        messages::NoteOff::new(note.into())
-                            .expect("decoded note")
-                            .with_channel(channel.into())
-                            .expect("decoded channel"),
-                    )
-                })
+            .flat_map(|((address, note), count)| {
+                let off = if address.version == 2 {
+                    messages::NoteOff::new_midi2(note.into())
+                } else {
+                    messages::NoteOff::new(note.into())
+                };
+                let off = off
+                    .and_then(|m| m.with_channel(address.channel.into()))
+                    .expect("tracked note and channel");
+                let off = if let Some(group) = address.group {
+                    off.with_group(group.into()).expect("tracked group")
+                } else {
+                    off
+                };
+                std::iter::repeat_n(AnyMessage::NoteOff(off), count)
             })
             .chain(self.resets.into_values())
+            .map(|message| {
+                if message.group().is_some() {
+                    Packet::Ump(message.encode_words().expect("tracked UMP message"))
+                } else {
+                    Packet::Bytes(message.encode().expect("tracked MIDI 1 message"))
+                }
+            })
     }
 }
 fn nanoseconds(seconds: Rational) -> io::Result<u64> {
@@ -1815,7 +1903,15 @@ mod tests {
         state.feed(&dump).unwrap();
         state.feed(&[61, 100]).unwrap();
         state.feed(&[0xf0, 0x90, 62, 100, 0xf7]).unwrap();
-        let notes: Vec<_> = state.cleanup().map(|m| m.encode().unwrap()[1]).collect();
+        let notes: Vec<_> = state
+            .cleanup()
+            .map(|packet| {
+                let Packet::Bytes(bytes) = packet else {
+                    unreachable!()
+                };
+                bytes[1]
+            })
+            .collect();
         assert_eq!(notes, [60, 62]);
     }
 
@@ -1914,7 +2010,8 @@ mod tests {
             f.packets(),
             vec![
                 Packet::Ump(vec![0x4198_3c00, 1000 << 16]),
-                Packet::Ump(vec![0])
+                Packet::Ump(vec![0]),
+                Packet::Ump(vec![0x4188_3c00, 0]),
             ]
         );
     }
@@ -1976,6 +2073,31 @@ mod tests {
         assert_eq!(*deadlines.borrow(), [500_000_000]);
         assert!(output.client.is_none());
         assert!(output.connection.is_none());
+    }
+    #[test]
+    fn invalid_first_timestamp_does_not_discover_or_connect() {
+        let mut output = Output::new();
+        let crate::archive::Record::Event(event) = recorded(10, 60) else {
+            unreachable!();
+        };
+        let crate::archive::Record::Event(later) = recorded(20, 60) else {
+            unreachable!();
+        };
+        let error = output
+            .send_with(
+                [*event],
+                &PlaybackOptions {
+                    origin: later.timestamp().cloned(),
+                    ..Default::default()
+                },
+            )
+            .unwrap_err();
+        assert!(matches!(
+            error.cause,
+            crate::events::PlaybackCause::Source(_)
+        ));
+        assert_eq!(error.report.sent_events, 0);
+        assert!(output.client.is_none() && output.connection.is_none());
     }
     #[test]
     fn unified_send_concatenates_sources_and_reports_every_handoff() {
