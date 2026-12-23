@@ -1,6 +1,6 @@
 """Offline routing presentation. Importing this module starts no transport."""
 
-from . import messages, routing
+from . import messages, midi, routing
 from ._cli import RouteOptions, RoutePreview, emit
 
 
@@ -10,7 +10,9 @@ def configured_routes(config: RouteOptions, stream: str) -> list[routing.Route]:
             name=d,
             source=stream,
             destination=d,
-            encoding=config.encoding,
+            encoding=midi.Encoding.Midi1Bytes
+            if config.encoding == "bytes"
+            else midi.Encoding.Ump,
             channel=config.channel,
             group=config.group,
             remap_channel=config.remap_channel,
@@ -65,7 +67,7 @@ def run_preview(config: RoutePreview) -> int:
         {
             "dry_run": True,
             "complete": report.complete,
-            "problem": report.problem,
+            "problem": report.failure,
             "records": report.records,
             "omitted_examples": report.omitted_examples,
             "examples": [

@@ -9,7 +9,9 @@ relative to key 69. All other keys keep their pitches.
 ```python
 import middy as md
 
-source = md.Tuning(source=md.RatioTable(ratios=['1', '3/2', '2']), root_note=69)
+from ufor.tuning import RatioTable, Tuning
+
+source = Tuning(source=RatioTable(ratios=['1', '3/2', '2']), root_note=69)
 dump = md.tuning.bulk_dump(
     source,
     notes=[69, 70, 71],

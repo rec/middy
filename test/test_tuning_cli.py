@@ -9,7 +9,7 @@ import pytest
 pytest.importorskip("tyro", reason="install middy[cli]")
 pytest.importorskip("pydantic", reason="install middy[cli]")
 
-from middy import cli, codecs, events, messages, midi, testing, tuning
+from middy import cli, events, messages, midi, midi1, testing, tuning
 
 
 def invoke(args: list[str]) -> int:
@@ -44,7 +44,7 @@ def install(
     raw: bytes,
     fault: str = "",
 ) -> tuple[testing.Input, list[bytes], list[str]]:
-    receiver = testing.Input(stream="s", encoding="bytes")
+    receiver = testing.Input(stream="s", encoding=midi.Encoding.Midi1Bytes)
     sent: list[bytes] = []
     actions: list[str] = []
 
@@ -61,7 +61,7 @@ def install(
                 path.write_bytes(b"another writer")
 
         def send(self, message: messages.Message) -> None:
-            sent.append(codecs.encode(message))
+            sent.append(midi1.encode(message))
             if fault == "send":
                 raise midi.SendError("uncertain request")
             if fault == "input_loss":
@@ -72,8 +72,7 @@ def install(
     class InputClient:
         def __init__(self, **kwargs: object) -> None:
             assert (
-                kwargs["encoding"] == midi.Encoding.Bytes
-                and kwargs["run_in_subprocess"]
+                kwargs["encoding"] == midi.Encoding.Midi1Bytes and kwargs["subprocess"]
             )
 
         def ports(self) -> list[SimpleNamespace]:
@@ -86,8 +85,7 @@ def install(
     class OutputClient:
         def __init__(self, **kwargs: object) -> None:
             assert (
-                kwargs["encoding"] == midi.Encoding.Bytes
-                and kwargs["run_in_subprocess"]
+                kwargs["encoding"] == midi.Encoding.Midi1Bytes and kwargs["subprocess"]
             )
 
         def ports(self) -> list[SimpleNamespace]:
@@ -110,7 +108,7 @@ def install(
 
 def raw_reply(bank: int | None = None) -> bytes:
     if bank is not None:
-        return codecs.encode(
+        return midi1.encode(
             tuning.ScaleOctaveDump(
                 device_id=1,
                 bank=bank,
@@ -121,7 +119,7 @@ def raw_reply(bank: int | None = None) -> bytes:
                 ),
             )
         )
-    return codecs.encode(
+    return midi1.encode(
         tuning.BulkDump(
             device_id=1,
             program=2,

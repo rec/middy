@@ -147,7 +147,7 @@ impl AllDiagnostics {
     pub fn pending(&self) -> bool {
         self.pending.load(Ordering::Acquire) != 0
     }
-    pub fn last_message_time(&self) -> Option<std::time::Instant> {
+    pub fn last_packet_time(&self) -> Option<std::time::Instant> {
         *self.activity.lock().unwrap_or_else(|p| p.into_inner())
     }
     pub fn worker_failure(&self) -> Option<Error> {
@@ -336,7 +336,7 @@ impl Input {
                                 ));
                             } else {
                                 let before = decoder.decoder.pending();
-                                let values = decoder.decoder.feed(
+                                let values = decoder.decoder.feed_parts(
                                     &packet.packet,
                                     &source_clock,
                                     packet.timestamp_ns,

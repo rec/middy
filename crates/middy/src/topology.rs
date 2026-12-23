@@ -2,28 +2,38 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io;
 
+use crate::transport::Encoding;
+
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Endpoint {
     backend: String,
-    encoding: String,
+    encoding: Encoding,
     direction: String,
     backend_id: u64,
     name: String,
 }
 impl Endpoint {
+    /// Describe a discovery handle without retaining its owner or snapshot.
+    pub fn from_port(port: &crate::transport::Port, direction: &str) -> io::Result<Self> {
+        Self::new(
+            format!("{:?}", port.backend()),
+            port.backend().encoding(),
+            direction.into(),
+            port.backend_id(),
+            port.name().into(),
+        )
+    }
+
     pub fn new(
         backend: String,
-        encoding: String,
+        encoding: Encoding,
         direction: String,
         backend_id: u64,
         name: String,
     ) -> io::Result<Self> {
-        if backend.is_empty()
-            || !matches!(encoding.as_str(), "bytes" | "ump")
-            || !matches!(direction.as_str(), "input" | "output")
-        {
+        if backend.is_empty() || !matches!(direction.as_str(), "input" | "output") {
             return Err(invalid(
-                "nonempty backend, bytes/ump encoding and input/output direction required",
+                "nonempty backend and input/output direction required",
             ));
         }
         Ok(Self {
@@ -37,8 +47,8 @@ impl Endpoint {
     pub fn backend(&self) -> &str {
         &self.backend
     }
-    pub fn encoding(&self) -> &str {
-        &self.encoding
+    pub fn encoding(&self) -> Encoding {
+        self.encoding
     }
     pub fn direction(&self) -> &str {
         &self.direction

@@ -6,7 +6,7 @@ from pathlib import Path
 from types import TracebackType
 from typing import ClassVar, Literal, overload
 
-from . import archive, events, messages
+from . import archive, events, messages, metrics
 from ._resource import ResourceModel
 
 __version__: str
@@ -31,7 +31,7 @@ class ScanStatus:
     def worker_timeout(self) -> float | None: ...
 
 class Encoding:
-    Bytes: ClassVar[Encoding]
+    Midi1Bytes: ClassVar[Encoding]
     Ump: ClassVar[Encoding]
 
 class Backend:
@@ -57,7 +57,7 @@ class UmpPacket:
 
 def compiled_backends() -> list[Backend]: ...
 
-class MidiError(Exception): ...
+class MidiError(RuntimeError): ...
 class CapabilityError(MidiError): ...
 class InitError(MidiError): ...
 class PortInfoError(MidiError): ...
@@ -88,12 +88,12 @@ class CompoundSendError(SendError):
     @property
     def total_messages(self) -> int: ...
 
-class StateError(RuntimeError): ...
-class CallbackThreadError(RuntimeError): ...
-class NativePanicError(RuntimeError): ...
-class ResourceError(RuntimeError): ...
-class WorkerError(RuntimeError): ...
-class WorkerTimeoutError(TimeoutError): ...
+class StateError(MidiError): ...
+class CallbackThreadError(MidiError): ...
+class NativePanicError(MidiError): ...
+class ResourceError(MidiError): ...
+class WorkerError(MidiError): ...
+class WorkerTimeoutError(MidiError, TimeoutError): ...
 
 class Port:
     @property
@@ -115,6 +115,33 @@ class Port:
     def __eq__(self, other: object) -> bool: ...
     __hash__: ClassVar[None]
 
+type _Record = (
+    events.Clock
+    | archive.Stream
+    | messages.Message
+    | archive.Gap
+    | archive.Discontinuity
+    | archive.Metadata
+    | archive.Opaque
+)
+
+class Recording:
+    records: list[_Record]
+    report: archive.RecordingReport
+    def __init__(
+        self, *, records: list[_Record], report: archive.RecordingReport
+    ) -> None: ...
+    def __iter__(self) -> Iterator[_Record]: ...
+
+class AttachedRecording:
+    @property
+    def records(self) -> list[_Record] | None: ...
+    def take_records(self) -> list[_Record] | None: ...
+    @property
+    def failure(self) -> str | None: ...
+    @property
+    def pressure(self) -> metrics.Pressure | None: ...
+
 class Input[T = messages.Message | events.StreamDiagnostic](ResourceModel):
     raw: bool
     channel: int | tuple[int | None, ...] | None
@@ -124,7 +151,7 @@ class Input[T = messages.Message | events.StreamDiagnostic](ResourceModel):
     encoding: Encoding
     backend: Backend | None
     timestamps: TimestampMode
-    run_in_subprocess: bool
+    subprocess: bool
     subprocess_worker: Literal["python", "rust"]
     subprocess_executable: str | None
     timeout: float
@@ -137,10 +164,10 @@ class Input[T = messages.Message | events.StreamDiagnostic](ResourceModel):
         raw: Literal[True],
         channel: int | Iterable[int | None] | None = None,
         port: str | Iterable[str] | None = None,
-        encoding: Encoding = Encoding.Bytes,
+        encoding: Encoding = Encoding.Midi1Bytes,
         backend: Backend | None = None,
         timestamps: TimestampMode = TimestampMode.Absolute,
-        run_in_subprocess: bool = False,
+        subprocess: bool = False,
         subprocess_worker: Literal["python", "rust"] = "python",
         subprocess_executable: str | PathLike[str] | None = None,
         timeout: float | str = 5.0,
@@ -155,10 +182,10 @@ class Input[T = messages.Message | events.StreamDiagnostic](ResourceModel):
         raw: Literal[False] = False,
         channel: int | Iterable[int | None] | None = None,
         port: str | Iterable[str] | None = None,
-        encoding: Encoding = Encoding.Bytes,
+        encoding: Encoding = Encoding.Midi1Bytes,
         backend: Backend | None = None,
         timestamps: TimestampMode = TimestampMode.Absolute,
-        run_in_subprocess: bool = False,
+        subprocess: bool = False,
         subprocess_worker: Literal["python", "rust"] = "python",
         subprocess_executable: str | PathLike[str] | None = None,
         timeout: float | str = 5.0,
@@ -173,10 +200,10 @@ class Input[T = messages.Message | events.StreamDiagnostic](ResourceModel):
         raw: bool,
         channel: int | Iterable[int | None] | None = None,
         port: str | Iterable[str] | None = None,
-        encoding: Encoding = Encoding.Bytes,
+        encoding: Encoding = Encoding.Midi1Bytes,
         backend: Backend | None = None,
         timestamps: TimestampMode = TimestampMode.Absolute,
-        run_in_subprocess: bool = False,
+        subprocess: bool = False,
         subprocess_worker: Literal["python", "rust"] = "python",
         subprocess_executable: str | PathLike[str] | None = None,
         timeout: float | str = 5.0,
@@ -187,14 +214,7 @@ class Input[T = messages.Message | events.StreamDiagnostic](ResourceModel):
     def record(
         self,
         duration: float | str,
-    ) -> list[
-        events.Clock
-        | archive.Stream
-        | messages.Message
-        | archive.Gap
-        | archive.Discontinuity
-        | archive.Metadata
-    ]: ...
+    ) -> Recording: ...
     def ports(self) -> list[Port]: ...
     @property
     def worker_failure(self) -> Exception | None: ...
@@ -221,10 +241,10 @@ class Input[T = messages.Message | events.StreamDiagnostic](ResourceModel):
     ) -> Iterator[messages.Message]: ...
     @overload
     def __iter__(self) -> Iterator[messages.Message | events.ReceivedPacket]: ...
-    def with_errors(
+    def items(
         self,
     ) -> Generator[
-        messages.Message | events.ReceivedPacket | events.StreamDiagnostic | Exception,
+        messages.Message | events.ReceivedPacket | events.StreamDiagnostic,
         None,
         None,
     ]: ...
@@ -237,7 +257,7 @@ class Input[T = messages.Message | events.StreamDiagnostic](ResourceModel):
     @property
     def dropped_packets(self) -> int: ...
     @property
-    def last_message_time(self) -> float | None: ...
+    def last_packet_time(self) -> float | None: ...
     @property
     def failure(self) -> BaseException | None: ...
     @property
@@ -248,7 +268,7 @@ class Input[T = messages.Message | events.StreamDiagnostic](ResourceModel):
         timeout: float | str | None = None,
         cancel: events.Cancellation | None = None,
     ) -> T | None: ...
-    def start(
+    def start_recording(
         self,
         destination: str | PathLike[str] | None = None,
         *,
@@ -259,8 +279,10 @@ class Input[T = messages.Message | events.StreamDiagnostic](ResourceModel):
         record_limit: int = 128,
         byte_limit: int | str = 8_388_608,
         metrics: bool = False,
-    ) -> archive.Recorder: ...
-    def stop(self, *, timeout: float | str = 5.0) -> archive.RecordingReport: ...
+    ) -> AttachedRecording: ...
+    def stop_recording(
+        self, *, timeout: float | str = 5.0
+    ) -> archive.RecordingReport: ...
     def close(self) -> None: ...
 
 class Output(ResourceModel):
@@ -271,7 +293,7 @@ class Output(ResourceModel):
     port: str | tuple[str, ...] | None
     encoding: Encoding
     backend: Backend | None
-    run_in_subprocess: bool
+    subprocess: bool
     subprocess_worker: Literal["python", "rust"]
     subprocess_executable: str | None
     timeout: float
@@ -284,9 +306,9 @@ class Output(ResourceModel):
         sequence_limit: int = 65_536,
         sequence_byte_limit: int = 67_108_864,
         port: str | Iterable[str] | None = None,
-        encoding: Encoding = Encoding.Bytes,
+        encoding: Encoding = Encoding.Midi1Bytes,
         backend: Backend | None = None,
-        run_in_subprocess: bool = False,
+        subprocess: bool = False,
         subprocess_worker: Literal["python", "rust"] = "python",
         subprocess_executable: str | PathLike[str] | None = None,
         timeout: float | str = 5.0,
@@ -301,9 +323,6 @@ class Output(ResourceModel):
         | bytearray
         | memoryview
         | UmpPacket
-        | int
-        | float
-        | str
         | Iterable[object],
         origin: events.Timestamp | None = None,
         mappings: list[events.ClockMapping]
@@ -313,6 +332,9 @@ class Output(ResourceModel):
         allow_rounding: bool = False,
         metrics: bool = False,
     ) -> events.PlaybackReport: ...
+    def silence(
+        self, channels: Iterable[int] | None = None, *, group: int = 1
+    ) -> None: ...
     def ports(self) -> list[Port]: ...
     @property
     def worker_failure(self) -> Exception | None: ...

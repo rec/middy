@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 pub(crate) mod syx;
 
-pub const DEFAULT_LIMIT: usize = 1_048_576;
+pub const DEFAULT_PAYLOAD_LIMIT: usize = 1_048_576;
 
 /// Options for writing a complete file. The descriptor limit applies to middy archives.
 #[derive(Clone, Copy, Debug)]
@@ -26,7 +26,7 @@ impl From<bool> for WriteOptions {
     fn from(overwrite: bool) -> Self {
         Self {
             overwrite,
-            payload_limit: DEFAULT_LIMIT,
+            payload_limit: DEFAULT_PAYLOAD_LIMIT,
             descriptor_limit: DEFAULT_DESCRIPTOR_LIMIT,
         }
     }
@@ -145,7 +145,7 @@ impl Drop for PendingFile {
     }
 }
 
-pub fn invalid(offset: u64, reason: impl std::fmt::Display) -> io::Error {
+pub(crate) fn invalid(offset: u64, reason: impl std::fmt::Display) -> io::Error {
     io::Error::new(
         io::ErrorKind::InvalidData,
         format!("byte {offset}: {reason}"),
@@ -173,7 +173,7 @@ impl std::error::Error for ContextError {
 pub(crate) fn at_location(location: String, error: io::Error) -> io::Error {
     io::Error::new(error.kind(), ContextError { location, error })
 }
-pub struct Source<R> {
+pub(crate) struct Source<R> {
     pub inner: R,
     pub offset: u64,
     pub limit: usize,
@@ -234,9 +234,6 @@ impl<R: Read> Source<R> {
         Ok(b)
     }
 }
-pub fn write_all(w: &mut impl Write, bytes: &[u8]) -> io::Result<()> {
-    w.write_all(bytes)
-}
 
 /// A lossless file record. MIDI files begin with their header, followed by events.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -294,7 +291,7 @@ pub struct Reader<R = std::io::BufReader<std::fs::File>> {
     input: Input<R>,
     header: Option<crate::smf::Header>,
     complete: bool,
-    problem: Option<String>,
+    failure: Option<String>,
     started: bool,
     limit: usize,
 }
@@ -302,7 +299,7 @@ impl Reader {
     pub fn open(path: impl AsRef<std::path::Path>) -> io::Result<Self> {
         Self::new(
             std::io::BufReader::new(std::fs::File::open(path)?),
-            DEFAULT_LIMIT,
+            DEFAULT_PAYLOAD_LIMIT,
             false,
         )
     }
@@ -358,7 +355,7 @@ impl<R: Read> Reader<R> {
             input,
             header,
             complete: false,
-            problem: None,
+            failure: None,
             started: false,
             limit,
         })
@@ -366,8 +363,8 @@ impl<R: Read> Reader<R> {
     pub fn complete(&self) -> bool {
         self.complete
     }
-    pub fn problem(&self) -> Option<&str> {
-        self.problem.as_deref()
+    pub fn failure(&self) -> Option<&str> {
+        self.failure.as_deref()
     }
 }
 impl<R: Read> Iterator for Reader<R> {
@@ -381,15 +378,15 @@ impl<R: Read> Iterator for Reader<R> {
             Input::Archive(reader) => {
                 let result = reader.next().map(|v| v.map(Record::Archive));
                 self.complete = reader.complete;
-                self.problem = reader.problem.clone();
+                self.failure = reader.failure.clone();
                 result
             }
             Input::Smf(reader) => {
                 let result = reader.next().map(|v| v.map(Record::Event));
                 if let Some(Err(error)) = &result {
-                    self.problem = Some(error.to_string());
+                    self.failure = Some(error.to_string());
                 }
-                if result.is_none() && self.problem.is_none() {
+                if result.is_none() && self.failure.is_none() {
                     self.complete = true;
                 }
                 result
@@ -403,9 +400,9 @@ impl<R: Read> Iterator for Reader<R> {
                     })
                 });
                 if let Some(Err(error)) = &result {
-                    self.problem = Some(error.to_string());
+                    self.failure = Some(error.to_string());
                 }
-                if result.is_none() && self.problem.is_none() {
+                if result.is_none() && self.failure.is_none() {
                     self.complete = true;
                 }
                 result
@@ -413,9 +410,9 @@ impl<R: Read> Iterator for Reader<R> {
             Input::Clip(reader) => {
                 let result = reader.next().map(|v| v.map(Record::Clip));
                 if let Some(Err(error)) = &result {
-                    self.problem = Some(error.to_string());
+                    self.failure = Some(error.to_string());
                 }
-                if result.is_none() && self.problem.is_none() {
+                if result.is_none() && self.failure.is_none() {
                     self.complete = true;
                 }
                 result
@@ -620,7 +617,7 @@ impl Writer {
             .write(true)
             .create_new(true)
             .open(path)?;
-        Self::new(file, extension, DEFAULT_LIMIT)
+        Self::new(file, extension, DEFAULT_PAYLOAD_LIMIT)
     }
 }
 fn path_extension(path: &Path) -> &str {

@@ -5,7 +5,7 @@ from __future__ import annotations
 from ufor import scala
 from ufor.tuning import Tuning
 
-from . import codecs, file_io
+from . import files, midi1
 from ._cli import UforExport, emit
 
 
@@ -39,8 +39,8 @@ def run_ufor(config: UforExport) -> int:
         "selected_keys": len(notes),
         "converted_keys": converted,
     }
-    wire = codecs.encode(dump)
-    with file_io.Writer(config.destination) as destination:
+    wire = midi1.encode(dump)
+    with files.Writer(config.destination) as destination:
         destination.write(dump)
     data.update(
         {

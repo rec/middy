@@ -1,7 +1,7 @@
 """Caller-driven test connections. Receive never waits or advances a clock."""
 
 from types import TracebackType
-from typing import Literal, Self
+from typing import Self
 
 from . import events, messages, midi
 
@@ -9,6 +9,8 @@ class ManualClock:
     def __init__(self, *, now_ns: int | str = 0) -> None: ...
     @property
     def now_ns(self) -> int: ...
+    @property
+    def deadlines_ns(self) -> list[int]: ...
     def advance(self, nanoseconds: int | str) -> None: ...
 
 class Input:
@@ -16,7 +18,7 @@ class Input:
         self,
         *,
         stream: str,
-        encoding: Literal["bytes", "ump"] = "bytes",
+        encoding: midi.Encoding = midi.Encoding.Midi1Bytes,
         packet_limit: int = 128,
         event_limit: int = 128,
         byte_limit: int | str = 8_388_608,
@@ -73,17 +75,21 @@ class InputReport:
     @property
     def failure(self) -> str | None: ...
 
-class Output:
+class Output(midi.Output):
     def __init__(
         self,
         *,
-        encoding: Literal["bytes", "ump"] = "bytes",
+        encoding: midi.Encoding = midi.Encoding.Midi1Bytes,
         packet_limit: int = 128,
         byte_limit: int | str = 8_388_608,
+        clock: ManualClock | None = None,
+        channel: int | None = None,
+        bpm: int | float | str | None = None,
+        sequence_limit: int = 65_536,
+        sequence_byte_limit: int = 67_108_864,
     ) -> None: ...
-    def send(
-        self, value: messages.Message | bytes | bytearray | memoryview | midi.UmpPacket
-    ) -> None: ...
+    @property
+    def clock(self) -> ManualClock: ...
     def fail_next_send(
         self, *, accepted: bool = False, reason: str = "simulated send failure"
     ) -> None: ...
@@ -96,12 +102,6 @@ class Output:
     def closed(self) -> bool: ...
     def snapshot(self) -> OutputReport: ...
     def __enter__(self) -> Self: ...
-    def __exit__(
-        self,
-        kind: type[BaseException] | None,
-        value: BaseException | None,
-        traceback: TracebackType | None,
-    ) -> None: ...
 
 class OutputReport:
     @property
@@ -116,3 +116,33 @@ class OutputReport:
     def closed(self) -> bool: ...
     @property
     def failure(self) -> str | None: ...
+
+class _PacketOutput:
+    def __init__(
+        self,
+        *,
+        encoding: midi.Encoding = midi.Encoding.Midi1Bytes,
+        packet_limit: int = 128,
+        byte_limit: int | str = 8_388_608,
+    ) -> None: ...
+    def send(self, packet: bytes | midi.UmpPacket) -> None: ...
+    def send_byte_batch(self, packets: tuple[bytes, ...]) -> None: ...
+    def send_cleanup(self, message: messages.Message) -> None: ...
+    def send_mpe(
+        self,
+        message: messages.Message,
+        prepared: bytes | midi.UmpPacket | tuple[bytes, ...],
+        start: int | None,
+        end: bool,
+    ) -> None: ...
+    def finish_mpe(self) -> None: ...
+    def fail_next_send(self, *, accepted: bool, reason: str) -> None: ...
+    def take_packet(self) -> bytes | midi.UmpPacket | None: ...
+    def drain_packets(self) -> list[bytes | midi.UmpPacket]: ...
+    def close(self) -> None: ...
+    @property
+    def closed(self) -> bool: ...
+    @property
+    def worker_failure(self) -> None: ...
+    def snapshot(self) -> OutputReport: ...
+    def __enter__(self) -> Self: ...

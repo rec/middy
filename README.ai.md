@@ -13,14 +13,21 @@ follows every match, including future connections. Python stores pattern and
 channel collections as tuples. Channel 1 accepts only messages on channel 1.
 Use `channel=(1, None)` to include messages without a channel. Choose
 `md.Encoding.Ump` for UMP transport on a compatible backend. For MIDI 1 byte
-routes use `encoding="bytes"`.
+routes use `encoding=md.Encoding.Midi1Bytes`.
+
+A `Port` belongs to the client and discovery snapshot that produced it. Use
+`md.topology.Endpoint.from_port(port)` to compare observations across scans.
+Rust takes the direction as a second argument, for example
+`middy::topology::Endpoint::from_port(&port, "input")?`. Use
+`events.PortInfo.from_port(port)` to describe a new source in a recording.
+Each call assigns a fresh identity. Neither description can open a connection.
 
 A Rust callback runs serially. Close waits for it to return. Move lengthy work
 to another thread and avoid waiting for close from inside a callback.
 
 ## Recording and copying
 
-In memory, `start()` retains up to 128 records including declarations and
+In memory, `start_recording()` retains up to 128 records including declarations and
 8 MiB by default. File recording uses those limits for pending writes. The
 duration shortcut raises the record count to 65,536. See the [recording
 examples](doc/archive-format.md) for sizing and reporting incomplete takes. For
@@ -56,9 +63,9 @@ with md.Reader("damaged.middy") as reader, md.Writer("salvage.middy") as writer:
         except StopIteration:
             break
         except OSError:
-            if reader.problem is None:
+            if reader.failure is None:
                 raise
-            writer.finish(complete=False, reason=reader.problem)
+            writer.finish(complete=False, reason=reader.failure)
             break
         writer.write(record)
 ```
@@ -70,6 +77,30 @@ structural completion from recorded gaps.
 
 Python readers let you correct invalid merge or timing options before reading.
 Once a view takes the cursor, reopen the file if seeking or decoding fails.
+The caller closes the reader, including after playback fails or is cancelled.
+
+## Playback failures
+
+Use `Rest` for a delay in a sequence. Bare numbers and strings are rejected.
+Both languages report the number of successfully sent events even when a
+later send fails. A device may have received the event that caused the error.
+
+```python
+with md.Output() as out:
+    try:
+        out.send(md.Note("500 ms", 60), md.Rest("100 ms"))
+    except md.PlaybackError as error:
+        print(error.report.sent_events, error.__cause__)
+        raise
+```
+
+In Rust inspect `error.report.sent_events` and `error.cause`. In Python
+`md.MidiError` catches Middy's operational errors, including playback and
+worker failures. Cancellation returns a report with `cancelled` set.
+
+To silence a synth explicitly, call `out.silence()`. This sends All Sound Off
+on all 16 channels, including notes played by other sources. Select channels
+with `out.silence([1, 2])` or `out.silence_with([1, 2], 1)?` in Rust.
 
 ## Replaying several clocks
 
@@ -91,7 +122,7 @@ object to reconnect. Context managers close too. Body and close failures are pre
 health or a reservation against another thread closing it.
 Python output close waits for an in-progress open to finish and retires the
 resulting connection. A second `send()` on the same Python output raises
-`StateError` while a send is active. Rust requires exclusive mutable access to
+`PlaybackError` caused by `StateError` while a send is active. Rust requires exclusive mutable access to
 the output for the whole send.
 
 Every failed open that enters the Rust transport invalidates the client,
@@ -103,13 +134,13 @@ clock after opening also discards that worker.
 Input silence does not identify unplugging, rebooting, unresponsiveness or an
 idle device. A failed send can already have changed physical state.
 
-With `run_in_subprocess=True`, each client has a separate child process
+With `subprocess=True`, each client has a separate child process
 owning its native transport. The worker protocol, deadlines, loss accounting
 and process cleanup are implemented in Rust and shared by both APIs. Inputs and outputs default to
-`run_in_subprocess=False`. Input callbacks run in the parent. Native operation deadlines
+`subprocess=False`. Input callbacks run in the parent. Native operation deadlines
 terminate a failed child; native errors, crashes and timeouts invalidate that
 client without automatically reopening it. `worker_failure` reports a known
-worker failure, not endpoint health. `run_in_subprocess=False` uses the same Rust
+worker failure, not endpoint health. `subprocess=False` uses the same Rust
 transport in-process with fewer resources and no native-operation deadline.
 An in-process driver can hold startup, discovery, send, source health checks,
 or explicit close indefinitely. A stuck scan also delays the first snapshot
@@ -125,7 +156,7 @@ Python uses its current interpreter or searches PATH for `middy-worker`.
 No application main guard is needed, and neither launcher maintains a second
 transport implementation.
 
-Rust clients enable the same transport with `with_run_in_subprocess(true)?`.
+Rust clients enable the same transport with `with_subprocess(true)?`.
 `with_subprocess_options(SubprocessOptions { ... })?` configures the worker
 program, arguments and operation timeout (five seconds by default). These settings
 must be selected before discovery or connection. In-process remains the default;
@@ -165,7 +196,7 @@ forbidden from callbacks and error hooks, including operations on other clients.
 No internal Rust lock is held while calling user code. A callback must not wait
 for its closer or a lock/queue held by its closer. Arbitrary Python or extension
 code cannot be forcibly cancelled; callback draining can wait indefinitely.
-`last_message_time` records local host monotonic time at raw packet ingress,
+`last_packet_time` records local host monotonic time at raw packet ingress,
 before channel filtering, independently of receiving or callbacks. Python uses
 monotonic seconds and Rust uses Instant. It survives close and remains separate
 from optional native MIDI timestamps.

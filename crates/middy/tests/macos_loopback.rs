@@ -11,7 +11,7 @@ use std::time::Duration;
 #[ignore = "requires authorization to create CoreMIDI virtual ports"]
 fn virtual_ports_preserve_byte_and_native_ump_packets() {
     for (encoding, packet) in [
-        (Encoding::Bytes, Packet::Bytes(vec![0x90, 60, 100])),
+        (Encoding::Midi1Bytes, Packet::Bytes(vec![0x90, 60, 100])),
         (Encoding::Ump, Packet::Ump(vec![0x40903c00, 0xc0000000])),
     ] {
         for timestamps in [TimestampMode::Absolute, TimestampMode::Off] {

@@ -50,6 +50,7 @@ def test_binding_error_categories_keep_their_builtin_bases(
 ) -> None:
     instance = error("failure detail")
     assert isinstance(instance, base)
+    assert isinstance(instance, midi.MidiError)
     assert str(instance) == "failure detail"
     assert error.__module__ == "middy.midi"
 
@@ -86,13 +87,13 @@ def test_client_initialization_is_deferred_until_discovery(
     from middy import _native
 
     monkeypatch.setattr(_native, client_type.__name__, fail_initialization)
-    unopened = client_type(run_in_subprocess=run_in_subprocess)
+    unopened = client_type(subprocess=run_in_subprocess)
     assert unopened.worker_failure is None
     unopened.close()
     assert unopened.closed
     with pytest.raises(midi.StateError):
         unopened.ports()
-    client = client_type(run_in_subprocess=run_in_subprocess)
+    client = client_type(subprocess=run_in_subprocess)
     with pytest.raises(midi.InitError, match="initialization attempted"):
         client.ports()
 
@@ -112,22 +113,17 @@ def test_root_exports_public_modules_curated_classes_and_functions() -> None:
     for n in set(md.__all__) - modules:
         value = getattr(md, n)
         assert isinstance(value, type) or n in {
-            "dump_sysex",
-            "scan_status",
-            "set_scan_interval",
             "write",
         }
         assert getattr(import_module(value.__module__), value.__name__) is value
     assert md.Input is md.midi.Input
     assert md.Output is md.midi.Output
     assert md.Note is md.messages.Note
-    assert md.Reader is md.file_io.Reader
-    assert md.Writer is md.file_io.Writer
-    assert md.write is md.file_io.write
-    assert md.dump_sysex is md.sysex.dump_sysex
-    assert md.set_scan_interval is md.midi.set_scan_interval
+    assert md.Reader is md.files.Reader
+    assert md.Writer is md.files.Writer
+    assert md.write is md.files.write
     assert not hasattr(md, "dump") and not hasattr(md.sysex, "dump")
-    assert md.Route is md.routing.Route
+    assert not hasattr(md, "Route") and not hasattr(md, "Tuning")
     assert md.ParameterStep is md.messages.ParameterStep
     assert not hasattr(md, "decode") and not hasattr(md, "run")
     assert not hasattr(md, "Tracker") and not hasattr(md, "Session")

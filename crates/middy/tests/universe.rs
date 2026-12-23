@@ -2,7 +2,7 @@ use middy::controls::{ControlInterpreter, ParameterFamily};
 use middy::events::Payload;
 use middy::messages::{AnyMessage, ControlChange, ProgramChange};
 use middy::messages::{Message, NoteOn, ParameterController, SysEx};
-use middy::universe::{CacheOptions, Category, Retention, Scope, Universe};
+use middy::state::{Category, Retention, RetentionOptions, Scope, Tracker};
 
 fn cc(controller: i64, value: i64) -> Payload {
     Payload::Message(AnyMessage::ControlChange(
@@ -17,7 +17,7 @@ fn cc(controller: i64, value: i64) -> Payload {
 fn retention_preserves_partial_parameters_and_observations() {
     let scope = Scope::new(None, 1).unwrap();
     for retention in [Retention::Full, Retention::Minimum] {
-        let mut cache = Universe::new(CacheOptions {
+        let mut cache = Tracker::new(RetentionOptions {
             default: retention,
             ..Default::default()
         });
@@ -62,15 +62,14 @@ fn retention_preserves_partial_parameters_and_observations() {
 #[test]
 fn policies_resolve_and_optional_values_are_omitted() {
     let scope = Scope::new(None, 1).unwrap();
-    let mut options = CacheOptions {
-        default: Retention::Minimum,
-        universe: Some(Retention::Full),
+    let mut options = RetentionOptions {
+        default: Retention::Full,
         ..Default::default()
     };
     options
         .categories
         .insert(Category::Performance, Retention::Minimum);
-    let mut cache = Universe::new(options);
+    let mut cache = Tracker::new(options);
     assert_eq!(cache.effective(Category::Controls), Retention::Full);
     cache.feed(&cc(7, 0), Some(0)).unwrap();
     assert_eq!(
@@ -88,7 +87,7 @@ fn policies_resolve_and_optional_values_are_omitted() {
 
 #[test]
 fn native_group_values_and_program_banks_remain_independent() {
-    let mut cache = Universe::default();
+    let mut cache = Tracker::default();
     let plain = Scope::new(None, 1).unwrap();
     let grouped = Scope::new(Some(2), 1).unwrap();
     let native = Scope::new(Some(2), 2).unwrap();
@@ -162,7 +161,7 @@ fn native_group_values_and_program_banks_remain_independent() {
 
 #[test]
 fn notes_tuning_and_timecode_use_existing_decoders() {
-    let mut cache = Universe::default();
+    let mut cache = Tracker::default();
     let scope = Scope::new(None, 1).unwrap();
     cache.feed(&cc(88, 5), Some(0)).unwrap();
     cache
@@ -235,7 +234,7 @@ fn notes_tuning_and_timecode_use_existing_decoders() {
 
 #[test]
 fn observations_keep_universe_indexes_across_interleaved_groups() {
-    let mut cache = Universe::default();
+    let mut cache = Tracker::default();
     let grouped = |controller, value| {
         Payload::Message(AnyMessage::ControlChange(
             ControlChange::new(controller, value)

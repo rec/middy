@@ -1,4 +1,5 @@
 //! Frozen Python discovery observations, independent of native client startup.
+use crate::packets::Encoding;
 use middy::topology;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
@@ -9,17 +10,28 @@ struct Endpoint {
 }
 #[pymethods]
 impl Endpoint {
+    #[staticmethod]
+    fn from_port(port: &crate::ports::Port) -> PyResult<Self> {
+        Self::new(
+            format!("{:?}", port.backend.native()),
+            port.backend.native().encoding().into(),
+            if port.input { "input" } else { "output" }.into(),
+            port.backend_id,
+            port.name.clone(),
+        )
+    }
+
     #[new]
     #[pyo3(signature=(*,backend,encoding,direction,backend_id,name))]
     fn new(
         backend: String,
-        encoding: String,
+        encoding: Encoding,
         direction: String,
         backend_id: u64,
         name: String,
     ) -> PyResult<Self> {
         Ok(Self {
-            value: topology::Endpoint::new(backend, encoding, direction, backend_id, name)
+            value: topology::Endpoint::new(backend, encoding.native(), direction, backend_id, name)
                 .map_err(error)?,
         })
     }
@@ -28,8 +40,8 @@ impl Endpoint {
         self.value.backend()
     }
     #[getter]
-    fn encoding(&self) -> &str {
-        self.value.encoding()
+    fn encoding(&self) -> Encoding {
+        self.value.encoding().into()
     }
     #[getter]
     fn direction(&self) -> &str {

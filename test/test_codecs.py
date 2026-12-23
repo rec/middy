@@ -7,7 +7,7 @@ from typing import cast
 
 import pytest
 
-from middy import codecs, messages
+from middy import messages, midi1
 
 
 def wire_vectors() -> Iterator[tuple[messages.Message, bytes]]:
@@ -35,18 +35,18 @@ def wire_vectors() -> Iterator[tuple[messages.Message, bytes]]:
         yield constructor(**arguments), bytes.fromhex(wire)
 
 
-def observations(items: list[messages.Message | codecs.Diagnostic]) -> list[object]:
+def observations(items: list[messages.Message | midi1.Diagnostic]) -> list[object]:
     return [
-        (i.kind, i.offset, i.byte) if isinstance(i, codecs.Diagnostic) else i
+        (i.kind, i.offset, i.byte) if isinstance(i, midi1.Diagnostic) else i
         for i in items
     ]
 
 
 def test_shared_wire_vectors_encode_and_decode_with_every_two_part_split() -> None:
     for m, b in wire_vectors():
-        assert codecs.encode(m) == b
+        assert midi1.encode(m) == b
         for s in range(len(b) + 1):
-            decoder = codecs.Decoder()
+            decoder = midi1.Decoder()
             assert decoder.feed(b[:s]) + decoder.feed(b[s:]) == [m]
             assert decoder.finish() == []
 
@@ -168,16 +168,16 @@ def test_message_ranges_are_checked_in_construction_and_replacement(
 
 
 def test_running_status_and_all_realtime_statuses_preserve_partial_messages() -> None:
-    decoder = codecs.Decoder()
+    decoder = midi1.Decoder()
     assert decoder.feed(b"\x90\x3c") == []
     events = decoder.feed(b"\xf8\xf9\xfa\xfb\xfc\xfd\xfe\xff\x64\x3d\x00")
     assert observations(events) == [
         messages.TimingClock(),
-        (codecs.DiagnosticKind.UndefinedStatus, 3, 0xF9),
+        (midi1.DiagnosticKind.UndefinedStatus, 3, 0xF9),
         messages.Start(),
         messages.Continue(),
         messages.Stop(),
-        (codecs.DiagnosticKind.UndefinedStatus, 7, 0xFD),
+        (midi1.DiagnosticKind.UndefinedStatus, 7, 0xFD),
         messages.ActiveSensing(),
         messages.SystemReset(),
         messages.NoteOn(channel=1, note=60, velocity=100),
@@ -187,27 +187,27 @@ def test_running_status_and_all_realtime_statuses_preserve_partial_messages() ->
 
 
 def test_common_and_reserved_statuses_clear_running_status_and_recover() -> None:
-    decoder = codecs.Decoder()
+    decoder = midi1.Decoder()
     events = decoder.feed(
         bytes.fromhex("90 3c c0 07 f4 01 f5 02 f7 f1 7f 03 f2 01 02 f6")
     )
     assert observations(events) == [
-        (codecs.DiagnosticKind.InterruptedMessage, 2, 0xC0),
+        (midi1.DiagnosticKind.InterruptedMessage, 2, 0xC0),
         messages.ProgramChange(channel=1, program=8),
-        (codecs.DiagnosticKind.UndefinedStatus, 4, 0xF4),
-        (codecs.DiagnosticKind.UnexpectedData, 5, 1),
-        (codecs.DiagnosticKind.UndefinedStatus, 6, 0xF5),
-        (codecs.DiagnosticKind.UnexpectedData, 7, 2),
-        (codecs.DiagnosticKind.UnexpectedEnd, 8, 0xF7),
+        (midi1.DiagnosticKind.UndefinedStatus, 4, 0xF4),
+        (midi1.DiagnosticKind.UnexpectedData, 5, 1),
+        (midi1.DiagnosticKind.UndefinedStatus, 6, 0xF5),
+        (midi1.DiagnosticKind.UnexpectedData, 7, 2),
+        (midi1.DiagnosticKind.UnexpectedEnd, 8, 0xF7),
         messages.QuarterFrame(message_type=7, value=15),
-        (codecs.DiagnosticKind.UnexpectedData, 11, 3),
+        (midi1.DiagnosticKind.UnexpectedData, 11, 3),
         messages.SongPosition(position=257),
         messages.TuneRequest(),
     ]
 
 
 def test_one_data_byte_running_status_ends_at_system_common() -> None:
-    decoder = codecs.Decoder()
+    decoder = midi1.Decoder()
     assert observations(
         decoder.feed(bytes.fromhex("cf 7f 00 df 00 7f f2 00 01 02"))
     ) == [
@@ -216,12 +216,12 @@ def test_one_data_byte_running_status_ends_at_system_common() -> None:
         messages.ChannelPressure(channel=16, pressure=0),
         messages.ChannelPressure(channel=16, pressure=127),
         messages.SongPosition(position=128),
-        (codecs.DiagnosticKind.UnexpectedData, 9, 2),
+        (midi1.DiagnosticKind.UnexpectedData, 9, 2),
     ]
 
 
 def test_sysex_limit_is_exact_and_overflow_never_emits_a_truncated_payload() -> None:
-    decoder = codecs.Decoder(sysex_limit=2)
+    decoder = midi1.Decoder(sysex_limit=2)
     assert decoder.feed(b"\xf0\x01") == []
     assert decoder.feed(b"\xf8\x02\xf7") == [
         messages.TimingClock(),
@@ -229,7 +229,7 @@ def test_sysex_limit_is_exact_and_overflow_never_emits_a_truncated_payload() -> 
     ]
     assert decoder.feed(b"\xf0\x01\x02") == []
     assert observations(decoder.feed(b"\x03\x04\xf8\x05\xf7\xf0\x06\xf7")) == [
-        (codecs.DiagnosticKind.SysExTooLarge, 8, 3),
+        (midi1.DiagnosticKind.SysExTooLarge, 8, 3),
         messages.TimingClock(),
         messages.SysEx(data=b"\x06"),
     ]
@@ -237,33 +237,33 @@ def test_sysex_limit_is_exact_and_overflow_never_emits_a_truncated_payload() -> 
 
 
 def test_oversized_sysex_finish_does_not_repeat_the_overflow_diagnostic() -> None:
-    decoder = codecs.Decoder(sysex_limit=1)
+    decoder = midi1.Decoder(sysex_limit=1)
     assert observations(decoder.feed(b"\xf0\x01\x02")) == [
-        (codecs.DiagnosticKind.SysExTooLarge, 2, 2),
+        (midi1.DiagnosticKind.SysExTooLarge, 2, 2),
     ]
     assert decoder.finish() == []
     assert decoder.feed(b"\xf0\x03\xf7") == [messages.SysEx(data=b"\x03")]
 
 
 def test_reserved_realtime_and_reset_preserve_sysex_payload() -> None:
-    decoder = codecs.Decoder(sysex_limit=2)
+    decoder = midi1.Decoder(sysex_limit=2)
     assert observations(decoder.feed(b"\xf0\x01\xf9\xff\xfd\x02\xf7")) == [
-        (codecs.DiagnosticKind.UndefinedStatus, 2, 0xF9),
+        (midi1.DiagnosticKind.UndefinedStatus, 2, 0xF9),
         messages.SystemReset(),
-        (codecs.DiagnosticKind.UndefinedStatus, 4, 0xFD),
+        (midi1.DiagnosticKind.UndefinedStatus, 4, 0xFD),
         messages.SysEx(data=b"\x01\x02"),
     ]
 
 
 def test_nested_and_interrupted_sysex_restart_at_the_new_status() -> None:
-    decoder = codecs.Decoder(sysex_limit=1)
+    decoder = midi1.Decoder(sysex_limit=1)
     assert observations(
         decoder.feed(bytes.fromhex("f0 01 f0 02 90 3c 01 f0 01 02 c0 00"))
     ) == [
-        (codecs.DiagnosticKind.InterruptedSysEx, 2, 0xF0),
-        (codecs.DiagnosticKind.InterruptedSysEx, 4, 0x90),
+        (midi1.DiagnosticKind.InterruptedSysEx, 2, 0xF0),
+        (midi1.DiagnosticKind.InterruptedSysEx, 4, 0x90),
         messages.NoteOn(channel=1, note=60, velocity=1),
-        (codecs.DiagnosticKind.SysExTooLarge, 9, 2),
+        (midi1.DiagnosticKind.SysExTooLarge, 9, 2),
         messages.ProgramChange(channel=1, program=1),
     ]
     assert decoder.finish() == []
@@ -273,34 +273,34 @@ def test_nested_and_interrupted_sysex_restart_at_the_new_status() -> None:
     "wire", [b"\x90", b"\x90\x3c", b"\xf1", b"\xf2\x01", b"\xf0\x7d"]
 )
 def test_finish_reports_truncation_once_and_clears_stream_state(wire: bytes) -> None:
-    decoder = codecs.Decoder()
+    decoder = midi1.Decoder()
     assert decoder.feed(wire) == []
     kind = (
-        codecs.DiagnosticKind.TruncatedSysEx
+        midi1.DiagnosticKind.TruncatedSysEx
         if wire[0] == 0xF0
-        else codecs.DiagnosticKind.TruncatedMessage
+        else midi1.DiagnosticKind.TruncatedMessage
     )
     assert observations(decoder.finish()) == [(kind, len(wire), None)]
     assert decoder.finish() == []
     assert observations(decoder.feed(b"\x01")) == [
-        (codecs.DiagnosticKind.UnexpectedData, len(wire), 1)
+        (midi1.DiagnosticKind.UnexpectedData, len(wire), 1)
     ]
 
 
 def test_reset_after_observed_loss_discards_running_status_and_partial_sysex() -> None:
-    decoder = codecs.Decoder(sysex_limit=1)
+    decoder = midi1.Decoder(sysex_limit=1)
     for b in (b"\x90\x3c", b"\xf0\x01", b"\xf0\x01\x02"):
         decoder.feed(b)
         decoder.reset()
         assert decoder.finish() == []
-        assert all(isinstance(i, codecs.Diagnostic) for i in decoder.feed(b"\x01\x02"))
+        assert all(isinstance(i, midi1.Diagnostic) for i in decoder.feed(b"\x01\x02"))
         assert decoder.feed(b"\x90\x3c\x01") == [
             messages.NoteOn(channel=1, note=60, velocity=1)
         ]
 
 
 def test_byte_buffers_are_snapshotted_and_invalid_input_does_not_change_state() -> None:
-    decoder = codecs.Decoder()
+    decoder = midi1.Decoder()
     assert decoder.feed(bytearray(b"\x90\x3c")) == []
     assert decoder.feed(b"") == []
     for d in ("text", [1], memoryview(b"abcd").cast("B", (2, 2))):
@@ -316,9 +316,9 @@ def test_byte_buffers_are_snapshotted_and_invalid_input_does_not_change_state() 
 
 
 def test_diagnostics_are_frozen_values_and_not_constructible() -> None:
-    first = codecs.Decoder().feed(b"\x01")[0]
-    second = codecs.Decoder().feed(b"\x01")[0]
-    assert isinstance(first, codecs.Diagnostic)
+    first = midi1.Decoder().feed(b"\x01")[0]
+    second = midi1.Decoder().feed(b"\x01")[0]
+    assert isinstance(first, midi1.Diagnostic)
     assert first == second and hash(first) == hash(second)
     assert first != object()
     assert (
@@ -328,17 +328,17 @@ def test_diagnostics_are_frozen_values_and_not_constructible() -> None:
     with pytest.raises(AttributeError):
         first.offset = 7  # ty: ignore[invalid-assignment]
     with pytest.raises(TypeError):
-        codecs.Diagnostic()
+        midi1.Diagnostic()
 
 
 def test_codec_settings_and_encoder_reject_invalid_types() -> None:
-    assert codecs.Decoder().sysex_limit == 1048576
+    assert midi1.Decoder().sysex_limit == 1048576
     for v in (True, 1.0, None):
         with pytest.raises(TypeError):
-            codecs.Decoder(sysex_limit=v)  # ty: ignore[invalid-argument-type]
+            midi1.Decoder(sysex_limit=v)  # ty: ignore[invalid-argument-type]
     for v in (0, -1, 10**100):
         with pytest.raises(ValueError):
-            codecs.Decoder(sysex_limit=v)
+            midi1.Decoder(sysex_limit=v)
     for m in (b"\x90\x3c\x64", object(), 1):
         with pytest.raises(TypeError):
-            codecs.encode(cast(messages.Message, m))
+            midi1.encode(cast(messages.Message, m))

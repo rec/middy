@@ -11,7 +11,12 @@ macro_rules! enums {
         $(
             #[pyclass(eq, frozen, from_py_object, module = "middy.controls")]
             #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-            enum $name { $($variant),* }
+            pub(crate) enum $name { $($variant),* }
+            impl From<$name> for controls::$name {
+                fn from(value: $name) -> Self {
+                    match value { $($name::$variant => Self::$variant),* }
+                }
+            }
             impl From<controls::$name> for $name {
                 fn from(value: controls::$name) -> Self {
                     match value { $(controls::$name::$variant => Self::$variant),* }
@@ -68,15 +73,12 @@ observations! {
     ParameterState { coarse: Option<u8>, fine: Option<u8> };
     ControlObservation { channel: u8, controller: u8, value: u16, resolution: u8, first_index: usize, last_index: usize };
     ParameterObservation { channel: u8, family: ParameterFamily, parameter: u16, value: u16, resolution: u8, first_index: usize, last_index: usize };
-    ParameterStep { channel: u8, family: ParameterFamily, parameter: u16, direction: StepDirection, first_index: usize, last_index: usize };
+    ParameterStepObservation { channel: u8, family: ParameterFamily, parameter: u16, direction: StepDirection, first_index: usize, last_index: usize };
     Diagnostic { kind: DiagnosticKind, channel: Option<u8>, controller: Option<u8>, first_index: usize, last_index: usize };
 }
 
 pub(crate) fn parameter_family(value: &Bound<'_, PyAny>) -> PyResult<controls::ParameterFamily> {
-    Ok(match *value.extract::<PyRef<'_, ParameterFamily>>()? {
-        ParameterFamily::Rpn => controls::ParameterFamily::Rpn,
-        ParameterFamily::Nrpn => controls::ParameterFamily::Nrpn,
-    })
+    Ok(value.extract::<ParameterFamily>()?.into())
 }
 
 pub(crate) fn parameter_state_object(
@@ -100,7 +102,7 @@ pub(crate) fn to_python(
                 Ok(Py::new(py, ParameterObservation { value })?.into_any())
             }
             controls::Observation::Step(value) => {
-                Ok(Py::new(py, ParameterStep { value })?.into_any())
+                Ok(Py::new(py, ParameterStepObservation { value })?.into_any())
             }
             controls::Observation::Diagnostic(value) => {
                 Ok(Py::new(py, Diagnostic { value })?.into_any())

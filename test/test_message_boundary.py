@@ -8,10 +8,10 @@ from middy import (
     Reader,
     Writer,
     archive,
-    codecs,
     events,
     messages,
     midi,
+    midi1,
     testing,
     translation,
     ump,
@@ -25,10 +25,10 @@ def test_grouped_messages_require_explicit_byte_address_removal() -> None:
     assert ump.decode(ump.encode(note)) == note
     assert type(ump.decode(ump.encode(note))) is messages.NoteOn
     with pytest.raises(ValueError, match="group"):
-        codecs.encode(note)
+        midi1.encode(note)
     edited = note.replace(channel=2).transpose(1)
     assert edited.stream == "keys" and edited.group == 16
-    assert codecs.encode(edited.replace(group=None)) == b"\x91\x3d\x7f"
+    assert midi1.encode(edited.replace(group=None)) == b"\x91\x3d\x7f"
     assert ump.encode(messages.TimingClock(group=2)) == (0x11F80000,)
     with pytest.raises(ValueError, match="group"):
         ump.encode(messages.TimingClock())
@@ -55,7 +55,7 @@ def test_writer_retains_grouped_logical_values_and_native_midi2() -> None:
 
 
 def test_one_ump_handoff_preserves_compound_values_and_complete_sysex() -> None:
-    output = testing.Output(encoding="ump")
+    output = testing.Output(encoding=midi.Encoding.Ump)
     output.send(messages.ControlChange(7, 10000, 2, resolution=14, group=3))
     assert output.take_packet() == midi.UmpPacket(words=(0x22B1074E, 0x22B12710))
     output.send(messages.SysEx(bytes(range(7)), group=3))
@@ -157,7 +157,7 @@ def test_ump_controller_encoding_preserves_native_resolution(
     assert value.version == (2 if value.resolution == 32 else 1)
     if value.resolution == 14:
         with pytest.raises(ValueError):
-            codecs.encode(value.replace(group=None))
+            midi1.encode(value.replace(group=None))
 
 
 def test_complete_sysex7_translation_keeps_archive_provenance() -> None:

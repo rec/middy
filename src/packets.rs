@@ -12,7 +12,7 @@ use pyo3::types::{PyBytes, PyInt, PyList, PyTuple};
 #[pyclass(eq, frozen, from_py_object, module = "middy.midi")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Encoding {
-    Bytes,
+    Midi1Bytes,
     Ump,
 }
 
@@ -342,8 +342,16 @@ pub fn extract_packet(value: &Bound<'_, PyAny>) -> PyResult<transport::Packet> {
 impl Encoding {
     pub fn native(self) -> transport::Encoding {
         match self {
-            Self::Bytes => transport::Encoding::Bytes,
+            Self::Midi1Bytes => transport::Encoding::Midi1Bytes,
             Self::Ump => transport::Encoding::Ump,
+        }
+    }
+}
+impl From<transport::Encoding> for Encoding {
+    fn from(value: transport::Encoding) -> Self {
+        match value {
+            transport::Encoding::Midi1Bytes => Self::Midi1Bytes,
+            transport::Encoding::Ump => Self::Ump,
         }
     }
 }

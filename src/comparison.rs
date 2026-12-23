@@ -23,12 +23,12 @@ impl ComparisonReport {
         self.value.right_complete
     }
     #[getter]
-    fn left_problem(&self) -> Option<&str> {
-        self.value.left_problem.as_deref()
+    fn left_failure(&self) -> Option<&str> {
+        self.value.left_failure.as_deref()
     }
     #[getter]
-    fn right_problem(&self) -> Option<&str> {
-        self.value.right_problem.as_deref()
+    fn right_failure(&self) -> Option<&str> {
+        self.value.right_failure.as_deref()
     }
     #[getter]
     fn left_records(&self) -> u64 {

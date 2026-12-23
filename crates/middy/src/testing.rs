@@ -1,32 +1,14 @@
 //! Deterministic, caller-driven transport doubles. No devices, threads or sleeps.
-use crate::events::{Cancellation, Clock, Payload, PlaybackClock};
+use crate::events::{Cancellation, Clock, Payload, PlaybackClock, PlaybackError, PlaybackReport};
 use crate::live::{Decoder, Item};
+use crate::midi::{self, OutputSource, PlaybackOptions};
 use crate::transport::{validate_packet, Encoding, Error, Packet, Result};
 use std::collections::VecDeque;
 use std::io;
-use std::time::Duration;
-
-#[derive(Debug, Default)]
-pub struct ManualClock {
-    now_ns: u64,
-}
-impl ManualClock {
-    pub fn new(now_ns: u64) -> Self {
-        Self { now_ns }
-    }
-    pub fn now_ns(&self) -> u64 {
-        self.now_ns
-    }
-    pub fn advance(&mut self, nanoseconds: u64) -> Result<()> {
-        self.now_ns = self
-            .now_ns
-            .checked_add(nanoseconds)
-            .ok_or(Error::Invalid("manual clock overflow".into()))?;
-        Ok(())
-    }
-}
+use std::sync::{Arc, Mutex};
 
 /// A playback clock that records successful waits and advances without sleeping.
+/// Clones share time and wait history.
 ///
 /// Pass the clock and a send closure to [`crate::events::play`] to exercise a
 /// timestamped sequence without opening a MIDI port.
@@ -34,8 +16,9 @@ impl ManualClock {
 /// ```
 /// use middy::events::{play, Cancellation, Payload, PlaybackPlan};
 /// use middy::messages::{Message, ValueError};
-/// use middy::testing::PlaybackTestClock;
-/// use middy::{Clock, NoteOn, Timestamp};
+/// use middy::testing::ManualClock;
+/// use middy::events::{Clock, Timestamp};
+/// use middy::messages::NoteOn;
 /// use std::io;
 ///
 /// let source_clock = Clock::new("test".into(), 1, 1_000_000_000, "manual".into(), None)?;
@@ -47,7 +30,7 @@ impl ManualClock {
 /// };
 /// let expected = [event(60, 100)?, event(62, 100)?, event(64, 120)?];
 /// let input = expected.iter().cloned().map(Ok);
-/// let mut clock = PlaybackTestClock::new(7);
+/// let mut clock = ManualClock::new(7);
 /// let mut sent = Vec::new();
 /// let report = play(input, plan, &mut clock, &Cancellation::default(), |item| {
 ///     sent.push(item.clone());
@@ -58,48 +41,56 @@ impl ManualClock {
 /// assert_eq!(report.max_lateness_ns, 7);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+#[derive(Clone, Debug, Default)]
+pub struct ManualClock(Arc<Mutex<ClockState>>);
+
 #[derive(Debug, Default)]
-pub struct PlaybackTestClock {
+struct ClockState {
     now_ns: u64,
     deadlines_ns: Vec<u64>,
 }
 
-impl PlaybackTestClock {
+impl ManualClock {
     /// Start at the given time on the same nanosecond scale as playback deadlines.
     pub fn new(now_ns: u64) -> Self {
-        Self {
+        Self(Arc::new(Mutex::new(ClockState {
             now_ns,
-            ..Self::default()
-        }
+            ..ClockState::default()
+        })))
+    }
+
+    pub fn now_ns(&self) -> u64 {
+        self.0.lock().unwrap().now_ns
     }
 
     /// Advance the clock, returning an error without changing time on overflow.
-    pub fn advance(&mut self, duration: Duration) -> io::Result<()> {
-        let elapsed_ns = u64::try_from(duration.as_nanos())
-            .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
-        self.now_ns = self.now_ns.checked_add(elapsed_ns).ok_or_else(|| {
-            io::Error::new(io::ErrorKind::InvalidInput, "playback clock overflow")
-        })?;
+    pub fn advance(&self, nanoseconds: u64) -> Result<()> {
+        let mut state = self.0.lock().unwrap();
+        state.now_ns = state
+            .now_ns
+            .checked_add(nanoseconds)
+            .ok_or(Error::Invalid("manual clock overflow".into()))?;
         Ok(())
     }
 
     /// Deadlines of successful waits, in call order, including repeated deadlines.
-    pub fn deadlines_ns(&self) -> &[u64] {
-        &self.deadlines_ns
+    pub fn deadlines_ns(&self) -> Vec<u64> {
+        self.0.lock().unwrap().deadlines_ns.clone()
     }
 }
 
-impl PlaybackClock for PlaybackTestClock {
+impl PlaybackClock for ManualClock {
     fn now_ns(&mut self) -> u64 {
-        self.now_ns
+        ManualClock::now_ns(self)
     }
 
     fn wait_until(&mut self, deadline_ns: u64, cancel: &Cancellation) -> io::Result<bool> {
         if cancel.cancelled() {
             return Ok(false);
         }
-        self.deadlines_ns.push(deadline_ns);
-        self.now_ns = self.now_ns.max(deadline_ns);
+        let mut state = self.0.lock().unwrap();
+        state.deadlines_ns.push(deadline_ns);
+        state.now_ns = state.now_ns.max(deadline_ns);
         Ok(true)
     }
 }
@@ -193,7 +184,7 @@ impl Input {
         self.available()?;
         if !matches!(
             (self.encoding, &packet),
-            (Encoding::Bytes, Packet::Bytes(_)) | (Encoding::Ump, Packet::Ump(_))
+            (Encoding::Midi1Bytes, Packet::Bytes(_)) | (Encoding::Ump, Packet::Ump(_))
         ) {
             return Err(Error::Invalid("injected packet encoding mismatch".into()));
         }
@@ -264,7 +255,7 @@ impl Input {
                 self.reported_drops = packet.prior_drops;
                 let items = self
                     .decoder
-                    .feed(
+                    .feed_parts(
                         &packet.packet,
                         &packet.clock,
                         packet.timestamp_ns,
@@ -345,7 +336,116 @@ pub struct OutputReport {
     pub closed: bool,
     pub failure: Option<String>,
 }
+/// A high-level output with a deterministic clock and bounded packet capture.
 pub struct Output {
+    playback: crate::midi::Output,
+    sink: Arc<Mutex<PacketOutput>>,
+    clock: ManualClock,
+}
+impl Output {
+    pub fn new(encoding: Encoding, packet_limit: usize, byte_limit: usize) -> Result<Self> {
+        let sink = Arc::new(Mutex::new(PacketOutput::new(
+            encoding,
+            packet_limit,
+            byte_limit,
+        )?));
+        let clock = ManualClock::default();
+        let playback = crate::midi::Output::testing(encoding, sink.clone(), clock.clone());
+        Ok(Self {
+            playback,
+            sink,
+            clock,
+        })
+    }
+
+    pub fn clock(&self) -> &ManualClock {
+        &self.clock
+    }
+
+    pub fn with_clock(mut self, clock: ManualClock) -> Self {
+        self.playback.set_test_clock(clock.clone());
+        self.clock = clock;
+        self
+    }
+
+    pub fn send<K>(
+        &mut self,
+        source: impl OutputSource<K>,
+    ) -> std::result::Result<PlaybackReport, PlaybackError<midi::Error>> {
+        self.playback.send(source)
+    }
+
+    pub fn send_with<K>(
+        &mut self,
+        source: impl OutputSource<K>,
+        options: &PlaybackOptions,
+    ) -> std::result::Result<PlaybackReport, PlaybackError<midi::Error>> {
+        self.playback.send_with(source, options)
+    }
+
+    pub fn silence(&mut self) -> midi::Result<()> {
+        self.playback.silence()
+    }
+
+    pub fn silence_with(
+        &mut self,
+        channels: impl IntoIterator<Item = i64>,
+        group: i64,
+    ) -> midi::Result<()> {
+        self.playback.silence_with(channels, group)
+    }
+
+    pub fn close(&mut self) -> midi::Result<()> {
+        self.playback.close()
+    }
+
+    pub fn closed(&self) -> bool {
+        self.playback.closed()
+    }
+
+    pub fn with_channel(mut self, channel: i64) -> crate::midi::Result<Self> {
+        self.playback = self.playback.with_channel(channel)?;
+        Ok(self)
+    }
+
+    pub fn with_bpm(
+        mut self,
+        bpm: impl Into<crate::events::Rational>,
+    ) -> crate::midi::Result<Self> {
+        self.playback = self.playback.with_bpm(bpm)?;
+        Ok(self)
+    }
+
+    pub fn with_sequence_limit(mut self, limit: usize) -> crate::midi::Result<Self> {
+        self.playback = self.playback.with_sequence_limit(limit)?;
+        Ok(self)
+    }
+
+    pub fn with_sequence_byte_limit(mut self, limit: usize) -> crate::midi::Result<Self> {
+        self.playback = self.playback.with_sequence_byte_limit(limit)?;
+        Ok(self)
+    }
+
+    pub fn fail_next_send(&mut self, accepted: bool, reason: &str) -> Result<()> {
+        self.sink.lock().unwrap().fail_next_send(accepted, reason)
+    }
+
+    pub fn take_packet(&mut self) -> Option<Packet> {
+        self.sink.lock().unwrap().take_packet()
+    }
+
+    pub fn drain_packets(&mut self) -> Vec<Packet> {
+        self.sink.lock().unwrap().drain_packets()
+    }
+
+    pub fn snapshot(&self) -> OutputReport {
+        self.sink.lock().unwrap().snapshot()
+    }
+}
+
+// The Python binding uses the same packet capture at its transport boundary.
+#[doc(hidden)]
+pub struct PacketOutput {
     encoding: Encoding,
     packets: VecDeque<Packet>,
     packet_limit: usize,
@@ -357,7 +457,7 @@ pub struct Output {
     failure: Option<String>,
     closed: bool,
 }
-impl Output {
+impl PacketOutput {
     pub fn new(encoding: Encoding, packet_limit: usize, byte_limit: usize) -> Result<Self> {
         if packet_limit == 0 || byte_limit == 0 {
             return Err(Error::Invalid(
@@ -407,6 +507,17 @@ impl Output {
         }
         Ok(())
     }
+    pub fn send_byte_batch(&mut self, packets: &[Vec<u8>]) -> Result<()> {
+        for (index, bytes) in packets.iter().enumerate() {
+            self.send(Packet::Bytes(bytes.clone()))
+                .map_err(|cause| Error::CompoundSend {
+                    completed_messages: Some(index),
+                    total_messages: packets.len(),
+                    cause: Box::new(cause),
+                })?;
+        }
+        Ok(())
+    }
     pub fn fail_next_send(&mut self, accepted: bool, reason: &str) -> Result<()> {
         if self.closed {
             return Err(Error::Closed);
@@ -423,6 +534,10 @@ impl Output {
         let packet = self.packets.pop_front()?;
         self.bytes -= packet_size(&packet);
         Some(packet)
+    }
+    pub fn drain_packets(&mut self) -> Vec<Packet> {
+        self.bytes = 0;
+        self.packets.drain(..).collect()
     }
     /// Closing does not erase evidence already accepted by the simulated sink.
     pub fn close(&mut self) {

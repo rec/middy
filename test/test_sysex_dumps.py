@@ -8,8 +8,7 @@ from typing import cast
 
 import pytest
 
-import middy
-from middy import events, file_io, messages, midi, sysex, testing, universal
+from middy import events, files, messages, midi, sysex, testing, universal
 
 
 class Input:
@@ -78,7 +77,7 @@ def test_documented_requests_retain_opaque_replies(
     output = Output(receiver, requests, replies)
     # A stale matching response must not satisfy the request.
     receiver.items.append(messages.SysEx(replies[0]).replace(stream="s"))
-    report = middy.dump_sysex(
+    report = sysex.dump_sysex(
         cast(midi.Input, receiver), cast(midi.Output, output), model=model, scope=scope
     )
     assert report.status == vectors[-1][6]
@@ -88,7 +87,7 @@ def test_documented_requests_retain_opaque_replies(
     assert output.sent == requests and report.ignored_events == 1
     assert report.wire_bytes == sum(len(r) + 2 for r in replies)
     saved = BytesIO()
-    with file_io.Writer(saved, format="syx") as writer:
+    with files.Writer(saved, format="syx") as writer:
         for m in report.messages:
             writer.write(m)
     assert saved.getvalue() == b"".join(b"\xf0" + r + b"\xf7" for r in replies)
@@ -203,7 +202,7 @@ def test_empty_capture_times_out_and_uncertain_send_never_retries(
         cast(midi.Input, receiver), model="moog/subsequent-37", timeout="10 ms"
     )
     assert report.status == "timed_out" and not report.messages
-    output = testing.Output(encoding="bytes")
+    output = testing.Output(encoding=midi.Encoding.Midi1Bytes)
     output.fail_next_send(accepted=True)
     report = sysex.dump_sysex(
         cast(midi.Input, receiver),
@@ -322,7 +321,7 @@ def test_truncated_frame_diagnostic_retains_only_complete_prefix(
     clock = testing.ManualClock()
     monkeypatch.setattr(sysex, "monotonic_ns", lambda: clock.now_ns)
     receiver = Input(clock)
-    decoder = events.PacketDecoder(stream="s", encoding=midi.Encoding.Bytes)
+    decoder = events.PacketDecoder(stream="s", encoding=midi.Encoding.Midi1Bytes)
     decoder.feed(
         events.ReceivedPacket(
             clock=events.Clock(
@@ -435,7 +434,7 @@ def test_failed_detection_never_sends_a_dump_request(
     receiver.scheduled = [
         messages.SysEx(bytes.fromhex(r)).replace(stream="s") for r in replies
     ]
-    output = testing.Output(encoding="bytes")
+    output = testing.Output(encoding=midi.Encoding.Midi1Bytes)
     report = sysex.dump_sysex(cast(midi.Input, receiver), cast(midi.Output, output))
     assert report.status == "failed" and reason in (report.reason or "")
     assert report.model is None and report.requests_sent == 0 and not report.messages
@@ -474,7 +473,7 @@ def test_identity_from_another_stream_is_ignored(
             stream="other"
         )
     ]
-    output = testing.Output(encoding="bytes")
+    output = testing.Output(encoding=midi.Encoding.Midi1Bytes)
     report = sysex.dump_sysex(cast(midi.Input, receiver), cast(midi.Output, output))
     assert report.status == "failed" and report.model is None
     assert report.ignored_events == 1 and report.requests_sent == 0
@@ -524,7 +523,7 @@ def test_discovery_failures_prevent_dump_requests(
         receiver.on_receive = lambda: setattr(receiver, "dropped_packets", 1)
     elif failure == "cancel":
         cancel.cancel()
-    output = testing.Output(encoding="bytes")
+    output = testing.Output(encoding=midi.Encoding.Midi1Bytes)
     if failure == "send":
         output.fail_next_send(accepted=True)
     report = sysex.dump_sysex(
@@ -606,7 +605,7 @@ def test_universal_inquiry_reports_failures_and_retains_admitted_replies(
     cancel = events.Cancellation()
     if failure == "cancel":
         cancel.cancel()
-    output = testing.Output(encoding="bytes")
+    output = testing.Output(encoding=midi.Encoding.Midi1Bytes)
     if failure == "send":
         output.fail_next_send(accepted=True)
     report = universal.identify(

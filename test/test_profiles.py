@@ -7,7 +7,7 @@ from typing import Literal
 
 import pytest
 
-from middy import codecs, controls, gm, messages, mpe, timecode, universal
+from middy import controls, gm, messages, midi1, mpe, timecode, universal
 
 
 def profile_vectors() -> Iterator[tuple[object, bytes]]:
@@ -58,18 +58,18 @@ def test_shared_vectors_and_explicit_interpretation_preserve_raw_messages() -> N
     for v, b in profile_vectors():
         assert isinstance(v, messages.Message)
         if isinstance(v, (messages.ProgramChange, mpe.ZoneConfiguration)):
-            primitives = codecs.expand(v)
-            assert b"".join(codecs.encode(p) for p in primitives) == b
+            primitives = midi1.expand(v)
+            assert b"".join(midi1.encode(p) for p in primitives) == b
             if isinstance(v, messages.ProgramChange):
                 assert isinstance(primitives[-1], messages.ProgramChange)
             with pytest.raises(
                 ValueError if isinstance(v, messages.ProgramChange) else TypeError
             ):
-                codecs.encode(v)
+                midi1.encode(v)
         else:
-            assert codecs.encode(v) == b
+            assert midi1.encode(v) == b
             raw = messages.SysEx(data=b[1:-1])
-            assert codecs.Decoder().feed(b) == [raw]
+            assert midi1.Decoder().feed(b) == [raw]
             assert v in (gm.decode(raw), universal.decode(raw), timecode.decode(raw))
             if not isinstance(v, gm.GmMode):
                 assert controls.ControlInterpreter().feed(v) == []
@@ -218,7 +218,7 @@ def test_identity_reply_keeps_raw_revision_bytes_and_owns_bounded_inputs() -> No
             revision=revision,
         )
         revision.clear()
-        wire = codecs.encode(value)
+        wire = midi1.encode(value)
         assert wire[-9:] == bytes([1, 2, 127, 127, 0, 1, 2, 127, 247])
         assert universal.decode(messages.SysEx(data=wire[1:-1])) == value
         assert isinstance(value.manufacturer, tuple)
@@ -290,7 +290,7 @@ def test_full_frame_rates_preserve_labels_without_inventing_a_running_clock() ->
         value = timecode.FullFrame(
             device_id=127, rate=rate, hours=23, minutes=59, seconds=59, frames=frames
         )
-        wire = codecs.encode(value)
+        wire = midi1.encode(value)
         assert timecode.decode(messages.SysEx(data=wire[1:-1])) == value
         with pytest.raises(ValueError):
             value.replace(frames=frames + 1)

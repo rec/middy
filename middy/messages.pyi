@@ -2,7 +2,7 @@
 
 from typing import Literal, Self
 
-from . import events
+from . import controls, events
 
 class Note:
     """An attack and release separated by a duration, resolved during playback."""
@@ -500,7 +500,7 @@ class ParameterSet(Message):
         resolution: int = 14,
         channel: int | None = None,
         *,
-        family: Literal["rpn", "nrpn"] = "rpn",
+        family: controls.ParameterFamily = controls.ParameterFamily.Rpn,
         group: int | None = None,
     ) -> None: ...
     @property
@@ -512,7 +512,7 @@ class ParameterSet(Message):
     @property
     def resolution(self) -> int: ...
     @property
-    def family(self) -> Literal["rpn", "nrpn"]: ...
+    def family(self) -> controls.ParameterFamily: ...
     @property
     def group(self) -> int | None: ...
     def replace(
@@ -522,7 +522,7 @@ class ParameterSet(Message):
         parameter: int = ...,
         value: int = ...,
         resolution: int = ...,
-        family: Literal["rpn", "nrpn"] = ...,
+        family: controls.ParameterFamily = ...,
         group: int | None = ...,
         timestamp: events.Timestamp | None = ...,
         stream: str | None = ...,
@@ -534,29 +534,29 @@ class ParameterStep(Message):
     def __init__(
         self,
         parameter: int,
-        direction: Literal[-1, 1] = 1,
+        direction: controls.StepDirection = controls.StepDirection.Increment,
         channel: int | None = None,
         *,
-        family: Literal["rpn", "nrpn"] = "rpn",
+        family: controls.ParameterFamily = controls.ParameterFamily.Rpn,
         group: int | None = None,
     ) -> None: ...
     @property
     def parameter(self) -> int: ...
     @property
-    def direction(self) -> Literal[-1, 1]: ...
+    def direction(self) -> controls.StepDirection: ...
     @property
     def channel(self) -> int | None: ...
     @property
-    def family(self) -> Literal["rpn", "nrpn"]: ...
+    def family(self) -> controls.ParameterFamily: ...
     @property
     def group(self) -> int | None: ...
     def replace(
         self,
         *,
         parameter: int = ...,
-        direction: Literal[-1, 1] = ...,
+        direction: controls.StepDirection = ...,
         channel: int | None = ...,
-        family: Literal["rpn", "nrpn"] = ...,
+        family: controls.ParameterFamily = ...,
         group: int | None = ...,
         timestamp: events.Timestamp | None = ...,
         stream: str | None = ...,

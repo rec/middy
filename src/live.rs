@@ -9,6 +9,19 @@ use pyo3::types::{PyBytes, PyTuple};
 pub struct StreamDiagnostic {
     pub value: model::StreamDiagnostic,
 }
+
+#[pyfunction]
+pub fn input_loss(stream: String, packet: u64, lost: u64) -> StreamDiagnostic {
+    StreamDiagnostic {
+        value: model::StreamDiagnostic {
+            stream,
+            packet,
+            kind: model::StreamDiagnosticKind::Loss,
+            lost,
+            reason: "input dropped packets".into(),
+        },
+    }
+}
 #[pymethods]
 impl StreamDiagnostic {
     #[getter]
@@ -73,7 +86,7 @@ impl PacketDecoder {
         items(
             py,
             self.value
-                .feed(
+                .feed_parts(
                     &packet.packet,
                     &packet.clock.value,
                     packet.timestamp_ns,
@@ -172,12 +185,14 @@ fn prepare_message(
 ) -> PyResult<Py<PyAny>> {
     if let Ok(p) = crate::event_values::payload(message) {
         match (encoding, p) {
-            (Encoding::Bytes, Payload::Message(v)) if v.version() == 2 || v.group().is_some() => {
+            (Encoding::Midi1Bytes, Payload::Message(v))
+                if v.version() == 2 || v.group().is_some() =>
+            {
                 return Err(crate::errors::CapabilityError::new_err(
                     "message and transport encodings differ; translate or remove group explicitly",
                 ));
             }
-            (Encoding::Bytes, Payload::Message(v)) => {
+            (Encoding::Midi1Bytes, Payload::Message(v)) => {
                 use middy::messages::PrimitiveMessage;
                 return Ok(PyBytes::new(
                     py,
@@ -222,8 +237,8 @@ fn prepare_message(
                 )?
                 .into_any());
             }
-            (Encoding::Bytes, Payload::Command(command)) => {
-                return Ok(crate::codecs::prepare_command(py, &command)?
+            (Encoding::Midi1Bytes, Payload::Command(command)) => {
+                return Ok(crate::midi1::prepare_command(py, &command)?
                     .into_any()
                     .unbind());
             }
@@ -234,7 +249,7 @@ fn prepare_message(
             }
         }
     }
-    if encoding == Encoding::Bytes {
+    if encoding == Encoding::Midi1Bytes {
         return Ok(PyBytes::new(py, &crate::messages::encode_message(message)?)
             .into_any()
             .unbind());

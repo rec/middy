@@ -28,7 +28,7 @@ impl Poller {
         self.backend = Some(backend);
         Ok(self)
     }
-    pub fn with_run_in_subprocess(mut self, enabled: bool) -> midi::Result<Self> {
+    pub fn with_subprocess(mut self, enabled: bool) -> midi::Result<Self> {
         self.configure()?;
         self.run_in_subprocess = enabled;
         Ok(self)
@@ -97,19 +97,7 @@ impl Poller {
             .map_err(midi::Error::Transport)?;
             ports
                 .into_iter()
-                .map(|p| {
-                    Ok(topology::Endpoint::new(
-                        format!("{:?}", p.backend()),
-                        match encoding {
-                            transport::Encoding::Bytes => "bytes",
-                            transport::Encoding::Ump => "ump",
-                        }
-                        .into(),
-                        direction.into(),
-                        p.backend_id(),
-                        p.name().into(),
-                    )?)
-                })
+                .map(|p| topology::Endpoint::from_port(&p, direction).map_err(midi::Error::Io))
                 .collect()
         });
         match result {

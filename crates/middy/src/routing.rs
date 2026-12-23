@@ -28,7 +28,7 @@ pub fn run(
                 .map_err(|e| match e.cause {
                     crate::playback::Cause::Send(e)
                     | crate::playback::Cause::Cleanup { error: e, .. } => e,
-                    crate::playback::Cause::Input(e) => e.into(),
+                    crate::playback::Cause::Source(e) => e.into(),
                 })
         },
         &mut events::MonotonicClock::default(),
@@ -178,7 +178,7 @@ impl Route {
                 .into_iter()
                 .flatten()
                 .any(|v| !(1..=16).contains(&v))
-            || encoding == Encoding::Bytes && (group.is_some() || remap_group.is_some())
+            || encoding == Encoding::Midi1Bytes && (group.is_some() || remap_group.is_some())
         {
             return Err(invalid(
                 "nonempty route identities and valid encoding/channel/group required",
@@ -443,7 +443,7 @@ impl Router {
 #[derive(Clone, Debug)]
 pub struct Preview {
     pub complete: bool,
-    pub problem: Option<String>,
+    pub failure: Option<String>,
     pub records: u64,
     pub routing: Report,
     pub examples: Vec<Delivery>,
@@ -465,7 +465,7 @@ pub fn preview<R: Read>(
     let mut router = Router::new(routes, event_limit, byte_limit)?;
     let mut result = Preview {
         complete: false,
-        problem: None,
+        failure: None,
         records: 0,
         routing: router.snapshot(),
         examples: Vec::new(),
@@ -516,7 +516,7 @@ pub fn preview<R: Read>(
             if e.kind() == io::ErrorKind::InvalidData
                 || e.kind() == io::ErrorKind::UnexpectedEof =>
         {
-            result.problem = Some(e.to_string())
+            result.failure = Some(e.to_string())
         }
         Err(e) => return Err(e),
     }
@@ -540,7 +540,7 @@ pub(crate) fn classify(payload: &events::Payload) -> io::Result<Info> {
             encoding: if v.group().is_some() {
                 Encoding::Ump
             } else {
-                Encoding::Bytes
+                Encoding::Midi1Bytes
             },
             group: v.group(),
             channel: v.channel(),

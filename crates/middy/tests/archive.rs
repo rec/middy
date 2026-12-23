@@ -127,12 +127,12 @@ fn archive_integrity_order_exact_time_and_verified_recovery() {
         records()
     );
     assert!(r.complete);
-    assert!(r.problem.is_none());
+    assert!(r.failure.is_none());
     for cut in 12..b.len() {
         let mut r = archive::Reader::new(Cursor::new(&b[..cut]), 1024, true).unwrap();
         let prefix: Vec<_> = r.by_ref().map_while(Result::ok).collect();
         assert!(prefix.len() <= records().len());
-        assert!(!r.complete && r.problem.is_some());
+        assert!(!r.complete && r.failure.is_some());
         assert!(archive::Reader::new(Cursor::new(&b[..cut]), 1024, true)
             .unwrap()
             .collect::<io::Result<Vec<_>>>()
@@ -143,7 +143,7 @@ fn archive_integrity_order_exact_time_and_verified_recovery() {
     let mut r = archive::Reader::new(Cursor::new(corrupt), 1024, true).unwrap();
     assert!(r.next().unwrap().is_err());
     assert!(r.next().is_none());
-    assert!(r.problem.as_ref().unwrap().contains("CRC"));
+    assert!(r.failure.as_ref().unwrap().contains("CRC"));
     assert!(archive::Reader::new(Cursor::new(&b), 2, true)
         .unwrap()
         .next()
@@ -170,7 +170,7 @@ fn archive_declared_identity_completion_and_future_records_are_explicit() {
     let mut r = archive::Reader::new(Cursor::new(&b), 1024, false).unwrap();
     assert_eq!(r.by_ref().map_while(Result::ok).count(), 3);
     assert!(!r.complete);
-    assert!(r.problem.as_ref().unwrap().contains("lost input"));
+    assert!(r.failure.as_ref().unwrap().contains("lost input"));
     let mut w = archive::Writer::new(vec![], 1024).unwrap();
     assert!(w.write(&records().remove(2)).is_err());
     assert!(w.finish(true, "").is_err());
@@ -233,11 +233,11 @@ fn independent_v2_vectors_validate_future_headers_and_preserve_exact_bytes() {
         if expected != "valid" {
             assert!(result.unwrap_err().to_string().contains(expected), "{name}");
             assert!(!reader.complete);
-            assert!(reader.problem.unwrap().contains(expected), "{name}");
+            assert!(reader.failure.unwrap().contains(expected), "{name}");
             continue;
         }
         let records = result.unwrap();
-        assert!(reader.complete && reader.problem.is_none(), "{name}");
+        assert!(reader.complete && reader.failure.is_none(), "{name}");
         let mut rewritten = vec![];
         let mut writer = archive::Writer::new(&mut rewritten, 4096).unwrap();
         for record in &records {

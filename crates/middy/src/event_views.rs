@@ -3,7 +3,7 @@ use crate::messages::Message;
 use crate::{
     controls,
     events::{Clock, Payload, Timestamp},
-    file_io::invalid,
+    files::invalid,
     gm::{self, GmMessage},
     live::Diagnostic,
     messages::{AnyMessage, SysEx},

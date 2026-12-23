@@ -6,7 +6,7 @@ use middy::events as model;
 use pyo3::exceptions::PyException;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyTuple};
-pyo3::create_exception!(_core, PlaybackError, PyException);
+pyo3::create_exception!(middy.events, PlaybackError, crate::errors::MidiError);
 #[pyclass(frozen, module = "middy.events")]
 pub(crate) struct ClockMapping {
     pub(crate) value: model::ClockMapping,
@@ -156,9 +156,7 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PlaybackPlan>()?;
     m.add_class::<Cancellation>()?;
     m.add_class::<PlaybackReport>()?;
-    let error = m.py().get_type::<PlaybackError>();
-    error.setattr("__module__", "middy.events")?;
-    m.add("PlaybackError", error)
+    m.add("PlaybackError", m.py().get_type::<PlaybackError>())
 }
 #[pyclass(module = "middy._native")]
 struct SourceTiming {
@@ -180,7 +178,7 @@ impl SourceTiming {
 }
 /// Execute scalar and recorded segments on one caller-thread clock.
 #[pyfunction]
-#[pyo3(signature=(send,prepare,*,cancel=None,metrics=false,finish=None))]
+#[pyo3(signature=(send,prepare,*,cancel=None,metrics=false,finish=None,clock=None))]
 fn output_sequence(
     py: Python<'_>,
     send: &Bound<'_, PyAny>,
@@ -188,8 +186,10 @@ fn output_sequence(
     cancel: Option<PyRef<'_, Cancellation>>,
     #[pyo3(from_py_with=crate::ump::boolean)] metrics: bool,
     finish: Option<&Bound<'_, PyAny>>,
+    clock: Option<PyRef<'_, crate::testing::ManualClock>>,
 ) -> PyResult<PlaybackReport> {
     use model::PlaybackClock;
+    let mut manual = clock.map(|v| v.value.clone());
     let cancel = cancel.map_or_else(model::Cancellation::default, |v| v.value.clone());
     let mut histogram = metrics.then(middy::metrics::Histogram::default);
     let mut report = model::PlaybackReport {
@@ -201,7 +201,8 @@ fn output_sequence(
         crate::callback::check_thread()?;
         let timeline = prepare.call0()?;
         prepared = true;
-        let mut clock = model::MonotonicClock::default();
+        let mut realtime = model::MonotonicClock::default();
+        let origin = manual.as_mut().map_or(0, |c| c.now_ns());
         let mut iterator = timeline.try_iter()?;
         loop {
             if cancel.cancelled() {
@@ -212,25 +213,34 @@ fn output_sequence(
                 return Ok(());
             };
             let (deadline, value, rounded): (u64, Py<PyAny>, bool) = item?.extract()?;
-            let Some(lateness) = report.wait(
-                &mut clock,
-                deadline,
-                &cancel,
-                |clock, deadline, cancel| -> PyResult<bool> {
-                    while clock.now_ns() < deadline {
-                        let next = deadline.min(clock.now_ns().saturating_add(50_000_000));
-                        if !py
-                            .detach(|| clock.wait_until(next, cancel))
-                            .map_err(os_error)?
-                        {
-                            return Ok(false);
+            let waited = if let Some(clock) = manual.as_mut() {
+                let at = origin.checked_add(deadline).ok_or_else(|| {
+                    pyo3::exceptions::PyOverflowError::new_err("manual clock overflow")
+                })?;
+                report
+                    .wait(clock, at, &cancel, |c, at, cancel| c.wait_until(at, cancel))
+                    .map_err(os_error)?
+            } else {
+                report.wait(
+                    &mut realtime,
+                    deadline,
+                    &cancel,
+                    |clock, deadline, cancel| -> PyResult<bool> {
+                        while clock.now_ns() < deadline {
+                            let next = deadline.min(clock.now_ns().saturating_add(50_000_000));
+                            if !py
+                                .detach(|| clock.wait_until(next, cancel))
+                                .map_err(os_error)?
+                            {
+                                return Ok(false);
+                            }
+                            py.check_signals()?;
                         }
-                        py.check_signals()?;
-                    }
-                    Ok(true)
-                },
-            )?
-            else {
+                        Ok(true)
+                    },
+                )?
+            };
+            let Some(lateness) = waited else {
                 return Ok(());
             };
             if !value.bind(py).is_none() {
@@ -259,9 +269,13 @@ fn output_sequence(
     match result {
         Ok(()) => Ok(PlaybackReport { value: report }),
         Err(error) => {
-            error
-                .value(py)
-                .setattr("completed_events", report.sent_events)?;
+            let error = if error.is_instance_of::<PyException>(py) {
+                let playback = PlaybackError::new_err(error.to_string());
+                playback.set_cause(py, Some(error));
+                playback
+            } else {
+                error
+            };
             error
                 .value(py)
                 .setattr("report", Py::new(py, PlaybackReport { value: report })?)?;

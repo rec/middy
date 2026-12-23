@@ -19,7 +19,7 @@ from middy import events, messages
         (middy.NoteOn, {"note": 60}, {"note": 128}),
         (middy.ProgramChange, {"program": 1}, {"program": False}),
         (middy.SysEx, {"data": b"\x01"}, {"data": b"\x80"}),
-        (middy.GmMode, {"mode": "gm1", "device_id": 127}, {"mode": 1}),
+        (middy.gm.GmMode, {"mode": "gm1", "device_id": 127}, {"mode": 1}),
         (
             messages.ParameterController,
             {"group": 1, "channel": 1, "bank": 0, "index": 0, "value": 0},
@@ -102,12 +102,12 @@ def test_profile_replacements_construct_immutable_metadata() -> None:
     )
     span = events.SourceSpan(first_packet=1, last_packet=1)
     for m in [
-        middy.GmMode("gm1", device_id=127),
-        middy.IdentityRequest(device_id=127),
-        middy.ZoneConfiguration(manager_channel=1, members=4),
+        middy.gm.GmMode("gm1", device_id=127),
+        middy.universal.IdentityRequest(device_id=127),
+        middy.mpe.ZoneConfiguration(manager_channel=1, members=4),
         middy.timecode.FullFrame(
             device_id=127,
-            rate=middy.FrameRate.Fps24,
+            rate=middy.timecode.FrameRate.Fps24,
             hours=0,
             minutes=0,
             seconds=0,
@@ -190,7 +190,7 @@ def test_midi2_controller_families_preserve_values_and_per_note_validation() -> 
 def test_program_changes_preserve_bank_pairs_and_derive_midi2_bank_validity() -> None:
     import pytest
 
-    from middy import codecs, events, ump
+    from middy import events, midi1, ump
 
     plain = messages.ProgramChange(34, 2)
     banked = plain.replace(bank_msb=0, bank_lsb=8)
@@ -203,13 +203,13 @@ def test_program_changes_preserve_bank_pairs_and_derive_midi2_bank_validity() ->
             messages.ProgramChange(34, version=version, bank_lsb=8)
     stamp = events.Timestamp(ticks=12, clock=events.Clock(identity="program"))
     marked = banked.replace(timestamp=stamp, stream="keys")
-    pair = codecs.expand(marked)
+    pair = midi1.expand(marked)
     assert (
-        b"".join(codecs.encode(p) for p in pair) == b"\xb1\x00\x00\xb1\x20\x08\xc1\x21"
+        b"".join(midi1.encode(p) for p in pair) == b"\xb1\x00\x00\xb1\x20\x08\xc1\x21"
     )
     assert all(p.timestamp == stamp and p.stream == "keys" for p in pair)
     with pytest.raises(ValueError, match="expansion"):
-        codecs.encode(banked)
+        midi1.encode(banked)
     native = messages.ProgramChange(34, 2, version=2, bank_msb=0, bank_lsb=8)
     assert ump.decode(ump.encode(native)) == native
     assert ump.encode(native)[0] & 1 == 1
@@ -220,7 +220,7 @@ def test_program_changes_preserve_bank_pairs_and_derive_midi2_bank_validity() ->
 def test_midi_versions_share_classes_without_reinterpreting_values() -> None:
     import pytest
 
-    from middy import codecs, events, translation, ump
+    from middy import events, midi1, translation, ump
 
     pairs = [
         (messages.NoteOn(60, 127, 1), messages.NoteOn(60, 65535, 1, version=2)),
@@ -244,14 +244,14 @@ def test_midi_versions_share_classes_without_reinterpreting_values() -> None:
     for a, b in pairs:
         assert type(a) is type(b) and a != b
         assert (a.version, a.group, b.version, b.group) == (1, None, 2, 1)
-        assert codecs.encode(a)
+        assert midi1.encode(a)
         assert ump.decode(ump.encode(b)) == b
         marked = b.replace(timestamp=timestamp, stream="keyboard")
         assert marked == b and hash(marked) == hash(b)
         assert marked.replace(channel=2).timestamp == timestamp
         assert marked.replace(channel=2).stream == "keyboard"
         with pytest.raises(ValueError):
-            codecs.encode(b)
+            midi1.encode(b)
         with pytest.raises((ValueError, TypeError)):
             ump.encode(a)
         with pytest.raises(ValueError, match="version"):
@@ -288,7 +288,7 @@ def test_message_import_does_not_initialize_midi_runtime() -> None:
 def test_unassigned_messages_preserve_identity_until_resolved() -> None:
     import pytest
 
-    from middy import codecs
+    from middy import midi1
 
     note = messages.NoteOn(60)
     assert note.channel is None and note.velocity == 90
@@ -296,15 +296,15 @@ def test_unassigned_messages_preserve_identity_until_resolved() -> None:
     assert note != note.replace(channel=1)
     assert note.replace(channel=2).replace(channel=None) == note
     with pytest.raises(ValueError, match="unassigned"):
-        codecs.encode(note)
-    assert codecs.encode(note.replace(channel=2)) == b"\x91\x3c\x5a"
+        midi1.encode(note)
+    assert midi1.encode(note.replace(channel=2)) == b"\x91\x3c\x5a"
     command = messages.ParameterSet(0, 256)
     assert command.resolution == 14 and command.channel is None
     with pytest.raises(ValueError, match="unassigned"):
-        codecs.expand(command)
-    assert codecs.expand(command.replace(channel=3))
-    assert codecs.encode(messages.NoteOff(60, channel=1)) == b"\x80\x3c\x00"
-    assert codecs.encode(messages.SongPosition(1)) == b"\xf2\x01\x00"
+        midi1.expand(command)
+    assert midi1.expand(command.replace(channel=3))
+    assert midi1.encode(messages.NoteOff(60, channel=1)) == b"\x80\x3c\x00"
+    assert midi1.encode(messages.SongPosition(1)) == b"\xf2\x01\x00"
 
 
 def test_full_notes_delegate_midi_validation_and_keep_authored_duration() -> None:
@@ -352,7 +352,7 @@ def test_note_transposition_clamps_and_preserves_channel_and_velocity() -> None:
 
 
 def test_transformations_preserve_metadata_and_payload_identity() -> None:
-    from middy import codecs, events, midi
+    from middy import events, midi, midi1
 
     clock = events.Clock(identity="capture")
     timestamp = events.Timestamp(ticks=12, clock=clock)
@@ -391,7 +391,7 @@ def test_transformations_preserve_metadata_and_payload_identity() -> None:
             "keyboard",
             span,
         )
-        assert codecs.encode(tagged) == codecs.encode(m)
+        assert midi1.encode(tagged) == midi1.encode(m)
     assert not hasattr(events, "Event")
 
 

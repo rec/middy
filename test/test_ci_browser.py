@@ -7,7 +7,7 @@ from typing import Self, cast
 
 import pytest
 
-from middy import ci, codecs, events, messages, midi, ump
+from middy import ci, events, messages, midi, midi1, ump
 
 
 def identity() -> ci.Identity:
@@ -160,12 +160,12 @@ class Output:
             response = ci.EndpointReply(header=header, product_instance_id="test-peer")
         if self.group is None:
             packets: list[messages.Message] = [
-                messages.SysEx(data=codecs.encode(response)[1:-1])
+                messages.SysEx(data=midi1.encode(response)[1:-1])
             ]
         else:
             packets = list(
                 ump.packetize_sysex7(
-                    messages.SysEx(codecs.encode(response)[1:-1], group=self.group)
+                    messages.SysEx(midi1.encode(response)[1:-1], group=self.group)
                 )
             )
         self.receiver.items.extend((p).replace(stream="in") for p in packets)
@@ -374,7 +374,7 @@ def test_stream_diagnostic_stops_without_interpreting_later_input(
     clock = [0]
     monkeypatch.setattr(ci, "monotonic_ns", lambda: clock[0])
     receiver = Receiver(clock)
-    decoder = events.PacketDecoder(stream="in", encoding=midi.Encoding.Bytes)
+    decoder = events.PacketDecoder(stream="in", encoding=midi.Encoding.Midi1Bytes)
     receiver.items.append(decoder.loss(lost=1, reason="known framing loss"))
     output = Output(receiver, None)
     report = run(browser(), receiver, output)

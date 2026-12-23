@@ -1,6 +1,6 @@
 //! Streaming same-format record comparison. No alignment or resynchronization.
 use crate::messages::Message;
-use crate::{archive, clip, events, file_io, inspection::Format, smf, ump};
+use crate::{archive, clip, events, files, inspection::Format, smf, ump};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, BufReader, Read};
 
@@ -18,7 +18,7 @@ pub struct Options {
 impl Default for Options {
     fn default() -> Self {
         Self {
-            payload_limit: file_io::DEFAULT_LIMIT,
+            payload_limit: files::DEFAULT_PAYLOAD_LIMIT,
             detail_limit: 128,
             preserve_unknown: false,
             ignore_timestamps: false,
@@ -40,8 +40,8 @@ pub struct Report {
     pub equal: bool,
     pub left_complete: bool,
     pub right_complete: bool,
-    pub left_problem: Option<String>,
-    pub right_problem: Option<String>,
+    pub left_failure: Option<String>,
+    pub right_failure: Option<String>,
     pub left_records: u64,
     pub right_records: u64,
     pub differences: u64,
@@ -56,8 +56,8 @@ pub fn compare<L: Read, R: Read>(
 ) -> io::Result<Report> {
     options.validate(format)?;
     let mut report = Report::default();
-    let mut left = open(left, format, options, &mut report.left_problem)?;
-    let mut right = open(right, format, options, &mut report.right_problem)?;
+    let mut left = open(left, format, options, &mut report.left_failure)?;
+    let mut right = open(right, format, options, &mut report.right_failure)?;
     if let (Some(Records::Smf(a)), Some(Records::Smf(b))) = (&left, &right) {
         if a.header != b.header {
             report.difference(None, "header", options.detail_limit);
@@ -67,12 +67,12 @@ pub fn compare<L: Read, R: Read>(
     loop {
         let a = advance(
             &mut left,
-            &mut report.left_problem,
+            &mut report.left_failure,
             &mut report.left_records,
         )?;
         let b = advance(
             &mut right,
-            &mut report.right_problem,
+            &mut report.right_failure,
             &mut report.right_records,
         )?;
         match (a, b) {
@@ -82,15 +82,15 @@ pub fn compare<L: Read, R: Read>(
                     report.difference(Some(index), "content_or_timing", options.detail_limit);
                 }
             }
-            _ if report.left_problem.is_none() && report.right_problem.is_none() => {
+            _ if report.left_failure.is_none() && report.right_failure.is_none() => {
                 report.difference(Some(index), "length", options.detail_limit)
             }
             _ => {}
         }
         index += 1;
     }
-    report.left_complete = report.left_problem.is_none();
-    report.right_complete = report.right_problem.is_none();
+    report.left_complete = report.left_failure.is_none();
+    report.right_complete = report.right_failure.is_none();
     report.equal = report.left_complete && report.right_complete && report.differences == 0;
     Ok(report)
 }
@@ -139,7 +139,7 @@ impl Report {
 enum Records<R> {
     Archive(archive::Reader<BufReader<R>>),
     Smf(smf::Reader<BufReader<R>>),
-    Syx(file_io::syx::Reader<BufReader<R>>),
+    Syx(files::syx::Reader<BufReader<R>>),
     Clip(clip::Reader<BufReader<R>>),
 }
 enum Record {
@@ -158,7 +158,7 @@ impl<R: Read> Records<R> {
                 o.preserve_unknown,
             )?),
             Format::Smf => Self::Smf(smf::Reader::new(source, o.payload_limit)?),
-            Format::Syx => Self::Syx(file_io::syx::Reader::new(source, o.payload_limit)?),
+            Format::Syx => Self::Syx(files::syx::Reader::new(source, o.payload_limit)?),
             Format::Clip => Self::Clip(clip::Reader::new(source, o.preserve_unknown)?),
         })
     }
@@ -174,12 +174,12 @@ impl<R: Read> Iterator for Records<R> {
         }
     }
 }
-fn format_error(e: io::Error, problem: &mut Option<String>) -> io::Result<()> {
+fn format_error(e: io::Error, failure: &mut Option<String>) -> io::Result<()> {
     if matches!(
         e.kind(),
         io::ErrorKind::InvalidData | io::ErrorKind::Unsupported
     ) {
-        *problem = Some(e.to_string());
+        *failure = Some(e.to_string());
         Ok(())
     } else {
         Err(e)
@@ -189,19 +189,19 @@ fn open<R: Read>(
     source: R,
     format: Format,
     o: &Options,
-    problem: &mut Option<String>,
+    failure: &mut Option<String>,
 ) -> io::Result<Option<Records<R>>> {
     match Records::new(source, format, o) {
         Ok(r) => Ok(Some(r)),
         Err(e) => {
-            format_error(e, problem)?;
+            format_error(e, failure)?;
             Ok(None)
         }
     }
 }
 fn advance<R: Read>(
     reader: &mut Option<Records<R>>,
-    problem: &mut Option<String>,
+    failure: &mut Option<String>,
     count: &mut u64,
 ) -> io::Result<Option<Record>> {
     match reader.as_mut().and_then(Iterator::next) {
@@ -211,7 +211,7 @@ fn advance<R: Read>(
         }
         Some(Err(e)) => {
             *reader = None;
-            format_error(e, problem)?;
+            format_error(e, failure)?;
             Ok(None)
         }
         None => {
@@ -363,7 +363,7 @@ fn records_equal(a: Record, b: Record, o: &Options) -> io::Result<bool> {
                 )
             );
             ticks
-                && a.sequence == b.sequence
+                && a.in_sequence == b.in_sequence
                 && (a.message == b.message
                     || delta && (o.ignore_timestamps || o.tick_tolerance > 0))
         }

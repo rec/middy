@@ -1,7 +1,6 @@
 """Pure routing and archive preview keep provenance and delivery uncertainty."""
 
 from io import BytesIO
-from typing import Literal
 
 import pytest
 
@@ -9,7 +8,9 @@ from middy import archive, events, messages, midi, routing, testing, ump
 
 
 def route(
-    *, encoding: Literal["bytes", "ump"] = "bytes", include_nonchannel: bool = False
+    *,
+    encoding: midi.Encoding = midi.Encoding.Midi1Bytes,
+    include_nonchannel: bool = False,
 ) -> routing.Route:
     return routing.Route(
         name="r",
@@ -79,7 +80,7 @@ def test_nonchannel_opt_in_and_group_selection_are_explicit() -> None:
                 name="ump",
                 source="s",
                 destination="out",
-                encoding="ump",
+                encoding=midi.Encoding.Ump,
                 group=2,
                 remap_group=16,
                 channel=1,
@@ -133,7 +134,9 @@ def test_failure_preserves_known_prefix_and_uncertain_delivery() -> None:
 
 
 def test_file_only_packets_and_commands_are_not_implicitly_sent() -> None:
-    router = routing.Router(routes=[route(encoding="ump", include_nonchannel=True)])
+    router = routing.Router(
+        routes=[route(encoding=midi.Encoding.Ump, include_nonchannel=True)]
+    )
     with pytest.raises(ValueError, match="file-only"):
         router.feed(event(ump.DeltaClockstamp(ticks=1)))
     router = routing.Router(routes=[route()])
@@ -158,7 +161,7 @@ def capture(*, gap: bool = False) -> bytes:
 
 def test_preview_bounds_examples_and_never_calls_prefix_complete() -> None:
     report = routing.preview_file(BytesIO(capture()), routes=[route()], detail_limit=1)
-    assert report.complete and report.problem is None
+    assert report.complete and report.failure is None
     assert report.routing.confirmed == 3 and len(report.examples) == 1
     assert report.omitted_examples == 2
     report = routing.preview_file(BytesIO(capture()), routes=[route()], byte_limit=3)
@@ -166,13 +169,16 @@ def test_preview_bounds_examples_and_never_calls_prefix_complete() -> None:
     report = routing.preview_file(BytesIO(capture(gap=True)), routes=[route()])
     assert report.complete and report.routing.stopped and report.routing.confirmed == 1
     report = routing.preview_file(BytesIO(capture()[:-1]), routes=[route()])
-    assert not report.complete and report.problem
+    assert not report.complete and report.failure
     with pytest.raises(ValueError, match="absent"):
         routing.preview_file(
             BytesIO(capture()),
             routes=[
                 routing.Route(
-                    name="r", source="missing", destination="out", encoding="bytes"
+                    name="r",
+                    source="missing",
+                    destination="out",
+                    encoding=midi.Encoding.Midi1Bytes,
                 )
             ],
         )
@@ -182,16 +188,22 @@ def test_route_configuration_rejects_ambiguous_identities() -> None:
     with pytest.raises(ValueError, match="unique"):
         routing.Router(routes=[route(), route()])
     with pytest.raises(ValueError, match="encoding"):
-        routing.Route(name="r", source="s", destination="o", encoding="bytes", group=1)
+        routing.Route(
+            name="r",
+            source="s",
+            destination="o",
+            encoding=midi.Encoding.Midi1Bytes,
+            group=1,
+        )
 
 
 def test_live_driver_preserves_uncertain_send_and_leaves_connections_open() -> None:
-    source = testing.Input(stream="s", encoding="bytes")
-    output = testing.Output(encoding="bytes")
+    source = testing.Input(stream="s", encoding=midi.Encoding.Midi1Bytes)
+    output = testing.Output(encoding=midi.Encoding.Midi1Bytes)
     source.inject(b"\x90\x3c\x5a", clock=events.Clock(identity="c"))
     output.fail_next_send(accepted=True)
     router = routing.Router(routes=[route()])
-    with pytest.raises(midi.SendError, match="simulated send failure"):
+    with pytest.raises(events.PlaybackError, match="simulated send failure"):
         routing.run(router, source, {"out": output})  # ty: ignore[invalid-argument-type]
     report = router.snapshot()
     assert report.stopped and report.confirmed == 0

@@ -3,33 +3,18 @@
 from __future__ import annotations
 
 from os import PathLike
-from typing import TYPE_CHECKING, Literal, Self
+from typing import Literal, Self
 
 from pydantic import Field, PrivateAttr, field_validator
 
-from . import _core, topology
+from . import _core, midi, topology
 from ._resource import ResourceModel
-
-if TYPE_CHECKING:
-    from . import midi
 
 
 class Poller(ResourceModel, frozen=True):
-    encoding: Literal["bytes", "ump"]
-    backend: (
-        Literal[
-            "CoreMidi",
-            "CoreMidiUmp",
-            "AlsaSeq",
-            "AlsaSeqUmp",
-            "AlsaRaw",
-            "AlsaRawUmp",
-            "WinMm",
-            "WindowsMidiServices",
-        ]
-        | None
-    ) = None
-    run_in_subprocess: bool = True
+    encoding: midi.Encoding
+    backend: midi.Backend | None = None
+    subprocess: bool = True
     subprocess_worker: Literal["python", "rust"] = "python"
     subprocess_executable: str | PathLike[str] | None = None
     port_limit: int = Field(default=256, gt=0)
@@ -81,27 +66,21 @@ class Poller(ResourceModel, frozen=True):
         self.close()
 
     def _ports(self, direction: str) -> list[midi.Port]:
-        from . import midi
-
-        encoding = (
-            midi.Encoding.Bytes if self.encoding == "bytes" else midi.Encoding.Ump
-        )
-        backend = None if self.backend is None else getattr(midi.Backend, self.backend)
         if direction == "input":
             if self._input is None:
                 self._input = midi.Input(
-                    encoding=encoding,
-                    backend=backend,
-                    run_in_subprocess=self.run_in_subprocess,
+                    encoding=self.encoding,
+                    backend=self.backend,
+                    subprocess=self.subprocess,
                     subprocess_worker=self.subprocess_worker,
                     subprocess_executable=self.subprocess_executable,
                 )
             return self._input.ports()
         if self._output is None:
             self._output = midi.Output(
-                encoding=encoding,
-                backend=backend,
-                run_in_subprocess=self.run_in_subprocess,
+                encoding=self.encoding,
+                backend=self.backend,
+                subprocess=self.subprocess,
                 subprocess_worker=self.subprocess_worker,
                 subprocess_executable=self.subprocess_executable,
             )

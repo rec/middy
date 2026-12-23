@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from middy import codecs, controls, events, messages, translation, ump
+from middy import controls, events, messages, midi1, translation, ump
 
 
 def test_signed_pitch_bend_round_trips_and_rounds_ties_upward() -> None:
@@ -50,13 +50,13 @@ def test_controller_resolution_is_explicit_and_preserved() -> None:
     stamp = events.Timestamp(ticks=3, clock=events.Clock(identity="cc"))
     marked = fine.replace(timestamp=stamp, stream="controller")
     assert marked.replace(value=100).timestamp == stamp
-    pair = codecs.expand(marked)
+    pair = midi1.expand(marked)
     assert pair == [messages.ControlChange(1, 0, 2), messages.ControlChange(33, 90, 2)]
     assert all(p.timestamp == stamp and p.stream == "controller" for p in pair)
-    wire = b"".join(codecs.encode(p) for p in pair)
-    assert codecs.Decoder().feed(wire) == pair
+    wire = b"".join(midi1.encode(p) for p in pair)
+    assert midi1.Decoder().feed(wire) == pair
     with pytest.raises(ValueError, match="expansion"):
-        codecs.encode(fine)
+        midi1.encode(fine)
     with pytest.raises((TypeError, ValueError)):
         ump.encode(fine)
     assert ump.decode(ump.encode(native)) == native
@@ -79,7 +79,7 @@ def test_controller_resolution_is_explicit_and_preserved() -> None:
     with pytest.raises(ValueError):
         fine.replace(controller=32)
     with pytest.raises(ValueError, match="unassigned"):
-        codecs.expand(messages.ControlChange(1, 128, resolution=14))
+        midi1.expand(messages.ControlChange(1, 128, resolution=14))
 
 
 def command_vectors() -> Iterator[tuple[object, bytes]]:
@@ -103,7 +103,14 @@ def command_vectors() -> Iterator[tuple[object, bytes]]:
             channel, parameter, direction, family = values
             yield (
                 constructor(
-                    int(parameter), int(direction), int(channel), family=family
+                    int(parameter),
+                    controls.StepDirection.Increment
+                    if direction == "1"
+                    else controls.StepDirection.Decrement,
+                    int(channel),
+                    family=controls.ParameterFamily.Rpn
+                    if family == "rpn"
+                    else controls.ParameterFamily.Nrpn,
                 ),
                 bytes.fromhex(wire),
             )
@@ -111,7 +118,13 @@ def command_vectors() -> Iterator[tuple[object, bytes]]:
         channel, parameter, value, resolution, family = values
         yield (
             constructor(
-                int(parameter), int(value), int(resolution), int(channel), family=family
+                int(parameter),
+                int(value),
+                int(resolution),
+                int(channel),
+                family=controls.ParameterFamily.Rpn
+                if family == "rpn"
+                else controls.ParameterFamily.Nrpn,
             ),
             bytes.fromhex(wire),
         )
@@ -119,16 +132,16 @@ def command_vectors() -> Iterator[tuple[object, bytes]]:
 
 def test_commands_expand_to_shared_independent_wire_vectors() -> None:
     for c, b in command_vectors():
-        primitives = codecs.expand(c)  # ty: ignore[invalid-argument-type]
+        primitives = midi1.expand(c)  # ty: ignore[invalid-argument-type]
         assert all(type(p) is messages.ControlChange for p in primitives)
-        assert b"".join(codecs.encode(p) for p in primitives) == b
+        assert b"".join(midi1.encode(p) for p in primitives) == b
         # A compound command must not masquerade as one raw transport packet.
         with pytest.raises(
             ValueError if isinstance(c, messages.ControlChange) else TypeError
         ):
-            codecs.encode(c)  # ty: ignore[invalid-argument-type]
+            midi1.encode(c)  # ty: ignore[invalid-argument-type]
     message = messages.ControlChange(7, 1, channel=1)
-    assert codecs.expand(message) == [message]
+    assert midi1.expand(message) == [message]
 
 
 def test_commands_are_frozen_positional_values_with_checked_replacement() -> None:
@@ -155,7 +168,7 @@ def test_commands_are_frozen_positional_values_with_checked_replacement() -> Non
         )
         for f in fields:
             assert fields[f] == (
-                str
+                controls.ParameterFamily
                 if f == "family"
                 else int | None
                 if f in {"channel", "group"}
@@ -171,31 +184,35 @@ def test_commands_are_frozen_positional_values_with_checked_replacement() -> Non
             for v in (True, 1.0, "1", None):
                 if f in {"channel", "group"} and v is None:
                     continue
-                error = (
-                    ValueError if f == "family" and isinstance(v, str) else TypeError
-                )
-                with pytest.raises(error):
+                with pytest.raises(TypeError):
                     constructor(**(values | {f: v}))
-                with pytest.raises(error):
+                with pytest.raises(TypeError):
                     c.replace(**{f: v})
     command = messages.ParameterSet(
-        family="nrpn", channel=1, parameter=1234, value=10000, resolution=14
+        family=controls.ParameterFamily.Nrpn,
+        channel=1,
+        parameter=1234,
+        value=10000,
+        resolution=14,
     )
-    registered = command.replace(family="rpn")
+    registered = command.replace(family=controls.ParameterFamily.Rpn)
     assert registered == messages.ParameterSet(1234, 10000, channel=1)
     assert len({command, registered}) == 2
     stamp = events.Timestamp(ticks=3, clock=events.Clock(identity="parameter"))
     marked = command.replace(timestamp=stamp, stream="knob")
-    assert marked.replace(family="rpn").timestamp == stamp
+    assert marked.replace(family=controls.ParameterFamily.Rpn).timestamp == stamp
     assert marked.replace(value=10).stream == "knob"
     assert all(
-        p.timestamp == stamp and p.stream == "knob" for p in codecs.expand(marked)
+        p.timestamp == stamp and p.stream == "knob" for p in midi1.expand(marked)
     )
     boundary = command.replace(parameter=16383)
     with pytest.raises(ValueError):
-        boundary.replace(family="rpn")
-    assert boundary.replace(parameter=0, family="rpn").parameter == 0
-    with pytest.raises(ValueError, match="family"):
+        boundary.replace(family=controls.ParameterFamily.Rpn)
+    assert (
+        boundary.replace(parameter=0, family=controls.ParameterFamily.Rpn).parameter
+        == 0
+    )
+    with pytest.raises(TypeError):
         command.replace(family="other")  # ty: ignore[invalid-argument-type]
     assert command.replace(value=10001).value == 10001
     assert command.value == 10000
@@ -203,7 +220,9 @@ def test_commands_are_frozen_positional_values_with_checked_replacement() -> Non
         command.replace(resolution=7)
     assert command.replace(resolution=7, value=127).value == 127
     match command:
-        case messages.ParameterSet(1234, 10000, 14, 1, family="nrpn"):
+        case messages.ParameterSet(
+            1234, 10000, 14, 1, family=controls.ParameterFamily.Nrpn
+        ):
             pass
         case _:
             pytest.fail("command pattern did not match")
@@ -223,7 +242,7 @@ def test_command_ranges_and_null_parameter_are_explicit() -> None:
     for value in (-1, 16384):
         with pytest.raises(ValueError):
             messages.ControlChange(resolution=14, channel=1, controller=0, value=value)
-    for family in ("rpn", "nrpn"):
+    for family in (controls.ParameterFamily.Rpn, controls.ParameterFamily.Nrpn):
         for resolution in (0, 8, 13, 15):
             with pytest.raises(ValueError):
                 messages.ParameterSet(
@@ -251,7 +270,11 @@ def test_command_ranges_and_null_parameter_are_explicit() -> None:
             getattr(messages, name)(**fields)
     assert (
         messages.ParameterSet(
-            family="nrpn", channel=16, parameter=16383, value=16383, resolution=14
+            family=controls.ParameterFamily.Nrpn,
+            channel=16,
+            parameter=16383,
+            value=16383,
+            resolution=14,
         ).parameter
         == 16383
     )
@@ -658,7 +681,7 @@ def test_relative_steps_do_not_invent_absolute_values_or_increment_magnitudes() 
         step = interpreter.feed(
             messages.ControlChange(channel=1, controller=controller, value=value)
         )[0].value
-        assert isinstance(step, controls.ParameterStep)
+        assert isinstance(step, controls.ParameterStepObservation)
         assert (step.family, step.parameter, step.direction, step.first_index) == (
             controls.ParameterFamily.Rpn,
             1,
@@ -745,9 +768,13 @@ def test_resets_invalidate_channel_source_and_parameter_state() -> None:
     one.feed(messages.ControlChange(channel=1, controller=7, value=2))
     assert one.reset() is None
     assert isinstance(one.feed(fine)[0].value, controls.Diagnostic)
-    for command in codecs.expand(
+    for command in midi1.expand(
         messages.ParameterSet(
-            family="nrpn", channel=1, parameter=0, value=1, resolution=14
+            family=controls.ParameterFamily.Nrpn,
+            channel=1,
+            parameter=0,
+            value=1,
+            resolution=14,
         )
     )[:2]:
         one.feed(command)
@@ -805,38 +832,42 @@ def test_parameter_step_defaults_validation_and_metadata_replacement() -> None:
     default = messages.ParameterStep(7)
     assert (default.parameter, default.direction, default.channel, default.family) == (
         7,
-        1,
+        controls.StepDirection.Increment,
         None,
-        "rpn",
+        controls.ParameterFamily.Rpn,
     )
     clock = events.Clock(identity="source")
     step = default.replace(
-        family="nrpn",
+        family=controls.ParameterFamily.Nrpn,
         parameter=16383,
-        direction=-1,
+        direction=controls.StepDirection.Decrement,
         channel=2,
         stream="keys",
         timestamp=events.Timestamp(ticks=10, clock=clock),
     )
-    assert step == messages.ParameterStep(16383, -1, 2, family="nrpn")
+    assert step == messages.ParameterStep(
+        16383, controls.StepDirection.Decrement, 2, family=controls.ParameterFamily.Nrpn
+    )
     assert hash(step) == hash(step.replace(timestamp=None, stream=None))
     assert step.replace(channel=3).timestamp == step.timestamp
-    assert step.replace(direction=1).stream == "keys"
-    assert (
-        repr(default)
-        == 'ParameterStep(parameter=7, direction=1, channel=None, family="rpn")'
+    assert step.replace(direction=controls.StepDirection.Increment).stream == "keys"
+    assert repr(default) == (
+        f"ParameterStep(parameter=7, direction={default.direction!r}, channel=None, "
+        f"family={default.family!r}, group=None)"
     )
     with pytest.raises(AttributeError):
         step.direction = 1  # ty: ignore[invalid-assignment]
     with pytest.raises(ValueError):
-        step.replace(family="rpn")
-    for direction in (0, 2, -2):
-        with pytest.raises(ValueError, match="direction"):
-            messages.ParameterStep(7, direction)  # ty: ignore[invalid-argument-type]
-    for direction in (True, 1.0, "1"):
+        step.replace(family=controls.ParameterFamily.Rpn)
+    for direction in (0, 2, -2, True, 1.0, "1"):
         with pytest.raises(TypeError):
             messages.ParameterStep(7, direction)  # ty: ignore[invalid-argument-type]
-    with pytest.raises(ValueError, match="family"):
+    with pytest.raises(TypeError, match="family"):
         messages.ParameterStep(7, family="other")  # ty: ignore[invalid-argument-type]
     with pytest.raises(TypeError):
-        messages.ParameterStep(7, 1, 1, "nrpn")  # ty: ignore[too-many-positional-arguments]
+        messages.ParameterStep(
+            7,
+            controls.StepDirection.Increment,
+            1,
+            controls.ParameterFamily.Nrpn,  # ty: ignore[too-many-positional-arguments]
+        )

@@ -83,7 +83,7 @@ def test_playback_metrics_are_opt_in_and_cover_only_successful_handoffs() -> Non
     assert report.lateness is not None and report.lateness.count == 2
     assert report.lateness.maximum_ns == report.max_lateness_ns
     assert sum(report.lateness.buckets) == report.sent_events
-    with pytest.raises(midi.SendError) as result:
+    with pytest.raises(events.PlaybackError) as result:
         Sink(fail=True).send([event(), event()], origin=origin, metrics=True)
     retained = vars(result.value)["report"]
     assert retained.sent_events == 1 and retained.lateness is not None

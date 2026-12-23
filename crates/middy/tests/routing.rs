@@ -21,7 +21,7 @@ fn route(name: &str, source: &str) -> routing::Route {
         name.into(),
         source.into(),
         name.into(),
-        Encoding::Bytes,
+        Encoding::Midi1Bytes,
         None,
         None,
         None,
@@ -172,7 +172,7 @@ fn preview_verifies_completion_after_routing_stops_at_loss() {
     )
     .unwrap();
     assert!(!prefix.complete);
-    assert!(prefix.problem.is_some());
+    assert!(prefix.failure.is_some());
 }
 
 #[test]

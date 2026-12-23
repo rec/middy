@@ -3,7 +3,7 @@ use crate::live::{DiagnosticKind, Item};
 use crate::messages::Message;
 use crate::{
     archive::{self, Record},
-    file_io::invalid,
+    files::invalid,
 };
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io::{self, Write};

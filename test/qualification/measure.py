@@ -14,7 +14,7 @@ from time import perf_counter_ns, process_time_ns, sleep
 
 import pytest
 
-from middy import archive, clip, codecs, events, messages, tuning, ump, universe
+from middy import archive, clip, controls, events, messages, midi1, state, tuning, ump
 
 
 def emit(name: str, **values: object) -> None:
@@ -83,29 +83,33 @@ def test_environment_and_import() -> None:
 def test_byte_codecs() -> None:
     wire = b"\xb0\x07\x7f" * 2048
 
-    def controls() -> None:
-        values = codecs.Decoder().feed(wire)
+    def decode_controls() -> None:
+        values = midi1.Decoder().feed(wire)
         assert len(values) == 2048
         assert all(isinstance(v, messages.ControlChange) for v in values)
 
-    measure("python_cc_decode", 2048, controls)
+    measure("python_cc_decode", 2048, decode_controls)
     command = messages.ParameterSet(
-        family="nrpn", channel=1, parameter=1234, value=12345, resolution=14
+        family=controls.ParameterFamily.Nrpn,
+        channel=1,
+        parameter=1234,
+        value=12345,
+        resolution=14,
     )
 
     def nrpn() -> None:
         for _ in range(2048):
-            parts = codecs.expand(command)
+            parts = midi1.expand(command)
             assert len(parts) == 6
-            assert sum(len(codecs.encode(p)) for p in parts) == 18
+            assert sum(len(midi1.encode(p)) for p in parts) == 18
 
     measure("python_nrpn_expand_encode", 2048, nrpn)
     for size in (1024, 65536, 1048576):
         sysex = messages.SysEx(data=b"\x7d" * size)
-        encoded = codecs.encode(sysex)
+        encoded = midi1.encode(sysex)
 
         def dump(encoded: bytes = encoded, sysex: messages.SysEx = sysex) -> None:
-            decoder = codecs.Decoder()
+            decoder = midi1.Decoder()
             restored = []
             for n in range(0, len(encoded), 1024):
                 restored.extend(decoder.feed(memoryview(encoded)[n : n + 1024]))
@@ -116,11 +120,11 @@ def test_byte_codecs() -> None:
         values=[tuning.Pitch(semitone=n, fraction=0) for n in range(128)]
     )
     bulk = tuning.BulkDump(device_id=0, program=0, name="qualification", table=table)
-    payload = codecs.encode(bulk)
+    payload = midi1.encode(bulk)
 
     def mts() -> None:
         for _ in range(128):
-            raw = codecs.Decoder().feed(payload)
+            raw = midi1.Decoder().feed(payload)
             assert len(raw) == 1 and isinstance(raw[0], messages.SysEx)
             assert tuning.decode(raw[0]) is not None
 
@@ -213,7 +217,7 @@ def test_in_memory_recording_growth() -> None:
 
 
 def test_parameter_cache_growth() -> None:
-    cache = universe.Universe()
+    cache = state.Tracker()
     for parameter in range(4096):
         for controller, value in ((99, parameter >> 7), (98, parameter & 127), (6, 42)):
             cache.feed(messages.ControlChange(controller, value, 1))
@@ -265,7 +269,7 @@ def test_recording_admission(tmp_path: Path) -> None:
                     for event in reader:
                         count += isinstance(event, messages.Message)
                 except OSError:
-                    if report.complete or reader.problem is None:
+                    if report.complete or reader.failure is None:
                         raise
                 assert reader.complete == report.complete
                 assert count + 2 == report.records

@@ -1,54 +1,52 @@
 //! Python values over the shared, caller-driven note observer.
-use middy::messages::Message;
-use pyo3::exceptions::{PyTypeError, PyValueError};
+use middy::events::InputItem;
+use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
+
+fn integer(value: &Bound<'_, PyAny>) -> PyResult<i64> {
+    crate::files::uint(value)?
+        .try_into()
+        .map_err(|_| PyValueError::new_err("integer out of range"))
+}
+
+#[pyfunction(signature=(note, *, middle_c=4))]
+fn name(
+    #[pyo3(from_py_with=integer)] note: i64,
+    #[pyo3(from_py_with=integer)] middle_c: i64,
+) -> PyResult<String> {
+    middy::notes::name(note, Some(middle_c)).map_err(|e| PyValueError::new_err(e.to_string()))
+}
+
+#[pyfunction(signature=(name, *, middle_c=4))]
+fn number(name: &str, #[pyo3(from_py_with=integer)] middle_c: i64) -> PyResult<u8> {
+    middy::notes::number(name, Some(middle_c)).map_err(|e| PyValueError::new_err(e.to_string()))
+}
 
 #[pyclass(module = "middy.notes")]
 struct Tracker {
     value: middy::notes::Tracker,
-    stream: String,
-    detail_limit: usize,
 }
 #[pymethods]
 impl Tracker {
     #[new]
-    #[pyo3(signature=(*,stream,detail_limit=128))]
-    fn new(
-        stream: String,
-        #[pyo3(from_py_with=crate::files::limit)] detail_limit: usize,
-    ) -> PyResult<Self> {
-        if stream.is_empty() {
-            return Err(PyValueError::new_err("stream must not be empty"));
-        }
+    #[pyo3(signature=(*,detail_limit=128))]
+    fn new(#[pyo3(from_py_with=crate::files::limit)] detail_limit: usize) -> PyResult<Self> {
         Ok(Self {
-            value: middy::notes::Tracker::default(),
-            stream,
-            detail_limit,
+            value: middy::notes::Tracker::new(detail_limit)?,
         })
     }
     fn feed(&mut self, item: &Bound<'_, PyAny>) -> PyResult<()> {
-        if let Ok(e) = crate::event_values::extract(item) {
-            if e.stream() != Some(self.stream.as_str()) {
-                return Err(PyValueError::new_err("tracker belongs to one source"));
-            }
-            self.value.feed(
-                &self.stream,
-                &e,
-                e.timestamp().map(|t| t.clock.identity()),
-                self.detail_limit,
-            );
-        } else if let Ok(d) = item.extract::<PyRef<'_, crate::live::StreamDiagnostic>>() {
-            if d.value.stream != self.stream {
-                return Err(PyValueError::new_err("tracker belongs to one source"));
-            }
-            self.value.boundary(&self.stream, self.detail_limit);
+        let item = if let Ok(d) = item.extract::<PyRef<'_, crate::live::StreamDiagnostic>>() {
+            InputItem::Diagnostic(d.value.clone())
         } else {
-            return Err(PyTypeError::new_err("expected Message or StreamDiagnostic"));
-        }
-        Ok(())
+            InputItem::Message(Box::new(crate::event_values::extract(item)?))
+        };
+        self.value
+            .feed(&item)
+            .map_err(|e| PyValueError::new_err(e.to_string()))
     }
-    fn invalidate(&mut self) {
-        self.value.boundary(&self.stream, self.detail_limit);
+    fn invalidate(&mut self, stream: &str) {
+        self.value.invalidate(stream);
     }
     fn snapshot(&self) -> Report {
         Report {
@@ -100,8 +98,8 @@ impl ChannelState {
         self.value.channel
     }
     #[getter]
-    fn protocol(&self) -> &str {
-        self.value.protocol
+    fn version(&self) -> u8 {
+        self.value.version
     }
     #[getter]
     fn notes(&self) -> Vec<NoteState> {
@@ -149,6 +147,8 @@ impl NoteState {
 }
 
 pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
+    module.add_function(wrap_pyfunction!(name, module)?)?;
+    module.add_function(wrap_pyfunction!(number, module)?)?;
     module.add_class::<Tracker>()?;
     module.add_class::<Report>()?;
     module.add_class::<ChannelState>()?;

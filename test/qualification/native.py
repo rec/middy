@@ -17,10 +17,8 @@ from middy import archive, messages, midi
 def test_roundtrip(run_in_subprocess: bool, tmp_path: Path) -> None:
     name = f"middy-qualification-{uuid4().hex}"
     start = perf_counter_ns()
-    with midi.Input(run_in_subprocess=run_in_subprocess).create_virtual(
-        name
-    ) as receiver:
-        sender = midi.Output(run_in_subprocess=run_in_subprocess)
+    with midi.Input(subprocess=run_in_subprocess).create_virtual(name) as receiver:
+        sender = midi.Output(subprocess=run_in_subprocess)
         matches = [p for p in sender.ports() if p.name == name]
         assert len(matches) == 1, "test-owned endpoint was not discovered uniquely"
         with sender.connect(matches[0]) as output:
@@ -30,14 +28,14 @@ def test_roundtrip(run_in_subprocess: bool, tmp_path: Path) -> None:
             sleep(0.5)
             emit(
                 "native_idle",
-                run_in_subprocess=run_in_subprocess,
+                subprocess=run_in_subprocess,
                 open_wall_ns=opened_ns,
                 wall_ns=perf_counter_ns() - idle,
                 parent_cpu_ns=process_time_ns() - cpu,
                 child_cpu_measured=False,
             )
             samples = []
-            receiver.start(tmp_path / "loopback.middy")
+            receiver.start_recording(tmp_path / "loopback.middy")
             for n in range(256):
                 value = messages.ControlChange(channel=1, controller=7, value=n % 128)
                 start = perf_counter_ns()
@@ -46,7 +44,7 @@ def test_roundtrip(run_in_subprocess: bool, tmp_path: Path) -> None:
                 assert isinstance(received, messages.Message), received
                 assert received == value
                 samples.append(perf_counter_ns() - start)
-            report = receiver.stop()
+            report = receiver.stop_recording()
             assert report.complete and report.gap_records == 0, report.failure
             reader = archive.Reader(tmp_path / "loopback.middy")
             try:
@@ -56,7 +54,7 @@ def test_roundtrip(run_in_subprocess: bool, tmp_path: Path) -> None:
                 reader.close()
             emit(
                 "native_roundtrip",
-                run_in_subprocess=run_in_subprocess,
+                subprocess=run_in_subprocess,
                 count=256,
                 median_ns=median(samples),
                 p95_ns=quantiles(samples, n=100)[94],

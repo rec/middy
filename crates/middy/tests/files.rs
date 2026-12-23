@@ -1,5 +1,5 @@
 use middy::messages::{AnyMessage, NoteOn};
-use middy::{clip, file_io, smf};
+use middy::{clip, files, smf};
 use std::io::{self, Cursor, Write};
 const SMF:&[u8]=b"MThd\0\0\0\x06\0\0\0\x01\x01\xe0MTrk\0\0\0\x13\0\xff\x51\x03\x07\xa1\x20\0\x90\x3c\x64\x83\x60\x3c\0\0\xff\x2f\0";
 
@@ -14,13 +14,13 @@ fn unified_writer_accepts_structured_tuning_and_short_syx_streams() {
     .unwrap()];
     let dump = tuning::bulk_dump(&pitches, 0, 2, "A".into(), None).unwrap();
     let mut bytes = Cursor::new(vec![]);
-    let mut writer = file_io::Writer::new(&mut bytes, "syx", 1024).unwrap();
+    let mut writer = files::Writer::new(&mut bytes, "syx", 1024).unwrap();
     writer.write(&dump).unwrap();
     writer.finish().unwrap();
     drop(writer);
     assert_eq!(bytes.into_inner(), dump.encode().unwrap());
     for (wire, count) in [(&b""[..], 0), (&b"\xf0\xf7"[..], 1)] {
-        let mut reader = file_io::Reader::new(wire, 1024, false).unwrap();
+        let mut reader = files::Reader::new(wire, 1024, false).unwrap();
         assert_eq!(
             reader
                 .by_ref()
@@ -30,7 +30,7 @@ fn unified_writer_accepts_structured_tuning_and_short_syx_streams() {
             count
         );
         assert!(reader.complete());
-        assert!(reader.problem().is_none());
+        assert!(reader.failure().is_none());
     }
 }
 #[test]
@@ -141,12 +141,12 @@ fn smf_fragments_meta_and_independent_tracks_roundtrip() {
 }
 #[test]
 fn syx_limits_and_interruption_never_return_partial_dump() {
-    let v = file_io::Reader::new(Cursor::new(b"\xf0\x7d\x01\xf7\xf0\xf7"), 10, false)
+    let v = files::Reader::new(Cursor::new(b"\xf0\x7d\x01\xf7\xf0\xf7"), 10, false)
         .unwrap()
         .collect::<io::Result<Vec<_>>>()
         .unwrap();
     assert_eq!(v.len(), 2);
-    let file_io::Record::Archive(middy::archive::Record::Event(message)) = &v[0] else {
+    let files::Record::Archive(middy::archive::Record::Event(message)) = &v[0] else {
         panic!("expected SysEx event")
     };
     let middy::events::Payload::Message(AnyMessage::SysEx(message)) = message.as_ref() else {
@@ -154,12 +154,12 @@ fn syx_limits_and_interruption_never_return_partial_dump() {
     };
     assert_eq!(message.data(), [125, 1]);
     for b in [&b"\xf0\x7d"[..], &b"\xf0\x90\xf7"[..], &b"\x90"[..]] {
-        assert!(file_io::Reader::new(Cursor::new(b), 10, false)
+        assert!(files::Reader::new(Cursor::new(b), 10, false)
             .and_then(|r| r.collect::<io::Result<Vec<_>>>())
             .is_err());
     }
     assert!(
-        file_io::Reader::new(Cursor::new(b"\xf0\x01\x02\xf7"), 1, false)
+        files::Reader::new(Cursor::new(b"\xf0\x01\x02\xf7"), 1, false)
             .unwrap()
             .collect::<io::Result<Vec<_>>>()
             .is_err()
@@ -174,7 +174,7 @@ fn clip_requires_timing_start_end_and_exact_big_endian_packets() {
         .unwrap();
     assert_eq!(e.len(), 8);
     assert_eq!(e[5].tick, Some(1));
-    let records = file_io::Reader::new(Cursor::new(b), 1024, false)
+    let records = files::Reader::new(Cursor::new(b), 1024, false)
         .unwrap()
         .collect::<io::Result<Vec<_>>>()
         .unwrap();
@@ -182,28 +182,28 @@ fn clip_requires_timing_start_end_and_exact_big_endian_packets() {
         records,
         e.iter()
             .cloned()
-            .map(file_io::Record::Clip)
+            .map(files::Record::Clip)
             .collect::<Vec<_>>()
     );
     let mut copy = Cursor::new(Vec::new());
-    let mut writer = file_io::Writer::new(&mut copy, "midi2", 1024).unwrap();
+    let mut writer = files::Writer::new(&mut copy, "midi2", 1024).unwrap();
     for record in &records {
         writer.write(record).unwrap();
     }
     writer.finish().unwrap();
     assert_eq!(copy.into_inner(), b);
-    let timed = file_io::Reader::new(Cursor::new(b), 1024, false)
+    let timed = files::Reader::new(Cursor::new(b), 1024, false)
         .unwrap()
         .timed("clip".into(), None, 128, 8_388_608, false)
         .unwrap();
     assert!(timed.header().is_none());
     assert_eq!(timed.origin().clock, *timed.clock());
     assert_eq!(timed.collect::<io::Result<Vec<_>>>().unwrap().len(), 1);
-    assert!(file_io::Reader::new(Cursor::new(b), 1024, false)
+    assert!(files::Reader::new(Cursor::new(b), 1024, false)
         .unwrap()
         .merged(None, 128, 8192)
         .is_err());
-    assert!(file_io::Reader::new(Cursor::new(b), 1024, false)
+    assert!(files::Reader::new(Cursor::new(b), 1024, false)
         .unwrap()
         .timed("clip".into(), Some(0), 128, 8_388_608, false)
         .is_err());
@@ -251,7 +251,7 @@ impl io::Seek for FullDisk {
 fn disk_errors_propagate() {
     assert!(clip::Writer::new(FullDisk).is_err());
     let v = middy::messages::SysEx::new(vec![125]).unwrap();
-    assert!(file_io::Writer::new(FullDisk, "syx", 10)
+    assert!(files::Writer::new(FullDisk, "syx", 10)
         .unwrap()
         .write(&v)
         .is_err());

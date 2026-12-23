@@ -1,7 +1,7 @@
 from collections.abc import Callable
 from types import ModuleType
 
-from . import ci, events, inspection, sysex, topology, tuning, universal
+from . import ci, events, inspection, midi, sysex, topology, tuning, universal
 
 def run_identify(
     receiver: object,
@@ -26,7 +26,11 @@ def run_monitor(
 
 class DiscoveryPollState:
     def __init__(
-        self, encoding: str, port_limit: int, detail_limit: int, history_limit: int
+        self,
+        encoding: midi.Encoding,
+        port_limit: int,
+        detail_limit: int,
+        history_limit: int,
     ) -> None: ...
     def poll(self, ports: Callable[[str], object]) -> topology.Report: ...
     def snapshot(self) -> topology.Report: ...

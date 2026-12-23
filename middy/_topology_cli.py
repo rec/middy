@@ -2,7 +2,7 @@
 
 from time import monotonic, sleep
 
-from . import discovery, topology
+from . import discovery, midi, topology
 from ._cli import Ports, WatchPorts, emit
 
 
@@ -10,9 +10,13 @@ def run_discovery(config: Ports) -> int:
     interrupted = False
     watching = isinstance(config, WatchPorts)
     with discovery.Poller(
-        encoding=config.encoding,
-        backend=config.backend,
-        run_in_subprocess=config.run_in_subprocess,
+        encoding=midi.Encoding.Midi1Bytes
+        if config.encoding == "bytes"
+        else midi.Encoding.Ump,
+        backend=None
+        if config.backend is None
+        else getattr(midi.Backend, config.backend),
+        subprocess=config.run_in_subprocess,
         subprocess_worker=config.subprocess_worker,
         subprocess_executable=config.subprocess_executable,
         port_limit=config.port_limit,
@@ -71,8 +75,11 @@ def run_discovery(config: Ports) -> int:
 
 def endpoint_data(endpoint: topology.Endpoint) -> dict[str, object]:
     return {
-        n: getattr(endpoint, n)
-        for n in ("backend", "encoding", "direction", "backend_id", "name")
+        "backend": endpoint.backend,
+        "encoding": "bytes" if endpoint.encoding == midi.Encoding.Midi1Bytes else "ump",
+        "direction": endpoint.direction,
+        "backend_id": endpoint.backend_id,
+        "name": endpoint.name,
     }
 
 

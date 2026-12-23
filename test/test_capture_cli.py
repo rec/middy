@@ -45,15 +45,17 @@ def install(
             assert 0 < timeout <= 0.1
             actions.append("recorded")
 
-        def with_errors(self) -> Iterator[object]:
+        def items(self) -> Iterator[object]:
             assert actions[-1] == "closed"
-            yield from records
+            for record in records:
+                if isinstance(record, Exception):
+                    raise record
+                yield record
 
     class Client:
         def __init__(self, **kwargs: object) -> None:
             assert (
-                kwargs["encoding"] == midi.Encoding.Bytes
-                and kwargs["run_in_subprocess"]
+                kwargs["encoding"] == midi.Encoding.Midi1Bytes and kwargs["subprocess"]
             )
             actions.append("created")
 
@@ -95,7 +97,7 @@ def test_recording_exports_only_sysex_after_closing_and_refuses_overwrite(
     [
         [],
         [
-            events.PacketDecoder(stream="s", encoding=midi.Encoding.Bytes).loss(
+            events.PacketDecoder(stream="s", encoding=midi.Encoding.Midi1Bytes).loss(
                 lost=1, reason="loss"
             )
         ],

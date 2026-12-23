@@ -87,18 +87,18 @@ def test_receive_time_rejects_coercion_and_overflow(value: object) -> None:
 
 def test_send_snapshots_unsigned_byte_buffers_including_strides() -> None:
     source = bytearray(b"abc")
-    packet = prepare_send(midi.Encoding.Bytes, source)
+    packet = prepare_send(midi.Encoding.Midi1Bytes, source)
     source[0] = 0
     assert packet == b"abc"
-    assert prepare_send(midi.Encoding.Bytes, memoryview(b"axbxc")[::2]) == b"abc"
+    assert prepare_send(midi.Encoding.Midi1Bytes, memoryview(b"axbxc")[::2]) == b"abc"
 
 
 @pytest.mark.parametrize(
     "encoding, packet",
     [
-        (midi.Encoding.Bytes, b""),
+        (midi.Encoding.Midi1Bytes, b""),
         (midi.Encoding.Ump, b"\xf8"),
-        (midi.Encoding.Bytes, midi.UmpPacket(words=[0x20903C64])),
+        (midi.Encoding.Midi1Bytes, midi.UmpPacket(words=[0x20903C64])),
         (midi.Encoding.Ump, midi.UmpPacket(words=[0x40903C00])),
     ],
 )

@@ -50,7 +50,7 @@ def test_polling_is_lazy_reuses_clients_and_keeps_only_observable_descriptors(
     inputs = Client([[port("keys")], [port("renamed")]])
     outputs = Client([[port("synth")]])
     created = install(monkeypatch, inputs, outputs)
-    poller = discovery.Poller(encoding="bytes")
+    poller = discovery.Poller(encoding=midi.Encoding.Midi1Bytes)
     assert created == [] and poller.snapshot().generation == 0
     first = poller.poll()
     assert first.port_count == 2 and len(created) == 2
@@ -76,7 +76,7 @@ def test_partial_failed_scan_cannot_replace_trusted_baseline(
     )
     outputs = Client([[port("synth")], failed_output])
     install(monkeypatch, inputs, outputs)
-    poller = discovery.Poller(encoding="bytes", port_limit=2)
+    poller = discovery.Poller(encoding=midi.Encoding.Midi1Bytes, port_limit=2)
     poller.poll()
     report = poller.poll()
     assert report.stopped and poller.closed and report.generation == 1
@@ -95,7 +95,7 @@ def test_initial_client_failure_has_no_baseline(
         raise midi.InitError("unavailable")
 
     monkeypatch.setattr(midi, "Input", failed_client)
-    poller = discovery.Poller(encoding="bytes")
+    poller = discovery.Poller(encoding=midi.Encoding.Midi1Bytes)
     report = poller.poll()
     assert report.stopped and report.generation == 0 and report.last is None
     assert report.reason == "unavailable" and poller.closed
@@ -127,7 +127,7 @@ def test_ports_cli_passes_subprocess_choice_to_both_clients(
     def client(**kwargs: object) -> Client:
         choices.append(
             (
-                kwargs["run_in_subprocess"],
+                kwargs["subprocess"],
                 kwargs["subprocess_worker"],
                 kwargs["subprocess_executable"],
             )
@@ -184,6 +184,7 @@ def test_watch_cli_is_quiet_for_unchanged_scans_and_stops_at_duration(
         and rows[1]["added"] == rows[1]["removed"] == 1
     )
     assert rows[2]["kind"] == "topology_summary" and rows[2]["generation"] == 3
+    assert rows[2]["ports"][0]["endpoint"]["encoding"] == "bytes"
     assert len(rows[2]["history"]) == 1
     assert inputs.calls == outputs.calls == 3
 

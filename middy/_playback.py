@@ -170,9 +170,10 @@ def _prepare_sequence(
                     )
                 )
             elapsed += Fraction(*duration)
-        elif isinstance(v, (messages.Rest, int, float, str)):
-            duration = v.duration if isinstance(v, messages.Rest) else v
-            elapsed += _units.sequence_duration(duration, output._beat_period)
+        elif isinstance(v, messages.Rest):
+            elapsed += _units.sequence_duration(v.duration, output._beat_period)
+        elif isinstance(v, (int, float, str)):
+            raise TypeError("use Rest(duration) for playback delays")
         else:
             v = _native.resolve_output_channel(v, output.channel)
             prepared = _native.prepare_output(output.encoding, v)

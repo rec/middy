@@ -1,5 +1,6 @@
 //! Public Python testing transports backed by the shared deterministic core.
 use crate::files::{limit, uint};
+use crate::output::{PreparedWire, Sender};
 use crate::packets::{extract_packet, Clock, Encoding, UmpPacket};
 use middy::{testing, transport};
 use pyo3::exceptions::{PyInterruptedError, PyTypeError, PyValueError};
@@ -7,8 +8,8 @@ use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyBytes, PyInt, PyTuple};
 
 #[pyclass(module = "middy.testing")]
-struct ManualClock {
-    value: testing::ManualClock,
+pub(crate) struct ManualClock {
+    pub(crate) value: testing::ManualClock,
 }
 #[pymethods]
 impl ManualClock {
@@ -22,6 +23,10 @@ impl ManualClock {
     #[getter]
     fn now_ns(&self) -> u64 {
         self.value.now_ns()
+    }
+    #[getter]
+    fn deadlines_ns(&self) -> Vec<u64> {
+        self.value.deadlines_ns()
     }
     fn advance(
         &mut self,
@@ -37,10 +42,10 @@ struct Input {
 #[pymethods]
 impl Input {
     #[new]
-    #[pyo3(signature=(*,stream,encoding="bytes",packet_limit=128,event_limit=128,byte_limit=8_388_608,sysex_limit=1_048_576))]
+    #[pyo3(signature=(*,stream,encoding=Encoding::Midi1Bytes,packet_limit=128,event_limit=128,byte_limit=8_388_608,sysex_limit=1_048_576))]
     fn new(
         stream: String,
-        encoding: &str,
+        encoding: Encoding,
         #[pyo3(from_py_with=limit)] packet_limit: usize,
         #[pyo3(from_py_with=limit)] event_limit: usize,
         #[pyo3(from_py_with=crate::units::bytes)] byte_limit: usize,
@@ -49,7 +54,7 @@ impl Input {
         Ok(Self {
             value: testing::Input::new(
                 stream,
-                parse_encoding(encoding)?.native(),
+                encoding.native(),
                 packet_limit,
                 event_limit,
                 byte_limit,
@@ -197,47 +202,69 @@ impl InputReport {
         self.value.failure.as_deref()
     }
 }
-#[pyclass(module = "middy.testing")]
-struct Output {
-    value: testing::Output,
+#[pyclass(name = "_PacketOutput", module = "middy.testing")]
+struct PacketOutput {
+    sender: Sender,
     encoding: Encoding,
 }
 #[pymethods]
-impl Output {
+impl PacketOutput {
     #[new]
-    #[pyo3(signature=(*,encoding="bytes",packet_limit=128,byte_limit=8_388_608))]
+    #[pyo3(signature=(*,encoding=Encoding::Midi1Bytes,packet_limit=128,byte_limit=8_388_608))]
     fn new(
-        encoding: &str,
+        encoding: Encoding,
         #[pyo3(from_py_with=limit)] packet_limit: usize,
         #[pyo3(from_py_with=crate::units::bytes)] byte_limit: usize,
     ) -> PyResult<Self> {
         Ok(Self {
-            value: testing::Output::new(
-                parse_encoding(encoding)?.native(),
-                packet_limit,
-                byte_limit,
-            )
-            .map_err(error)?,
-            encoding: parse_encoding(encoding)?,
+            sender: Sender::testing(
+                testing::PacketOutput::new(encoding.native(), packet_limit, byte_limit)
+                    .map_err(error)?,
+            ),
+            encoding,
         })
     }
-    fn send(&mut self, py: Python<'_>, value: &Bound<'_, PyAny>) -> PyResult<()> {
-        let packet = crate::live::prepare_output(py, self.encoding, value)?;
-        if let Ok(packets) = packet.bind(py).cast::<PyTuple>() {
-            for (index, bytes) in packets.iter().enumerate() {
-                if let Err(cause) = self.value.send(transport::Packet::Bytes(bytes.extract()?)) {
-                    return Err(error(transport::Error::CompoundSend {
-                        completed_messages: Some(index),
-                        total_messages: packets.len(),
-                        cause: Box::new(cause),
-                    }));
-                }
-            }
-            return Ok(());
-        }
-        self.value
-            .send(extract_packet(packet.bind(py))?)
+    fn send(&mut self, packet: &Bound<'_, PyAny>) -> PyResult<()> {
+        self.sender
+            .test_sink()
+            .send(extract_packet(packet)?)
             .map_err(error)
+    }
+    fn send_byte_batch(&mut self, packets: Vec<Vec<u8>>) -> PyResult<()> {
+        self.sender
+            .test_sink()
+            .send_byte_batch(&packets)
+            .map_err(error)
+    }
+    fn send_cleanup(&mut self, message: &Bound<'_, PyAny>) -> PyResult<()> {
+        self.sender
+            .test_sink()
+            .send(transport::Packet::Bytes(crate::messages::encode_message(
+                message,
+            )?))
+            .map_err(error)
+    }
+    fn send_mpe(
+        &mut self,
+        message: &Bound<'_, PyAny>,
+        prepared: &Bound<'_, PyAny>,
+        start: Option<u8>,
+        end: bool,
+    ) -> PyResult<()> {
+        let payload = crate::event_values::payload(message)?;
+        let wire = if prepared.is_instance_of::<PyTuple>() {
+            PreparedWire::Batch(prepared.extract()?)
+        } else {
+            PreparedWire::Packet(extract_packet(prepared)?)
+        };
+        self.sender
+            .send_mpe(&payload, &wire, start, end, self.encoding.native())
+            .map_err(|e| crate::errors::midi_error(&e))
+    }
+    fn finish_mpe(&mut self) -> PyResult<()> {
+        self.sender
+            .finish_mpe()
+            .map_err(|e| crate::errors::midi_error(&e))
     }
     #[pyo3(signature=(*,accepted=false,reason="simulated send failure"))]
     fn fail_next_send(
@@ -245,52 +272,58 @@ impl Output {
         #[pyo3(from_py_with=crate::ump::boolean)] accepted: bool,
         reason: &str,
     ) -> PyResult<()> {
-        self.value.fail_next_send(accepted, reason).map_err(error)
+        self.sender
+            .test_sink()
+            .fail_next_send(accepted, reason)
+            .map_err(error)
     }
     fn take_packet(&mut self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
-        self.value
+        self.sender
+            .test_sink()
             .take_packet()
-            .map(|v| match v {
-                transport::Packet::Bytes(v) => Ok(PyBytes::new(py, &v).into_any().unbind()),
-                transport::Packet::Ump(words) => Ok(Py::new(py, UmpPacket { words })?.into_any()),
-            })
+            .map(|packet| packet_object(py, packet))
             .transpose()
     }
     /// Remove and return all retained packets in send order, even after close.
     fn drain_packets(&mut self, py: Python<'_>) -> PyResult<Vec<Py<PyAny>>> {
-        let mut packets = Vec::new();
-        while let Some(packet) = self.take_packet(py)? {
-            packets.push(packet);
-        }
-        Ok(packets)
+        self.sender
+            .test_sink()
+            .drain_packets()
+            .into_iter()
+            .map(|packet| packet_object(py, packet))
+            .collect()
     }
-    fn close(&mut self) {
-        self.value.close();
+    fn close(&mut self) -> PyResult<()> {
+        let result = self.finish_mpe();
+        self.sender.test_sink().close();
+        result
     }
     #[getter]
-    fn closed(&self) -> bool {
-        self.value.snapshot().closed
+    fn closed(&mut self) -> bool {
+        self.sender.test_sink().snapshot().closed
     }
-    fn snapshot(&self) -> OutputReport {
+    #[getter]
+    fn worker_failure(&self) -> Option<PyErr> {
+        None
+    }
+    fn snapshot(&mut self) -> OutputReport {
         OutputReport {
-            value: self.value.snapshot(),
+            value: self.sender.test_sink().snapshot(),
         }
     }
-    fn __enter__(slf: PyRef<'_, Self>) -> PyResult<PyRef<'_, Self>> {
-        if slf.value.snapshot().closed {
+    fn __enter__(mut slf: PyRefMut<'_, Self>) -> PyResult<PyRefMut<'_, Self>> {
+        if slf.closed() {
             return Err(crate::errors::StateError::new_err(
                 "simulated output is closed",
             ));
         }
         Ok(slf)
     }
-    fn __exit__(
-        &mut self,
-        _kind: &Bound<'_, PyAny>,
-        _value: &Bound<'_, PyAny>,
-        _traceback: &Bound<'_, PyAny>,
-    ) {
-        self.value.close();
+}
+pub(crate) fn packet_object(py: Python<'_>, packet: transport::Packet) -> PyResult<Py<PyAny>> {
+    match packet {
+        transport::Packet::Bytes(v) => Ok(PyBytes::new(py, &v).into_any().unbind()),
+        transport::Packet::Ump(words) => Ok(Py::new(py, UmpPacket { words })?.into_any()),
     }
 }
 #[pyclass(frozen, module = "middy.testing")]
@@ -328,7 +361,7 @@ pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<ManualClock>()?;
     module.add_class::<Input>()?;
     module.add_class::<InputReport>()?;
-    module.add_class::<Output>()?;
+    module.add_class::<PacketOutput>()?;
     module.add_class::<OutputReport>()
 }
 fn error(e: transport::Error) -> PyErr {
@@ -337,13 +370,5 @@ fn error(e: transport::Error) -> PyErr {
             crate::errors::StateError::new_err("simulated connection is closed")
         }
         e => crate::errors::transport_error(e, "send"),
-    }
-}
-
-fn parse_encoding(value: &str) -> PyResult<Encoding> {
-    match value {
-        "bytes" => Ok(Encoding::Bytes),
-        "ump" => Ok(Encoding::Ump),
-        _ => Err(PyValueError::new_err("encoding must be bytes or ump")),
     }
 }

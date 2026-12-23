@@ -53,7 +53,7 @@ pub struct Output {
 #[pymethods]
 impl Output {
     #[new]
-    #[pyo3(signature = (*, identity, encoding=Encoding::Bytes, backend=None, worker_program=None, worker_args=None, worker_timeout=5.0))]
+    #[pyo3(signature = (*, identity, encoding=Encoding::Midi1Bytes, backend=None, worker_program=None, worker_args=None, worker_timeout=5.0))]
     fn new(
         py: Python<'_>,
         identity: String,
@@ -167,7 +167,7 @@ pub struct OutputConnection {
     encoding: Encoding,
     failure: std::sync::Mutex<Option<Arc<middy::midi::Error>>>,
 }
-struct Sender {
+pub(crate) struct Sender {
     port: SenderPort,
     mpe: Option<middy::mpe::PlaybackState>,
 }
@@ -175,8 +175,9 @@ struct Sender {
 enum SenderPort {
     Single(transport::OutputConnection),
     Group(Box<middy::midi::OutputGroup>),
+    Test(middy::testing::PacketOutput),
 }
-enum PreparedWire {
+pub(crate) enum PreparedWire {
     Packet(transport::Packet),
     Batch(Vec<Vec<u8>>),
 }
@@ -185,6 +186,7 @@ impl SenderPort {
         match self {
             Self::Single(_) => true,
             Self::Group(group) => group.failure().is_some(),
+            Self::Test(sink) => sink.snapshot().failure.is_some(),
         }
     }
 
@@ -192,27 +194,46 @@ impl SenderPort {
         match self {
             Self::Single(c) => c.send(packet).map_err(middy::midi::Error::Send),
             Self::Group(c) => c.send(packet),
+            Self::Test(sink) => sink.send(packet.clone()).map_err(middy::midi::Error::Send),
         }
     }
     fn send_byte_batch(&mut self, packets: &[Vec<u8>]) -> middy::midi::Result<()> {
         match self {
             Self::Single(c) => c.send_byte_batch(packets).map_err(middy::midi::Error::Send),
             Self::Group(c) => c.send_byte_batch(packets),
+            Self::Test(sink) => sink
+                .send_byte_batch(packets)
+                .map_err(middy::midi::Error::Send),
         }
     }
     fn close(self) -> middy::midi::Result<transport::Output> {
         match self {
             Self::Single(c) => c.close().map_err(middy::midi::Error::Transport),
             Self::Group(c) => c.close(),
+            Self::Test(_) => unreachable!("test outputs have no native client"),
         }
     }
 }
 impl Sender {
-    fn send(&mut self, packet: &transport::Packet) -> middy::midi::Result<()> {
+    pub(crate) fn testing(sink: middy::testing::PacketOutput) -> Self {
+        Self {
+            port: SenderPort::Test(sink),
+            mpe: None,
+        }
+    }
+
+    pub(crate) fn test_sink(&mut self) -> &mut middy::testing::PacketOutput {
+        let SenderPort::Test(sink) = &mut self.port else {
+            unreachable!("only test outputs capture packets")
+        };
+        sink
+    }
+
+    pub(crate) fn send(&mut self, packet: &transport::Packet) -> middy::midi::Result<()> {
         self.port.send(packet)
     }
 
-    fn send_mpe(
+    pub(crate) fn send_mpe(
         &mut self,
         message: &middy::events::Payload,
         wire: &PreparedWire,
@@ -241,16 +262,16 @@ impl Sender {
         Ok(())
     }
 
-    fn finish_mpe(&mut self) -> middy::midi::Result<()> {
+    pub(crate) fn finish_mpe(&mut self) -> middy::midi::Result<()> {
         let result = self.mpe.take().map_or(Ok(()), |state| {
             let packets = state.cleanup()?;
             match &mut self.port {
                 SenderPort::Group(group) => group.cleanup_pinned(&packets),
-                SenderPort::Single(connection) => {
+                port => {
                     let mut failure = None;
                     for packet in &packets {
-                        if let Err(error) = connection.send(packet) {
-                            failure.get_or_insert(middy::midi::Error::Send(error));
+                        if let Err(error) = port.send(packet) {
+                            failure.get_or_insert(error);
                         }
                     }
                     failure.map_or(Ok(()), Err)
@@ -268,6 +289,35 @@ impl Sender {
         let closed = self.port.close();
         result.and(closed)
     }
+}
+#[pyfunction]
+pub(crate) fn silence_packets<'py>(
+    py: Python<'py>,
+    encoding: Encoding,
+    channels: &Bound<'py, PyAny>,
+    group: &Bound<'py, PyAny>,
+) -> PyResult<Vec<Py<PyAny>>> {
+    let group = crate::files::uint(group)?;
+    let group = i64::try_from(group)
+        .map_err(|_| pyo3::exceptions::PyValueError::new_err("group must be in 1..=16"))?;
+    let mut selected = [false; 16];
+    let mut ordered = Vec::new();
+    for channel in channels.try_iter()? {
+        let channel = crate::files::uint(&channel?)?;
+        if !(1..=16).contains(&channel) {
+            return Err(pyo3::exceptions::PyValueError::new_err(
+                "channel must be in 1..=16",
+            ));
+        }
+        if !std::mem::replace(&mut selected[(channel - 1) as usize], true) {
+            ordered.push(channel as i64);
+        }
+    }
+    middy::midi::silence_packets(encoding.native(), ordered, group)
+        .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))?
+        .into_iter()
+        .map(|packet| crate::testing::packet_object(py, packet))
+        .collect()
 }
 #[pymethods]
 impl OutputConnection {
@@ -470,7 +520,7 @@ pub(crate) mod tests {
         fn send(&self, py: Python<'_>, packet: &Bound<'_, PyAny>) -> PyResult<()> {
             check_blocking_thread()?;
             let packet = extract_packet(packet)?;
-            transport::validate_packet(transport::Encoding::Bytes, &packet)
+            transport::validate_packet(transport::Encoding::Midi1Bytes, &packet)
                 .map_err(|e| transport_error(e, "send"))?;
             self.connection
                 .send(&self.client, py, &packet, |(), packet| {

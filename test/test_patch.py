@@ -164,7 +164,7 @@ def test_stop_policies_close_without_cleanup_or_retry(
         outputs[0].lose_input = source
     elif kind == "diagnostic":
         source.items = [
-            events.PacketDecoder(stream="s", encoding=midi.Encoding.Bytes).loss(
+            events.PacketDecoder(stream="s", encoding=midi.Encoding.Midi1Bytes).loss(
                 lost=1, reason="lost input"
             )
         ]

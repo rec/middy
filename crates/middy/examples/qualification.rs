@@ -1,7 +1,7 @@
 //! Device-free, fixed-size release-build measurements. No timing assertions.
 use middy::archive::{Record, Writer};
-use middy::codecs::{self, DecodeItem, Decoder};
 use middy::messages::{Command, ControlChange, Message, ParameterSet, PrimitiveMessage, SysEx};
+use middy::midi1::{self, DecodeItem, Decoder};
 use std::hint::black_box;
 use std::time::Instant;
 
@@ -45,7 +45,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
     for size in [1024, 65536, 1048576] {
         let sysex = SysEx::new(vec![0x7d; size])?;
-        let encoded = codecs::encode(&sysex).unwrap();
+        let encoded = midi1::encode(&sysex).unwrap();
         measure(&format!("rust_sysex_{size}_bytes"), size, || {
             let mut decoder = Decoder::default();
             let mut count = 0;

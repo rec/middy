@@ -3,7 +3,7 @@
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
-use middy::codecs;
+use middy::midi1;
 use pyo3::buffer::PyBuffer;
 use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
@@ -11,7 +11,7 @@ use pyo3::types::PyBytes;
 
 use crate::messages;
 
-#[pyclass(eq, frozen, from_py_object, module = "middy.codecs")]
+#[pyclass(eq, frozen, from_py_object, module = "middy.midi1")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum DiagnosticKind {
     UnexpectedData,
@@ -24,9 +24,9 @@ enum DiagnosticKind {
     TruncatedSysEx,
 }
 
-#[pyclass(frozen, module = "middy.codecs")]
+#[pyclass(frozen, module = "middy.midi1")]
 struct Diagnostic {
-    value: codecs::Diagnostic,
+    value: midi1::Diagnostic,
 }
 
 #[pymethods]
@@ -34,14 +34,14 @@ impl Diagnostic {
     #[getter]
     fn kind(&self) -> DiagnosticKind {
         match self.value.kind {
-            codecs::DiagnosticKind::UnexpectedData => DiagnosticKind::UnexpectedData,
-            codecs::DiagnosticKind::UndefinedStatus => DiagnosticKind::UndefinedStatus,
-            codecs::DiagnosticKind::UnexpectedEnd => DiagnosticKind::UnexpectedEnd,
-            codecs::DiagnosticKind::InterruptedMessage => DiagnosticKind::InterruptedMessage,
-            codecs::DiagnosticKind::InterruptedSysEx => DiagnosticKind::InterruptedSysEx,
-            codecs::DiagnosticKind::SysExTooLarge => DiagnosticKind::SysExTooLarge,
-            codecs::DiagnosticKind::TruncatedMessage => DiagnosticKind::TruncatedMessage,
-            codecs::DiagnosticKind::TruncatedSysEx => DiagnosticKind::TruncatedSysEx,
+            midi1::DiagnosticKind::UnexpectedData => DiagnosticKind::UnexpectedData,
+            midi1::DiagnosticKind::UndefinedStatus => DiagnosticKind::UndefinedStatus,
+            midi1::DiagnosticKind::UnexpectedEnd => DiagnosticKind::UnexpectedEnd,
+            midi1::DiagnosticKind::InterruptedMessage => DiagnosticKind::InterruptedMessage,
+            midi1::DiagnosticKind::InterruptedSysEx => DiagnosticKind::InterruptedSysEx,
+            midi1::DiagnosticKind::SysExTooLarge => DiagnosticKind::SysExTooLarge,
+            midi1::DiagnosticKind::TruncatedMessage => DiagnosticKind::TruncatedMessage,
+            midi1::DiagnosticKind::TruncatedSysEx => DiagnosticKind::TruncatedSysEx,
         }
     }
     #[getter]
@@ -73,9 +73,9 @@ impl Diagnostic {
     }
 }
 
-#[pyclass(module = "middy.codecs")]
+#[pyclass(module = "middy.midi1")]
 struct Decoder {
-    value: codecs::Decoder,
+    value: midi1::Decoder,
 }
 
 #[pymethods]
@@ -84,7 +84,7 @@ impl Decoder {
     #[pyo3(signature = (*, sysex_limit=1_048_576))]
     fn new(#[pyo3(from_py_with = strict_limit)] sysex_limit: usize) -> PyResult<Self> {
         Ok(Self {
-            value: codecs::Decoder::new(sysex_limit)
+            value: midi1::Decoder::new(sysex_limit)
                 .map_err(|error| PyValueError::new_err(error.to_string()))?,
         })
     }
@@ -132,7 +132,7 @@ fn expand(py: Python<'_>, command: &Bound<'_, PyAny>) -> PyResult<Vec<Py<PyAny>>
     let middy::events::Payload::Command(value) = payload else {
         unreachable!()
     };
-    codecs::expand(&value)
+    midi1::expand(&value)
         .map_err(|e| PyValueError::new_err(e.to_string()))?
         .into_iter()
         .map(|message| crate::event_values::to_python(py, middy::events::Payload::Message(message)))
@@ -144,7 +144,7 @@ pub fn prepare_command<'py>(
     command: &middy::messages::AnyCommand,
 ) -> PyResult<Bound<'py, pyo3::types::PyTuple>> {
     use middy::messages::PrimitiveMessage;
-    let packets = codecs::expand(command)
+    let packets = midi1::expand(command)
         .and_then(|messages| {
             messages
                 .iter()
@@ -155,12 +155,12 @@ pub fn prepare_command<'py>(
     pyo3::types::PyTuple::new(py, packets.iter().map(|bytes| PyBytes::new(py, bytes)))
 }
 
-fn items_to_python(py: Python<'_>, items: Vec<codecs::DecodeItem>) -> PyResult<Vec<Py<PyAny>>> {
+fn items_to_python(py: Python<'_>, items: Vec<midi1::DecodeItem>) -> PyResult<Vec<Py<PyAny>>> {
     items
         .into_iter()
         .map(|item| match item {
-            codecs::DecodeItem::Message(message) => messages::to_python(py, message),
-            codecs::DecodeItem::Diagnostic(value) => {
+            midi1::DecodeItem::Message(message) => messages::to_python(py, message),
+            midi1::DecodeItem::Diagnostic(value) => {
                 Ok(Py::new(py, Diagnostic { value })?.into_any())
             }
         })

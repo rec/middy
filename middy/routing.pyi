@@ -1,5 +1,5 @@
 from os import PathLike
-from typing import BinaryIO, Literal
+from typing import BinaryIO
 
 from . import events, messages, midi
 
@@ -19,7 +19,7 @@ class Route:
         name: str,
         source: str,
         destination: str,
-        encoding: Literal["bytes", "ump"],
+        encoding: midi.Encoding,
         channel: int | None = None,
         group: int | None = None,
         remap_channel: int | None = None,
@@ -33,7 +33,7 @@ class Route:
     @property
     def destination(self) -> str: ...
     @property
-    def encoding(self) -> str: ...
+    def encoding(self) -> midi.Encoding: ...
     @property
     def channel(self) -> int | None: ...
     @property
@@ -112,7 +112,7 @@ class Preview:
     @property
     def complete(self) -> bool: ...
     @property
-    def problem(self) -> str | None: ...
+    def failure(self) -> str | None: ...
     @property
     def records(self) -> int: ...
     @property

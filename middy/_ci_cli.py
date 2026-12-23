@@ -60,7 +60,9 @@ def run_browse(config: CiBrowse) -> int:
     interrupted = False
     try:
         encoding = (
-            midi.Encoding.Bytes if config.encoding == "bytes" else midi.Encoding.Ump
+            midi.Encoding.Midi1Bytes
+            if config.encoding == "bytes"
+            else midi.Encoding.Ump
         )
         backend = (
             None if config.backend is None else getattr(midi.Backend, config.backend)
@@ -69,14 +71,14 @@ def run_browse(config: CiBrowse) -> int:
             output_client = midi.Output(
                 encoding=encoding,
                 backend=backend,
-                run_in_subprocess=config.run_in_subprocess,
+                subprocess=config.run_in_subprocess,
                 subprocess_worker=config.subprocess_worker,
                 subprocess_executable=config.subprocess_executable,
             )
             input_client = midi.Input(
                 encoding=encoding,
                 backend=backend,
-                run_in_subprocess=config.run_in_subprocess,
+                subprocess=config.run_in_subprocess,
                 subprocess_worker=config.subprocess_worker,
                 subprocess_executable=config.subprocess_executable,
                 event_limit=config.event_limit,
@@ -124,12 +126,6 @@ def run_browse(config: CiBrowse) -> int:
             browser.stop("interrupted during setup or shutdown")
     except (
         midi.MidiError,
-        midi.StateError,
-        midi.CallbackThreadError,
-        midi.NativePanicError,
-        midi.ResourceError,
-        midi.WorkerError,
-        midi.WorkerTimeoutError,
         OSError,
         ValueError,
         ExceptionGroup,

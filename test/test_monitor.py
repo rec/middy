@@ -32,7 +32,7 @@ def test_filters_keep_interpretation_context_but_loss_resets_it() -> None:
     session.present(entry)
     monitor.feed(prefix)
     assert monitor_checks(monitor.snapshot()).ok
-    decoder = events.PacketDecoder(stream="s", encoding=midi.Encoding.Bytes)
+    decoder = events.PacketDecoder(stream="s", encoding=midi.Encoding.Midi1Bytes)
     entry = monitor.feed(decoder.loss(lost=2, reason="lost input"))
     assert entry is not None and entry.diagnostic is not None
     assert entry.kind == "diagnostic" and entry.diagnostic.lost == 2
@@ -40,9 +40,9 @@ def test_filters_keep_interpretation_context_but_loss_resets_it() -> None:
     entry = monitor.feed(note)
     assert entry is not None and "resolution=7" in str(entry.observations)
     session.present(entry)
-    entry = monitor.counter(7)
+    entry = monitor.observe_drops(7)
     assert entry is not None and entry.transport_drop_total == 7
-    assert monitor.counter(7) is None
+    assert monitor.observe_drops(7) is None
     assert [r.key for r in monitor_checks(monitor.snapshot()).failures] == [
         "transport",
         "diagnostics",
@@ -86,7 +86,7 @@ def test_filtered_notes_update_state_and_loss_invalidates_it() -> None:
     assert session.feed(event(messages.NoteOn(channel=1, note=60, velocity=1))) is None
     entry = session.feed(event(messages.NoteOff(channel=1, note=60, velocity=0)))
     assert entry is not None and entry.note_state[0].notes[0].released == 1
-    session.counter(1)
+    session.observe_drops(1)
     channel = session.snapshot().inspection.note_state.channels[0]
     assert channel.uncertain and channel.notes == []
 

@@ -156,7 +156,7 @@ pub fn to_python(py: Python<'_>, r: model::Record) -> PyResult<Py<PyAny>> {
 pub(crate) struct Reader {
     value: Option<model::Reader<IoStream>>,
     complete: bool,
-    problem: Option<String>,
+    failure: Option<String>,
 }
 #[pymethods]
 impl Reader {
@@ -170,7 +170,7 @@ impl Reader {
     ) -> PyResult<Self> {
         Ok(Self {
             complete: false,
-            problem: None,
+            failure: None,
             value: Some(
                 model::Reader::new(
                     IoStream::input(source)?,
@@ -191,11 +191,23 @@ impl Reader {
         let value = self.value.as_mut().ok_or_else(closed)?;
         let result = py.detach(|| value.next().transpose());
         self.complete = value.complete;
-        self.problem = value.problem.clone();
+        self.failure = value.failure.clone();
         result
             .map_err(os_error)?
             .map(|v| to_python(py, v))
             .transpose()
+    }
+    fn __enter__(slf: PyRef<'_, Self>) -> PyResult<PyRef<'_, Self>> {
+        slf.value.as_ref().ok_or_else(closed)?;
+        Ok(slf)
+    }
+    fn __exit__(
+        &mut self,
+        _kind: &Bound<'_, PyAny>,
+        _error: &Bound<'_, PyAny>,
+        _traceback: &Bound<'_, PyAny>,
+    ) {
+        self.close();
     }
     fn close(&mut self) {
         self.value = None;
@@ -205,8 +217,8 @@ impl Reader {
         self.complete
     }
     #[getter]
-    fn problem(&self) -> Option<&str> {
-        self.problem.as_deref()
+    fn failure(&self) -> Option<&str> {
+        self.failure.as_deref()
     }
 }
 #[pyclass(module = "middy.archive")]

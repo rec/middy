@@ -12,7 +12,7 @@ output = md.Output()
 source, = (p for p in receiver.ports() if 'VL70' in p.name)
 target, = (p for p in output.ports() if 'VL70' in p.name)
 with receiver.connect(source), output.connect(target):
-    result = md.dump_sysex(receiver, output)
+    result = md.sysex.dump_sysex(receiver, output)
     if result.complete:
         md.write(result.messages, 'backup.syx')
     else:
@@ -40,7 +40,7 @@ import middy as md
 receiver = md.Input()
 port, = (p for p in receiver.ports() if 'Digitakt' in p.name)
 with receiver.connect(port):
-    result = md.dump_sysex(receiver, model='elektron/digitakt')
+    result = md.sysex.dump_sysex(receiver, model='elektron/digitakt')
     print(result.status, result.reason)
 ```
 
@@ -65,6 +65,6 @@ SYSEX_WAIT = '100 ms'
 # Check your manual!
 
 md.Output().send(
-    md.with_gap(md.Reader('backup.syx'), SYSEX_WAIT)
+    md.events.with_gap(md.Reader('backup.syx'), SYSEX_WAIT)
 )
 ```

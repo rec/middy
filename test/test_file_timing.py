@@ -7,7 +7,7 @@ from typing import Literal
 
 import pytest
 
-from middy import clip, events, file_io, messages, smf, translation, ump
+from middy import clip, events, files, messages, smf, translation, ump
 
 
 def song(format: int = 1, division: int = 480) -> bytes:
@@ -55,7 +55,7 @@ def test_reader_context_closes_on_early_exit_and_preserves_borrowed_stream(
         source.seek(0)
     else:
         source = BytesIO(song())
-    reader = file_io.Reader(source)
+    reader = files.Reader(source)
     with (
         pytest.raises(RuntimeError, match="body failed")
         if exit_with_error
@@ -77,13 +77,13 @@ def test_reader_context_closes_on_early_exit_and_preserves_borrowed_stream(
 
 
 def test_incremental_smf_timeline_matches_file_timing_and_finishes_fragments() -> None:
-    with file_io.Reader(BytesIO(song())) as reader:
+    with files.Reader(BytesIO(song())) as reader:
         merged = reader.merged()
         timeline = smf.Timeline(merged.header, stream="incremental")
         values = [v for e in merged for v in timeline.feed(e)] + timeline.finish()
-    with file_io.Reader(BytesIO(song())) as reader:
+    with files.Reader(BytesIO(song())) as reader:
         reference = list(reader.timed(stream="reference"))
-        assert reader.complete and reader.problem is None
+        assert reader.complete and reader.failure is None
     assert values == reference
     assert timeline.origin.clock == timeline.clock
     for a, b in zip(values, reference, strict=True):
@@ -140,7 +140,7 @@ def test_incremental_clip_timeline_acquires_clock_and_preserves_leading_time() -
 
 @pytest.mark.parametrize("mode", ["records", "merged", "timed"])
 def test_reader_allows_only_one_consumption_mode(mode: str) -> None:
-    with file_io.Reader(BytesIO(song())) as reader:
+    with files.Reader(BytesIO(song())) as reader:
         if mode == "records":
             next(reader)
         elif mode == "merged":
@@ -171,7 +171,7 @@ def test_reentrant_read_reports_busy_without_panicking(timed: bool) -> None:
             return super().read(size)
 
     stream = Source(song())
-    with file_io.Reader(stream) as owner:
+    with files.Reader(stream) as owner:
         view = owner.timed(stream="song") if timed else owner.merged()
         stream.active = True
         assert list(view)
@@ -181,25 +181,25 @@ def test_reentrant_read_reports_busy_without_panicking(timed: bool) -> None:
 def test_merged_uses_open_stream_and_respects_its_start_offset(tmp_path: Path) -> None:
     path = tmp_path / "song.mid"
     path.write_bytes(song())
-    with file_io.Reader(path) as reader:
+    with files.Reader(path) as reader:
         path.rename(tmp_path / "moved.mid")
         assert len(list(reader.merged())) == 6
         assert reader.complete
     source = BytesIO(b"prefix" + song())
     source.seek(6)
-    with file_io.Reader(source) as reader:
+    with files.Reader(source) as reader:
         assert len(list(reader.merged())) == 6
     assert not source.closed
 
 
 def test_performance_modes_reject_unsupported_inputs_and_options() -> None:
-    with file_io.Reader(BytesIO(b"\xf0\x7d\xf7")) as reader:
+    with files.Reader(BytesIO(b"\xf0\x7d\xf7")) as reader:
         with pytest.raises(OSError, match="Standard MIDI File"):
             reader.merged()
-    with file_io.Reader(BytesIO(b"\xf0\x7d\xf7")) as reader:
+    with files.Reader(BytesIO(b"\xf0\x7d\xf7")) as reader:
         with pytest.raises(OSError, match="Standard MIDI File or MIDI Clip"):
             reader.timed(stream="song")
-    with file_io.Reader(BytesIO(song())) as reader:
+    with files.Reader(BytesIO(song())) as reader:
         with pytest.raises(OSError, match="only to Clip"):
             reader.timed(stream="song", include_configuration=True)
 
@@ -207,10 +207,10 @@ def test_performance_modes_reject_unsupported_inputs_and_options() -> None:
         def seek(self, offset: int, whence: int = 0) -> int:
             raise OSError("not seekable")
 
-    with file_io.Reader(Nonseekable(song())) as reader:
+    with files.Reader(Nonseekable(song())) as reader:
         with pytest.raises(OSError, match="not seekable"):
             reader.merged()
-    assert len(list(file_io.Reader(Nonseekable(song())))) == 7
+    assert len(list(files.Reader(Nonseekable(song())))) == 7
 
 
 def test_raw_ump_word_counts_and_standalone_meta_validation() -> None:
@@ -232,7 +232,7 @@ def test_raw_ump_word_counts_and_standalone_meta_validation() -> None:
 
 
 def test_merged_tempo_map_is_exact_and_keeps_leading_silence() -> None:
-    reader = file_io.Reader(BytesIO(song())).timed(stream="song")
+    reader = files.Reader(BytesIO(song())).timed(stream="song")
     origin = reader.origin
     values = list(reader)
     assert len(values) == 2 and all(isinstance(v, messages.Message) for v in values)
@@ -243,7 +243,7 @@ def test_merged_tempo_map_is_exact_and_keeps_leading_silence() -> None:
     assert isinstance(second, messages.Message) and second.timestamp is not None
     assert second.timestamp.seconds == events.Rational(numerator=3, denominator=8)
     assert events.PlaybackPlan(origin=origin).deadline(first).delay_ns == 250_000_000
-    merged = list(file_io.Reader(BytesIO(song())).merged())
+    merged = list(files.Reader(BytesIO(song())).merged())
     assert [(v.tick, v.track) for v in merged] == [
         (0, 0),
         (240, 0),
@@ -253,14 +253,14 @@ def test_merged_tempo_map_is_exact_and_keeps_leading_silence() -> None:
         (480, 1),
     ]
     with pytest.raises(OSError, match="track merge limit"):
-        file_io.Reader(BytesIO(song())).merged(track_limit=1)
-    assert file_io.Reader(BytesIO(song())).timed(stream="song").clock != reader.clock
+        files.Reader(BytesIO(song())).merged(track_limit=1)
+    assert files.Reader(BytesIO(song())).timed(stream="song").clock != reader.clock
 
 
 def test_independent_sequences_and_smpte_export_have_explicit_loss_reports() -> None:
     data = song(format=2, division=0xE328)
     with pytest.raises(OSError, match="sequence"):
-        source = file_io.Reader(BytesIO(data))
+        source = files.Reader(BytesIO(data))
         source.timed(stream="s")
     reader = source.timed(stream="s", sequence=1)
     values = list(reader)
@@ -317,9 +317,9 @@ def test_clip_timed_reader_omits_file_markers_and_preserves_tempo() -> None:
     ]:
         writer.write(value)
     writer.finish()
-    with file_io.Reader(BytesIO(stream.getvalue())) as reader:
+    with files.Reader(BytesIO(stream.getvalue())) as reader:
         assert all(isinstance(v, clip.Entry) for v in reader)
-    with file_io.Reader(BytesIO(stream.getvalue())) as reader:
+    with files.Reader(BytesIO(stream.getvalue())) as reader:
         timed = reader.timed(stream="clip")
         origin = timed.origin
         values = list(timed)
@@ -328,10 +328,10 @@ def test_clip_timed_reader_omits_file_markers_and_preserves_tempo() -> None:
     assert isinstance(note, messages.Message) and note.timestamp is not None
     assert note.timestamp.seconds == events.Rational(numerator=1, denominator=2)
     assert events.PlaybackPlan(origin=origin).deadline(note).delay_ns == 500_000_000
-    with file_io.Reader(BytesIO(stream.getvalue())) as reader:
+    with files.Reader(BytesIO(stream.getvalue())) as reader:
         configured = list(reader.timed(stream="clip", include_configuration=True))
     assert len(configured) > len(values)
-    with file_io.Reader(BytesIO(stream.getvalue())) as reader:
+    with files.Reader(BytesIO(stream.getvalue())) as reader:
         with pytest.raises(OSError, match="sequence applies only"):
             reader.timed(stream="clip", sequence=0)
 
@@ -342,11 +342,11 @@ def test_timed_failure_is_reported_by_the_owning_reader() -> None:
     writer.write(smf.Event(track=0, tick=0, record=smf.Meta(kind=33, data=b"\x01")))
     writer.write(smf.Event(track=0, tick=0, record=smf.Meta(kind=47, data=b"")))
     writer.finish()
-    with file_io.Reader(BytesIO(source.getvalue())) as reader:
+    with files.Reader(BytesIO(source.getvalue())) as reader:
         timed = reader.timed(stream="song")
         with pytest.raises(OSError, match="nonzero SMF port"):
             next(timed)
-        assert not reader.complete and reader.problem
+        assert not reader.complete and reader.failure
         assert list(timed) == []
         assert not reader.complete
 
@@ -369,7 +369,7 @@ def test_split_sysex_is_assembled_per_track_when_other_tracks_interleave() -> No
     ]:
         writer.write(record)
     writer.finish()
-    values = list(file_io.Reader(BytesIO(stream.getvalue())).timed(stream="s"))
+    values = list(files.Reader(BytesIO(stream.getvalue())).timed(stream="s"))
     assert len(values) == 2
     assert [v for v in values if isinstance(v, messages.Message)] == [
         messages.NoteOn(channel=1, note=60, velocity=1),

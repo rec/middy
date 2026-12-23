@@ -56,7 +56,7 @@ impl PlaybackState {
         messages
             .into_iter()
             .map(|message| match self.encoding {
-                Encoding::Bytes => message.encode().map(Packet::Bytes),
+                Encoding::Midi1Bytes => message.encode().map(Packet::Bytes),
                 Encoding::Ump => message.with_group(1)?.encode_words().map(Packet::Ump),
             })
             .collect()

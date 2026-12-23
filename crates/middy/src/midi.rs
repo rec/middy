@@ -1,12 +1,14 @@
 //! Native MIDI discovery, input, output and scoped connections.
 
-pub use crate::input::{Input, InputErrors, PortPatterns, Recording, RecordingOptions};
+pub use crate::input::{
+    AttachedRecording, Input, InputItems, PortPatterns, Recording, RecordingOptions,
+};
+#[doc(hidden)]
+pub use crate::output::{silence_packets, OutputGroup, OutputState};
 pub use crate::output::{
     Output, OutputSource, OutputValue, PlaybackOptions, DEFAULT_SEQUENCE_BYTE_LIMIT,
     DEFAULT_SEQUENCE_LIMIT,
 };
-#[doc(hidden)]
-pub use crate::output::{OutputGroup, OutputState};
 pub use crate::transport::scanner::{scan_status, set_scan_interval, ScanStatus};
 #[doc(hidden)]
 pub use crate::transport::selection::select_port_index;

@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use crate::controls::{self, ParameterFamily, ParameterState};
 use crate::events::{Clock, Observation, ObservationValue, Payload, StreamDiagnostic};
-use crate::file_io::invalid;
+use crate::files::invalid;
 use crate::messages::{AnyMessage, Message};
 use crate::{mpe, timecode, tuning};
 
@@ -25,17 +25,15 @@ pub enum Category {
 }
 
 #[derive(Clone, Debug, Default)]
-pub struct CacheOptions {
+pub struct RetentionOptions {
     pub default: Retention,
-    pub universe: Option<Retention>,
     pub categories: BTreeMap<Category, Retention>,
 }
-impl CacheOptions {
+impl RetentionOptions {
     pub fn effective(&self, category: Category) -> Retention {
         self.categories
             .get(&category)
             .copied()
-            .or(self.universe)
             .unwrap_or(self.default)
     }
 }
@@ -175,8 +173,8 @@ impl Group {
     }
 }
 
-pub struct Universe {
-    options: CacheOptions,
+pub struct Tracker {
+    options: RetentionOptions,
     groups: BTreeMap<Option<u8>, Box<Group>>,
     snapshot: Snapshot,
     stream: Option<String>,
@@ -188,8 +186,8 @@ pub struct Universe {
     next_index: usize,
     assembly: Option<crate::ump::Assembler>,
 }
-impl Universe {
-    pub fn new(options: CacheOptions) -> Self {
+impl Tracker {
+    pub fn new(options: RetentionOptions) -> Self {
         Self {
             options,
             groups: BTreeMap::new(),
@@ -293,7 +291,7 @@ impl Universe {
         let index = self.next_index;
         let following = index
             .checked_add(1)
-            .ok_or_else(|| invalid(0, "universe event index exhausted"))?;
+            .ok_or_else(|| invalid(0, "state event index exhausted"))?;
         event.validate().map_err(|e| invalid(0, e))?;
         if matches!(event, Payload::Command(_)) {
             return Err(invalid(0, "received primitive event required"));
@@ -370,7 +368,7 @@ impl Universe {
         if matches!(event, Payload::Ump(_)) && group.is_none() {
             return Ok(Vec::new());
         }
-        // Every interpreter uses the universe's original primitive-event indexes.
+        // Every interpreter uses the state's original primitive-event indexes.
         self.group(group)?;
         let mut out = Vec::new();
         for (&selected, state) in &mut self.groups {
@@ -704,9 +702,9 @@ impl Universe {
             .cloned())
     }
 }
-impl Default for Universe {
+impl Default for Tracker {
     fn default() -> Self {
-        Self::new(CacheOptions::default())
+        Self::new(RetentionOptions::default())
     }
 }
 fn validate(scope: Scope, channel: u8) -> io::Result<()> {
@@ -717,7 +715,7 @@ fn validate(scope: Scope, channel: u8) -> io::Result<()> {
     Ok(())
 }
 
-impl Universe {
+impl Tracker {
     fn cache_message(&mut self, message: &AnyMessage) {
         let scope = Scope {
             group: message.group(),

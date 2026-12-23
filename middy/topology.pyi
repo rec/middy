@@ -1,11 +1,15 @@
 from typing import Literal
 
+from . import midi
+
 class Endpoint:
+    @staticmethod
+    def from_port(port: midi.Port) -> Endpoint: ...
     def __init__(
         self,
         *,
         backend: str,
-        encoding: Literal["bytes", "ump"],
+        encoding: midi.Encoding,
         direction: Literal["input", "output"],
         backend_id: int,
         name: str,
@@ -13,7 +17,7 @@ class Endpoint:
     @property
     def backend(self) -> str: ...
     @property
-    def encoding(self) -> str: ...
+    def encoding(self) -> midi.Encoding: ...
     @property
     def direction(self) -> str: ...
     @property

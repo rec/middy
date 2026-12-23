@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::io;
 
 pub use crate::event_views::{ControlInterpreter, VelocityInterpreter};
-use crate::file_io::invalid;
+use crate::files::invalid;
 use crate::messages::{AnyMessage, ControlChange};
 pub use crate::velocity::VelocityObservation;
 pub use middy_pitch::{normalize_pitch_bend, pitch_bend_from_normalized, pitch_bend_from_ratio};
@@ -51,7 +51,7 @@ pub struct ParameterState {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct ParameterStep {
+pub struct ParameterStepObservation {
     pub channel: u8,
     pub family: ParameterFamily,
     pub parameter: u16,
@@ -82,7 +82,7 @@ pub struct Diagnostic {
 pub enum Observation {
     Control(ControlObservation),
     Parameter(ParameterObservation),
-    Step(ParameterStep),
+    Step(ParameterStepObservation),
     Diagnostic(Diagnostic),
 }
 
@@ -327,7 +327,7 @@ impl Channel {
                     // Relative changes can cross a coarse boundary. A later LSB
                     // must not combine with the stale pre-step coarse value.
                     self.data.remove(&(family, parameter));
-                    return vec![Observation::Step(ParameterStep {
+                    return vec![Observation::Step(ParameterStepObservation {
                         channel,
                         family,
                         parameter,

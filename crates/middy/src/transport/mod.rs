@@ -76,10 +76,10 @@ impl StdError for Error {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Encoding {
     #[default]
-    Bytes,
+    Midi1Bytes,
     Ump,
 }
 
@@ -99,7 +99,7 @@ pub enum Backend {
 impl Backend {
     pub fn encoding(self) -> Encoding {
         match self {
-            Self::CoreMidi | Self::AlsaSeq | Self::AlsaRaw | Self::WinMm => Encoding::Bytes,
+            Self::CoreMidi | Self::AlsaSeq | Self::AlsaRaw | Self::WinMm => Encoding::Midi1Bytes,
             _ => Encoding::Ump,
         }
     }
@@ -137,7 +137,7 @@ pub struct InputOptions {
 impl Default for InputOptions {
     fn default() -> Self {
         Self {
-            encoding: Encoding::Bytes,
+            encoding: Encoding::Midi1Bytes,
             backend: None,
             timestamps: TimestampMode::Absolute,
             receive_byte_limit: 8 * 1024 * 1024,
@@ -478,7 +478,7 @@ impl Input {
         .expect("validated native clock")
         .with_transport(self.clock.backend as i32, enabled);
         self.open(port, name, move |packet| {
-            match decoder.feed(
+            match decoder.feed_parts(
                 &packet.packet,
                 &clock,
                 packet.timestamp_ns,
@@ -704,10 +704,10 @@ impl OutputConnection {
             }
             return self.send(&Packet::Ump(words));
         }
-        let packets = crate::codecs::expand(command)
+        let packets = crate::midi1::expand(command)
             .map_err(|_| Error::Invalid("command channel is unassigned".into()))?
             .iter()
-            .map(|message| crate::codecs::encode(message).map(Packet::Bytes))
+            .map(|message| crate::midi1::encode(message).map(Packet::Bytes))
             .collect::<std::result::Result<Vec<_>, _>>()
             .map_err(|_| Error::Invalid("message channel is unassigned".into()))?;
         self.send_prepared_batch(packets)
@@ -716,7 +716,7 @@ impl OutputConnection {
     /// Send an already expanded MIDI 1 command as one ordered worker request.
     #[doc(hidden)]
     pub fn send_byte_batch(&self, packets: &[Vec<u8>]) -> Result<()> {
-        if self.encoding != Encoding::Bytes
+        if self.encoding != Encoding::Midi1Bytes
             || packets.is_empty()
             || packets
                 .iter()
@@ -776,7 +776,7 @@ impl OutputConnection {
 /// Validate a raw send before consuming binding ownership or entering a driver.
 pub fn validate_packet(encoding: Encoding, packet: &Packet) -> Result<()> {
     match (encoding, packet) {
-        (Encoding::Bytes, Packet::Bytes(bytes))
+        (Encoding::Midi1Bytes, Packet::Bytes(bytes))
             if !bytes.is_empty() && bytes.len() <= i32::MAX as usize =>
         {
             Ok(())
@@ -791,7 +791,7 @@ pub fn validate_packet(encoding: Encoding, packet: &Packet) -> Result<()> {
 fn default_backend(encoding: Encoding) -> Backend {
     #[cfg(target_os = "macos")]
     {
-        if encoding == Encoding::Bytes {
+        if encoding == Encoding::Midi1Bytes {
             Backend::CoreMidi
         } else {
             Backend::CoreMidiUmp
@@ -799,7 +799,7 @@ fn default_backend(encoding: Encoding) -> Backend {
     }
     #[cfg(target_os = "linux")]
     {
-        if encoding == Encoding::Bytes {
+        if encoding == Encoding::Midi1Bytes {
             Backend::AlsaSeq
         } else {
             Backend::AlsaSeqUmp
@@ -807,7 +807,7 @@ fn default_backend(encoding: Encoding) -> Backend {
     }
     #[cfg(target_os = "windows")]
     {
-        if encoding == Encoding::Bytes {
+        if encoding == Encoding::Midi1Bytes {
             Backend::WinMm
         } else {
             Backend::WindowsMidiServices

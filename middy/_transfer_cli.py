@@ -4,14 +4,14 @@ from collections.abc import Generator
 from contextlib import closing
 from time import monotonic
 
-from . import events, file_io, messages, midi
+from . import events, files, messages, midi
 from ._cli import SysexReceive, TransferPreview, TransferSend, emit
 
 
 def run_transfer(config: TransferPreview) -> int:
     values: list[messages.SysEx] = []
     wire_bytes = 0
-    reader = file_io.Reader(config.source, payload_limit=config.payload_limit)
+    reader = files.Reader(config.source, payload_limit=config.payload_limit)
     try:
         for m in reader:
             if not isinstance(m, messages.SysEx):
@@ -56,11 +56,11 @@ def run_transfer(config: TransferPreview) -> int:
     completed = False
     try:
         client = midi.Output(
-            encoding=midi.Encoding.Bytes,
+            encoding=midi.Encoding.Midi1Bytes,
             backend=None
             if config.backend is None
             else getattr(midi.Backend, config.backend),
-            run_in_subprocess=config.run_in_subprocess,
+            subprocess=config.run_in_subprocess,
             subprocess_worker=config.subprocess_worker,
             subprocess_executable=config.subprocess_executable,
         )
@@ -70,25 +70,22 @@ def run_transfer(config: TransferPreview) -> int:
             confirmed = report.sent_events
             completed = not report.cancelled
     except KeyboardInterrupt as error:
-        confirmed = getattr(error, "completed_events", confirmed)
+        if (progress := getattr(error, "report", None)) is not None:
+            confirmed = progress.sent_events
         interrupted = True
     except (
         midi.MidiError,
-        midi.StateError,
-        midi.CallbackThreadError,
-        midi.NativePanicError,
-        midi.ResourceError,
-        midi.WorkerError,
-        midi.WorkerTimeoutError,
         OSError,
         ValueError,
         ExceptionGroup,
     ) as error:
-        confirmed = getattr(error, "completed_events", confirmed)
-        if hasattr(error, "completed_events") and isinstance(
-            error, (midi.SendError, midi.WorkerError, midi.WorkerTimeoutError)
-        ):
-            uncertain = confirmed
+        if isinstance(error, events.PlaybackError):
+            confirmed = error.report.sent_events
+            if isinstance(
+                error.__cause__,
+                (midi.SendError, midi.WorkerError, midi.WorkerTimeoutError),
+            ):
+                uncertain = confirmed
         failure = str(error)[:1024]
     emit(
         {
@@ -124,7 +121,7 @@ def _capture(receiver: midi.Input, duration: float) -> Generator[object]:
             if item is None:
                 break
             yield item
-    yield from receiver.with_errors()
+    yield from receiver.items()
 
 
 def run_receive(config: SysexReceive) -> int:
@@ -142,11 +139,11 @@ def run_receive(config: SysexReceive) -> int:
         if config.destination.exists():
             raise FileExistsError("capture destination already exists")
         client = midi.Input(
-            encoding=midi.Encoding.Bytes,
+            encoding=midi.Encoding.Midi1Bytes,
             backend=None
             if config.backend is None
             else getattr(midi.Backend, config.backend),
-            run_in_subprocess=config.run_in_subprocess,
+            subprocess=config.run_in_subprocess,
             subprocess_worker=config.subprocess_worker,
             subprocess_executable=config.subprocess_executable,
             receive_byte_limit=config.receive_byte_limit,
@@ -158,8 +155,6 @@ def run_receive(config: SysexReceive) -> int:
             nonlocal ignored, wire_bytes, received
             with closing(_capture(client.connect(port), config.duration)) as records:
                 for r in records:
-                    if isinstance(r, Exception):
-                        raise r
                     if isinstance(r, events.StreamDiagnostic):
                         raise ValueError(f"incomplete recording: {r}")
                     if isinstance(r, messages.SysEx):
@@ -172,20 +167,12 @@ def run_receive(config: SysexReceive) -> int:
                         ignored += 1
 
         with closing(selected()) as records:
-            file_io.write(
-                records, config.destination, payload_limit=config.payload_limit
-            )
+            files.write(records, config.destination, payload_limit=config.payload_limit)
         exported = True
     except KeyboardInterrupt:
         interrupted = True
     except (
         midi.MidiError,
-        midi.StateError,
-        midi.CallbackThreadError,
-        midi.NativePanicError,
-        midi.ResourceError,
-        midi.WorkerError,
-        midi.WorkerTimeoutError,
         OSError,
         ValueError,
         ExceptionGroup,

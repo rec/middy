@@ -22,20 +22,20 @@ def test_copy_refuses_recovered_prefix_and_preserves_previous_file(
     with md.Reader(path) as reader:
         with pytest.raises(OSError):
             md.write((record for record in reader), path, overwrite=True)
-        assert reader.problem and not reader.complete
+        assert reader.failure and not reader.complete
     assert path.read_bytes() == damaged
     salvage = tmp_path / "salvage.middy"
     with md.Reader(path) as reader, md.Writer(salvage) as writer:
         with pytest.raises(OSError, match="CRC"):
             for entry in reader:
                 writer.write(entry)
-        assert reader.problem
-        writer.finish(complete=False, reason=reader.problem)
+        assert reader.failure
+        writer.finish(complete=False, reason=reader.failure)
     with md.Reader(salvage) as reader:
         assert next(reader) == record
         with pytest.raises(OSError, match="incomplete capture"):
             next(reader)
-        assert reader.problem and not reader.complete
+        assert reader.failure and not reader.complete
 
 
 def test_write_streams_midi_reader_results_and_preserves_overwrite_policy(
@@ -182,7 +182,7 @@ def test_transpose_loop_preserves_header_tracks_tempo_and_fragments(
     with md.Reader(destination) as reader:
         transformed = list(reader)
         assert reader.complete
-        assert reader.problem is None
+        assert reader.failure is None
     assert transformed[0] == header
     records[2] = records[2].transpose(12)
     assert records[2].record == md.NoteOn(127, channel=1)
@@ -229,7 +229,7 @@ def test_invalid_or_incomplete_file_is_reported_without_finalizing(
     reader = md.Reader(BytesIO(source.read_bytes()[:-1]))
     with pytest.raises(OSError):
         list(reader)
-    assert not reader.complete and reader.problem is not None
+    assert not reader.complete and reader.failure is not None
     with pytest.raises(OSError, match="header"):
         with md.Writer(tmp_path / "missing-header.mid") as writer:
             writer.write(records[0])
@@ -272,14 +272,14 @@ def test_syx_writer_accepts_structured_messages_and_reader_detects_short_streams
     with md.Writer(path) as writer:
         writer.write(request)
         writer.write(md.SysEx(data=b""))
-    expected = md.codecs.encode(request) + b"\xf0\xf7"
+    expected = md.midi1.encode(request) + b"\xf0\xf7"
     assert path.read_bytes() == expected
     with md.Reader(BytesIO(expected)) as reader:
         result = list(reader)
-        assert reader.complete and reader.problem is None
+        assert reader.complete and reader.failure is None
     assert all(isinstance(m, md.SysEx) for m in result)
-    assert [md.codecs.encode(m) for m in result if isinstance(m, md.SysEx)] == [
-        md.codecs.encode(request),
+    assert [md.midi1.encode(m) for m in result if isinstance(m, md.SysEx)] == [
+        md.midi1.encode(request),
         b"\xf0\xf7",
     ]
     with md.Reader(BytesIO(b"\xf0\xf7")) as reader:
@@ -303,7 +303,7 @@ def test_syx_stream_writer_preserves_ownership_limits_and_format_errors() -> Non
         assert next(reader) == md.SysEx(data=b"\x7d")
         with pytest.raises(OSError):
             next(reader)
-        assert not reader.complete and reader.problem
+        assert not reader.complete and reader.failure
 
 
 @pytest.mark.parametrize(
@@ -333,4 +333,4 @@ def test_tuning_dump_writes_directly_without_opaque_wrapping() -> None:
     stream = BytesIO()
     with md.Writer(stream, format="syx") as writer:
         writer.write(dump)
-    assert stream.getvalue() == md.codecs.encode(dump)
+    assert stream.getvalue() == md.midi1.encode(dump)

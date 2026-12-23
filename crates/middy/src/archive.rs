@@ -1,6 +1,6 @@
 //! middy archive v2. Big endian, CRC-32/ISO-HDLC frames, explicit completion.
 use crate::events::{Clock, Payload, SourceSpan, Timestamp};
-use crate::file_io::{invalid, Source};
+use crate::files::{invalid, Source};
 use crate::messages::Message;
 use crate::messages::{self as m, PrimitiveMessage};
 #[doc(hidden)]
@@ -21,7 +21,7 @@ pub struct Limits {
 
 impl Default for Limits {
     fn default() -> Self {
-        Self::from(crate::file_io::DEFAULT_LIMIT)
+        Self::from(crate::files::DEFAULT_PAYLOAD_LIMIT)
     }
 }
 
@@ -864,13 +864,13 @@ fn decode_midi1(data: &[u8]) -> io::Result<m::AnyMessage> {
     if data.len() > 3 {
         return Err(invalid_count());
     }
-    let mut decoder = crate::codecs::Decoder::default();
+    let mut decoder = crate::midi1::Decoder::default();
     let mut items = decoder.feed(data);
     if !decoder.finish().is_empty() || items.len() != 1 {
         return Err(invalid_count());
     }
     match items.pop() {
-        Some(crate::codecs::DecodeItem::Message(v)) => Ok(v),
+        Some(crate::midi1::DecodeItem::Message(v)) => Ok(v),
         _ => Err(invalid(0, "invalid MIDI 1 payload")),
     }
 }
@@ -1092,7 +1092,7 @@ impl<W: Write> Writer<W> {
             Ok(())
         })()
         .map_err(|e| {
-            crate::file_io::at_location(
+            crate::files::at_location(
                 format!("record {}, byte {}", self.registry.records, self.offset),
                 e,
             )
@@ -1123,7 +1123,7 @@ pub struct Reader<R> {
     preserve: bool,
     stopped: bool,
     pub complete: bool,
-    pub problem: Option<String>,
+    pub failure: Option<String>,
 }
 impl Reader<std::io::BufReader<std::fs::File>> {
     /// Open an archive reader with the default 1 MiB record payload limit.
@@ -1152,7 +1152,7 @@ impl<R: Read> Reader<R> {
             preserve,
             stopped: false,
             complete: false,
-            problem: None,
+            failure: None,
         })
     }
     fn read_record(&mut self) -> io::Result<Option<Record>> {
@@ -1207,8 +1207,8 @@ impl<R: Read> Iterator for Reader<R> {
                     "record {}, byte {}",
                     self.registry.records, self.source.offset
                 );
-                let error = crate::file_io::at_location(location, e);
-                self.problem = Some(error.to_string());
+                let error = crate::files::at_location(location, e);
+                self.failure = Some(error.to_string());
                 Some(Err(error))
             }
         }

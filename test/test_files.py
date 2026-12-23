@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from middy import clip, file_io, messages, smf, ump
+from middy import clip, files, messages, smf, ump
 
 SMF = bytes.fromhex(
     "4d546864000000060000000101e04d54726b0000001300ff510307a12000903c6483603c0000ff2f00"
@@ -52,15 +52,15 @@ def test_smf_fidelity_tracks_and_borrowed_stream_ownership() -> None:
 
 def test_syx_limits_and_file_records_are_not_implicitly_live_messages() -> None:
     output = BytesIO()
-    with file_io.Writer(output, format="syx") as writer:
+    with files.Writer(output, format="syx") as writer:
         writer.write(messages.SysEx(data=b"\x7d\x01"))
         writer.write(messages.SysEx(data=b""))
     assert output.getvalue() == b"\xf0\x7d\x01\xf7\xf0\xf7"
-    assert len(list(file_io.Reader(BytesIO(output.getvalue())))) == 2
+    assert len(list(files.Reader(BytesIO(output.getvalue())))) == 2
     with pytest.raises(OSError, match="limit"):
-        list(file_io.Reader(BytesIO(output.getvalue()), payload_limit=1))
+        list(files.Reader(BytesIO(output.getvalue()), payload_limit=1))
     with pytest.raises(TypeError):
-        file_io.Writer(BytesIO(), format="syx").write(smf.Meta(kind=47, data=b""))  # ty: ignore[invalid-argument-type]
+        files.Writer(BytesIO(), format="syx").write(smf.Meta(kind=47, data=b""))  # ty: ignore[invalid-argument-type]
     fragment = smf.SysExFragment(status=247, data=b"\x90\xff\x00")
     assert fragment.data == b"\x90\xff\x00"
     assert not isinstance(fragment, messages.Message)
@@ -85,12 +85,12 @@ def test_clip_preserves_big_endian_words_and_requires_completion() -> None:
     assert stream.getvalue().startswith(b"SMF2CLIP\x00\x40\x00\x00\x00\x30\x01\xe0")
     entries = list(clip.Reader(BytesIO(stream.getvalue())))
     copy = BytesIO()
-    with file_io.Writer(copy, format="clip") as destination:
-        for entry in file_io.Reader(BytesIO(stream.getvalue())):
+    with files.Writer(copy, format="clip") as destination:
+        for entry in files.Reader(BytesIO(stream.getvalue())):
             destination.write(entry)
     assert copy.getvalue() == stream.getvalue()
     assert [e.message for e in entries] == packets
-    assert entries[5].tick == 1 and entries[5].sequence
+    assert entries[5].tick == 1 and entries[5].in_sequence
     with pytest.raises(OSError, match="EndOfClip"):
         list(clip.Reader(BytesIO(stream.getvalue()[:-16])))
 
@@ -107,11 +107,11 @@ class FullDisk(BytesIO):
 
 def test_short_writes_are_completed_and_disk_failures_are_reported() -> None:
     output = ShortWriter()
-    with file_io.Writer(output, format="syx") as writer:
+    with files.Writer(output, format="syx") as writer:
         writer.write(messages.SysEx(data=b"\x7d"))
     assert output.getvalue() == b"\xf0\x7d\xf7"
     with pytest.raises(OSError, match="disk full") as raised:
-        file_io.Writer(FullDisk(), format="syx").write(messages.SysEx(data=b"\x7d"))
+        files.Writer(FullDisk(), format="syx").write(messages.SysEx(data=b"\x7d"))
     assert isinstance(raised.value.__cause__, OSError)
     assert raised.value.__cause__.errno == ENOSPC
 
@@ -131,10 +131,10 @@ def test_stream_read_error_preserves_location_and_original_exception() -> None:
 def test_path_errors_preserve_errno(tmp_path: Path) -> None:
     target = tmp_path / "capture.syx"
     with pytest.raises(FileNotFoundError) as missing:
-        file_io.Reader(target)
+        files.Reader(target)
     assert missing.value.errno == ENOENT
 
     target.write_bytes(b"\xf0\xf7")
     with pytest.raises(FileExistsError) as existing:
-        file_io.Writer(target)
+        files.Writer(target)
     assert existing.value.errno == EEXIST

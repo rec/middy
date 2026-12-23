@@ -8,6 +8,10 @@ fn discovery_commits_only_complete_scans_and_keeps_the_baseline_on_failure() {
         .scan(|direction| Ok(vec![endpoint(direction)]))
         .unwrap();
     assert_eq!(baseline.generation, 1);
+    assert_eq!(
+        baseline.ports[0].endpoint.encoding(),
+        middy::transport::Encoding::Midi1Bytes
+    );
     let error = poller
         .scan(|direction| {
             if direction == "input" {
@@ -56,7 +60,7 @@ fn oversized_input_scan_stops_before_discovering_outputs() {
 fn endpoint(name: &str) -> Endpoint {
     Endpoint::new(
         "test".into(),
-        "bytes".into(),
+        middy::transport::Encoding::Midi1Bytes,
         "input".into(),
         1,
         name.into(),
