@@ -103,7 +103,7 @@ impl Clock {
                 None,
             )
             .expect("native clock identity and unit")
-            .with_transport(backend.native() as i32, mode != TimestampMode::Off),
+            .with_transport(backend.native(), mode.native()),
         }
     }
 }
@@ -147,7 +147,7 @@ impl Clock {
         )
         .map_err(|e| PyValueError::new_err(e.to_string()))?;
         if let (Some(b), Some(m)) = (backend, mode) {
-            value = value.with_transport(b.native() as i32, m != TimestampMode::Off);
+            value = value.with_transport(b.native(), m.native());
         }
         Ok(Self { value })
     }
@@ -159,23 +159,13 @@ impl Clock {
     fn backend(&self) -> PyResult<Option<Backend>> {
         self.value
             .backend()
-            .map(|b| match b {
-                1 => Ok(Backend::CoreMidi),
-                2 => Ok(Backend::AlsaSeq),
-                3 => Ok(Backend::AlsaRaw),
-                5 => Ok(Backend::WinMm),
-                4096 => Ok(Backend::AlsaRawUmp),
-                4097 => Ok(Backend::AlsaSeqUmp),
-                4098 => Ok(Backend::CoreMidiUmp),
-                4099 => Ok(Backend::WindowsMidiServices),
-                _ => Err(PyValueError::new_err("unknown saved native backend")),
-            })
-            .transpose()
+            .map(|b| b.map(Backend::from_native))
+            .map_err(|e| PyValueError::new_err(e.to_string()))
     }
     #[getter]
     fn mode(&self) -> Option<TimestampMode> {
         self.value.mode().map(|m| {
-            if m {
+            if m == transport::TimestampMode::Absolute {
                 TimestampMode::Absolute
             } else {
                 TimestampMode::Off
@@ -184,11 +174,11 @@ impl Clock {
     }
     #[getter]
     fn tick_numerator(&self) -> u64 {
-        self.value.numerator()
+        self.value.tick_numerator()
     }
     #[getter]
     fn tick_denominator(&self) -> u64 {
-        self.value.denominator()
+        self.value.tick_denominator()
     }
     #[getter]
     fn origin(&self) -> &str {
@@ -200,18 +190,10 @@ impl Clock {
     }
     #[getter]
     fn resolution_ns(&self) -> Option<u64> {
-        let n = u128::from(self.value.resolution_ticks()?)
-            .checked_mul(u128::from(self.value.numerator()))?
-            .checked_mul(1_000_000_000)?;
-        let d = u128::from(self.value.denominator());
-        if n % d == 0 {
-            (n / d).try_into().ok()
-        } else {
-            None
-        }
+        self.value.resolution_ns()
     }
     fn __repr__(&self) -> String {
-        format!("Clock(identity={:?}, tick_numerator={}, tick_denominator={}, origin={:?}, resolution_ticks={:?})",self.value.identity(),self.value.numerator(),self.value.denominator(),self.value.origin(),self.value.resolution_ticks())
+        format!("Clock(identity={:?}, tick_numerator={}, tick_denominator={}, origin={:?}, resolution_ticks={:?})",self.value.identity(),self.value.tick_numerator(),self.value.tick_denominator(),self.value.origin(),self.value.resolution_ticks())
     }
     fn __eq__(&self, other: &Bound<'_, PyAny>) -> bool {
         other
@@ -257,15 +239,10 @@ impl ReceivedPacket {
                 PyValueError::new_err("timestamp_ns must fit a signed 64-bit integer")
             })?)
         };
-        if clock.value.numerator() != 1
-            || clock.value.denominator() != 1_000_000_000
-            || clock.value.backend().is_none()
-        {
-            return Err(PyValueError::new_err("ReceivedPacket requires a native nanosecond clock; use Timestamp for general clocks"));
-        }
-        if clock.value.mode() == Some(false) && timestamp_ns.is_some() {
-            return Err(PyValueError::new_err("disabled timestamps must be None"));
-        }
+        clock
+            .value
+            .validate_packet_time(timestamp_ns)
+            .map_err(|e| PyValueError::new_err(e.to_string()))?;
         Ok(Self {
             timestamp_ns,
             sequence: sequence.map(crate::files::uint).transpose()?,

@@ -289,7 +289,7 @@ impl Tracker {
     ) -> PyResult<Vec<crate::event_views::Observation>> {
         let now_ns = now_ns.map(crate::units::nanoseconds).transpose()?;
         let out = if let Ok(d) = event.extract::<PyRef<'_, crate::live::StreamDiagnostic>>() {
-            self.value.feed_diagnostic(&d.value)
+            self.value.feed(&d.value, now_ns)
         } else {
             self.value
                 .feed(&crate::event_values::extract(event)?, now_ns)

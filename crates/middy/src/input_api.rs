@@ -132,6 +132,7 @@ impl AttachedRecording {
 pub struct RecordingOptions {
     pub label: String,
     pub best_effort: bool,
+    pub overwrite: bool,
     pub payload_limit: usize,
     pub descriptor_limit: usize,
     pub record_limit: usize,
@@ -143,6 +144,7 @@ impl Default for RecordingOptions {
         Self {
             label: String::new(),
             best_effort: false,
+            overwrite: false,
             payload_limit: 1_048_576,
             descriptor_limit: crate::archive::DEFAULT_DESCRIPTOR_LIMIT,
             record_limit: 128,
@@ -161,17 +163,7 @@ impl Input<Payload> {
         Self::decoded(Core::new())
     }
     pub(super) fn decoded(core: Core) -> Self {
-        Self::from_core(core, Core::next_item, |item| match item {
-            Item::Diagnostic(d) => d.reason.len(),
-            Item::Message(p) => match p.as_ref() {
-                Payload::Message(p) => p.encoded_len(),
-                Payload::Ump(p) => {
-                    use crate::ump::UmpValue;
-                    p.encode_words().map_or(0, |w| w.len() * 4)
-                }
-                Payload::Command(_) => 64,
-            },
-        })
+        Self::from_core(core, Core::next_item, super::decoded_size)
     }
     pub fn raw(mut self) -> midi::Result<Input<ReceivedPacket>> {
         let core = self.take_core()?;
@@ -183,13 +175,7 @@ impl Input<Payload> {
         }
         let mut core = core;
         core.raw = true;
-        Ok(Input::from_core(core, Core::next_raw, |item| match item {
-            Item::Diagnostic(d) => d.reason.len(),
-            Item::Message(p) => match &p.packet {
-                transport::Packet::Bytes(p) => p.len(),
-                transport::Packet::Ump(p) => p.len() * 4,
-            },
-        }))
+        Ok(Input::from_core(core, Core::next_raw, super::raw_size))
     }
     /// Select exactly one channel, excluding messages without a channel.
     pub fn with_channel(mut self, channel: i64) -> midi::Result<Self> {
@@ -210,6 +196,7 @@ impl Input<Payload> {
     /// Record independently of receive calls. None applies the record and byte limits to retained records;
     /// Some(path) uses a bounded background archive writer. Stop through the input
     /// to finalize diagnostics and detach while keeping the connection open.
+    /// An existing file is replaced only if overwrite is enabled.
     pub fn start_recording(
         &mut self,
         path: Option<impl AsRef<Path>>,
@@ -223,8 +210,14 @@ impl Input<Payload> {
         options: &RecordingOptions,
     ) -> midi::Result<Arc<Recorder>> {
         transport::ensure_control_thread().map_err(midi::Error::Transport)?;
+        if path.is_none() && options.overwrite {
+            return Err(invalid("overwrite applies only to path destinations").into());
+        }
         if self.closed() {
-            return Err(midi::Error::Closed);
+            let core = self.core.lock().unwrap_or_else(|p| p.into_inner());
+            if core.closed || path.is_some() || core.consumer_failure().is_none() {
+                return Err(midi::Error::Closed);
+            }
         }
         self.stream()?;
         let (clock, stream) = {
@@ -249,20 +242,7 @@ impl Input<Payload> {
             },
         ];
         let recorder = Arc::new(if let Some(path) = path {
-            let limits = crate::archive::Limits {
-                payload_limit: options.payload_limit,
-                descriptor_limit: options.descriptor_limit,
-            }
-            .validate()?;
-            Recorder::create(
-                path,
-                descriptors,
-                limits,
-                options.record_limit,
-                options.byte_limit,
-                options.best_effort,
-                options.metrics,
-            )?
+            Recorder::create(path, descriptors, options)?
         } else {
             Recorder::memory_with_limits(
                 descriptors,
@@ -358,20 +338,24 @@ impl<T: Send + 'static> Input<T> {
         self.core = Arc::new(Mutex::new(core));
         Ok(self)
     }
+    /// Set packet count, filtered event count, bytes per queue and assembled SysEx bytes.
+    /// Explicit receive limits take precedence over the capacity fields in transport options.
     pub fn with_receive_limits(
         mut self,
         packets: usize,
+        events: usize,
         bytes: usize,
         sysex: usize,
     ) -> midi::Result<Self> {
         let core = self
             .take_core()?
-            .with_receive_limits(packets, bytes, sysex)?;
+            .with_receive_limits(packets, events, bytes, sysex)?;
         self.core = Arc::new(Mutex::new(core));
         Ok(self)
     }
     /// Configure a serial callback before opening. Terminal errors are retained
     /// by the input. Panic stops input permanently.
+    /// Call `open` to follow matching ports or `connect` for one port snapshot.
     /// Return promptly: a slow handler delays other sources on this input.
     /// Close drains outstanding callback work and waits for the handler to return.
     pub fn with_callback(
@@ -392,6 +376,18 @@ impl<T: Send + 'static> Input<T> {
         transport::ensure_control_thread().map_err(midi::Error::Transport)?;
         self.core.lock().unwrap_or_else(|p| p.into_inner()).ports()
     }
+    /// Begin following all inputs matching the configured port patterns.
+    pub fn open(mut self) -> midi::Result<Self> {
+        transport::ensure_control_thread().map_err(midi::Error::Transport)?;
+        self.core
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .open_all()?;
+        self.cache_metadata();
+        self.start_dispatch()?;
+        Ok(self)
+    }
+
     pub fn connect(mut self, port: &Port) -> midi::Result<Self> {
         transport::ensure_control_thread().map_err(midi::Error::Transport)?;
         self.core
@@ -424,15 +420,27 @@ impl<T: Send + 'static> Input<T> {
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .closed;
-        closed || self.core.lock().unwrap_or_else(|p| p.into_inner()).closed
+        if closed {
+            return true;
+        }
+        let core = self.core.lock().unwrap_or_else(|p| p.into_inner());
+        core.closed || core.consumer_failure().is_some()
     }
     pub fn failure(&self) -> Option<Arc<midi::Error>> {
-        self.delivery
+        let failure = self
+            .delivery
             .state
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .failure
-            .clone()
+            .clone();
+        failure.or_else(|| {
+            self.core
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .consumer_failure()
+                .map(Arc::new)
+        })
     }
     pub fn stream(&mut self) -> midi::Result<&str> {
         if self.stream.is_none() {
@@ -666,17 +674,18 @@ impl<T: Send + 'static> Input<T> {
             {
                 attachment.recorder.fail(error.to_string());
             }
-            failure.get_or_insert_with(|| self.retain(error));
+            add_cleanup_error(&mut failure, self.retain(error));
         }
         if !finalized {
             match finish_recording(&self.core, Duration::from_secs(5)) {
                 Ok(Some(report)) if !report.complete && !memory_recording => {
-                    failure.get_or_insert_with(|| {
-                        self.retain(io::Error::other(report.failure.unwrap_or_default()).into())
-                    });
+                    add_cleanup_error(
+                        &mut failure,
+                        self.retain(io::Error::other(report.failure.unwrap_or_default()).into()),
+                    );
                 }
                 Err(error) => {
-                    failure.get_or_insert_with(|| self.retain(error));
+                    add_cleanup_error(&mut failure, self.retain(error));
                 }
                 _ => {}
             }
@@ -691,17 +700,14 @@ impl<T: Send + 'static> Input<T> {
         if self.dispatch.is_some() {
             return Ok(());
         }
-        let (recording, packets, bytes) = {
-            let core = self.core.lock().unwrap_or_else(|p| p.into_inner());
-            (
-                core.recording.is_some(),
-                core.queue.packet_limit,
-                core.queue.byte_limit,
-            )
+        let (events, bytes) = {
+            let mut core = self.core.lock().unwrap_or_else(|p| p.into_inner());
+            if self.callback.is_none() && core.recording.is_none() {
+                return Ok(());
+            }
+            core.dispatching = true;
+            (core.event_limit, core.queue.byte_limit)
         };
-        if self.callback.is_none() && !recording {
-            return Ok(());
-        }
         let core = self.core.clone();
         let delivery = self.delivery.clone();
         let stop = Arc::new(AtomicBool::new(false));
@@ -758,12 +764,11 @@ impl<T: Send + 'static> Input<T> {
                         let size = size_of(&item);
                         let mut state = delivery.state.lock().unwrap_or_else(|p| p.into_inner());
                         if state.failure.is_none() {
-                            if state.pending.len() >= packets
+                            if state.pending.len() >= events
                                 || size > bytes.saturating_sub(state.bytes)
                             {
                                 state.closed = true;
-                                state.failure = Some(Arc::new(midi::Error::Transport(transport::Error::Resource(
-                                    "input receive queue overflowed; recording has independent admission".into()))));
+                                state.failure = Some(Arc::new(super::event_overflow()));
                             } else {
                                 state.bytes += size;
                                 state.pending.push_back((item, size));
@@ -798,7 +803,7 @@ impl<T: Send + 'static> Input<T> {
                     }
                 }
                 if let Err(error) = core.close() {
-                    close_error.get_or_insert_with(|| retained(error));
+                    add_cleanup_error(&mut close_error, retained(error));
                 }
             }
             let memory_recording = core
@@ -815,14 +820,15 @@ impl<T: Send + 'static> Input<T> {
             }
             match finish_recording(&core, Duration::from_secs(5)) {
                 Ok(Some(report)) if !report.complete && !memory_recording => {
-                    close_error.get_or_insert_with(|| {
+                    add_cleanup_error(
+                        &mut close_error,
                         Arc::new(midi::Error::Io(io::Error::other(
                             report.failure.unwrap_or_default(),
-                        )))
-                    });
+                        ))),
+                    );
                 }
                 Err(error) => {
-                    close_error.get_or_insert_with(|| retained(error));
+                    add_cleanup_error(&mut close_error, retained(error));
                 }
                 _ => {}
             }
@@ -834,10 +840,19 @@ impl<T: Send + 'static> Input<T> {
             delivery.changed.notify_all();
             close_error
         };
-        let thread = thread::Builder::new()
+        let thread = match thread::Builder::new()
             .name("middy input dispatch".into())
             .spawn(run)
-            .map_err(midi::Error::Io)?;
+        {
+            Ok(thread) => thread,
+            Err(error) => {
+                self.core
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .dispatching = false;
+                return Err(midi::Error::Io(error));
+            }
+        };
         self.dispatch = Some(Dispatch { stop, thread });
         Ok(())
     }
@@ -846,8 +861,8 @@ fn finish_recording(
     core: &Arc<Mutex<Core>>,
     timeout: Duration,
 ) -> midi::Result<Option<RecordingReport>> {
-    if timeout.is_zero() || Instant::now().checked_add(timeout).is_none() {
-        return Err(invalid("timeout must be positive and within clock range").into());
+    if Instant::now().checked_add(timeout).is_none() {
+        return Err(invalid("timeout must be within clock range").into());
     }
     let recorder = {
         let mut core = core.lock().unwrap_or_else(|p| p.into_inner());
@@ -873,6 +888,12 @@ fn retained(error: midi::Error) -> Arc<midi::Error> {
         midi::Error::Shared(error) => error,
         error => Arc::new(error),
     }
+}
+fn add_cleanup_error(primary: &mut Option<Arc<midi::Error>>, cleanup: Arc<midi::Error>) {
+    *primary = Some(match primary.take() {
+        Some(primary) => Arc::new(midi::Error::Cleanup { primary, cleanup }),
+        None => cleanup,
+    });
 }
 impl<T: Send + 'static> Iterator for Input<T> {
     type Item = midi::Result<T>;

@@ -67,18 +67,11 @@ pub fn run_with(
             let Some(item) = receiver.receive(wait)? else {
                 continue;
             };
-            match item {
-                events::InputItem::Diagnostic(d) => {
-                    router.boundary(&d.stream, &format!("input diagnostic: {}", d.reason))
+            if let Err(error) = router.feed(&item) {
+                if router.report.stopped {
+                    break;
                 }
-                events::InputItem::Message(m) => {
-                    if let Err(error) = router.feed(&m) {
-                        if router.report.stopped {
-                            break;
-                        }
-                        return Err(error.into());
-                    }
-                }
+                return Err(error.into());
             }
             while let Some(delivery) = router.peek().cloned() {
                 if cancel.cancelled() {
@@ -238,7 +231,7 @@ pub struct Router {
     report: Report,
 }
 impl Router {
-    pub fn boundary(&mut self, source: &str, reason: &str) {
+    fn boundary(&mut self, source: &str, reason: &str) {
         if self
             .routes
             .iter()
@@ -322,7 +315,14 @@ impl Router {
         }
     }
     /// All copies of this event are admitted together, or none are enqueued.
-    pub fn feed(&mut self, event: &events::Payload) -> io::Result<()> {
+    pub fn feed<'a>(&mut self, item: impl Into<events::InputItemRef<'a>>) -> io::Result<()> {
+        let event = match item.into() {
+            events::InputItemRef::Message(event) => event,
+            events::InputItemRef::Diagnostic(d) => {
+                self.boundary(&d.stream, &format!("input diagnostic: {}", d.reason));
+                return Ok(());
+            }
+        };
         if self.report.stopped {
             return Err(invalid("router is stopped"));
         }
@@ -487,7 +487,7 @@ pub fn preview<R: Read>(
             }
             match record {
                 archive::Record::Event(e) => {
-                    let _ = router.feed(&e);
+                    let _ = router.feed(e.as_ref());
                 }
                 archive::Record::Gap { stream, .. }
                 | archive::Record::Discontinuity { stream, .. } => {
@@ -557,7 +557,10 @@ pub(crate) fn classify(payload: &events::Payload) -> io::Result<Info> {
                 encoding: Encoding::Ump,
                 ump_bytes: words.len() * 4,
                 group: matches!(kind, 1..=5 | 13).then_some(((words[0] >> 24) & 15) as u8 + 1),
-                channel: matches!(kind, 2 | 4).then_some(((words[0] >> 16) & 15) as u8 + 1),
+                channel: match v {
+                    ump::PacketValue::FlexData(v) => v.channel(),
+                    _ => matches!(kind, 2 | 4).then_some(((words[0] >> 16) & 15) as u8 + 1),
+                },
                 forwardable: !matches!(
                     v,
                     ump::PacketValue::Opaque(_)
@@ -584,6 +587,12 @@ fn remap(payload: &events::Payload, route: &Route, info: &Info) -> io::Result<ev
             let mut v = v.clone();
             if let Some(g) = route.remap_group.filter(|_| info.group.is_some()) {
                 v = v.with_group(g.into())?;
+            }
+            if let (Some(channel), ump::PacketValue::FlexData(flex)) = (
+                route.remap_channel.filter(|_| info.channel.is_some()),
+                &mut v,
+            ) {
+                flex.set_channel(channel.into())?;
             }
             Ok(events::Payload::Ump(v))
         }

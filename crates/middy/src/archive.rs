@@ -206,7 +206,7 @@ impl Registry {
             span.into_iter()
                 .flat_map(|s| s.first_timestamp.iter().chain(s.last_timestamp.iter())),
         ) {
-            if t.clock.mode() == Some(false) {
+            if t.clock.mode() == Some(crate::transport::TimestampMode::Off) {
                 return Err(invalid(0, "disabled clock cannot have a timestamp"));
             }
             if self
@@ -285,7 +285,7 @@ impl Registry {
                     self.ports.insert(stream.clone(), port.into());
                 }
                 if let Some(t) = timestamp {
-                    if t.clock.mode() == Some(false)
+                    if t.clock.mode() == Some(crate::transport::TimestampMode::Off)
                         || self.clocks.get(t.clock.identity()) != Some(&t.clock)
                     {
                         return Err(invalid(
@@ -384,17 +384,10 @@ fn decode_port(data: &[u8]) -> io::Result<crate::events::PortInfo> {
     }
     let name = fields.string()?;
     use crate::transport::Backend;
-    let backend = match fields.u64()? {
-        1 => Backend::CoreMidi,
-        2 => Backend::AlsaSeq,
-        3 => Backend::AlsaRaw,
-        5 => Backend::WinMm,
-        0x1000 => Backend::AlsaRawUmp,
-        0x1001 => Backend::AlsaSeqUmp,
-        0x1002 => Backend::CoreMidiUmp,
-        0x1003 => Backend::WindowsMidiServices,
-        _ => return Err(invalid(0, "invalid port backend")),
-    };
+    let backend = i32::try_from(fields.u64()?)
+        .ok()
+        .and_then(Backend::from_id)
+        .ok_or_else(|| invalid(0, "invalid port backend"))?;
     let backend_id = fields.u64()?;
     fields.finish()?;
     Ok(crate::events::PortInfo {
@@ -495,21 +488,21 @@ fn encode_into(r: &Record, out: &mut Vec<u8>) -> io::Result<()> {
     let kind: u16 = match r {
         Record::Clock(c) => {
             string(out, c.identity())?;
-            out.extend(c.numerator().to_be_bytes());
-            out.extend(c.denominator().to_be_bytes());
+            out.extend(c.tick_numerator().to_be_bytes());
+            out.extend(c.tick_denominator().to_be_bytes());
             string(out, c.origin())?;
             out.push(u8::from(c.resolution_ticks().is_some()));
             if let Some(n) = c.resolution_ticks() {
                 out.extend(n.to_be_bytes());
             }
-            out.push(u8::from(c.backend().is_some()));
-            if let Some(b) = c.backend() {
+            out.push(u8::from(c.backend_id().is_some()));
+            if let Some(b) = c.backend_id() {
                 out.extend(b.to_be_bytes());
             }
             out.push(match c.mode() {
                 None => 0,
-                Some(false) => 1,
-                Some(true) => 2,
+                Some(crate::transport::TimestampMode::Off) => 1,
+                Some(crate::transport::TimestampMode::Absolute) => 2,
             });
             1
         }
@@ -695,8 +688,8 @@ fn decode(body: &[u8], registry: &Registry, preserve: bool) -> io::Result<Record
             };
             let mode = match f.byte()? {
                 0 => None,
-                1 => Some(false),
-                2 => Some(true),
+                1 => Some(crate::transport::TimestampMode::Off),
+                2 => Some(crate::transport::TimestampMode::Absolute),
                 _ => return Err(invalid(0, "unknown timestamp mode")),
             };
             let mut c = Clock::new(id, n, d, origin, resolution)?;
@@ -704,7 +697,7 @@ fn decode(body: &[u8], registry: &Registry, preserve: bool) -> io::Result<Record
                 return Err(invalid(0, "partial transport clock descriptor"));
             }
             if let (Some(b), Some(m)) = (backend, mode) {
-                c = c.with_transport(b, m);
+                c = c.with_backend_id(b, m);
             }
             Record::Clock(c)
         }
@@ -974,7 +967,7 @@ pub fn payload_size(r: &Record) -> io::Result<usize> {
                 + 1
                 + if c.resolution_ticks().is_some() { 8 } else { 0 }
                 + 1
-                + if c.backend().is_some() { 4 } else { 0 }
+                + if c.backend_id().is_some() { 4 } else { 0 }
                 + 1
         }
         Record::Stream {

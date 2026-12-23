@@ -90,6 +90,7 @@ impl Decoder {
         self.diagnostic(DiagnosticKind::Loss, lost, reason, self.expected)
     }
     pub fn feed(&mut self, packet: &crate::events::ReceivedPacket) -> io::Result<Vec<Item>> {
+        packet.clock.validate_packet_time(packet.timestamp_ns)?;
         self.feed_parts(
             &packet.packet,
             &packet.clock,

@@ -30,6 +30,11 @@ fn sources_are_independent_and_loss_before_notes_remains_visible() {
     assert!(report.channels[0].notes.is_empty());
     assert!(report.channels[0].uncertain);
     assert_eq!(report.channels[1].notes[0].held, 1);
+    assert_eq!(
+        tracker.channel_states("right", None, 1),
+        report.channels[1..]
+    );
+    assert!(tracker.channel_states("right", None, 2).is_empty());
     assert!(report.channels[1].uncertain);
     assert_eq!(report.boundaries, 2);
 }

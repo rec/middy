@@ -72,19 +72,26 @@ macro_rules! values {
 }
 midi2_values!(values);
 
-fn family(value: &str) -> PyResult<model::ControllerFamily> {
-    match value {
-        "registered" => Ok(model::ControllerFamily::Registered),
-        "assignable" => Ok(model::ControllerFamily::Assignable),
-        _ => Err(pyo3::exceptions::PyValueError::new_err(
-            "family must be registered or assignable",
-        )),
+#[pyclass(eq, frozen, from_py_object, module = "middy.messages")]
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ControllerFamily {
+    Registered,
+    Assignable,
+}
+impl From<ControllerFamily> for model::ControllerFamily {
+    fn from(value: ControllerFamily) -> Self {
+        match value {
+            ControllerFamily::Registered => Self::Registered,
+            ControllerFamily::Assignable => Self::Assignable,
+        }
     }
 }
-fn family_name(value: model::ControllerFamily) -> &'static str {
-    match value {
-        model::ControllerFamily::Registered => "registered",
-        model::ControllerFamily::Assignable => "assignable",
+impl From<model::ControllerFamily> for ControllerFamily {
+    fn from(value: model::ControllerFamily) -> Self {
+        match value {
+            model::ControllerFamily::Registered => Self::Registered,
+            model::ControllerFamily::Assignable => Self::Assignable,
+        }
     }
 }
 macro_rules! family_values {
@@ -93,14 +100,14 @@ macro_rules! family_values {
         struct $name { value:model::$name }
         #[pymethods]
         impl $name {
-            #[new] #[pyo3(signature=(*,$($field,)*family="registered"))]
-            fn new($($field:&Bound<'_,PyAny>,)* family:&str)->PyResult<crate::messages::MessageInitializer<Self>> {
-                let value=model::$name::new_with_family($(integer($field,stringify!($field))?,)*self::family(family)?).map_err(crate::ump::error)?;
+            #[new] #[pyo3(signature=(*,$($field,)*family=ControllerFamily::Registered))]
+            fn new($($field:&Bound<'_,PyAny>,)* family:ControllerFamily)->PyResult<crate::messages::MessageInitializer<Self>> {
+                let value=model::$name::new_with_family($(integer($field,stringify!($field))?,)*family.into()).map_err(crate::ump::error)?;
                 Ok(crate::messages::MessageInitializer(Self{value}))
             }
             $(#[getter] fn $field(&self)->$ty { self.value.$field() })*
             #[getter] fn version(&self)->u8 { 2 }
-            #[getter] fn family(&self)->&'static str {family_name(self.value.family())}
+            #[getter] fn family(&self)->ControllerFamily {self.value.family().into()}
             fn transpose(slf:PyRef<'_,Self>,#[pyo3(from_py_with=crate::units::semitones)] semitones:i64)->PyResult<Py<PyAny>> {
                 let py=slf.py(); let fields:&[&str]=&[$(stringify!($field)),*];
                 if fields.contains(&"note") {crate::messages::transpose_note(slf.into_pyobject(py)?.as_any(),semitones)} else {Ok(slf.into_pyobject(py)?.into_any().unbind())}
@@ -113,7 +120,7 @@ macro_rules! family_values {
             #[classattr] fn __match_args__(py:Python<'_>)->PyResult<Bound<'_,PyTuple>> {PyTuple::new(py,[$(stringify!($field)),*])}
             #[classattr] fn __annotations__(py:Python<'_>)->PyResult<Bound<'_,PyDict>> {
                 let fields=PyDict::new(py); $(fields.set_item(stringify!($field),py.get_type::<PyInt>())?;)*
-                fields.set_item("family",py.get_type::<pyo3::types::PyString>())?; fields.set_item("version",py.get_type::<PyInt>())?; Ok(fields)
+                fields.set_item("family",py.get_type::<ControllerFamily>())?; fields.set_item("version",py.get_type::<PyInt>())?; Ok(fields)
             }
         })*
         pub(crate) fn extract(value:&Bound<'_,PyAny>)->Option<model::AnyMessage> {
@@ -124,10 +131,10 @@ macro_rules! family_values {
             match value {$(model::AnyMessage::$name(value)=>Ok(Py::new(py,PyClassInitializer::from(base).add_subclass($name{value}))?.into_any()),)*value=>plain_to_python(py,value,base)}
         }
         pub(crate) fn construct(object: &Bound<'_, PyAny>, fields: &Bound<'_, PyDict>, metadata: &Option<std::sync::Arc<crate::messages::Metadata>>) -> PyResult<Option<Py<PyAny>>> {
-            crate::messages::construct_message!(object, metadata; $($name => $name::new($(&field(fields,stringify!($field))?,)* &crate::messages::converted_field(fields,"family",|v|v.extract::<String>())?)),*);
+            crate::messages::construct_message!(object, metadata; $($name => $name::new($(&field(fields,stringify!($field))?,)* crate::messages::converted_field(fields,"family",|v|Ok(v.extract::<ControllerFamily>()?))?)),*);
             construct_plain(object, fields, metadata)
         }
-        pub(crate) fn register(module:&Bound<'_,PyModule>)->PyResult<()> {register_plain(module)?; $(module.add_class::<$name>()?;)*Ok(())}
+        pub(crate) fn register(module:&Bound<'_,PyModule>)->PyResult<()> {register_plain(module)?; module.add_class::<ControllerFamily>()?; $(module.add_class::<$name>()?;)*Ok(())}
     };
 }
 controller_values!(family_values);

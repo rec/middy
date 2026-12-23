@@ -18,7 +18,8 @@ md.Output().send(md.Note('500 ms', 60))  # 0.5 also works
 use `md.notes.number("C3", middle_c=3)` and `md.notes.name(60, middle_c=3)`.
 
 To choose a synth, use `md.Output(port='Synth')`. Every output with
-`Synth` in its name receives the notes.
+`Synth` in its name receives the notes. Use `out.open()` to connect before
+sending or `out.connect(port)` to select one endpoint from `out.ports()`.
 
 ## Play in beats
 

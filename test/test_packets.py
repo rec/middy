@@ -61,6 +61,19 @@ def test_receive_values_preserve_signed_time_absence_and_raw_payload(
         event.clock = clock  # ty: ignore[invalid-assignment]
 
 
+def test_packet_nanoseconds_cannot_be_interpreted_as_millisecond_ticks() -> None:
+    clock = Clock(
+        identity="wrong",
+        tick_denominator=1000,
+        resolution_ticks=1,
+        backend=midi.Backend.CoreMidi,
+        mode=midi.TimestampMode.Absolute,
+    )
+    assert clock.resolution_ns == 1_000_000
+    with pytest.raises(ValueError, match="nanosecond clock"):
+        ReceivedPacket(timestamp_ns=1_000_000, clock=clock, packet=b"\xf8")
+
+
 def test_disabled_timestamps_require_absence_and_clocks_distinguish_generations() -> (
     None
 ):

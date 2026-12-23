@@ -1804,7 +1804,7 @@ pub fn browse_with(
                 (Payload::Ump(PacketValue::SysEx7(packet)), Some(group))
                     if packet.group() == group =>
                 {
-                    for observation in assembler.feed(&message)? {
+                    for observation in assembler.feed(message.as_ref())? {
                         match observation.value {
                             ObservationValue::Ump(AssemblyItem::Data(data)) => {
                                 queue.extend(browser.feed(

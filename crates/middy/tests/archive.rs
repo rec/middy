@@ -5,6 +5,29 @@ use middy::{
     messages::{AnyMessage, NoteOn},
 };
 use std::io::{self, Cursor};
+
+#[test]
+fn recorder_report_preserves_finalization_failure_after_an_earlier_failure() {
+    struct RejectFlush;
+    impl io::Write for RejectFlush {
+        fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+            Ok(data.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Err(io::Error::other("could not flush archive"))
+        }
+    }
+
+    let recorder =
+        archive::Recorder::new(RejectFlush, vec![], 4096, 8, 4096, false, false).unwrap();
+    recorder.fail("input transport failed".into());
+    let report = recorder.stop(std::time::Duration::from_secs(1)).unwrap();
+    assert!(!report.complete);
+    let failure = report.failure.unwrap();
+    assert!(failure.contains("input transport failed"));
+    assert!(failure.contains("could not flush archive"));
+}
+
 fn records() -> Vec<Record> {
     let c = Clock::new(
         "clock".into(),
@@ -207,7 +230,9 @@ fn rational_arithmetic_and_rounding_never_use_floating_seconds() {
     );
     let disabled = Timestamp {
         ticks: 1,
-        clock: fractional.clock.with_transport(1, false),
+        clock: fractional
+            .clock
+            .with_transport(middy::Backend::CoreMidi, middy::TimestampMode::Off),
     };
     assert_eq!(
         disabled.seconds().unwrap_err().kind(),
@@ -245,6 +270,21 @@ fn independent_v2_vectors_validate_future_headers_and_preserve_exact_bytes() {
         }
         writer.finish(true, "").unwrap();
         assert_eq!(rewritten, bytes, "{name}");
+        if name == "unknown-backend" {
+            let strict = archive::Reader::new(Cursor::new(&bytes), 4096, false)
+                .unwrap()
+                .collect::<io::Result<Vec<_>>>()
+                .unwrap();
+            let [Record::Clock(clock), _, Record::Event(note)] = strict.as_slice() else {
+                panic!("expected clock, stream and event")
+            };
+            assert_eq!(&note.timestamp().unwrap().clock, clock);
+            assert_eq!(clock.mode(), Some(middy::TimestampMode::Absolute));
+            assert_eq!(
+                clock.backend().unwrap_err().to_string(),
+                "unknown saved native backend 12345"
+            );
+        }
         if name.starts_with("future-") {
             assert!(matches!(
                 records.last(),

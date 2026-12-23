@@ -6,19 +6,21 @@ from threading import Event
 from uuid import uuid4
 
 from middy import midi
-from middy.events import ReceivedPacket
+from middy.events import ReceivedPacket, StreamDiagnostic
 
 started = Event()
 release = Event()
 
 
-def receive(packet: ReceivedPacket) -> None:
+def receive(packet: ReceivedPacket | StreamDiagnostic) -> None:
     started.set()
     if not release.wait(10):
         raise RuntimeError("native shutdown test release deadline exceeded")
 
 
-def open_connections() -> tuple[midi.Input[ReceivedPacket], midi.Output]:
+def open_connections() -> tuple[
+    midi.Input[ReceivedPacket | StreamDiagnostic], midi.Output
+]:
     token = f"middy-shutdown-{uuid4().hex}"
     run_in_subprocess = environ.get("MIDDY_TEST_ISOLATED", "1") == "1"
     source = midi.Input(raw=True, subprocess=run_in_subprocess)

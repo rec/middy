@@ -244,13 +244,13 @@ fn map_clock(c: &mut events::Clock, o: &Options) -> io::Result<()> {
     if let Some(id) = o.clock_map.get(c.identity()) {
         let mut mapped = events::Clock::new(
             id.clone(),
-            c.numerator(),
-            c.denominator(),
+            c.tick_numerator(),
+            c.tick_denominator(),
             c.origin().into(),
             c.resolution_ticks(),
         )?;
-        if let (Some(b), Some(m)) = (c.backend(), c.mode()) {
-            mapped = mapped.with_transport(b, m);
+        if let (Some(b), Some(m)) = (c.backend_id(), c.mode()) {
+            mapped = mapped.with_backend_id(b, m);
         }
         *c = mapped;
     }

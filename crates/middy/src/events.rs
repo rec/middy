@@ -21,6 +21,32 @@ pub struct ReceivedPacket {
     pub timestamp_ns: Option<i64>,
     pub sequence: Option<u64>,
 }
+
+/// Borrow an input item, or feed a message or diagnostic directly without boxing it.
+#[derive(Clone, Copy)]
+pub enum InputItemRef<'a> {
+    Message(&'a Payload),
+    Diagnostic(&'a StreamDiagnostic),
+}
+impl<'a> From<&'a InputItem> for InputItemRef<'a> {
+    fn from(item: &'a InputItem) -> Self {
+        match item {
+            InputItem::Message(message) => Self::Message(message),
+            InputItem::Diagnostic(diagnostic) => Self::Diagnostic(diagnostic),
+        }
+    }
+}
+impl<'a> From<&'a Payload> for InputItemRef<'a> {
+    fn from(message: &'a Payload) -> Self {
+        Self::Message(message)
+    }
+}
+impl<'a> From<&'a StreamDiagnostic> for InputItemRef<'a> {
+    fn from(diagnostic: &'a StreamDiagnostic) -> Self {
+        Self::Diagnostic(diagnostic)
+    }
+}
+use crate::transport::{Backend, TimestampMode};
 use crate::ump::PacketValue;
 use std::io;
 use std::sync::Arc;
@@ -34,6 +60,7 @@ pub enum GapItem<T> {
 }
 
 /// Yield each item followed by a gap, including after the final item.
+/// Output rejects timestamped messages in a sequence produced by this adapter.
 pub fn with_gap<T>(
     items: impl IntoIterator<Item = T>,
     gap: Duration,
@@ -57,7 +84,7 @@ struct ClockDescription {
     origin: String,
     resolution_ticks: Option<u64>,
     backend: Option<i32>,
-    mode: Option<bool>,
+    mode: Option<TimestampMode>,
 }
 impl Clock {
     pub fn new(
@@ -87,19 +114,22 @@ impl Clock {
             }),
         })
     }
-    pub fn with_transport(mut self, backend: i32, enabled: bool) -> Self {
+    pub fn with_transport(self, backend: Backend, mode: TimestampMode) -> Self {
+        self.with_backend_id(backend as i32, mode)
+    }
+    pub(crate) fn with_backend_id(mut self, backend: i32, mode: TimestampMode) -> Self {
         let description = Arc::make_mut(&mut self.description);
         description.backend = Some(backend);
-        description.mode = Some(enabled);
+        description.mode = Some(mode);
         self
     }
     pub fn identity(&self) -> &str {
         &self.description.identity
     }
-    pub fn numerator(&self) -> u64 {
+    pub fn tick_numerator(&self) -> u64 {
         self.description.numerator
     }
-    pub fn denominator(&self) -> u64 {
+    pub fn tick_denominator(&self) -> u64 {
         self.description.denominator
     }
     pub fn origin(&self) -> &str {
@@ -108,11 +138,49 @@ impl Clock {
     pub fn resolution_ticks(&self) -> Option<u64> {
         self.description.resolution_ticks
     }
-    pub fn backend(&self) -> Option<i32> {
+    /// Resolution in whole nanoseconds, when exactly representable.
+    pub fn resolution_ns(&self) -> Option<u64> {
+        let n = u128::from(self.resolution_ticks()?)
+            .checked_mul(u128::from(self.tick_numerator()))?
+            .checked_mul(1_000_000_000)?;
+        let d = u128::from(self.tick_denominator());
+        if n % d == 0 {
+            (n / d).try_into().ok()
+        } else {
+            None
+        }
+    }
+    pub(crate) fn backend_id(&self) -> Option<i32> {
         self.description.backend
     }
-    pub fn mode(&self) -> Option<bool> {
+    /// A saved clock can refer to a backend introduced by a newer writer.
+    pub fn backend(&self) -> io::Result<Option<Backend>> {
+        self.backend_id()
+            .map(|id| {
+                Backend::from_id(id).ok_or_else(|| {
+                    io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!("unknown saved native backend {id}"),
+                    )
+                })
+            })
+            .transpose()
+    }
+    pub fn mode(&self) -> Option<TimestampMode> {
         self.description.mode
+    }
+    #[doc(hidden)]
+    pub fn validate_packet_time(&self, timestamp_ns: Option<i64>) -> io::Result<()> {
+        if self.tick_numerator() != 1
+            || self.tick_denominator() != 1_000_000_000
+            || self.backend()?.is_none()
+        {
+            return Err(invalid(0, "ReceivedPacket requires a native nanosecond clock; use Timestamp for general clocks"));
+        }
+        if self.mode() == Some(TimestampMode::Off) && timestamp_ns.is_some() {
+            return Err(invalid(0, "disabled timestamps must be None"));
+        }
+        Ok(())
     }
 }
 impl std::fmt::Debug for Clock {
@@ -136,15 +204,15 @@ pub struct Timestamp {
 impl Timestamp {
     /// Exact elapsed seconds in this clock's tick units.
     pub fn seconds(&self) -> io::Result<Rational> {
-        if self.clock.mode() == Some(false) {
+        if self.clock.mode() == Some(crate::transport::TimestampMode::Off) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "disabled clock has no timestamps",
             ));
         }
         Rational::new(i128::from(self.ticks), 1)?.multiply(
-            self.clock.numerator().into(),
-            self.clock.denominator().into(),
+            self.clock.tick_numerator().into(),
+            self.clock.tick_denominator().into(),
         )
     }
 }
@@ -167,7 +235,7 @@ impl SourceSpan {
         ];
         let mut first = None;
         for t in clocks.into_iter().flatten() {
-            if t.clock.mode() == Some(false) {
+            if t.clock.mode() == Some(crate::transport::TimestampMode::Off) {
                 return Err(invalid(0, "disabled clock cannot have span timestamps"));
             }
             if first.is_some_and(|c| c != &t.clock) {

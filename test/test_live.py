@@ -250,12 +250,18 @@ def test_recording_preserves_verified_events_and_reports_observed_loss(
     assert recorder.records is None
     reader = archive.Reader(path)
     assert len(list(reader)) == 3 and reader.complete
-    recorder = archive.Recorder(path, clock=clock(), stream="s")
+    previous = path.read_bytes()
+    with pytest.raises(FileExistsError):
+        archive.Recorder(path, clock=clock(), stream="s")
+    assert path.read_bytes() == previous
+    recorder = archive.Recorder(path, clock=clock(), stream="s", overwrite=True)
     assert not recorder.record(archive.Gap(stream="s", lost=1, reason="lost input"))
     assert not recorder.stop().complete
     with pytest.raises(OSError, match="incomplete"):
         list(archive.Reader(path))
-    recorder = archive.Recorder(path, clock=clock(), stream="s", best_effort=True)
+    recorder = archive.Recorder(
+        path, clock=clock(), stream="s", best_effort=True, overwrite=True
+    )
     assert recorder.record(archive.Gap(stream="s", lost=1, reason="lost input"))
     report = recorder.stop()
     assert report.complete and report.gap_records == 1
@@ -322,7 +328,7 @@ def test_memory_capture_preserves_buffered_prefix_after_receive_overflow(
     receiver.connect(receiver.ports()[0])
     iterable_input[0](packet(b"\x90\x3e\x64", 1, 2))
     recording = receiver.record(0)
-    assert [r.note for r in recording if isinstance(r, messages.NoteOn)] == [60]
+    assert [r.note for r in recording.records if isinstance(r, messages.NoteOn)] == [60]
     failures = [r for r in recording.records if isinstance(r, archive.Discontinuity)]
     assert len(failures) == 1 and "overflow" in failures[0].reason
     assert receiver.recording_report is recording.report
@@ -509,13 +515,13 @@ def test_unified_input_delivers_decoded_messages_or_unchanged_packets(
             with pytest.raises(midi.StateError, match="decoded"):
                 receiver.start_recording(tmp_path / "raw.middy")
             assert not (tmp_path / "raw.middy").exists()
+            native_connection.dropped_packets = 1
+            receiver.close()
+            diagnostic = observed[-1] if callback_mode else next(items)
+            assert isinstance(diagnostic, events.StreamDiagnostic)
+            assert diagnostic.kind == "loss"
+            assert diagnostic.lost == 1 and diagnostic.packet == 2
             if not callback_mode:
-                native_connection.dropped_packets = 1
-                receiver.close()
-                diagnostic = next(items)
-                assert isinstance(diagnostic, events.StreamDiagnostic)
-                assert diagnostic.kind == "loss"
-                assert diagnostic.lost == 1 and diagnostic.packet == 2
                 assert list(items) == []
         else:
             assert len(observed) == 1
@@ -662,6 +668,52 @@ def test_direct_input_iteration_opens_all_ports_and_leaves_input_open(
         client.__enter__()
 
 
+def test_open_follows_patterns_with_callback_and_connect_requires_snapshot(
+    iterable_input: list[Callable[[events.ReceivedPacket], object]],
+) -> None:
+    client = midi.Input(port="keys")
+    with pytest.raises(TypeError, match="discovery snapshot"):
+        client.connect(None)  # ty: ignore[invalid-argument-type]
+    observed: list[events.InputItem] = []
+    assert client.open(observed.append) is client
+    iterable_input[0](packet(b"\x90\x3e\x64", 1, 2))
+    client.close()
+    assert observed == [messages.NoteOn(60, 100, 1), messages.NoteOn(62, 100, 1)]
+
+
+@pytest.mark.parametrize("callback_mode", [False, True])
+def test_single_raw_input_reports_a_sequence_gap_before_the_next_packet(
+    iterable_input: list[Callable[[events.ReceivedPacket], object]],
+    callback_mode: bool,
+) -> None:
+    observed: list[events.ReceivedPacket | events.StreamDiagnostic] = []
+    client = midi.Input(raw=True)
+    with client.connect(client.ports()[0], observed.append if callback_mode else None):
+        latest = packet(b"\xf8", 2, 2)
+        iterable_input[0](latest)
+        if not callback_mode:
+            while (item := client.receive(timeout=0)) is not None:
+                observed.append(item)
+    assert len(observed) == 3
+    loss = observed[1]
+    assert isinstance(loss, events.StreamDiagnostic)
+    assert loss.kind == "loss" and loss.lost == 1 and loss.packet == 1
+    assert observed[2] == latest
+
+
+def test_single_input_callback_receives_truncated_message_when_closed(
+    iterable_input: list[Callable[[events.ReceivedPacket], object]],
+) -> None:
+    observed: list[events.InputItem] = []
+    client = midi.Input()
+    with client.connect(client.ports()[0], observed.append):
+        iterable_input[0](packet(b"\xf0\x7d\x11", 1, 2))
+        assert observed == [messages.NoteOn(60, 100, 1)]
+    diagnostic = observed[-1]
+    assert isinstance(diagnostic, events.StreamDiagnostic)
+    assert diagnostic.kind == "truncated"
+
+
 @pytest.mark.parametrize("recording", [False, True])
 def test_close_failure_retains_original_error_and_input_metadata(
     monkeypatch: pytest.MonkeyPatch,
@@ -696,7 +748,9 @@ def test_close_failure_retains_original_error_and_input_metadata(
         capture = client.record(0)
         assert not capture.report.complete
         assert capture.report.failure == str(failure)
-        assert any(isinstance(record, archive.Discontinuity) for record in capture)
+        assert any(
+            isinstance(record, archive.Discontinuity) for record in capture.records
+        )
     else:
         with pytest.raises(midi.MidiError) as caught:
             client.close()
@@ -869,6 +923,27 @@ def test_channel_selection_applies_to_callbacks_and_recordings(
         reader.close()
 
 
+def test_ump_input_selects_channel_addressed_flex_data(
+    iterable_input: list[Callable[[events.ReceivedPacket], object]],
+) -> None:
+    from middy import ump
+
+    channel_flex = ump.packetize_flex_text(
+        group=1, channel=3, status_bank=1, status=0, text="keys"
+    )[0]
+    group_flex = ump.packetize_flex_text(
+        group=1, channel=None, status_bank=1, status=0, text="band"
+    )[0]
+    with midi.Input(encoding=midi.Encoding.Ump, channel=3) as client:
+        for sequence, message in enumerate([group_flex, channel_flex], start=1):
+            iterable_input[0](
+                packet(midi.UmpPacket(words=ump.encode(message)), sequence, sequence)
+            )
+        observed = client.receive(timeout=0)
+        assert observed == channel_flex
+        assert client.receive(timeout=0) is None
+
+
 def test_input_start_recording_sets_the_archive_descriptor_limit(
     iterable_input: list[Callable[[events.ReceivedPacket], object]], tmp_path: Path
 ) -> None:
@@ -881,6 +956,22 @@ def test_input_start_recording_sets_the_archive_descriptor_limit(
             receiver.start_recording(path, descriptor_limit=1)
         assert not path.exists()
         assert not receiver.closed
+
+
+def test_input_start_recording_requires_overwrite_to_replace_existing_take(
+    iterable_input: list[Callable[[events.ReceivedPacket], object]], tmp_path: Path
+) -> None:
+    source = midi.Input(subprocess=False)
+    path = tmp_path / "capture.middy"
+    path.write_bytes(b"previous")
+    with source.connect(source.ports()[0]) as receiver:
+        with pytest.raises(FileExistsError):
+            receiver.start_recording(path)
+        assert path.read_bytes() == b"previous"
+        receiver.start_recording(path, overwrite=True)
+        assert receiver.stop_recording().complete
+    with archive.Reader(path) as reader:
+        assert len(list(reader)) == 2 and reader.complete
 
 
 def test_syx_write_selects_messages_from_input_recording(
@@ -966,6 +1057,7 @@ def test_record_rejects_invalid_duration_before_opening(
 def test_record_uses_duration_deadline_and_retains_terminal_failure(
     iterable_input: list[Callable[[events.ReceivedPacket], object]],
     monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
 ) -> None:
     from middy import _clients
 
@@ -979,10 +1071,25 @@ def test_record_uses_duration_deadline_and_retains_terminal_failure(
 
     ticks = iter([100.0, 100.0, 100.0])
     monkeypatch.setattr(midi.Input, "receive", failed_receive)
-    records = midi.Input(subprocess=False).record(10)
-    failures = [r for r in records if isinstance(r, archive.Discontinuity)]
+    capture = midi.Input(subprocess=False).record(10)
+    failures = [r for r in capture.records if isinstance(r, archive.Discontinuity)]
     assert len(failures) == 1
     assert failures[0].reason == "capture overflow"
+    records = iter(capture)
+    assert [next(records) for _ in capture.records] == capture.records
+    with pytest.raises(OSError, match="incomplete capture: capture overflow"):
+        next(records)
+    assert list(records) == []
+
+    path = tmp_path / "capture.middy"
+    with pytest.raises(OSError, match="incomplete capture: capture overflow"):
+        files.write(capture, path)
+    assert not path.exists()
+    files.write([archive.Metadata(key="title", data=b"previous")], path)
+    previous = path.read_bytes()
+    with pytest.raises(OSError, match="incomplete capture: capture overflow"):
+        files.write(capture, path, overwrite=True)
+    assert path.read_bytes() == previous
 
 
 @pytest.mark.parametrize("pattern", ["Key", "Key*"])

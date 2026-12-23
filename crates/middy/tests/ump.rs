@@ -200,6 +200,7 @@ fn sysex_packetization_enforces_default_and_explicit_payload_limits() {
     let sysex = SysEx::new(data.clone()).unwrap().with_group(1).unwrap();
     assert!(packetize_sysex7(&sysex, None).is_err());
     assert!(packetize_sysex8(1, 0, &data, None).is_err());
+    assert!(packetize_sysex8(1, 0, &[], Some(0)).is_err());
     assert!(packetize_sysex7(&sysex, Some(data.len())).is_ok());
     assert!(packetize_sysex8(1, 0, &data, Some(data.len())).is_ok());
 }

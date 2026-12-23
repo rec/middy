@@ -1,5 +1,4 @@
 //! Python values over the shared, caller-driven note observer.
-use middy::events::InputItem;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
@@ -36,17 +35,23 @@ impl Tracker {
         })
     }
     fn feed(&mut self, item: &Bound<'_, PyAny>) -> PyResult<()> {
-        let item = if let Ok(d) = item.extract::<PyRef<'_, crate::live::StreamDiagnostic>>() {
-            InputItem::Diagnostic(d.value.clone())
+        if let Ok(d) = item.extract::<PyRef<'_, crate::live::StreamDiagnostic>>() {
+            self.value.feed(&d.value)
         } else {
-            InputItem::Message(Box::new(crate::event_values::extract(item)?))
-        };
-        self.value
-            .feed(&item)
-            .map_err(|e| PyValueError::new_err(e.to_string()))
+            self.value.feed(&crate::event_values::extract(item)?)
+        }
+        .map_err(|e| PyValueError::new_err(e.to_string()))
     }
-    fn invalidate(&mut self, stream: &str) {
-        self.value.invalidate(stream);
+    fn invalidate(&mut self, source: &str) {
+        self.value.invalidate(source);
+    }
+    #[pyo3(signature=(source, *, channel, group=None))]
+    fn channel_states(&self, source: &str, channel: u8, group: Option<u8>) -> Vec<ChannelState> {
+        self.value
+            .channel_states(source, group, channel)
+            .into_iter()
+            .map(|value| ChannelState { value })
+            .collect()
     }
     fn snapshot(&self) -> Report {
         Report {

@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from middy import clip, files, messages, smf, ump
+from middy import archive, clip, files, messages, smf, ump
 
 SMF = bytes.fromhex(
     "4d546864000000060000000101e04d54726b0000001300ff510307a12000903c6483603c0000ff2f00"
@@ -138,3 +138,63 @@ def test_path_errors_preserve_errno(tmp_path: Path) -> None:
     with pytest.raises(FileExistsError) as existing:
         files.Writer(target)
     assert existing.value.errno == EEXIST
+
+
+def test_streaming_writers_only_replace_paths_with_overwrite(tmp_path: Path) -> None:
+    target = tmp_path / "capture.middy"
+    original = b"previous capture"
+    target.write_bytes(original)
+    header = smf.Header(format=0, tracks=1, division=480)
+    with pytest.raises(FileExistsError):
+        files.Writer(target)
+    with pytest.raises(FileExistsError):
+        archive.Writer(target)
+    with pytest.raises(FileExistsError):
+        smf.Writer(target, header=header)
+    with pytest.raises(FileExistsError):
+        clip.Writer(target)
+    with pytest.raises(OSError, match="header size"):
+        smf.Writer(
+            target,
+            header=header.replace(extra=b"test"),
+            overwrite=True,
+            payload_limit=1,
+        )
+    assert target.read_bytes() == original
+
+    files.Writer(target, overwrite=True).finish()
+    assert list(archive.Reader(target)) == []
+    archive.Writer(target, overwrite=True).finish()
+    assert list(archive.Reader(target)) == []
+
+    writer = smf.Writer(target, header=header, overwrite=True)
+    writer.write(smf.Event(track=0, tick=0, record=smf.Meta(kind=47, data=b"")))
+    writer.finish()
+    assert target.read_bytes().startswith(b"MThd")
+    clip.Writer(target, overwrite=True)
+    assert target.read_bytes() == b"SMF2CLIP"
+
+    with pytest.raises(ValueError, match="only to path"):
+        files.Writer(BytesIO(), overwrite=True)
+
+
+def test_merged_and_timed_views_report_stable_terminal_status() -> None:
+    with files.Reader(BytesIO(SMF)) as reader:
+        merged = reader.merged()
+        assert not merged.complete and merged.failure is None
+        assert len(list(merged)) == 4
+        assert merged.complete and merged.failure is None
+        assert reader.complete and reader.failure is None
+
+    # Keep the header and chunk lengths valid, but corrupt a late note-off event.
+    damaged = SMF.replace(b"\x83\x60\x3c\x00", b"\x83\x60\x3c\xff")
+    with files.Reader(BytesIO(damaged)) as reader:
+        timed = reader.timed(stream="song")
+        assert isinstance(next(timed), messages.NoteOn)
+        with pytest.raises(OSError):
+            next(timed)
+        failure = timed.failure
+        assert failure is not None and not timed.complete
+        assert reader.failure == failure
+        assert list(timed) == []
+        assert timed.failure == failure and not timed.complete

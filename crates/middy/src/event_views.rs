@@ -2,7 +2,7 @@
 use crate::messages::Message;
 use crate::{
     controls,
-    events::{Clock, Payload, Timestamp},
+    events::{Clock, InputItemRef, Payload, Timestamp},
     files::invalid,
     gm::{self, GmMessage},
     live::Diagnostic,
@@ -186,9 +186,29 @@ fn resets(message: &AnyMessage) -> bool {
     }
 }
 pub trait View {
-    fn feed(&mut self, event: &Payload, now_ns: Option<u64>) -> io::Result<Vec<Observation>>;
-    fn boundary(&mut self, d: &Diagnostic) -> io::Result<Vec<Observation>>;
+    fn feed(&mut self, item: InputItemRef<'_>, now_ns: Option<u64>)
+        -> io::Result<Vec<Observation>>;
     fn reset(&mut self);
+}
+trait Interpreter {
+    fn message(&mut self, event: &Payload, now_ns: Option<u64>) -> io::Result<Vec<Observation>>;
+    fn boundary(&mut self, d: &Diagnostic) -> io::Result<Vec<Observation>>;
+    fn clear(&mut self);
+}
+impl<T: Interpreter> View for T {
+    fn feed(
+        &mut self,
+        item: InputItemRef<'_>,
+        now_ns: Option<u64>,
+    ) -> io::Result<Vec<Observation>> {
+        match item {
+            InputItemRef::Message(event) => self.message(event, now_ns),
+            InputItemRef::Diagnostic(d) => self.boundary(d),
+        }
+    }
+    fn reset(&mut self) {
+        self.clear();
+    }
 }
 pub struct ControlInterpreter {
     context: Context,
@@ -231,11 +251,8 @@ impl ControlInterpreter {
         self.state.parameter_state(channel, family, parameter)
     }
 
-    pub fn feed(&mut self, message: &Payload) -> io::Result<Vec<Observation>> {
-        View::feed(self, message, None)
-    }
-    pub fn feed_diagnostic(&mut self, diagnostic: &Diagnostic) -> io::Result<Vec<Observation>> {
-        View::boundary(self, diagnostic)
+    pub fn feed<'a>(&mut self, item: impl Into<InputItemRef<'a>>) -> io::Result<Vec<Observation>> {
+        View::feed(self, item.into(), None)
     }
     pub fn reset(&mut self) {
         View::reset(self);
@@ -249,8 +266,8 @@ impl ControlInterpreter {
         })
     }
 }
-impl View for ControlInterpreter {
-    fn feed(&mut self, event: &Payload, _: Option<u64>) -> io::Result<Vec<Observation>> {
+impl Interpreter for ControlInterpreter {
+    fn message(&mut self, event: &Payload, _: Option<u64>) -> io::Result<Vec<Observation>> {
         let message = midi1(event, self.group)?;
         let (index, changed) = self.context.event(event, true)?;
         let mut out = vec![];
@@ -302,7 +319,7 @@ impl View for ControlInterpreter {
         )])
     }
 
-    fn reset(&mut self) {
+    fn clear(&mut self) {
         self.state.reset();
         self.context.reset();
     }
@@ -320,11 +337,8 @@ impl VelocityInterpreter {
     pub(crate) fn invalidate(&mut self) {
         self.state.reset();
     }
-    pub fn feed(&mut self, message: &Payload) -> io::Result<Vec<Observation>> {
-        View::feed(self, message, None)
-    }
-    pub fn feed_diagnostic(&mut self, diagnostic: &Diagnostic) -> io::Result<Vec<Observation>> {
-        View::boundary(self, diagnostic)
+    pub fn feed<'a>(&mut self, item: impl Into<InputItemRef<'a>>) -> io::Result<Vec<Observation>> {
+        View::feed(self, item.into(), None)
     }
     pub fn reset(&mut self) {
         View::reset(self);
@@ -338,8 +352,8 @@ impl VelocityInterpreter {
         })
     }
 }
-impl View for VelocityInterpreter {
-    fn feed(&mut self, event: &Payload, _: Option<u64>) -> io::Result<Vec<Observation>> {
+impl Interpreter for VelocityInterpreter {
+    fn message(&mut self, event: &Payload, _: Option<u64>) -> io::Result<Vec<Observation>> {
         let message = midi1(event, self.group)?;
         let (index, changed) = self.context.event(event, true)?;
         let mut out = vec![];
@@ -386,7 +400,7 @@ impl View for VelocityInterpreter {
             None,
         )])
     }
-    fn reset(&mut self) {
+    fn clear(&mut self) {
         self.state.reset();
         self.context.reset();
     }
@@ -408,11 +422,8 @@ impl Mpe {
         self.context.reset();
     }
 
-    pub fn feed(&mut self, message: &Payload) -> io::Result<Vec<Observation>> {
-        View::feed(self, message, None)
-    }
-    pub fn feed_diagnostic(&mut self, diagnostic: &Diagnostic) -> io::Result<Vec<Observation>> {
-        View::boundary(self, diagnostic)
+    pub fn feed<'a>(&mut self, item: impl Into<InputItemRef<'a>>) -> io::Result<Vec<Observation>> {
+        View::feed(self, item.into(), None)
     }
     pub fn reset(&mut self) {
         View::reset(self);
@@ -429,8 +440,8 @@ impl Mpe {
         self.state.snapshot(channel)
     }
 }
-impl View for Mpe {
-    fn feed(&mut self, event: &Payload, _: Option<u64>) -> io::Result<Vec<Observation>> {
+impl Interpreter for Mpe {
+    fn message(&mut self, event: &Payload, _: Option<u64>) -> io::Result<Vec<Observation>> {
         let message = midi1(event, self.group)?;
         let (index, changed) = self.context.event(event, true)?;
         let mut out = vec![];
@@ -464,7 +475,7 @@ impl View for Mpe {
             None,
         )])
     }
-    fn reset(&mut self) {
+    fn clear(&mut self) {
         self.state.reset();
         self.context.reset();
     }
@@ -495,11 +506,8 @@ impl Ump {
         out
     }
 
-    pub fn feed(&mut self, message: &Payload) -> io::Result<Vec<Observation>> {
-        View::feed(self, message, None)
-    }
-    pub fn feed_diagnostic(&mut self, diagnostic: &Diagnostic) -> io::Result<Vec<Observation>> {
-        View::boundary(self, diagnostic)
+    pub fn feed<'a>(&mut self, item: impl Into<InputItemRef<'a>>) -> io::Result<Vec<Observation>> {
+        View::feed(self, item.into(), None)
     }
     pub fn reset(&mut self) {
         View::reset(self);
@@ -513,8 +521,8 @@ impl Ump {
         })
     }
 }
-impl View for Ump {
-    fn feed(&mut self, event: &Payload, _: Option<u64>) -> io::Result<Vec<Observation>> {
+impl Interpreter for Ump {
+    fn message(&mut self, event: &Payload, _: Option<u64>) -> io::Result<Vec<Observation>> {
         if matches!(event, Payload::Command(_))
             || matches!(event, Payload::Message(v) if v.group().is_none())
         {
@@ -550,7 +558,7 @@ impl View for Ump {
             None,
         )])
     }
-    fn reset(&mut self) {
+    fn clear(&mut self) {
         self.state.reset();
         self.context.reset();
     }
@@ -563,11 +571,8 @@ impl Tuning {
     pub(crate) fn set_index(&mut self, index: usize) {
         self.context.index = index;
     }
-    pub fn feed(&mut self, message: &Payload) -> io::Result<Vec<Observation>> {
-        View::feed(self, message, None)
-    }
-    pub fn feed_diagnostic(&mut self, diagnostic: &Diagnostic) -> io::Result<Vec<Observation>> {
-        View::boundary(self, diagnostic)
+    pub fn feed<'a>(&mut self, item: impl Into<InputItemRef<'a>>) -> io::Result<Vec<Observation>> {
+        View::feed(self, item.into(), None)
     }
     pub fn reset(&mut self) {
         View::reset(self);
@@ -613,8 +618,8 @@ impl Tuning {
         Ok(out)
     }
 }
-impl View for Tuning {
-    fn feed(&mut self, event: &Payload, _: Option<u64>) -> io::Result<Vec<Observation>> {
+impl Interpreter for Tuning {
+    fn message(&mut self, event: &Payload, _: Option<u64>) -> io::Result<Vec<Observation>> {
         let message = midi1(event, self.group)?;
         let (index, changed) = self.context.event(event, true)?;
         let mut out = vec![];
@@ -644,7 +649,7 @@ impl View for Tuning {
             None,
         )])
     }
-    fn reset(&mut self) {
+    fn clear(&mut self) {
         self.context.reset();
     }
 }
@@ -677,11 +682,12 @@ impl Timecode {
     pub fn locked(&self) -> bool {
         self.state.locked()
     }
-    pub fn feed(&mut self, message: &Payload, now_ns: u64) -> io::Result<Vec<Observation>> {
-        View::feed(self, message, Some(now_ns))
-    }
-    pub fn feed_diagnostic(&mut self, diagnostic: &Diagnostic) -> io::Result<Vec<Observation>> {
-        View::boundary(self, diagnostic)
+    pub fn feed<'a>(
+        &mut self,
+        item: impl Into<InputItemRef<'a>>,
+        now_ns: u64,
+    ) -> io::Result<Vec<Observation>> {
+        View::feed(self, item.into(), Some(now_ns))
     }
     pub fn reset(&mut self) {
         View::reset(self);
@@ -714,8 +720,8 @@ impl Timecode {
             .collect())
     }
 }
-impl View for Timecode {
-    fn feed(&mut self, event: &Payload, now: Option<u64>) -> io::Result<Vec<Observation>> {
+impl Interpreter for Timecode {
+    fn message(&mut self, event: &Payload, now: Option<u64>) -> io::Result<Vec<Observation>> {
         let now = now.ok_or_else(|| invalid(0, "MTC view needs explicit monotonic now_ns"))?;
         let message = midi1(event, self.group)?;
         let (index, changed) = self.context.event(event, true)?;
@@ -775,7 +781,7 @@ impl View for Timecode {
             None,
         )])
     }
-    fn reset(&mut self) {
+    fn clear(&mut self) {
         self.state.reset();
         self.context.reset();
     }

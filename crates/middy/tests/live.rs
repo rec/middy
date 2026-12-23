@@ -21,7 +21,7 @@ fn clock() -> Clock {
         None,
     )
     .unwrap()
-    .with_transport(1, true)
+    .with_transport(middy::Backend::CoreMidi, middy::TimestampMode::Absolute)
 }
 fn event(ticks: i64) -> Payload {
     (Payload::Message(AnyMessage::NoteOn(
@@ -41,6 +41,32 @@ fn event(ticks: i64) -> Payload {
     })
     .unwrap()
 }
+#[test]
+fn rejected_packet_clocks_do_not_advance_the_decoder() {
+    let mut decoder = Decoder::new("s".into(), Encoding::Midi1Bytes, 1024).unwrap();
+    let mut packet = middy::ReceivedPacket {
+        packet: Packet::Bytes(vec![0xf8]),
+        clock: Clock::new("wrong".into(), 1, 1000, "source".into(), Some(1))
+            .unwrap()
+            .with_transport(middy::Backend::CoreMidi, middy::TimestampMode::Absolute),
+        timestamp_ns: Some(1_000_000),
+        sequence: Some(0),
+    };
+    assert_eq!(packet.clock.resolution_ns(), Some(1_000_000));
+    assert!(decoder.feed(&packet).is_err());
+    packet.clock = clock().with_transport(middy::Backend::CoreMidi, middy::TimestampMode::Off);
+    assert!(decoder.feed(&packet).is_err());
+    packet.clock = clock();
+    let items = decoder.feed(&packet).unwrap();
+    let [Item::Message(event)] = items.as_slice() else {
+        panic!()
+    };
+    assert_eq!(
+        event.timestamp().unwrap().seconds().unwrap(),
+        Rational::new(1, 1000).unwrap()
+    );
+}
+
 #[test]
 fn completion_timestamps_and_spans_survive_realtime_and_running_status() {
     let port =
@@ -115,7 +141,7 @@ fn gaps_protocol_errors_and_clock_changes_cannot_join_old_fragments() {
         None,
     )
     .unwrap()
-    .with_transport(1, true);
+    .with_transport(middy::Backend::CoreMidi, middy::TimestampMode::Absolute);
     let out = d
         .feed(&middy::ReceivedPacket {
             packet: Packet::Bytes(vec![0x90, 60, 100]),

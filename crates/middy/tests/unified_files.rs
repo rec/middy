@@ -74,7 +74,7 @@ fn write_streams_reader_results_and_selects_the_filename_format() {
 
     let path = output_path("syx");
     let message = middy::SysEx::new(vec![125, 1]).unwrap();
-    middy::write([Ok(message)], &path, false).unwrap();
+    middy::write([message], &path, false).unwrap();
     assert_eq!(std::fs::read(&path).unwrap(), [240, 125, 1, 247]);
     std::fs::remove_file(path).unwrap();
 
@@ -161,6 +161,26 @@ fn write_checks_the_format_before_overwriting() {
     std::fs::write(&path, b"keep").unwrap();
     assert!(middy::write(std::iter::empty::<io::Result<files::Record>>(), &path, true).is_err());
     assert_eq!(std::fs::read(&path).unwrap(), b"keep");
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn writer_can_replace_existing_path_and_accept_smf_values_directly() {
+    let path = output_path("mid");
+    let original = b"previous capture";
+    std::fs::write(&path, original).unwrap();
+    let error = Writer::create(&path).err().unwrap();
+    assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+    assert_eq!(std::fs::read(&path).unwrap(), original);
+
+    let (header, events, expected) = fixture();
+    let mut writer = Writer::create_with(&path, true).unwrap();
+    writer.write(&header).unwrap();
+    for event in events {
+        writer.write(&event).unwrap();
+    }
+    writer.finish().unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), expected);
     std::fs::remove_file(path).unwrap();
 }
 

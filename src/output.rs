@@ -33,10 +33,20 @@ impl OutputState {
             .check_packets(packets.iter().map(|p| p.as_bytes()))
             .map_err(crate::files::os_error)
     }
+    fn check_ump(&self, packet: PyRef<'_, crate::packets::UmpPacket>) -> PyResult<()> {
+        self.value
+            .check_ump(&packet.words)
+            .map_err(crate::files::os_error)
+    }
+    fn feed_ump(&mut self, packet: PyRef<'_, crate::packets::UmpPacket>) -> PyResult<()> {
+        self.value
+            .feed_ump(&packet.words)
+            .map_err(crate::files::os_error)
+    }
     fn cleanup(&mut self, py: Python<'_>) -> PyResult<Vec<Py<PyAny>>> {
         std::mem::take(&mut self.value)
             .cleanup()
-            .map(|m| crate::messages::to_python(py, m))
+            .map(|packet| crate::testing::packet_object(py, packet))
             .collect()
     }
 }
@@ -382,8 +392,8 @@ impl OutputConnection {
             })?;
         outcome.map_err(|error| midi_error(&error))
     }
-    fn send_cleanup(&self, py: Python<'_>, message: &Bound<'_, PyAny>) -> PyResult<()> {
-        let packet = transport::Packet::Bytes(crate::messages::encode_message(message)?);
+    fn send_cleanup(&self, py: Python<'_>, packet: &Bound<'_, PyAny>) -> PyResult<()> {
+        let packet = extract_packet(packet)?;
         let mut outcome = Ok(());
         self.resource
             .native

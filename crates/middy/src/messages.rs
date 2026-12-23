@@ -41,7 +41,7 @@ impl Metadata {
         if self
             .timestamp
             .as_ref()
-            .is_some_and(|t| t.clock.mode() == Some(false))
+            .is_some_and(|t| t.clock.mode() == Some(crate::transport::TimestampMode::Off))
         {
             return Err(ValueError("disabled clock cannot have a timestamp".into()));
         }

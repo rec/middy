@@ -44,7 +44,10 @@ A clock requires nonempty identity/origin and positive rational tick unit;
 known resolution is a positive integer tick count. Native backend and mode
 are both supplied or both absent. Saved native backend IDs match the pinned
 transport IDs; descriptors are archival metadata, never instructions to open
-ports. Clock and stream descriptors precede referencing records. Duplicate IDs
+ports. Readers preserve unknown clock backend IDs even in strict mode.
+Accessing `clock.backend` in Python or `clock.backend()` in Rust reports an
+error for an unknown ID. The clock's timing data remains usable.
+Clock and stream descriptors precede referencing records. Duplicate IDs
 are rejected. A stream clock association must name an already declared clock;
 its timed events/metadata must use that descriptor. The association remains
 meaningful when timestamp capture is off. Metadata may be global, stream-scoped,

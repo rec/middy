@@ -74,7 +74,16 @@ def test_input_reports_loss_after_a_message() -> None:
         assert source.receive() is None
 ```
 
-An empty `receive()` returns `None` immediately. To test timers in application
+An empty `receive()` returns `None` immediately. Pass `cancel=token` to poll
+with cancellation. In Rust, use `receive(None)?` or `receive(Some(&token))?`.
+Cancellation leaves queued data in place.
+
+The packet and event queues each hold up to 128 items and 8 MiB by default.
+When the packet queue fills, `inject` returns false and the input reports
+loss. If decoded events overflow their queue, you can read the accepted
+prefix before the next poll reports a terminal resource error.
+
+To test timers in application
 code, pass a time-reading callable backed by `testing.ManualClock` and advance
 it from the test. Playback advances the output's manual clock to each deadline
 without sleeping.
@@ -87,7 +96,8 @@ def test_timed_note(output: testing.Output) -> None:
     assert output.drain_packets() == [b"\x90\x3c\x64", b"\x80\x3c\x00"]
 ```
 
-Calling `close()` captures any packets sent by the normal playback cleanup.
+Calling `close()` captures cleanup packets for held notes and tracked
+controls, including in their original UMP groups.
 `silence()` sends All Sound Off on channels 1 through 16. To select channels
 on UMP output, use `silence([2, 4], group=3)`.
 
@@ -102,12 +112,11 @@ and the captured packets through `drain_packets()`, including after `close()`.
 
 ```rust
 use middy::messages::Note;
-use middy::midi::Encoding;
 use middy::testing::Output;
 use middy::transport::Packet;
 use std::time::Duration;
 
-let mut output = Output::new(Encoding::Midi1Bytes, 8, 1024)?;
+let mut output = Output::new();
 let report = output.send(Note::new(Duration::from_millis(10), 60)?.with_velocity(100)?)?;
 assert_eq!(report.sent_events, 2);
 assert_eq!(output.clock().now_ns(), 10_000_000);

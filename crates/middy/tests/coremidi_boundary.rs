@@ -51,7 +51,7 @@ fn high_level_raw_input_preserves_fragments_and_reports_queue_loss() {
                 ..InputOptions::default()
             })
             .unwrap()
-            .with_receive_limits(1, 16, 1024)
+            .with_receive_limits(1, 128, 16, 1024)
             .unwrap()
             .create_virtual(&name)
             .unwrap();
@@ -66,7 +66,8 @@ fn high_level_raw_input_preserves_fragments_and_reports_queue_loss() {
             .into_iter()
             .find(|p| p.name() == name)
             .unwrap();
-        let endpoint = middy::topology::Endpoint::from_port(&port, "output").unwrap();
+        let endpoint = middy::topology::Endpoint::from_port(&port).unwrap();
+        assert_eq!(endpoint.direction(), "output");
         let info = middy::events::PortInfo::from_port(&port).unwrap();
         assert_eq!(endpoint.name(), info.name);
         assert_eq!(endpoint.encoding(), encoding);

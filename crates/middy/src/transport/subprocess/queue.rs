@@ -20,7 +20,7 @@ pub(super) struct Delivery {
     pub generation: u64,
     state: Mutex<State>,
     changed: Condvar,
-    limit: usize,
+    limits: ReceiveLimits,
     retired: AtomicBool,
     local: AtomicU64,
     remote: AtomicU64,
@@ -28,10 +28,14 @@ pub(super) struct Delivery {
     thread: Mutex<Option<thread::JoinHandle<()>>>,
 }
 impl Delivery {
-    pub fn parent(receiver: Arc<Receiver>, limit: usize, generation: u64) -> Result<Arc<Self>> {
+    pub fn parent(
+        receiver: Arc<Receiver>,
+        limits: ReceiveLimits,
+        generation: u64,
+    ) -> Result<Arc<Self>> {
         let reported = Arc::clone(&receiver);
         Self::start(
-            limit,
+            limits,
             generation,
             move |dropped| {
                 reported.transport_dropped.store(dropped, Ordering::Relaxed);
@@ -46,7 +50,7 @@ impl Delivery {
     }
     pub fn child(
         sender: Arc<Mutex<Box<dyn Write + Send>>>,
-        limit: usize,
+        limits: ReceiveLimits,
         generation: u64,
         diagnostics: Arc<Mutex<Option<super::super::InputDiagnostics>>>,
     ) -> Result<Arc<Self>> {
@@ -54,7 +58,7 @@ impl Delivery {
         let own = Arc::clone(&weak);
         let mut reported = None;
         let delivery = Self::start(
-            limit,
+            limits,
             generation,
             |_| {},
             move |event, dropped| {
@@ -122,7 +126,7 @@ impl Delivery {
         Ok(delivery)
     }
     fn start(
-        limit: usize,
+        limits: ReceiveLimits,
         generation: u64,
         report: impl Fn(u64) + Send + Sync + 'static,
         mut send: impl FnMut(Option<Event>, u64) -> Result<()> + Send + 'static,
@@ -135,7 +139,7 @@ impl Delivery {
                 count: 0,
             }),
             changed: Condvar::new(),
-            limit,
+            limits,
             retired: AtomicBool::new(false),
             local: AtomicU64::new(0),
             remote: AtomicU64::new(0),
@@ -178,8 +182,8 @@ impl Delivery {
         let size = packet_size(&packet);
         let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
         if self.retired.load(Ordering::Acquire)
-            || state.count >= 128
-            || size > self.limit.saturating_sub(state.bytes)
+            || state.count >= self.limits.packets
+            || size > self.limits.bytes.saturating_sub(state.bytes)
         {
             self.local.fetch_add(1, Ordering::Relaxed);
             drop(state);

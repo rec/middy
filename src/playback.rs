@@ -210,10 +210,21 @@ fn output_sequence(
                 return Ok(());
             }
             let Some(item) = iterator.next() else {
+                report.cancelled = cancel.cancelled();
                 return Ok(());
             };
-            let (deadline, value, rounded): (u64, Py<PyAny>, bool) = item?.extract()?;
+            let (deadline, value, rounded, batch_end): (u64, Py<PyAny>, bool, Option<u64>) =
+                item?.extract()?;
+            if cancel.cancelled() {
+                report.cancelled = true;
+                return Ok(());
+            }
             let waited = if let Some(clock) = manual.as_mut() {
+                if batch_end.is_some_and(|end| origin.checked_add(end).is_none()) {
+                    return Err(pyo3::exceptions::PyOverflowError::new_err(
+                        "sequence deadline overflow",
+                    ));
+                }
                 let at = origin.checked_add(deadline).ok_or_else(|| {
                     pyo3::exceptions::PyOverflowError::new_err("manual clock overflow")
                 })?;

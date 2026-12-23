@@ -29,6 +29,21 @@ def event(message: messages.Message) -> messages.Message:
     )
 
 
+def test_ump_router_remaps_channel_addressed_flex_data() -> None:
+    router = routing.Router(routes=[route(encoding=midi.Encoding.Ump)])
+    original = ump.packetize_flex_text(
+        group=1, channel=3, status_bank=1, status=0, text="keys"
+    )[0]
+    original = original.replace(stream="s")
+    router.feed(original)
+    delivery = router.peek()
+    assert delivery is not None
+    assert isinstance(delivery.message, ump.FlexData)
+    assert delivery.message.channel == 16
+    assert delivery.message.stream == "s"
+    assert original.channel == 3
+
+
 def test_midi1_remap_retains_source_span_and_immutable_snapshot() -> None:
     router = routing.Router(routes=[route()])
     original = event(messages.ProgramChange(channel=1, program=128))

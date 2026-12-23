@@ -14,11 +14,11 @@ pub struct Endpoint {
 }
 impl Endpoint {
     /// Describe a discovery handle without retaining its owner or snapshot.
-    pub fn from_port(port: &crate::transport::Port, direction: &str) -> io::Result<Self> {
+    pub fn from_port(port: &crate::transport::Port) -> io::Result<Self> {
         Self::new(
             format!("{:?}", port.backend()),
             port.backend().encoding(),
-            direction.into(),
+            if port.input { "input" } else { "output" }.into(),
             port.backend_id(),
             port.name().into(),
         )

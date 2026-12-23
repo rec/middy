@@ -29,14 +29,15 @@ pub(super) struct Receiver {
     pub transport_dropped: AtomicU64,
     admission: Mutex<Admission>,
     serving: AtomicU64,
-    limit: usize,
+    limits: super::ReceiveLimits,
+    packets: AtomicUsize,
     used: AtomicUsize,
 }
 
 impl Receiver {
     pub fn new(
         clock: super::Clock,
-        limit: usize,
+        limits: super::ReceiveLimits,
         callback: impl FnMut(ReceivedPacket) + Send + 'static,
     ) -> Self {
         Self {
@@ -50,7 +51,8 @@ impl Receiver {
             transport_dropped: AtomicU64::new(0),
             admission: Mutex::default(),
             serving: AtomicU64::new(0),
-            limit,
+            limits,
+            packets: AtomicUsize::new(0),
             used: AtomicUsize::new(0),
         }
     }
@@ -80,9 +82,12 @@ impl Receiver {
     }
 
     fn admit(&self, size: usize) -> Option<Payload<'_>> {
+        if self.packets.load(Ordering::Acquire) >= self.limits.packets {
+            return None;
+        }
         let mut used = self.used.load(Ordering::Relaxed);
         loop {
-            if size > self.limit - used {
+            if size > self.limits.bytes - used {
                 return None;
             }
             match self.used.compare_exchange_weak(
@@ -92,10 +97,12 @@ impl Receiver {
                 Ordering::Relaxed,
             ) {
                 Ok(_) => {
+                    self.packets.fetch_add(1, Ordering::AcqRel);
                     return Some(Payload {
                         used: &self.used,
+                        packets: &self.packets,
                         size,
-                    })
+                    });
                 }
                 Err(current) => used = current,
             }
@@ -204,11 +211,13 @@ fn drop_user_value(value: impl Sized) {
 
 struct Payload<'a> {
     used: &'a AtomicUsize,
+    packets: &'a AtomicUsize,
     size: usize,
 }
 impl Drop for Payload<'_> {
     fn drop(&mut self) {
         self.used.fetch_sub(self.size, Ordering::AcqRel);
+        self.packets.fetch_sub(1, Ordering::AcqRel);
     }
 }
 
@@ -248,7 +257,11 @@ pub(super) struct Native {
     observer_diagnostics: Box<Diagnostics>,
     runtime: bool,
     retained: bool,
-    remote_options: Option<(super::subprocess::SubprocessOptions, TimestampMode, usize)>,
+    remote_options: Option<(
+        super::subprocess::SubprocessOptions,
+        TimestampMode,
+        super::ReceiveLimits,
+    )>,
     remote: Option<super::subprocess::Session>,
     failure: Arc<super::FailureState>,
 }
@@ -279,24 +292,24 @@ impl Native {
         input: bool,
         backend: Backend,
         mode: TimestampMode,
-        limit: usize,
+        limits: super::ReceiveLimits,
         options: super::subprocess::SubprocessOptions,
         failure: Arc<super::FailureState>,
     ) -> Self {
         let mut native = Self::new(input, backend);
-        native.remote_options = Some((options, mode, limit));
+        native.remote_options = Some((options, mode, limits));
         native.failure = failure;
         native
     }
 
     pub fn initialize(&mut self) -> Result<()> {
-        if let Some((options, mode, limit)) = self.remote_options.take() {
+        if let Some((options, mode, limits)) = self.remote_options.take() {
             self.remote = Some(super::subprocess::Session::start(
                 options,
                 self.input_direction,
                 self.backend,
                 mode,
-                limit,
+                limits,
                 Arc::clone(&self.failure),
             )?);
             return Ok(());
@@ -326,6 +339,7 @@ impl Native {
                 .into_iter()
                 .enumerate()
                 .map(|(index, (name, backend_id))| Port {
+                    input: self.input_direction,
                     owner: Arc::downgrade(&self.identity),
                     generation: self.generation,
                     index,
@@ -383,6 +397,7 @@ impl Native {
             };
             let name = decoded_port_name(bytes)?;
             ports.push(Port {
+                input: self.input_direction,
                 owner: Arc::downgrade(&self.identity),
                 generation: self.generation,
                 index,
@@ -430,14 +445,12 @@ impl Native {
                     return Err(error);
                 }
             };
-            let limit = receiver.limit;
             self.receiver = Some(Arc::clone(&receiver));
             return remote.open(
                 index,
                 name.to_str()
                     .map_err(|_| Error::Invalid("port name is not UTF-8".into()))?,
                 Some(receiver),
-                limit,
             );
         }
         let port = self.port(port)?;
@@ -504,7 +517,6 @@ impl Native {
                 name.to_str()
                     .map_err(|_| Error::Invalid("port name is not UTF-8".into()))?,
                 None,
-                0,
             );
         }
         let port = self.port(port)?;
@@ -882,7 +894,10 @@ mod tests {
                 backend: Backend::CoreMidi,
                 mode,
             },
-            limit,
+            super::super::ReceiveLimits {
+                bytes: limit,
+                ..Default::default()
+            },
             handler,
         ))
     }

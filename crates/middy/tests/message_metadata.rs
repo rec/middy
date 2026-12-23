@@ -53,11 +53,15 @@ fn clock_clones_share_descriptions_without_changing_value_semantics() {
     let cloned = original.clone();
     assert!(std::ptr::eq(original.identity(), cloned.identity()));
     assert!(std::ptr::eq(original.origin(), cloned.origin()));
-    let configured = cloned.with_transport(1, true);
-    assert_eq!(original.backend(), None);
+    let configured =
+        cloned.with_transport(middy::Backend::CoreMidi, middy::TimestampMode::Absolute);
+    assert_eq!(original.backend().unwrap(), None);
     assert_eq!(original.mode(), None);
-    assert_eq!(configured.backend(), Some(1));
-    assert_eq!(configured.mode(), Some(true));
+    assert_eq!(
+        configured.backend().unwrap(),
+        Some(middy::Backend::CoreMidi)
+    );
+    assert_eq!(configured.mode(), Some(middy::TimestampMode::Absolute));
     assert_eq!(
         HashSet::from([original.clone(), timestamp().clock]).len(),
         1
@@ -189,7 +193,9 @@ fn metadata_rejects_inconsistent_clocks_spans_and_empty_sources() {
         .with_timestamp(different)
         .is_err());
     let mut disabled = timestamp();
-    disabled.clock = disabled.clock.with_transport(1, false);
+    disabled.clock = disabled
+        .clock
+        .with_transport(middy::Backend::CoreMidi, middy::TimestampMode::Off);
     assert!(note.with_timestamp(disabled).is_err());
 }
 

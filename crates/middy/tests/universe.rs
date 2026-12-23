@@ -4,6 +4,28 @@ use middy::messages::{AnyMessage, ControlChange, ProgramChange};
 use middy::messages::{Message, NoteOn, ParameterController, SysEx};
 use middy::state::{Category, Retention, RetentionOptions, Scope, Tracker};
 
+#[test]
+fn input_diagnostics_clear_observed_state_through_the_same_feed() {
+    use middy::events::{InputItem, ObservationValue, StreamDiagnostic, StreamDiagnosticKind};
+    let mut tracker = Tracker::new(RetentionOptions::default());
+    let message = InputItem::Message(Box::new(cc(7, 42).with_stream("keys").unwrap()));
+    tracker.feed(&message, None).unwrap();
+    assert!(!tracker.snapshot().controllers.is_empty());
+    let loss = InputItem::Diagnostic(StreamDiagnostic {
+        stream: "keys".into(),
+        packet: 1,
+        kind: StreamDiagnosticKind::Loss,
+        lost: 1,
+        reason: "lost packet".into(),
+    });
+    let observations = tracker.feed(&loss, None).unwrap();
+    assert!(matches!(
+        observations[0].value,
+        ObservationValue::Boundary(_)
+    ));
+    assert!(tracker.snapshot().controllers.is_empty());
+}
+
 fn cc(controller: i64, value: i64) -> Payload {
     Payload::Message(AnyMessage::ControlChange(
         ControlChange::new(controller, value)

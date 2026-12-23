@@ -14,14 +14,19 @@ pub enum Stream {
 }
 impl Stream {
     pub fn exclusive_output(value: &Bound<'_, PyAny>) -> PyResult<Self> {
+        Self::output(value, false)
+    }
+    pub fn output(value: &Bound<'_, PyAny>, overwrite: bool) -> PyResult<Self> {
         if value.hasattr("write")? {
+            if overwrite {
+                return Err(pyo3::exceptions::PyValueError::new_err(
+                    "overwrite applies only to path destinations",
+                ));
+            }
             Ok(Self::Python(value.clone().unbind()))
         } else {
             Ok(Self::File(
-                std::fs::OpenOptions::new()
-                    .write(true)
-                    .create_new(true)
-                    .open(value.extract::<PathBuf>()?)
+                middy::files::open_output(value.extract::<PathBuf>()?, overwrite)
                     .map_err(os_error)?,
             ))
         }
@@ -33,15 +38,6 @@ impl Stream {
             Ok(Self::Input(io::BufReader::new(
                 File::open(value.extract::<PathBuf>()?).map_err(os_error)?,
             )))
-        }
-    }
-    pub fn truncating_output(value: &Bound<'_, PyAny>) -> PyResult<Self> {
-        if value.hasattr("write")? {
-            Ok(Self::Python(value.clone().unbind()))
-        } else {
-            Ok(Self::File(
-                File::create(value.extract::<PathBuf>()?).map_err(os_error)?,
-            ))
         }
     }
 }

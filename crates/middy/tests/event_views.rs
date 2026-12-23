@@ -1,7 +1,7 @@
 use middy::messages::Message;
 use middy::{
+    events::ObservationValue as Value,
     events::{Clock, Payload, Timestamp},
-    events::{ObservationValue as Value, View},
     events::{StreamDiagnostic as Diagnostic, StreamDiagnosticKind as DiagnosticKind},
     messages::{AnyMessage, ControlChange, NoteOn},
     ump,
@@ -73,7 +73,7 @@ fn anonymous_controls_preserve_timing_and_require_reset_before_source_changes() 
         reason: "lost".into(),
     };
     assert_eq!(
-        interpreter.feed_diagnostic(&loss).unwrap()[0].value,
+        interpreter.feed(&loss).unwrap()[0].value,
         Value::Boundary(loss)
     );
 }
@@ -141,7 +141,7 @@ fn inactive_parameter_selectors_retain_their_contributor_times() {
     );
     assert_eq!(result[0].first_timestamp.as_ref().unwrap().ticks, 50);
     interpreter
-        .feed_diagnostic(&Diagnostic {
+        .feed(&Diagnostic {
             stream: "s".into(),
             packet: 1,
             kind: DiagnosticKind::Loss,
@@ -275,7 +275,7 @@ fn timed_controls_retain_only_active_contributors_and_reset_on_loss() {
     assert!(
         matches!(&out[0].value,Value::Control(middy::controls::Observation::Control(v))if v.value==8193)
     );
-    view.boundary(&Diagnostic {
+    view.feed(&Diagnostic {
         stream: "s".into(),
         packet: 2002,
         kind: DiagnosticKind::Loss,

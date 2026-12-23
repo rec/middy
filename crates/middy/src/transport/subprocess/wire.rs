@@ -1,7 +1,7 @@
 //! Private, versioned values for local worker pipes. No interpreter or serde dependency.
 use std::io::{self, Read, Write};
 
-pub(super) const MAGIC: &[u8; 8] = b"MDWORK\0\x01";
+pub(super) const MAGIC: &[u8; 8] = b"MDWORK\0\x02";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Value {

@@ -332,7 +332,7 @@ pub fn export_smf(
     mapping: Option<&Mapping>,
     allow_loss: bool,
 ) -> io::Result<ExportReport> {
-    if origin.clock.mode() == Some(false) {
+    if origin.clock.mode() == Some(crate::transport::TimestampMode::Off) {
         return Err(invalid(0, "disabled export origin"));
     }
     let zero = Rational::new(0, 1)?;

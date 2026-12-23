@@ -100,7 +100,7 @@ impl Planner {
         allow_rounding: bool,
     ) -> io::Result<Self> {
         let clock = origin.clock.clone();
-        if clock.mode() == Some(false) {
+        if clock.mode() == Some(crate::transport::TimestampMode::Off) {
             return Err(invalid(0, "disabled playback origin"));
         }
         let origin = origin.seconds()?;
@@ -328,12 +328,17 @@ pub fn play<E>(
             return Ok(report);
         }
         let Some(event) = source.next() else {
+            report.cancelled = cancel.cancelled();
             return Ok(report);
         };
         let event = event.map_err(|e| Failure {
             report: report.clone(),
             cause: Cause::Source(e),
         })?;
+        if cancel.cancelled() {
+            report.cancelled = true;
+            return Ok(report);
+        }
         let planned = planner.deadline(&event).map_err(|e| Failure {
             report: report.clone(),
             cause: Cause::Source(e),

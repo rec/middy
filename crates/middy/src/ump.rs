@@ -329,6 +329,10 @@ impl FlexData {
     pub fn channel(&self) -> Option<u8> {
         self.channel
     }
+    pub(crate) fn set_channel(&mut self, channel: i64) -> Result<(), ValueError> {
+        self.channel = Some(bounded(channel, 1, 16, "channel")? as u8);
+        Ok(())
+    }
     pub fn status_bank(&self) -> u8 {
         self.status_bank
     }
@@ -687,6 +691,9 @@ pub fn packetize_sysex8(
         .collect()
 }
 fn check_sysex_payload_limit(data: &[u8], limit: Option<usize>) -> Result<(), ValueError> {
+    if limit == Some(0) {
+        return Err(ValueError("message_limit must be positive".into()));
+    }
     if data.len() > limit.unwrap_or(DEFAULT_SYSEX_MESSAGE_LIMIT) {
         return Err(ValueError("SysEx payload exceeds message_limit".into()));
     }

@@ -187,18 +187,35 @@ fn clip_requires_timing_start_end_and_exact_big_endian_packets() {
     );
     let mut copy = Cursor::new(Vec::new());
     let mut writer = files::Writer::new(&mut copy, "midi2", 1024).unwrap();
-    for record in &records {
+    for record in &e {
         writer.write(record).unwrap();
     }
     writer.finish().unwrap();
     assert_eq!(copy.into_inner(), b);
-    let timed = files::Reader::new(Cursor::new(b), 1024, false)
+    let mut timed = files::Reader::new(Cursor::new(b), 1024, false)
         .unwrap()
         .timed("clip".into(), None, 128, 8_388_608, false)
         .unwrap();
     assert!(timed.header().is_none());
     assert_eq!(timed.origin().clock, *timed.clock());
-    assert_eq!(timed.collect::<io::Result<Vec<_>>>().unwrap().len(), 1);
+    assert!(!timed.complete() && timed.failure().is_none());
+    assert_eq!(
+        timed
+            .by_ref()
+            .collect::<io::Result<Vec<_>>>()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert!(timed.complete() && timed.failure().is_none());
+    let mut timed = files::Reader::new(Cursor::new(&b[..b.len() - 16]), 1024, false)
+        .unwrap()
+        .timed("clip".into(), None, 128, 8_388_608, false)
+        .unwrap();
+    assert!(timed.next().unwrap().is_ok());
+    let failure = timed.next().unwrap().unwrap_err().to_string();
+    assert!(timed.next().is_none());
+    assert!(!timed.complete() && timed.failure() == Some(failure.as_str()));
     assert!(files::Reader::new(Cursor::new(b), 1024, false)
         .unwrap()
         .merged(None, 128, 8192)

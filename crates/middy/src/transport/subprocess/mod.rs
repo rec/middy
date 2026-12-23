@@ -27,7 +27,7 @@ mod queue;
 mod server;
 pub use server::serve;
 
-use super::{Backend, Error, Packet, Receiver, Result, TimestampMode};
+use super::{Backend, Error, Packet, ReceiveLimits, Receiver, Result, TimestampMode};
 use std::io::{Read, Write};
 use std::process::{Child, Command, Stdio};
 use std::sync::{
@@ -225,6 +225,7 @@ pub(super) struct Session {
     requests: Option<mpsc::SyncSender<Value>>,
     replies: mpsc::Receiver<Result<Value>>,
     timeout: Duration,
+    limits: ReceiveLimits,
     generation: u64,
 }
 impl Session {
@@ -233,7 +234,7 @@ impl Session {
         input: bool,
         backend: Backend,
         mode: TimestampMode,
-        limit: usize,
+        limits: ReceiveLimits,
         failure: Failure,
     ) -> Result<Self> {
         if options.timeout.is_zero() || Instant::now().checked_add(options.timeout).is_none() {
@@ -280,13 +281,14 @@ impl Session {
         let weak = Arc::downgrade(&process);
         thread::Builder::new()
             .name("middy worker results".into())
-            .spawn(move || read_results(stdout, reply, weak, limit))
+            .spawn(move || read_results(stdout, reply, weak, limits.bytes))
             .map_err(worker_error)?;
         let session = Self {
             process,
             requests: Some(requests),
             replies,
             timeout: options.timeout,
+            limits,
             generation: 0,
         };
         session.request(
@@ -295,7 +297,8 @@ impl Session {
                 Value::Bool(input),
                 integer(backend as i32),
                 Value::Bool(mode == TimestampMode::Absolute),
-                integer(limit as u64),
+                integer(limits.bytes as u64),
+                integer(limits.packets as u64),
             ],
         )?;
         session.check()?;
@@ -377,14 +380,13 @@ impl Session {
         index: Option<usize>,
         name: &str,
         receiver: Option<Arc<Receiver>>,
-        limit: usize,
     ) -> Result<()> {
         self.generation = self
             .generation
             .checked_add(1)
             .ok_or_else(|| Error::Resource("worker generation exhausted".into()))?;
         let delivery = receiver
-            .map(|receiver| queue::Delivery::parent(receiver, limit, self.generation))
+            .map(|receiver| queue::Delivery::parent(receiver, self.limits, self.generation))
             .transpose()?;
         *self
             .process

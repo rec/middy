@@ -43,7 +43,17 @@ fn input_group_routes_its_ports_without_merging_their_provenance() {
         let id = delivery.id;
         router.confirm(id).unwrap();
     }
-    router.boundary("input/one", "disconnected");
+    router
+        .feed(&middy::events::InputItem::Diagnostic(
+            middy::events::StreamDiagnostic {
+                stream: "input/one".into(),
+                packet: 1,
+                lost: 1,
+                kind: middy::events::StreamDiagnosticKind::Loss,
+                reason: "disconnected".into(),
+            },
+        ))
+        .unwrap();
     assert!(router.snapshot().stopped);
 }
 

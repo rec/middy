@@ -45,14 +45,15 @@ class NativeConnection:
         if self.group_state is not None:
             self.group_state.feed(packet)
 
-    def send_cleanup(self, message: messages.Message) -> None:
-        self.send(midi1.encode(message))
-
     def send_byte_batch(self, packets: tuple[bytes, ...]) -> None:
         for i, packet in enumerate(packets):
             if self.partial == i:
                 raise midi.CompoundSendError("partial", i, len(packets))
             self.send(packet)
+
+    def send_cleanup(self, packet: bytes | midi.UmpPacket) -> None:
+        assert isinstance(packet, bytes)
+        self.send(packet)
 
     def send_mpe(
         self,
@@ -73,8 +74,9 @@ class NativeConnection:
     def close(self) -> None:
         if self.group_state is not None:
             state, self.group_state = self.group_state, None
-            for message in state.cleanup():
-                self.send(midi1.encode(message))
+            for packet in state.cleanup():
+                assert isinstance(packet, bytes)
+                self.send(packet)
         self.closed = True
 
     def __enter__(self) -> NativeConnection:
@@ -138,8 +140,10 @@ def test_close_retires_output_opened_concurrently(
     with ThreadPoolExecutor(max_workers=2) as pool:
         if operation == "create_virtual":
             opened = pool.submit(output.create_virtual, "test")
+        elif operation == "connect":
+            opened = pool.submit(output.connect, output.ports()[0])
         else:
-            opened = pool.submit(output.connect)
+            opened = pool.submit(output.open)
         try:
             assert opening.wait(5)
             closed = pool.submit(close_output)
@@ -238,7 +242,7 @@ def test_output_channel_overrides_messages_and_tracks_cleanup(
     assert transport.closed
 
 
-def test_midi2_output_resolves_channel_without_scaling_or_cleanup(
+def test_midi2_output_resolves_channel_and_tracks_confirmed_note_off(
     transport: NativeConnection,
 ) -> None:
     transport.sink = testing._PacketOutput(encoding=midi.Encoding.Ump)
@@ -281,19 +285,34 @@ def test_ump_channel_override_covers_every_musical_family_and_grouped_commands(
             group=5, channel=7, note=60, controller=3, value=1234
         ),
         messages.PerNoteController(
-            family="assignable", group=5, channel=7, note=60, controller=3, value=1234
+            family=messages.ControllerFamily.Assignable,
+            group=5,
+            channel=7,
+            note=60,
+            controller=3,
+            value=1234,
         ),
         messages.PerNoteManagement(group=5, channel=7, note=60, flags=3),
         messages.PerNotePitchBend(group=5, channel=7, note=60, value=-1234),
         messages.ParameterController(group=5, channel=7, bank=1, index=2, value=1234),
         messages.ParameterController(
-            family="assignable", group=5, channel=7, bank=1, index=2, value=1234
+            family=messages.ControllerFamily.Assignable,
+            group=5,
+            channel=7,
+            bank=1,
+            index=2,
+            value=1234,
         ),
         messages.RelativeParameterController(
             group=5, channel=7, bank=1, index=2, value=-1234
         ),
         messages.RelativeParameterController(
-            family="assignable", group=5, channel=7, bank=1, index=2, value=-1234
+            family=messages.ControllerFamily.Assignable,
+            group=5,
+            channel=7,
+            bank=1,
+            index=2,
+            value=-1234,
         ),
     ]
     with midi.Output(encoding=midi.Encoding.Ump, channel=3) as output:
@@ -327,10 +346,10 @@ def test_call_schedules_cumulative_delays_including_trailing_time(
 
     def sequence(
         send: Callable[[object], None],
-        prepare: Callable[[], Iterable[tuple[int, object, bool]]],
+        prepare: Callable[[], Iterable[tuple[int, object, bool, int | None]]],
         **options: object,
     ) -> None:
-        timeline = [(t, m) for t, m, _ in prepare()]
+        timeline = [(t, m) for t, m, _, _ in prepare()]
         for t, m in timeline:
             deadlines.append(t)
             if m is not None:
@@ -365,10 +384,10 @@ def test_staggered_chord_bends_only_one_note_and_advances_to_last_release(
 
     def sequence(
         send: Callable[[object], None],
-        prepare: Callable[[], Iterable[tuple[int, object, bool]]],
+        prepare: Callable[[], Iterable[tuple[int, object, bool, int | None]]],
         **options: object,
     ) -> None:
-        for at, message, _ in prepare():
+        for at, message, _, _ in prepare():
             if message is not None:
                 send(message)
                 wire.extend((at, p) for p in transport.packets())
@@ -435,10 +454,10 @@ def test_with_gap_schedules_sysex_and_trailing_wait(
 
     def sequence(
         send: Callable[[object], None],
-        prepare: Callable[[], Iterable[tuple[int, object, bool]]],
+        prepare: Callable[[], Iterable[tuple[int, object, bool, int | None]]],
         **options: object,
     ) -> None:
-        for t, m, _ in prepare():
+        for t, m, _, _ in prepare():
             deadlines.append(t)
             if m is not None:
                 send(m)
@@ -569,10 +588,10 @@ def test_full_notes_and_rests_schedule_beats_and_release_before_next_attack(
 
     def sequence(
         send: Callable[[object], None],
-        prepare: Callable[[], Iterable[tuple[int, object, bool]]],
+        prepare: Callable[[], Iterable[tuple[int, object, bool, int | None]]],
         **options: object,
     ) -> None:
-        timeline = [(t, m) for t, m, _ in prepare()]
+        timeline = [(t, m) for t, m, _, _ in prepare()]
         for t, m in timeline:
             deadlines.append(t)
             if m is not None:
@@ -615,10 +634,10 @@ def test_full_note_defaults_to_seconds_and_interrupt_cleanup_releases_it(
 
     def sequence(
         send: Callable[[object], None],
-        prepare: Callable[[], Iterable[tuple[int, object, bool]]],
+        prepare: Callable[[], Iterable[tuple[int, object, bool, int | None]]],
         **options: object,
     ) -> None:
-        timeline = [(t, m) for t, m, _ in prepare()]
+        timeline = [(t, m) for t, m, _, _ in prepare()]
         assert [t for t, _ in timeline] == [0, 500_000_000, 500_000_000]
         send(timeline[0][1])
         raise KeyboardInterrupt
@@ -641,10 +660,10 @@ def test_fractional_beat_deadlines_round_totals_without_drift(
 
     def sequence(
         send: Callable[[object], None],
-        prepare: Callable[[], Iterable[tuple[int, object, bool]]],
+        prepare: Callable[[], Iterable[tuple[int, object, bool, int | None]]],
         **options: object,
     ) -> None:
-        timeline = [(t, m) for t, m, _ in prepare()]
+        timeline = [(t, m) for t, m, _, _ in prepare()]
         deadlines.extend(t for t, _ in timeline)
 
     monkeypatch.setattr(_native, "output_sequence", sequence)
@@ -682,10 +701,10 @@ def test_rests_follow_tempo_but_explicit_seconds_do_not(
 
     def sequence(
         send: Callable[[object], None],
-        prepare: Callable[[], Iterable[tuple[int, object, bool]]],
+        prepare: Callable[[], Iterable[tuple[int, object, bool, int | None]]],
         **options: object,
     ) -> None:
-        timeline = [(t, m) for t, m, _ in prepare()]
+        timeline = [(t, m) for t, m, _, _ in prepare()]
         deadlines.extend(t for t, _ in timeline)
 
     monkeypatch.setattr(_native, "output_sequence", sequence)
@@ -808,6 +827,20 @@ def test_playback_accepts_timing_without_source_metadata(
     assert midi.Output().send([note]).sent_events == 1
     assert note.stream is None
     assert transport.packets() == [b"\x90\x3c\x5a", b"\x80\x3c\x00"]
+
+
+def test_invalid_first_timestamp_does_not_open_midi_client(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def fail_initialization(**settings: object) -> None:
+        pytest.fail("invalid playback opened a MIDI client")
+
+    monkeypatch.setattr(_native, "Output", fail_initialization)
+    clock = events.Clock(identity="score")
+    note = messages.NoteOn(60).replace(timestamp=events.Timestamp(ticks=0, clock=clock))
+    with pytest.raises(events.PlaybackError, match="duration exceeds") as caught:
+        midi.Output().send([note], origin=events.Timestamp(ticks=1, clock=clock))
+    assert caught.value.report.sent_events == 0
 
 
 @pytest.mark.parametrize("run_in_subprocess", [False, True])

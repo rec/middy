@@ -107,6 +107,7 @@ class Writer:
         self,
         destination: str | PathLike[str] | BinaryIO,
         *,
+        overwrite: bool = False,
         payload_limit: int | str = 1_048_576,
         descriptor_limit: int = 4_096,
     ) -> None: ...
@@ -179,6 +180,7 @@ class Recorder:
         stream: str,
         label: str = "",
         best_effort: bool = False,
+        overwrite: bool = False,
         payload_limit: int | str = 1_048_576,
         descriptor_limit: int = 4_096,
         record_limit: int = 128,

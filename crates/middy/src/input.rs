@@ -34,6 +34,9 @@ pub(super) struct Core {
     port: Option<Vec<String>>,
     channels: Option<u32>,
     sysex_limit: usize,
+    event_limit: usize,
+    receive_limits_explicit: bool,
+    dispatching: bool,
     queue: Arc<Queue>,
     client: Option<transport::Input>,
     connection: Option<transport::InputConnection>,
@@ -41,6 +44,8 @@ pub(super) struct Core {
     clock: Option<Clock>,
     stream: Option<String>,
     pending: VecDeque<io::Result<Item>>,
+    pending_bytes: usize,
+    event_overflow: bool,
     reported_loss: u64,
     expected: u64,
     closed: bool,
@@ -66,7 +71,8 @@ impl Core {
         self.client()?;
         let stream = events::fresh_identity("input")?;
         let queue = Arc::clone(&self.all_queue);
-        let (packets, bytes) = (self.queue.packet_limit, self.queue.byte_limit);
+        let (events, bytes) = (self.event_limit, self.queue.byte_limit);
+        let channels = self.channels;
         let connection = self
             .client
             .take()
@@ -79,13 +85,29 @@ impl Core {
                     .then(|| self.subprocess_options.clone()),
                 self.port.clone(),
                 move |item| {
-                    let size = all_size(&item);
-                    let mut state = queue.0.lock().unwrap_or_else(|p| p.into_inner());
-                    if state.failed {
+                    let selection = match (channels, &item) {
+                        (Some(mask), transport::all::AllItem::Decoded(Item::Message(message))) => {
+                            channel_selected(mask, message)
+                        }
+                        _ => Ok(true),
+                    };
+                    if matches!(selection, Ok(false)) {
                         return;
                     }
-                    if state.items.len() >= packets || size > bytes.saturating_sub(state.bytes) {
-                        state.failed = true;
+                    let size = all_size(&item);
+                    let mut state = queue.0.lock().unwrap_or_else(|p| p.into_inner());
+                    if state.failure.is_some() {
+                        return;
+                    }
+                    if let Err(error) = selection {
+                        state.failure = Some(transport::Error::Invalid(error.to_string()));
+                        queue.1.notify_all();
+                        return;
+                    }
+                    if state.items.len() >= events || size > bytes.saturating_sub(state.bytes) {
+                        state.failure = Some(transport::Error::Resource(
+                            "input receive queue overflowed".into(),
+                        ));
                         queue.1.notify_all();
                         return;
                     }
@@ -110,7 +132,7 @@ impl Core {
                 .into(),
                 None,
             )?
-            .with_transport(native_clock.backend as i32, enabled),
+            .with_transport(native_clock.backend, native_clock.mode),
         );
         self.decoder = Some(Decoder::new(
             stream.clone(),
@@ -133,8 +155,8 @@ impl Core {
                     state.bytes -= all_size(&item);
                     return Some(Ok(item));
                 }
-                if state.failed {
-                    return Some(Err(invalid("input receive queue overflowed")));
+                if let Some(error) = &state.failure {
+                    return Some(Err(crate::midi::Error::Transport(error.clone()).into()));
                 }
             }
             if let Err(error) = self.check_health() {
@@ -144,7 +166,7 @@ impl Core {
                 return None;
             }
             let state = self.all_queue.0.lock().unwrap_or_else(|p| p.into_inner());
-            if !state.items.is_empty() || state.failed {
+            if !state.items.is_empty() || state.failure.is_some() {
                 continue;
             }
             let wait = deadline.map_or(Duration::from_millis(50), |d| {
@@ -167,7 +189,7 @@ impl Core {
                 Mutex::new(AllQueue {
                     items: VecDeque::new(),
                     bytes: 0,
-                    failed: false,
+                    failure: None,
                 }),
                 Condvar::new(),
             )),
@@ -177,6 +199,9 @@ impl Core {
             port: None,
             channels: None,
             sysex_limit: crate::midi1::Decoder::DEFAULT_SYSEX_LIMIT,
+            event_limit: 128,
+            receive_limits_explicit: false,
+            dispatching: false,
             queue: Arc::new(Queue::new(128, 8 * 1024 * 1024)),
             client: None,
             connection: None,
@@ -184,6 +209,8 @@ impl Core {
             clock: None,
             stream: None,
             pending: VecDeque::new(),
+            pending_bytes: 0,
+            event_overflow: false,
             reported_loss: 0,
             expected: 0,
             closed: false,
@@ -203,6 +230,9 @@ impl Core {
         mut self,
         channels: impl IntoIterator<Item = Option<i64>>,
     ) -> crate::midi::Result<Self> {
+        if self.connection.is_some() || self.all_connection.is_some() || self.closed {
+            return Err(invalid("configure channels before connection").into());
+        }
         let mut mask = 0;
         for channel in channels {
             let bit = match channel {
@@ -257,7 +287,10 @@ impl Core {
         self.subprocess_options = options;
         Ok(self)
     }
-    pub fn with_transport(mut self, options: transport::InputOptions) -> crate::midi::Result<Self> {
+    pub fn with_transport(
+        mut self,
+        mut options: transport::InputOptions,
+    ) -> crate::midi::Result<Self> {
         if self.client.is_some()
             || self.connection.is_some()
             || self.all_connection.is_some()
@@ -265,24 +298,41 @@ impl Core {
         {
             return Err(invalid("configure transport before discovery or connection").into());
         }
+        options
+            .receive_limits()
+            .map_err(crate::midi::Error::Transport)?;
+        if self.receive_limits_explicit {
+            options.packet_limit = self.queue.packet_limit;
+            options.receive_byte_limit = self.queue.byte_limit;
+        } else {
+            self.queue = Arc::new(Queue::new(options.packet_limit, options.receive_byte_limit));
+        }
         self.options = options;
         Ok(self)
     }
-    /// Bound queued raw packets/bytes and assembled SysEx bytes. Native transport
-    /// admission has its separate InputOptions receive byte limit.
+    /// Bound raw packet and filtered event queues separately, in items and bytes.
     pub fn with_receive_limits(
         mut self,
         packets: usize,
+        events: usize,
         bytes: usize,
         sysex: usize,
     ) -> crate::midi::Result<Self> {
-        if self.connection.is_some() || self.all_connection.is_some() || self.closed {
-            return Err(invalid("configure limits before connection").into());
+        if self.client.is_some()
+            || self.connection.is_some()
+            || self.all_connection.is_some()
+            || self.closed
+        {
+            return Err(invalid("configure limits before discovery or connection").into());
         }
-        if packets == 0 || bytes == 0 || sysex == 0 {
+        if packets == 0 || events == 0 || bytes == 0 || sysex == 0 {
             return Err(invalid("receive limits must be positive").into());
         }
         self.queue = Arc::new(Queue::new(packets, bytes));
+        self.options.packet_limit = packets;
+        self.options.receive_byte_limit = bytes;
+        self.event_limit = events;
+        self.receive_limits_explicit = true;
         self.sysex_limit = sysex;
         Ok(self)
     }
@@ -314,6 +364,19 @@ impl Core {
                 .map_or(self.native_dropped, |c| c.diagnostics().dropped_packets()),
         )
     }
+    fn consumer_failure(&self) -> Option<crate::midi::Error> {
+        if self.event_overflow {
+            return Some(event_overflow());
+        }
+        self.all_queue
+            .0
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .failure
+            .clone()
+            .map(crate::midi::Error::Transport)
+    }
+
     pub fn check_health(&self) -> crate::midi::Result<()> {
         if self.closed {
             return Err(invalid("input is closed").into());
@@ -366,24 +429,23 @@ impl Core {
                 match item {
                     Some(transport::all::AllItem::Decoded(item)) => self.accept_item(item),
                     Some(transport::all::AllItem::Raw(item, clock)) => {
-                        self.raw_pending.push_back(Ok(Self::raw_item(item, clock)))
+                        self.push_raw(Self::raw_item(item, clock))
                     }
                     None => break,
                 }
             }
-            let failed = self
+            let failure = self
                 .all_queue
                 .0
                 .lock()
                 .unwrap_or_else(|p| p.into_inner())
-                .failed;
-            if failed {
+                .failure
+                .clone();
+            if let Some(error) = failure {
                 if let Some(recording) = &self.recording {
-                    recording
-                        .recorder
-                        .fail("input receive queue overflowed".into());
+                    recording.recorder.fail(error.to_string());
                 }
-                return Err(invalid("input receive queue overflowed").into());
+                return Err(crate::midi::Error::Transport(error));
             }
             return result;
         }
@@ -419,7 +481,7 @@ impl Core {
                     lost - self.reported_loss,
                     "packets dropped before input closed",
                 );
-                self.raw_pending.push_back(Ok(Item::Diagnostic(diagnostic)));
+                self.push_raw(Item::Diagnostic(diagnostic));
                 self.reported_loss = lost;
             }
             return result.map_err(crate::midi::Error::from);
@@ -489,7 +551,7 @@ impl Core {
                 .into(),
                 None,
             )?
-            .with_transport(native_clock.backend as i32, enabled),
+            .with_transport(native_clock.backend, native_clock.mode),
         );
         let port_info = crate::events::PortInfo::new(
             port.map_or(name, Port::name).into(),
@@ -546,9 +608,11 @@ impl Core {
                 }
             }
         }
-        if let (Some(mask), Item::Message(message)) = (self.channels, &item) {
-            match crate::routing::classify(message) {
-                Ok(info) if mask & (1 << info.channel.map_or(16, |c| c - 1)) == 0 => return,
+        if let (false, Some(mask), Item::Message(message)) =
+            (self.all_diagnostics.is_some(), self.channels, &item)
+        {
+            match channel_selected(mask, message) {
+                Ok(false) => return,
                 Err(error) => {
                     self.pending.push_back(Err(error));
                     return;
@@ -557,7 +621,53 @@ impl Core {
             }
         }
         self.record_item(&item);
-        self.pending.push_back(Ok(item));
+        match self.admit_event(self.pending.len(), decoded_size(&item)) {
+            Ok(true) => self.pending.push_back(Ok(item)),
+            Ok(false) => {}
+            Err(error) => self.pending.push_back(Err(error)),
+        }
+    }
+
+    fn admit_event(&mut self, count: usize, size: usize) -> io::Result<bool> {
+        if self.dispatching {
+            return Ok(true);
+        }
+        if self.event_overflow {
+            return Ok(false);
+        }
+        if count >= self.event_limit
+            || size > self.queue.byte_limit.saturating_sub(self.pending_bytes)
+        {
+            self.event_overflow = true;
+            return Err(event_overflow().into());
+        }
+        self.pending_bytes += size;
+        Ok(true)
+    }
+
+    fn push_raw(&mut self, item: Item<events::ReceivedPacket>) {
+        match self.admit_event(self.raw_pending.len(), raw_size(&item)) {
+            Ok(true) => self.raw_pending.push_back(Ok(item)),
+            Ok(false) => {}
+            Err(error) => self.raw_pending.push_back(Err(error)),
+        }
+    }
+    fn admit_buffered_packets(&mut self) {
+        if self.dispatching || self.closed || self.event_overflow {
+            return;
+        }
+        let packets = {
+            let mut queue = self.queue.state.lock().unwrap_or_else(|p| p.into_inner());
+            queue.bytes = 0;
+            std::mem::take(&mut queue.packets)
+        };
+        for packet in packets {
+            if self.raw {
+                self.raw_packet(packet);
+            } else {
+                self.decode(packet);
+            }
+        }
     }
     fn raw_loss(&self, lost: u64, reason: &str) -> crate::live::Diagnostic {
         crate::live::Diagnostic {
@@ -587,16 +697,15 @@ impl Core {
             let lost = packet.sequence - self.expected;
             self.reported_loss = self.reported_loss.saturating_add(lost);
             let diagnostic = self.raw_loss(lost, "receive queue dropped packets");
-            self.raw_pending.push_back(Ok(Item::Diagnostic(diagnostic)));
+            self.push_raw(Item::Diagnostic(diagnostic));
         }
         self.expected = packet.sequence.saturating_add(1);
-        self.raw_pending
-            .push_back(Ok(Item::Message(Box::new(events::ReceivedPacket {
-                packet: packet.packet,
-                sequence: Some(packet.sequence),
-                timestamp_ns: packet.timestamp,
-                clock: self.clock.clone().expect("opened clock"),
-            }))));
+        self.push_raw(Item::Message(Box::new(events::ReceivedPacket {
+            packet: packet.packet,
+            sequence: Some(packet.sequence),
+            timestamp_ns: packet.timestamp,
+            clock: self.clock.clone().expect("opened clock"),
+        })));
     }
     fn next_raw(
         &mut self,
@@ -614,7 +723,11 @@ impl Core {
             });
         }
         loop {
+            self.admit_buffered_packets();
             if let Some(item) = self.raw_pending.pop_front() {
+                if let Ok(value) = &item {
+                    self.pending_bytes = self.pending_bytes.saturating_sub(raw_size(value));
+                }
                 return Some(item);
             }
             match self.next_ingress(deadline)? {
@@ -630,11 +743,16 @@ impl Core {
             return Some(Err(error));
         }
         loop {
+            self.admit_buffered_packets();
             if let Some(item) = self.pending.pop_front() {
                 if item.is_err() {
                     let _ = self.close();
                     self.pending.clear();
+                    self.pending_bytes = 0;
                     return Some(item);
+                }
+                if let Ok(value) = &item {
+                    self.pending_bytes = self.pending_bytes.saturating_sub(decoded_size(value));
                 }
                 return Some(item);
             }
@@ -721,21 +839,44 @@ impl Core {
 struct AllQueue {
     items: VecDeque<transport::all::AllItem>,
     bytes: usize,
-    failed: bool,
+    failure: Option<transport::Error>,
 }
-fn all_size(item: &transport::all::AllItem) -> usize {
+fn channel_selected(mask: u32, message: &Payload) -> io::Result<bool> {
+    let channel = crate::routing::classify(message)?.channel;
+    Ok(mask & (1 << channel.map_or(16, |c| c - 1)) != 0)
+}
+fn event_overflow() -> crate::midi::Error {
+    crate::midi::Error::Transport(transport::Error::Resource(
+        "input receive queue overflowed; recording has independent admission".into(),
+    ))
+}
+pub(crate) fn decoded_size(item: &Item) -> usize {
     match item {
-        transport::all::AllItem::Decoded(Item::Message(message)) => match message.as_ref() {
+        Item::Message(message) => match message.as_ref() {
             Payload::Message(message) => message.encoded_len(),
             Payload::Ump(message) => crate::ump::encode(message).map_or(16, |w| w.len() * 4),
             Payload::Command(_) => 64,
         },
-        transport::all::AllItem::Raw(Item::Message(packet), _) => match &packet.packet {
-            Packet::Bytes(v) => v.len(),
-            Packet::Ump(v) => v.len() * 4,
-        },
-        transport::all::AllItem::Decoded(Item::Diagnostic(d))
-        | transport::all::AllItem::Raw(Item::Diagnostic(d), _) => d.reason.len(),
+        Item::Diagnostic(_) => 0,
+    }
+}
+fn raw_size(item: &Item<events::ReceivedPacket>) -> usize {
+    match item {
+        Item::Message(packet) => packet_size(&packet.packet),
+        Item::Diagnostic(_) => 0,
+    }
+}
+fn all_size(item: &transport::all::AllItem) -> usize {
+    match item {
+        transport::all::AllItem::Decoded(item) => decoded_size(item),
+        transport::all::AllItem::Raw(Item::Message(packet), _) => packet_size(&packet.packet),
+        transport::all::AllItem::Raw(Item::Diagnostic(_), _) => 0,
+    }
+}
+fn packet_size(packet: &Packet) -> usize {
+    match packet {
+        Packet::Bytes(v) => v.len(),
+        Packet::Ump(v) => v.len() * 4,
     }
 }
 #[cfg(test)]
@@ -774,10 +915,7 @@ struct Ingress {
 }
 impl Ingress {
     fn size(&self) -> usize {
-        match &self.packet {
-            Packet::Bytes(v) => v.len(),
-            Packet::Ump(v) => v.len() * 4,
-        }
+        packet_size(&self.packet)
     }
 }
 struct Queue {
@@ -888,9 +1026,83 @@ mod tests {
     }
 
     #[test]
+    fn event_limit_counts_filtered_events_independently_of_packets() {
+        let wire = [0x91, 61, 90, 0x90, 60, 90, 0x90, 62, 90];
+        for packet_size in [3, wire.len()] {
+            let core = input(transport::Encoding::Midi1Bytes)
+                .with_channel(1)
+                .unwrap()
+                .with_receive_limits(8, 1, 128, 128)
+                .unwrap();
+            for (sequence, data) in wire.chunks(packet_size).enumerate() {
+                core.queue.push(packet(sequence as u64, data));
+            }
+            let mut input = Input::decoded(core);
+            let Some(Item::Message(message)) = input.receive(Some(Duration::ZERO), None).unwrap()
+            else {
+                panic!("first selected message");
+            };
+            assert!(matches!(
+                message.as_ref(),
+                Payload::Message(AnyMessage::NoteOn(note)) if note.note() == 60
+            ));
+            assert_eq!(input.dropped_packets(), 0);
+            assert!(input.closed());
+            let failure = input.failure().unwrap();
+            assert!(matches!(
+                failure.as_ref(),
+                crate::midi::Error::Transport(transport::Error::Resource(_))
+            ));
+            assert!(input.receive(Some(Duration::ZERO), None).is_err());
+        }
+    }
+
+    #[test]
+    fn memory_recording_salvages_the_unread_prefix_after_event_overflow() {
+        let core = input(transport::Encoding::Midi1Bytes)
+            .with_receive_limits(8, 2, 128, 128)
+            .unwrap();
+        core.queue
+            .push(packet(0, &[0x90, 60, 90, 0x90, 61, 90, 0x90, 62, 90]));
+        let mut input = Input::decoded(core);
+        assert!(input.receive(Some(Duration::ZERO), None).unwrap().is_some());
+        assert!(input.closed());
+        let recording = input.record(Duration::ZERO).unwrap();
+        assert!(!recording.report.complete);
+        assert!(recording.report.failure.unwrap().contains("overflowed"));
+        let notes: Vec<_> = recording
+            .records
+            .iter()
+            .filter_map(|record| match record {
+                crate::archive::Record::Event(message) => match message.as_ref() {
+                    Payload::Message(AnyMessage::NoteOn(note)) => Some(note.note()),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect();
+        assert_eq!(notes, [61]);
+    }
+
+    #[test]
+    fn zero_stop_timeout_polls_and_finalizes_memory_recording() {
+        let core = input(transport::Encoding::Midi1Bytes);
+        core.queue.push(packet(0, &[0x90, 60, 90]));
+        let mut input = Input::decoded(core);
+        let take = input
+            .start_recording(None::<&str>, &RecordingOptions::default())
+            .unwrap();
+        let report = input.stop_recording(Duration::ZERO).unwrap();
+        assert!(report.complete);
+        assert_eq!(report.records, 3);
+        assert_eq!(take.records().unwrap().len(), 3);
+        assert!(!input.closed());
+    }
+
+    #[test]
     fn attached_recording_runs_without_receiving_and_has_independent_capacity() {
         let core = input(transport::Encoding::Midi1Bytes)
-            .with_receive_limits(1, 8192, 1024)
+            .with_receive_limits(1, 2, 8192, 1024)
             .unwrap();
         let queue = core.queue.clone();
         let mut input = Input::decoded(core);
@@ -907,11 +1119,18 @@ mod tests {
                 .unwrap()
                 .as_nanos()
         ));
+        std::fs::write(&path, b"previous").unwrap();
+        assert!(matches!(
+            input.start_recording(Some(&path), &RecordingOptions::default()),
+            Err(crate::midi::Error::Io(e)) if e.kind() == io::ErrorKind::AlreadyExists
+        ));
+        assert_eq!(std::fs::read(&path).unwrap(), b"previous");
         let recorder = input
             .start_recording(
                 Some(&path),
                 &RecordingOptions {
                     metrics: true,
+                    overwrite: true,
                     ..Default::default()
                 },
             )
@@ -944,7 +1163,7 @@ mod tests {
     #[test]
     fn recording_stop_accounts_for_a_lost_tail_once() {
         let core = input(transport::Encoding::Midi1Bytes)
-            .with_receive_limits(2, 8192, 1024)
+            .with_receive_limits(2, 128, 8192, 1024)
             .unwrap();
         let queue = core.queue.clone();
         for sequence in 0..3 {
@@ -1041,6 +1260,15 @@ mod tests {
     }
     #[test]
     fn ump_selection_distinguishes_channels_from_system_sysex_and_utility() {
+        use crate::ump::UmpValue;
+        let addressed_flex = crate::ump::FlexData::new(1, 0, Some(3), 1, 0, vec![0; 3])
+            .unwrap()
+            .encode_words()
+            .unwrap();
+        let group_flex = crate::ump::FlexData::new(1, 0, None, 1, 0, vec![0; 3])
+            .unwrap()
+            .encode_words()
+            .unwrap();
         let packets = [
             vec![0x2090_3c5a],
             vec![0x2192_3e46],
@@ -1048,13 +1276,15 @@ mod tests {
             vec![0x10f8_0000],
             vec![0x3f02_7d01, 0],
             vec![0],
+            addressed_flex,
+            group_flex,
         ];
         for (selection, expected) in [
-            (None, vec![0, 1, 2, 3, 4, 5]),
-            (Some(vec![Some(3)]), vec![1]),
+            (None, vec![0, 1, 2, 3, 4, 5, 6, 7]),
+            (Some(vec![Some(3)]), vec![1, 6]),
             (Some(vec![Some(16)]), vec![2]),
-            (Some(vec![Some(3), None]), vec![1, 3, 4, 5]),
-            (Some(vec![None]), vec![3, 4, 5]),
+            (Some(vec![Some(3), None]), vec![1, 3, 4, 5, 6, 7]),
+            (Some(vec![None]), vec![3, 4, 5, 7]),
             (Some(vec![]), vec![]),
         ] {
             let mut input = input(transport::Encoding::Ump);
@@ -1084,7 +1314,7 @@ mod tests {
     #[test]
     fn queue_loss_is_reported_during_silence_without_double_counting_next_packet() {
         let mut input = input(transport::Encoding::Midi1Bytes)
-            .with_receive_limits(1, 3, 1024)
+            .with_receive_limits(1, 128, 3, 1024)
             .unwrap();
         input.queue.push(packet(0, &[0x90, 60, 90]));
         input.queue.push(packet(1, &[0x90, 62, 90]));
@@ -1105,7 +1335,7 @@ mod tests {
     #[test]
     fn bounded_queue_reports_tail_loss_after_accepted_prefix() {
         let mut input = input(transport::Encoding::Midi1Bytes)
-            .with_receive_limits(1, 3, 1024)
+            .with_receive_limits(1, 128, 3, 1024)
             .unwrap();
         input.queue.push(packet(0, &[0x90, 60, 90]));
         input.queue.push(packet(1, &[0x90, 62, 90]));
@@ -1230,14 +1460,18 @@ mod tests {
         );
         assert!(matches!(&recording.records[3], Record::Gap { lost: 1, .. }));
         assert!(matches!(&recording.records[4], Record::Gap { lost: 0, .. }));
+        assert!(!recording.report.complete);
+        let mut items = recording.clone().into_iter();
+        for expected in &recording.records {
+            assert_eq!(items.next().unwrap().unwrap(), *expected);
+        }
+        let error = items.next().unwrap().unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
         assert_eq!(
-            recording
-                .clone()
-                .into_iter()
-                .collect::<io::Result<Vec<_>>>()
-                .unwrap(),
-            recording.records
+            error.to_string(),
+            format!("incomplete capture: {}", recording.report.failure.unwrap())
         );
+        assert!(items.next().is_none());
     }
 
     #[test]
@@ -1299,6 +1533,13 @@ mod tests {
             crate::write(recording, &path, false).unwrap_err().kind(),
             io::ErrorKind::AlreadyExists
         );
+        assert_eq!(std::fs::read(&path).unwrap(), original);
+        let incomplete = input(transport::Encoding::Midi1Bytes);
+        incomplete.queue.push(packet(u64::MAX, &[0x90, 60, 90]));
+        let incomplete = Input::decoded(incomplete).record(Duration::ZERO).unwrap();
+        let error = crate::write(incomplete, &path, true).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        assert!(error.to_string().contains("incomplete capture:"));
         assert_eq!(std::fs::read(&path).unwrap(), original);
         let second = Input::decoded(input(transport::Encoding::Midi1Bytes))
             .record(Duration::ZERO)

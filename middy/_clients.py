@@ -8,7 +8,7 @@ import sys
 from _thread import LockType
 from collections.abc import Callable, Generator, Iterable, Iterator
 from fractions import Fraction
-from functools import partial
+from functools import cached_property, partial
 from itertools import chain
 from os import PathLike
 from pathlib import Path
@@ -126,13 +126,19 @@ type _Record = (
 
 
 class Recording(BaseModel, frozen=True):
-    """Records and final report from a timed input capture."""
+    """Records and final report from a timed input capture.
+
+    Iteration raises OSError after the retained records if capture is incomplete.
+    """
 
     records: list[_Record]
     report: archive.RecordingReport
 
     def __iter__(self) -> Iterator[_Record]:  # ty: ignore[incompatible-method-override]
-        return iter(self.records)
+        yield from self.records
+        if not self.report.complete:
+            reason = self.report.failure or "unknown reason"
+            raise OSError(f"incomplete capture: {reason}")
 
     model_config = ConfigDict(arbitrary_types_allowed=True)
 
@@ -159,7 +165,7 @@ class AttachedRecording:
         return self._recorder.pressure
 
 
-class Input[T = messages.Message | events.StreamDiagnostic](_Client, frozen=True):
+class Input[T = events.InputItem](_Client, frozen=True):
     """Follow all inputs by default. A substring or glob follows every match.
 
     An empty list follows none. Empty strings are invalid. Unmatched patterns
@@ -168,6 +174,7 @@ class Input[T = messages.Message | events.StreamDiagnostic](_Client, frozen=True
 
     raw: bool = False
     channel: _Channel | tuple[_Channel | None, ...] | None = None
+    packet_limit: int = Field(default=128, gt=0)
     event_limit: int = Field(default=128, gt=0)
     sysex_limit: int = Field(default=1_048_576, gt=0)
     timestamps: midi.TimestampMode = Field(
@@ -187,7 +194,7 @@ class Input[T = messages.Message | events.StreamDiagnostic](_Client, frozen=True
             return value
         return tuple(value) if isinstance(value, Iterable) else value
 
-    @field_validator("event_limit", mode="before")
+    @field_validator("packet_limit", "event_limit", mode="before")
     @classmethod
     def _events(cls, value: object) -> object:
         return _builtin_integer(value)
@@ -215,6 +222,7 @@ class Input[T = messages.Message | events.StreamDiagnostic](_Client, frozen=True
             "encoding": self.encoding,
             "backend": self.backend,
             "timestamps": self.timestamps,
+            "packet_limit": self.packet_limit,
             "receive_byte_limit": self.receive_byte_limit,
         }
 
@@ -239,12 +247,17 @@ class Input[T = messages.Message | events.StreamDiagnostic](_Client, frozen=True
 
     def connect(
         self,
-        port: midi.Port | None = None,
+        port: midi.Port,
         callback: Callable[[T], object] | None = None,
     ) -> Input[T]:
-        if port is not None and not isinstance(port, midi.Port):
+        if not isinstance(port, midi.Port):
             raise TypeError("port must be a discovery snapshot")
         self._open(port, None, callback)
+        return self
+
+    def open(self, callback: Callable[[T], object] | None = None) -> Input[T]:
+        """Follow inputs matching the configured port patterns."""
+        self._open(None, None, callback)
         return self
 
     def create_virtual(
@@ -259,7 +272,7 @@ class Input[T = messages.Message | events.StreamDiagnostic](_Client, frozen=True
         port: midi.Port | None,
         name: str | None,
         callback: Callable[[T], object] | None,
-    ) -> _InputState[T]:
+    ) -> None:
         _native.check_thread()
         validate_open(callback=callback)
         identity = uuid4().hex
@@ -306,7 +319,6 @@ class Input[T = messages.Message | events.StreamDiagnostic](_Client, frozen=True
             connection.close()
             raise midi.StateError("input closed during open")
         connection._schedule_callback_close()
-        return connection
 
     def record(
         self,
@@ -347,7 +359,7 @@ class Input[T = messages.Message | events.StreamDiagnostic](_Client, frozen=True
         if self._closed or (self._connection is not None and self._connection._closing):
             raise midi.StateError("input is closed")
         if self._connection is None:
-            self.connect()
+            self.open()
         return self
 
     def __exit__(
@@ -363,9 +375,7 @@ class Input[T = messages.Message | events.StreamDiagnostic](_Client, frozen=True
             if isinstance(item, (messages.Message, events.ReceivedPacket)):
                 yield item
 
-    def items(
-        self,
-    ) -> Generator[messages.Message | events.ReceivedPacket | events.StreamDiagnostic,]:
+    def items(self) -> Generator[T]:
         """Yield messages or raw packets and stream diagnostics, raising on failure."""
         if self._connection is None:
             if self._closed:
@@ -416,6 +426,7 @@ class Input[T = messages.Message | events.StreamDiagnostic](_Client, frozen=True
         *,
         label: str = "",
         best_effort: bool = False,
+        overwrite: bool = False,
         payload_limit: int | str = 1_048_576,
         descriptor_limit: int = 4_096,
         record_limit: int = 128,
@@ -431,6 +442,7 @@ class Input[T = messages.Message | events.StreamDiagnostic](_Client, frozen=True
             destination,
             label=label,
             best_effort=best_effort,
+            overwrite=overwrite,
             payload_limit=payload_limit,
             descriptor_limit=descriptor_limit,
             record_limit=record_limit,
@@ -491,13 +503,8 @@ class Input[T = messages.Message | events.StreamDiagnostic](_Client, frozen=True
             print(error, file=sys.stderr)
 
 
-class Output(_Client, frozen=True):
-    """Open the first output by default. A substring or glob follows every match.
-
-    An empty list selects none. Sending fails while no endpoint matches.
-    Empty strings are invalid. connect(snapshot) opens one endpoint.
-    """
-
+class _PlaybackOutput(ResourceModel, frozen=True):
+    encoding: midi.Encoding = Field(default_factory=lambda: midi.Encoding.Midi1Bytes)
     channel: _Channel | None = None
     bpm: int | float | None = Field(default=None, gt=0)
     sequence_limit: int = Field(
@@ -507,9 +514,10 @@ class Output(_Client, frozen=True):
         default=_native.DEFAULT_SEQUENCE_BYTE_LIMIT, strict=True, gt=0
     )
 
-    _native_client: _native.Output | None = PrivateAttr(default=None)
+    _initialization: LockType = PrivateAttr(default_factory=Lock)
+    _closed: bool = PrivateAttr(default=False)
+    _failure: Exception | None = PrivateAttr(default=None)
     _connection: _OutputState | None = PrivateAttr(default=None)
-    _beat_period: Fraction | None = PrivateAttr(default=None)
     _send_lock: LockType = PrivateAttr(default_factory=Lock)
     _playback_clock: ManualClock | None = PrivateAttr(default=None)
 
@@ -524,68 +532,9 @@ class Output(_Client, frozen=True):
             raise ValueError("bpm must be positive and finite")
         return value
 
-    def model_post_init(self, context: object) -> None:
-        self._beat_period = (
-            None if self.bpm is None else Fraction(60) / Fraction(str(self.bpm))
-        )
-        self._settings = {
-            "identity": uuid4().hex,
-            "encoding": self.encoding,
-            "backend": self.backend,
-        }
-
-    def _client_locked(self) -> _native.Output:
-        if self._closed or self._connection is not None:
-            raise midi.StateError("output is closed or already connected")
-        if self._native_client is None:
-            self._native_client = _native.Output(**self._native_settings())
-        return self._native_client
-
-    def ports(self) -> list[midi.Port]:
-        _native.check_thread()
-        with self._initialization:
-            return self._client_locked().ports()
-
-    @property
-    def worker_failure(self) -> Exception | None:
-        if self._connection is not None:
-            if (failure := self._connection.worker_failure) is not None:
-                return cast(Exception, failure)
-        if self._native_client is not None and self.subprocess:
-            return self._native_client.worker_failure
-        return self._failure
-
-    def connect(self, port: midi.Port | None = None) -> Output:
-        _native.check_thread()
-        if port is not None and not isinstance(port, midi.Port):
-            raise TypeError("port must be a discovery snapshot")
-        with self._initialization:
-            self._connect_locked(port)
-        return self
-
-    def _connect_locked(self, port: midi.Port | None) -> None:
-        client = self._client_locked()
-        connection = _OutputState._create(self)
-        if port is None and (patterns := self._patterns()) is not None:
-            connection._native = client.connect_matching(patterns)
-            connection._state = None
-        else:
-            if port is None:
-                port = _native.select_port(client.ports(), None, "output")
-            connection._native = client.connect(port)
-        connection._closed = False
-        self._connection = connection
-
-    def create_virtual(self, name: str) -> Output:
-        _native.check_thread()
-        validate_open(name)
-        with self._initialization:
-            client = self._client_locked()
-            connection = _OutputState._create(self)
-            connection._native = client.create_virtual(name)
-            connection._closed = False
-            self._connection = connection
-        return self
+    @cached_property
+    def _beat_period(self) -> Fraction | None:
+        return None if self.bpm is None else Fraction(60) / Fraction(str(self.bpm))
 
     def send(
         self,
@@ -606,10 +555,14 @@ class Output(_Client, frozen=True):
         allow_rounding: bool = False,
         metrics: bool = False,
     ) -> events.PlaybackReport:
-        """Send values in sequence. PlaybackError retains the cause and progress."""
+        """Send values in sequence. PlaybackError retains the cause and progress.
+
+        Cancellation during a source pull reports cancellation at normal
+        exhaustion. An error raised by the source still propagates.
+        """
         sending = False
 
-        def prepare() -> Iterator[tuple[int, object, bool]]:
+        def prepare() -> Iterator[tuple[int, object, bool, int | None]]:
             nonlocal sending
             if self._closed:
                 raise midi.StateError("output is closed")
@@ -646,6 +599,8 @@ class Output(_Client, frozen=True):
         if not self._send_lock.acquire(blocking=False):
             raise midi.StateError("output is already sending")
         try:
+            if self._closed:
+                raise midi.StateError("output is closed")
             packets = _native.silence_packets(
                 self.encoding, range(1, 17) if channels is None else channels, group
             )
@@ -671,7 +626,7 @@ class Output(_Client, frozen=True):
             if self._connection is not None and not self._closed:
                 self._connection.finish_mpe()
 
-    def __enter__(self) -> Output:
+    def __enter__(self) -> Self:
         _native.check_thread()
         with self._initialization:
             self._open_locked()
@@ -680,8 +635,12 @@ class Output(_Client, frozen=True):
     def _open_locked(self) -> None:
         if self._closed:
             raise midi.StateError("output is closed")
-        if self._connection is None:
-            self._connect_locked(None)
+
+    def _worker_failure(self) -> Exception | None:
+        if self._connection is not None:
+            if (failure := self._connection.worker_failure) is not None:
+                return cast(Exception, failure)
+        return self._failure
 
     def __exit__(
         self,
@@ -695,7 +654,7 @@ class Output(_Client, frozen=True):
     def closed(self) -> bool:
         return (
             self._closed
-            or self.worker_failure is not None
+            or self._worker_failure() is not None
             or (self._connection is not None and self._connection.closed)
         )
 
@@ -709,8 +668,7 @@ class Output(_Client, frozen=True):
             if self._connection is not None:
                 self._connection.close()
         finally:
-            self._failure = self.worker_failure
-            self._native_client = None
+            self._failure = self._worker_failure()
 
     def __del__(self) -> None:
         try:
@@ -718,6 +676,94 @@ class Output(_Client, frozen=True):
                 self.close()
         except INPUT_ERRORS as error:
             print(error, file=sys.stderr)
+
+
+class Output(_Client, _PlaybackOutput, frozen=True):
+    """Open the first output by default. A substring or glob follows every match.
+
+    An empty list selects none. Sending fails while no endpoint matches.
+    Empty strings are invalid. connect(port) opens one endpoint from ports().
+    """
+
+    _native_client: _native.Output | None = PrivateAttr(default=None)
+
+    def model_post_init(self, context: object) -> None:
+        self._settings = {
+            "identity": uuid4().hex,
+            "encoding": self.encoding,
+            "backend": self.backend,
+        }
+
+    def _client_locked(self) -> _native.Output:
+        if self._closed or self._connection is not None:
+            raise midi.StateError("output is closed or already connected")
+        if self._native_client is None:
+            self._native_client = _native.Output(**self._native_settings())
+        return self._native_client
+
+    def ports(self) -> list[midi.Port]:
+        _native.check_thread()
+        with self._initialization:
+            return self._client_locked().ports()
+
+    @property
+    def worker_failure(self) -> Exception | None:
+        return self._worker_failure()
+
+    def _worker_failure(self) -> Exception | None:
+        if (failure := super()._worker_failure()) is not None:
+            return failure
+        if self._native_client is not None and self.subprocess:
+            return self._native_client.worker_failure
+        return None
+
+    def connect(self, port: midi.Port) -> Self:
+        _native.check_thread()
+        if not isinstance(port, midi.Port):
+            raise TypeError("port must be a discovery snapshot")
+        with self._initialization:
+            self._connect_locked(port)
+        return self
+
+    def open(self) -> Self:
+        """Open the configured destination immediately."""
+        return self.__enter__()
+
+    def _open_locked(self) -> None:
+        super()._open_locked()
+        if self._connection is None:
+            self._connect_locked(None)
+
+    def _connect_locked(self, port: midi.Port | None) -> None:
+        client = self._client_locked()
+        connection = _OutputState._create(self)
+        if port is None and (patterns := self._patterns()) is not None:
+            connection._native = client.connect_matching(patterns)
+            connection._state = None
+        else:
+            if port is None:
+                port = _native.select_port(client.ports(), None, "output")
+            connection._native = client.connect(port)
+        connection._closed = False
+        self._connection = connection
+
+    def create_virtual(self, name: str) -> Self:
+        _native.check_thread()
+        validate_open(name)
+        with self._initialization:
+            client = self._client_locked()
+            connection = _OutputState._create(self)
+            connection._native = client.create_virtual(name)
+            connection._closed = False
+            self._connection = connection
+        return self
+
+    def close(self) -> None:
+        try:
+            super().close()
+        finally:
+            if self._closed:
+                self._native_client = None
 
 
 class _InputTransport[T]:
@@ -808,7 +854,7 @@ class _OutputState:
         raise TypeError("MIDI connection handles cannot be constructed directly")
 
     @classmethod
-    def _create(cls, client: Output) -> _OutputState:
+    def _create(cls, client: _PlaybackOutput) -> _OutputState:
         connection = object.__new__(cls)
         connection._failure = None
         connection._state = _native.OutputState()
@@ -852,11 +898,17 @@ class _OutputState:
             for p in prepared:
                 self._state.feed(p)
         else:
-            if isinstance(prepared, bytes) and self._state is not None:
-                self._state.check_packets((prepared,))
+            if self._state is not None:
+                if isinstance(prepared, bytes):
+                    self._state.check_packets((prepared,))
+                else:
+                    self._state.check_ump(prepared)
             self._native.send(prepared)
-        if isinstance(prepared, bytes) and self._state is not None:
-            self._state.feed(prepared)
+            if self._state is not None:
+                if isinstance(prepared, bytes):
+                    self._state.feed(prepared)
+                else:
+                    self._state.feed_ump(prepared)
 
     @property
     def closed(self) -> bool:
@@ -883,10 +935,10 @@ class _OutputState:
             return
         try:
             failure = None
-            for m in self._state.cleanup():
+            for packet in self._state.cleanup():
                 assert self._native is not None
                 try:
-                    self._native.send_cleanup(m)
+                    self._native.send_cleanup(packet)
                 except INPUT_ERRORS as error:
                     if failure is None:
                         failure = error
@@ -924,7 +976,7 @@ class _OutputState:
         close_context(self.close, exc_value)
 
 
-class _InputState[T = messages.Message | events.StreamDiagnostic]:
+class _InputState[T = events.InputItem]:
     """Own the live transport, callback bridge and attached recorder for one Input.
 
     Input.close() prevents reopening. This state closes the transport, accounts
@@ -1053,7 +1105,7 @@ class _InputState[T = messages.Message | events.StreamDiagnostic]:
 
     def _accept(
         self,
-        items: list[messages.Message | events.StreamDiagnostic | events.ReceivedPacket],
+        items: Iterable[events.InputItem | events.ReceivedPacket],
     ) -> None:
         for item in items:
             if isinstance(item, events.StreamDiagnostic) and item.kind == "loss":
@@ -1073,20 +1125,25 @@ class _InputState[T = messages.Message | events.StreamDiagnostic]:
                         "recording has independent admission"
                     )
 
-    def _deliver(
-        self, packet: events.ReceivedPacket | messages.Message | events.StreamDiagnostic
-    ) -> None:
+    def _deliver(self, packet: events.InputItem | events.ReceivedPacket) -> None:
         with self._lock:
             if self._closing:
                 self._ignored_on_close += 1
                 return
             self._last_packet_time = monotonic()
+            gap = None
             if (
                 self._decoder is None
                 and not self._all
                 and isinstance(packet, events.ReceivedPacket)
                 and packet.sequence is not None
             ):
+                if packet.sequence > self._next_raw_packet:
+                    gap = _native.input_loss(
+                        self._stream,
+                        self._next_raw_packet,
+                        packet.sequence - self._next_raw_packet,
+                    )
                 self._next_raw_packet = min(packet.sequence + 1, (1 << 64) - 1)
             if (
                 isinstance(packet, events.ReceivedPacket)
@@ -1100,9 +1157,7 @@ class _InputState[T = messages.Message | events.StreamDiagnostic]:
                     backend_id=self._port_id,
                     identity=self._stream,
                 )
-            items: list[
-                messages.Message | events.StreamDiagnostic | events.ReceivedPacket
-            ] = (
+            items: list[events.InputItem | events.ReceivedPacket] = (
                 [packet]
                 if self._all or self._decoder is None
                 else list(self._decoder.feed(cast(events.ReceivedPacket, packet)))
@@ -1119,7 +1174,14 @@ class _InputState[T = messages.Message | events.StreamDiagnostic]:
                     if not isinstance(i, messages.Message)
                     or getattr(i, "channel", None) in self._channels
                 ]
+            if gap is not None:
+                items.insert(0, gap)
             self._accept(items)
+        self._deliver_callbacks(items)
+
+    def _deliver_callbacks(
+        self, items: Iterable[events.InputItem | events.ReceivedPacket]
+    ) -> None:
         if self._bridge is not None:
             for item in items:
                 if isinstance(item, events.ReceivedPacket):
@@ -1157,9 +1219,7 @@ class _InputState[T = messages.Message | events.StreamDiagnostic]:
         except INPUT_ERRORS as error:
             print(error, file=sys.stderr)
 
-    def items(
-        self,
-    ) -> Generator[messages.Message | events.ReceivedPacket | events.StreamDiagnostic,]:
+    def items(self) -> Generator[T]:
         if self._bridge is not None:
             raise midi.StateError("iteration is unavailable in callback mode")
         while True:
@@ -1168,26 +1228,20 @@ class _InputState[T = messages.Message | events.StreamDiagnostic]:
             except midi.StateError:
                 if self.failure is not None or not (self._closing or self.closed):
                     raise
-                if (loss := self._raw_iteration_loss()) is not None:
-                    yield loss
                 return
             if item is not None:
-                yield cast(
-                    messages.Message | events.ReceivedPacket | events.StreamDiagnostic,
-                    item,
-                )
-            elif (loss := self._raw_iteration_loss()) is not None:
-                yield loss
+                yield item
 
-    def _raw_iteration_loss(self) -> events.StreamDiagnostic | None:
+    def _raw_trailing_loss(self) -> events.StreamDiagnostic | None:
         if self._all or self._decoder is not None:
             return None
-        with self._lock:
-            lost = self.dropped_packets - self._known_lost
-            if lost <= 0:
-                return None
-            self._known_lost += lost
-            return _native.input_loss(self._stream, self._next_raw_packet, lost)
+        lost = max(0, self.dropped_packets - self._known_lost) + self._ignored_on_close
+        if lost == 0:
+            return None
+        diagnostic = _native.input_loss(self._stream, self._next_raw_packet, lost)
+        self._next_raw_packet = min(self._next_raw_packet + lost, (1 << 64) - 1)
+        self._ignored_on_close = 0
+        return diagnostic
 
     def receive(
         self,
@@ -1211,10 +1265,14 @@ class _InputState[T = messages.Message | events.StreamDiagnostic]:
         while True:
             if cancel is not None and cancel.cancelled:
                 raise InterruptedError("MIDI receive cancelled")
-            try:
-                return self._queue.get_nowait()
-            except Empty:
-                pass
+            with self._lock:
+                try:
+                    return self._queue.get_nowait()
+                except Empty:
+                    pass
+                if (loss := self._raw_trailing_loss()) is not None:
+                    self._known_lost += loss.lost
+                    return cast(T, loss)
             if (failure := self.failure) is not None:
                 raise failure
             if self._closing or self.closed:
@@ -1233,6 +1291,7 @@ class _InputState[T = messages.Message | events.StreamDiagnostic]:
         *,
         label: str = "",
         best_effort: bool = False,
+        overwrite: bool = False,
         payload_limit: int | str = 1_048_576,
         descriptor_limit: int = 4_096,
         record_limit: int = 128,
@@ -1258,6 +1317,7 @@ class _InputState[T = messages.Message | events.StreamDiagnostic]:
                 stream=self._stream,
                 label=label,
                 best_effort=best_effort,
+                overwrite=overwrite,
                 payload_limit=payload_limit,
                 descriptor_limit=descriptor_limit,
                 record_limit=record_limit,
@@ -1286,10 +1346,11 @@ class _InputState[T = messages.Message | events.StreamDiagnostic]:
             with self._lock:
                 self._recording_starting = False
 
-    def _final_loss(self) -> None:
+    def _final_loss(self) -> events.StreamDiagnostic | None:
         assert self._raw is not None
         if self._decoder is None:
-            return
+            return None
+        diagnostic = None
         lost = (
             max(0, self._raw.dropped_packets - self._known_lost)
             + self._ignored_on_close
@@ -1298,18 +1359,16 @@ class _InputState[T = messages.Message | events.StreamDiagnostic]:
             if self._recorder is not None:
                 self._recorder.fail("known input loss at recording/close boundary")
         elif lost:
-            self._accept(
-                [
-                    self._decoder.loss(
-                        lost=lost, reason="known input loss at recording/close boundary"
-                    )
-                ]
+            diagnostic = self._decoder.loss(
+                lost=lost, reason="known input loss at recording/close boundary"
             )
+            self._accept([diagnostic])
         if (
             failure := self._raw.worker_failure
         ) is not None and self._recorder is not None:
             self._recorder.fail(str(failure))
         self._ignored_on_close = 0
+        return diagnostic
 
     def stop_recording(self, *, timeout: float | str = 5.0) -> archive.RecordingReport:
         _native.check_thread()
@@ -1359,15 +1418,23 @@ class _InputState[T = messages.Message | events.StreamDiagnostic]:
             try:
                 with self._lock:
                     self._closing = True
-                    self._final_loss()
+                    final_items: list[events.InputItem] = []
+                    if (loss := self._final_loss()) is not None:
+                        final_items.append(loss)
                     if self._decoder is not None:
-                        self._accept(list(self._decoder.finish()))
+                        truncated = list(self._decoder.finish())
+                        self._accept(truncated)
+                        final_items.extend(truncated)
+                    elif (loss := self._raw_trailing_loss()) is not None:
+                        self._accept([loss])
+                        final_items.append(loss)
                     recorder = self._recorder
                     if recorder is not None:
                         if failure is not None:
                             recorder.fail(str(failure))
                         self._recording_stopping = True
                 if self._bridge is not None:
+                    self._deliver_callbacks(final_items)
                     self._bridge.retire()
                     self._bridge.drain()
                 if recorder is not None:
@@ -1457,7 +1524,7 @@ def validate_open(
         signature.bind(object())
     except TypeError as error:
         raise TypeError(
-            "MIDI callback must accept one positional ReceivedPacket"
+            "MIDI callback must accept one positional input item"
         ) from error
 
 

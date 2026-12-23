@@ -1,5 +1,7 @@
 """Public deterministic transports and selected toolkit conformance workflows."""
 
+from collections.abc import Iterator
+
 import pytest
 
 from middy import (
@@ -21,7 +23,7 @@ def clock() -> events.Clock:
 def test_fragments_reuse_running_status_and_preserve_signed_timestamp_spans() -> None:
     i = testing.Input(stream="s")
     assert i.inject(b"\x90\x3c", clock=clock(), timestamp_ns=-10)
-    assert i.receive(timeout=100) is None
+    assert i.receive() is None
     assert i.inject(b"\x64\x3d\x65", clock=clock(), timestamp_ns=20)
     first = i.receive()
     second = i.receive()
@@ -58,13 +60,42 @@ def test_raw_overflow_keeps_older_packets_and_reports_loss_even_after_silence() 
         saved.dropped_packets = 0  # ty: ignore[invalid-assignment]
 
 
-def test_decoded_overflow_and_explicit_loss_reset_interpretation() -> None:
-    i = testing.Input(stream="s", encoding=midi.Encoding.Midi1Bytes, event_limit=1)
+@pytest.mark.parametrize(("event_limit", "byte_limit"), [(1, 128), (8, 5)])
+def test_decoded_overflow_is_terminal_after_the_accepted_prefix(
+    event_limit: int, byte_limit: int
+) -> None:
+    i = testing.Input(stream="s", event_limit=event_limit, byte_limit=byte_limit)
     i.inject(b"\x90\x3c\x64\x3d\x65", clock=clock())
     assert isinstance(i.receive(), messages.Message)
-    loss = i.receive()
-    assert isinstance(loss, events.StreamDiagnostic) and loss.kind == "loss"
+    assert isinstance(i.failure, midi.ResourceError)
+    with pytest.raises(midi.ResourceError, match="overflow"):
+        i.receive()
+    with pytest.raises(midi.ResourceError):
+        i.inject(b"\xf8", clock=clock())
     assert i.snapshot().dropped_events == 1 and i.dropped_packets == 0
+
+
+def test_loss_precedes_later_messages_even_with_a_tiny_byte_limit() -> None:
+    i = testing.Input(stream="s", byte_limit=4)
+    i.inject(b"\xf8", clock=clock())
+    i.lose(1)
+    assert i.receive() == messages.TimingClock()
+    i.inject(b"\xf8", clock=clock())
+    loss = i.receive()
+    assert isinstance(loss, events.StreamDiagnostic) and loss.lost == 1
+    assert i.receive() == messages.TimingClock()
+    assert i.receive() is None
+    assert i.snapshot().dropped_events == 0
+
+
+def test_packet_and_event_byte_limits_are_independent() -> None:
+    i = testing.Input(stream="s", byte_limit=3)
+    assert i.inject(b"\xf8\xf8\xf8", clock=clock())
+    assert i.receive() == messages.TimingClock()
+    assert i.inject(b"\x90\x3c\x64", clock=clock())
+    assert i.snapshot().queued_bytes == 5
+    assert i.receive() == i.receive() == messages.TimingClock()
+    assert i.receive() == messages.NoteOn(60, 100, 1)
     i.lose(2)
     loss = i.receive()
     assert isinstance(loss, events.StreamDiagnostic) and loss.lost == 2
@@ -170,11 +201,15 @@ def test_drain_packets_preserves_ump_words_and_send_order() -> None:
 def test_empty_receive_and_cancellation_never_advance_manual_time() -> None:
     time = testing.ManualClock(now_ns=100)
     with testing.Input(stream="s", encoding=midi.Encoding.Midi1Bytes) as i:
-        assert i.receive(timeout=3600) is None and time.now_ns == 100
+        assert i.receive() is None and time.now_ns == 100
+        with pytest.raises(TypeError):
+            i.receive(timeout=0)  # ty: ignore[unknown-argument]
+        assert i.inject(b"\xf8", clock=clock())
         cancel = events.Cancellation()
         cancel.cancel()
         with pytest.raises(InterruptedError):
             i.receive(cancel=cancel)
+        assert i.receive() == messages.TimingClock()
         time.advance(10)
         assert time.now_ns == 110
     assert i.closed
@@ -331,6 +366,81 @@ def test_output_schedules_notes_and_rest_then_cleans_up_held_notes() -> None:
         assert report.sent_events == 1 and report.max_lateness_ns == 0
     assert time.deadlines_ns[-1] == 15_000_007
     assert output.drain_packets() == [b"\x91\x3e\x5a", b"\x81\x3e\x00"]
+
+
+def test_untimed_batch_checks_absolute_deadline_before_sending() -> None:
+    time = testing.ManualClock(now_ns=2**64 - 2)
+    with testing.Output(clock=time) as output:
+        with pytest.raises(events.PlaybackError, match="sequence deadline") as caught:
+            output.send(messages.NoteOn(60), messages.Rest("2 ns"))
+        assert caught.value.report.sent_events == 0
+        assert time.deadlines_ns == []
+        assert output.drain_packets() == []
+
+
+def test_with_gap_rejects_timestamped_items_before_sending() -> None:
+    note = messages.NoteOn(60).replace(
+        timestamp=events.Timestamp(ticks=0, clock=clock())
+    )
+    with testing.Output() as output:
+        with pytest.raises(events.PlaybackError, match="with_gap requires") as caught:
+            output.send(events.with_gap([note], "0 ns"))
+        assert caught.value.report.sent_events == 0
+        assert output.drain_packets() == []
+
+
+@pytest.mark.parametrize("timestamped", [False, True])
+@pytest.mark.parametrize("fails", [False, True])
+def test_cancellation_during_source_pull_preserves_eof_and_errors(
+    timestamped: bool, fails: bool
+) -> None:
+    cancel = events.Cancellation()
+    failure = OSError("source stopped with an error")
+
+    def source() -> Iterator[messages.NoteOn]:
+        note = messages.NoteOn(60)
+        if timestamped:
+            note = note.replace(timestamp=events.Timestamp(ticks=0, clock=clock()))
+        yield note
+        cancel.cancel()
+        if fails:
+            raise failure
+
+    with testing.Output() as output:
+        if fails:
+            with pytest.raises(events.PlaybackError) as caught:
+                output.send(source(), cancel=cancel)
+            assert caught.value.__cause__ is failure
+            report = caught.value.report
+        else:
+            report = output.send(source(), cancel=cancel)
+            assert report.cancelled
+        assert report.sent_events == int(timestamped)
+        assert len(output.drain_packets()) == int(timestamped)
+
+
+def test_ump_close_releases_only_notes_still_held_in_their_groups() -> None:
+    with testing.Output(encoding=midi.Encoding.Ump) as output:
+        output.send(
+            messages.NoteOn(60, channel=2, group=4),
+            messages.NoteOn(60, channel=2, version=2, group=7),
+            messages.PitchBend(value=100, channel=2, version=2, group=7),
+        )
+        output.drain_packets()
+        output.silence([2], group=4)
+    assert output.drain_packets() == [
+        midi.UmpPacket(words=[0x23B17800]),
+        midi.UmpPacket(words=[0x46813C00, 0]),
+        midi.UmpPacket(words=[0x46E10000, 0x80000000]),
+    ]
+
+
+def test_test_output_exposes_only_device_free_operations() -> None:
+    with testing.Output() as output:
+        assert not hasattr(output, "ports")
+        assert not hasattr(output, "connect")
+        assert not hasattr(output, "create_virtual")
+        assert not hasattr(output, "open")
 
 
 def test_silence_defaults_to_all_channels_and_validates_the_selection() -> None:

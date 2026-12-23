@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, NamedTuple, cast
 from . import _native, _units, archive, events, messages, midi
 
 if TYPE_CHECKING:
-    from ._clients import Output
+    from ._clients import _PlaybackOutput
 
 
 class MpeStep(NamedTuple):
@@ -21,13 +21,13 @@ class MpeStep(NamedTuple):
 
 
 def timeline(
-    output: Output,
+    output: _PlaybackOutput,
     values: Iterable[object],
     origin: events.Timestamp | None,
     mappings: list[events.ClockMapping] | tuple[events.ClockMapping, ...] | None,
     allow_rounding: bool,
     cancel: events.Cancellation | None,
-) -> Iterator[tuple[int, object, bool]]:
+) -> Iterator[tuple[int, object, bool, int | None]]:
     elapsed = Fraction(0)
     pending: list[object] = []
     for v in values:
@@ -55,7 +55,7 @@ def timeline(
             continue
         if pending:
             plan, elapsed = _prepare_sequence(output, pending, elapsed)
-            yield from plan
+            yield from _batch(plan)
             plan.clear()
             pending.clear()
         source = _source_items(output, cast(Iterable[object], v), cancel)
@@ -70,7 +70,7 @@ def timeline(
             )
             if cancel is not None and cancel.cancelled:
                 return
-            yield from plan
+            yield from _batch(plan)
             plan.clear()
             continue
         base = elapsed
@@ -91,14 +91,25 @@ def timeline(
                 deadline,
                 prepared,
                 planned.rounding_error_ns.numerator != 0,
+                None,
             )
     if pending:
         plan, elapsed = _prepare_sequence(output, pending, elapsed)
-        yield from plan
+        yield from _batch(plan)
+
+
+def _batch(
+    plan: list[tuple[int, object, bool]],
+) -> Iterator[tuple[int, object, bool, int | None]]:
+    end = plan[-1][0]
+    for index, (deadline, value, rounded) in enumerate(plan):
+        yield deadline, value, rounded, end if index == 0 else None
 
 
 def _source_items(
-    output: Output, source: Iterable[object], cancel: events.Cancellation | None
+    output: _PlaybackOutput,
+    source: Iterable[object],
+    cancel: events.Cancellation | None,
 ) -> Iterator[object]:
     timing = _native.SourceTiming(output.sequence_limit)
     for item in source:
@@ -114,7 +125,7 @@ def _source_items(
 
 
 def _prepare_sequence(
-    output: Output,
+    output: _PlaybackOutput,
     values: Iterable[object],
     elapsed: Fraction,
     *,

@@ -1,6 +1,6 @@
 //! Bounded observations of note traffic, not a model of an instrument's voices.
 use crate::{
-    events::{InputItem, Payload},
+    events::{InputItemRef, Payload},
     messages::{self, Message},
 };
 use std::collections::BTreeMap;
@@ -126,9 +126,9 @@ impl Tracker {
         })
     }
 
-    pub fn feed(&mut self, item: &InputItem) -> std::io::Result<()> {
-        match item {
-            InputItem::Message(message) => {
+    pub fn feed<'a>(&mut self, item: impl Into<InputItemRef<'a>>) -> std::io::Result<()> {
+        match item.into() {
+            InputItemRef::Message(message) => {
                 let stream = message.stream().ok_or_else(|| {
                     std::io::Error::new(
                         std::io::ErrorKind::InvalidInput,
@@ -141,7 +141,7 @@ impl Tracker {
                     message.timestamp().map(|t| t.clock.identity()),
                 );
             }
-            InputItem::Diagnostic(d) => self.invalidate(&d.stream),
+            InputItemRef::Diagnostic(d) => self.invalidate(&d.stream),
         }
         Ok(())
     }

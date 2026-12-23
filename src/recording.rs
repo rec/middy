@@ -46,7 +46,7 @@ pub struct Recorder {
 #[pymethods]
 impl Recorder {
     #[new]
-    #[pyo3(signature=(destination=None,*,clock,stream,label="",best_effort=false,payload_limit=1_048_576,descriptor_limit=middy::archive::DEFAULT_DESCRIPTOR_LIMIT,record_limit=128,byte_limit=8_388_608,metrics=false))]
+    #[pyo3(signature=(destination=None,*,clock,stream,label="",best_effort=false,overwrite=false,payload_limit=1_048_576,descriptor_limit=middy::archive::DEFAULT_DESCRIPTOR_LIMIT,record_limit=128,byte_limit=8_388_608,metrics=false))]
     #[allow(clippy::too_many_arguments)]
     fn new(
         py: Python<'_>,
@@ -55,6 +55,7 @@ impl Recorder {
         stream: String,
         label: &str,
         #[pyo3(from_py_with=crate::ump::boolean)] best_effort: bool,
+        #[pyo3(from_py_with=crate::ump::boolean)] overwrite: bool,
         #[pyo3(from_py_with=crate::units::bytes)] payload_limit: usize,
         #[pyo3(from_py_with=limit)] descriptor_limit: usize,
         #[pyo3(from_py_with=limit)] record_limit: usize,
@@ -62,6 +63,11 @@ impl Recorder {
         #[pyo3(from_py_with=crate::ump::boolean)] metrics: bool,
     ) -> PyResult<Self> {
         crate::callback::check_thread()?;
+        if destination.is_none() && overwrite {
+            return Err(PyValueError::new_err(
+                "overwrite applies only to path destinations",
+            ));
+        }
         let descriptors = vec![
             Record::Clock(clock.value.clone()),
             Record::Stream {
@@ -70,6 +76,7 @@ impl Recorder {
                 clock_identity: destination.as_ref().map(|_| clock.value.identity().into()),
             },
         ];
+        let label = label.to_owned();
         let value = py
             .detach(move || {
                 let Some(destination) = destination else {
@@ -84,14 +91,16 @@ impl Recorder {
                 model::Recorder::create(
                     destination,
                     descriptors,
-                    middy::archive::Limits {
+                    &middy::RecordingOptions {
+                        label,
+                        best_effort,
+                        overwrite,
                         payload_limit,
                         descriptor_limit,
+                        record_limit,
+                        byte_limit,
+                        metrics,
                     },
-                    record_limit,
-                    byte_limit,
-                    best_effort,
-                    metrics,
                 )
             })
             .map_err(os_error)?;

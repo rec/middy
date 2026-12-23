@@ -97,6 +97,10 @@ pub enum Backend {
 }
 
 impl Backend {
+    pub(crate) fn from_id(id: i32) -> Option<Self> {
+        BACKENDS.into_iter().find(|backend| *backend as i32 == id)
+    }
+
     pub fn encoding(self) -> Encoding {
         match self {
             Self::CoreMidi | Self::AlsaSeq | Self::AlsaRaw | Self::WinMm => Encoding::Midi1Bytes,
@@ -105,7 +109,7 @@ impl Backend {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum TimestampMode {
     #[default]
     Absolute,
@@ -129,18 +133,47 @@ pub struct InputOptions {
     pub encoding: Encoding,
     pub backend: Option<Backend>,
     pub timestamps: TimestampMode,
+    /// Bounds library-owned packets, including a running receive callback.
+    pub packet_limit: usize,
     /// Bounds library-owned receive bytes, including running callbacks.
     /// Application-retained data and native buffers are excluded.
     pub receive_byte_limit: usize,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct ReceiveLimits {
+    packets: usize,
+    bytes: usize,
+}
+impl Default for ReceiveLimits {
+    fn default() -> Self {
+        Self {
+            packets: 128,
+            bytes: 8 * 1024 * 1024,
+        }
+    }
+}
+impl InputOptions {
+    pub(crate) fn receive_limits(self) -> Result<ReceiveLimits> {
+        if self.packet_limit == 0 || self.receive_byte_limit == 0 {
+            return Err(Error::Invalid("receive limits must be positive".into()));
+        }
+        Ok(ReceiveLimits {
+            packets: self.packet_limit,
+            bytes: self.receive_byte_limit,
+        })
+    }
+}
+
 impl Default for InputOptions {
     fn default() -> Self {
+        let limits = ReceiveLimits::default();
         Self {
             encoding: Encoding::Midi1Bytes,
             backend: None,
             timestamps: TimestampMode::Absolute,
-            receive_byte_limit: 8 * 1024 * 1024,
+            packet_limit: limits.packets,
+            receive_byte_limit: limits.bytes,
         }
     }
 }
@@ -169,6 +202,7 @@ fn resolve_backend(encoding: Encoding, selected: Option<Backend>) -> Result<Back
 /// Immutable discovery metadata. Does not keep its originating client alive.
 #[derive(Clone, Debug)]
 pub struct Port {
+    pub(crate) input: bool,
     owner: Weak<()>,
     generation: u64,
     index: usize,
@@ -267,7 +301,7 @@ pub struct Input {
     failure: Arc<FailureState>,
     worker: Worker<Native>,
     clock: Clock,
-    limit: usize,
+    limits: ReceiveLimits,
 }
 pub struct Output {
     failure: Arc<FailureState>,
@@ -283,7 +317,7 @@ pub struct InputConnection {
     worker: Option<Worker<Native>>,
     receiver: Arc<Receiver>,
     clock: Clock,
-    limit: usize,
+    limits: ReceiveLimits,
 }
 pub struct OutputConnection {
     failure: Arc<FailureState>,
@@ -350,9 +384,7 @@ impl Input {
     }
 
     pub fn new(options: InputOptions) -> Result<Self> {
-        if options.receive_byte_limit == 0 {
-            return Err(Error::Invalid("receive_byte_limit must be positive".into()));
-        }
+        let limits = options.receive_limits()?;
         let backend = resolve_backend(options.encoding, options.backend)?;
         let clock = Clock {
             id: 0,
@@ -364,7 +396,7 @@ impl Input {
             failure: Arc::new(FailureState::default()),
             worker,
             clock,
-            limit: options.receive_byte_limit,
+            limits,
         })
     }
 
@@ -372,9 +404,7 @@ impl Input {
         options: InputOptions,
         subprocess: subprocess::SubprocessOptions,
     ) -> Result<Self> {
-        if options.receive_byte_limit == 0 {
-            return Err(Error::Invalid("receive_byte_limit must be positive".into()));
-        }
+        let limits = options.receive_limits()?;
         let backend = options
             .backend
             .unwrap_or_else(|| default_backend(options.encoding));
@@ -391,7 +421,7 @@ impl Input {
                     true,
                     backend,
                     options.timestamps,
-                    options.receive_byte_limit,
+                    limits,
                     subprocess,
                     shared,
                 )
@@ -406,7 +436,7 @@ impl Input {
                 backend,
                 mode: options.timestamps,
             },
-            limit: options.receive_byte_limit,
+            limits,
         })
     }
     /// Refreshing discovery invalidates older port snapshots for this client.
@@ -476,7 +506,7 @@ impl Input {
             None,
         )
         .expect("validated native clock")
-        .with_transport(self.clock.backend as i32, enabled);
+        .with_transport(self.clock.backend, self.clock.mode);
         self.open(port, name, move |packet| {
             match decoder.feed_parts(
                 &packet.packet,
@@ -511,7 +541,7 @@ impl Input {
             id: NEXT_CLOCK.fetch_add(1, Ordering::Relaxed),
             ..self.clock
         };
-        let receiver = Arc::new(Receiver::new(clock, self.limit, callback));
+        let receiver = Arc::new(Receiver::new(clock, self.limits, callback));
         let context = Arc::clone(&receiver);
         let failure = Arc::clone(&self.failure);
         self.worker
@@ -521,7 +551,7 @@ impl Input {
             worker: Some(self.worker),
             receiver,
             clock,
-            limit: self.limit,
+            limits: self.limits,
         })
     }
 }
@@ -571,7 +601,7 @@ impl Output {
                     false,
                     backend,
                     TimestampMode::Off,
-                    8_388_608,
+                    ReceiveLimits::default(),
                     subprocess,
                     shared,
                 )
@@ -659,7 +689,7 @@ impl InputConnection {
             failure: Arc::clone(&self.failure),
             worker,
             clock: self.clock,
-            limit: self.limit,
+            limits: self.limits,
         })
     }
 }
@@ -857,6 +887,7 @@ mod tests {
     #[test]
     fn reopening_checks_the_fresh_catalog_before_choosing_an_endpoint() {
         let port = Port {
+            input: true,
             owner: Weak::new(),
             generation: 1,
             index: 0,
@@ -890,6 +921,7 @@ mod tests {
             .into_iter()
             .enumerate()
             .map(|(index, name)| Port {
+                input: true,
                 owner: Arc::downgrade(&owner),
                 generation: 1,
                 index,

@@ -230,7 +230,8 @@ impl Input {
             backend: Some(self.clock.backend),
             encoding: self.clock.backend.encoding(),
             timestamps: self.clock.mode,
-            receive_byte_limit: self.limit,
+            packet_limit: self.limits.packets,
+            receive_byte_limit: self.limits.bytes,
         };
         let clock = self.clock;
         let scanner = scanner::Subscription::new(clock.backend, true, subprocess.clone())?;
@@ -290,7 +291,7 @@ impl Input {
                             None,
                         )
                         .map_err(|e| Error::Invalid(e.to_string()))?
-                        .with_transport(options.backend.unwrap() as i32, enabled);
+                        .with_transport(clock.backend, options.timestamps);
                         let decoder = Arc::new(Mutex::new(SourceDecoder {
                             decoder: live::Decoder::new(
                                 source_stream.clone(),

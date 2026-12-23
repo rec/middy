@@ -78,6 +78,8 @@ def test_defaults_select_in_process_transport_and_five_second_deadlines() -> Non
         inspect.signature(midi.Input).parameters["receive_byte_limit"].default
         == 8388608
     )
+    assert inspect.signature(midi.Input).parameters["packet_limit"].default == 128
+    assert inspect.signature(midi.Input).parameters["event_limit"].default == 128
 
 
 def test_receive_budget_recovers_after_dequeue_and_rejects_oversized_messages() -> None:
@@ -271,9 +273,9 @@ def test_incompatible_callback_signatures_do_not_consume_the_client(
     with patch("middy._native.Input", LocalClient):
         source = input_client("early", subprocess=run_in_subprocess)
         for c in (one_argument, extra_argument, keyword_only):
-            with pytest.raises(TypeError, match="one positional ReceivedPacket"):
+            with pytest.raises(TypeError, match="one positional input item"):
                 source.connect(source.ports()[0], c)  # ty: ignore[invalid-argument-type]
-            with pytest.raises(TypeError, match="one positional ReceivedPacket"):
+            with pytest.raises(TypeError, match="one positional input item"):
                 source.create_virtual("test", c)  # ty: ignore[invalid-argument-type]
             assert source.ports()
 
@@ -644,6 +646,33 @@ def test_independent_children_have_distinct_clock_identities(
         assert one.clock.identity != two.clock.identity
 
 
+def test_packet_limit_reports_loss_without_ending_callback_input(
+    workers: None,
+) -> None:
+    received = Event()
+    release = Event()
+    observed: list[events.ReceivedPacket | events.StreamDiagnostic] = []
+
+    def callback(item: events.ReceivedPacket | events.StreamDiagnostic) -> None:
+        observed.append(item)
+        if len(observed) == 1:
+            received.set()
+            assert release.wait(5)
+
+    source = input_client("burst", packet_limit=1)
+    try:
+        source.connect(source.ports()[0], callback)
+        assert received.wait(3)
+        assert source.dropped_packets == 2048
+        assert source.failure is None and not source.closed
+    finally:
+        release.set()
+        source.close()
+    assert isinstance(observed[0], events.ReceivedPacket)
+    assert isinstance(observed[1], events.StreamDiagnostic)
+    assert observed[1].lost == 2048
+
+
 def test_native_drop_count_arrives_with_packets_without_an_extra_request(
     workers: None,
 ) -> None:
@@ -787,7 +816,7 @@ def test_default_input_tracks_hotplug_duplicate_names_and_new_connection_identit
     incoming: Queue[object] = Queue()
     source = midi.Input(raw=raw, subprocess=True)
     if callback:
-        source.connect(callback=incoming.put)
+        source.open(callback=incoming.put)
 
     def receive() -> object:
         return incoming.get(timeout=3) if callback else source.receive(timeout=3)
@@ -1024,7 +1053,7 @@ def test_shared_scan_failure_reaches_each_output_subscriber(
     output_topology: tuple[Path, Path],
 ) -> None:
     topology, _ = output_topology
-    outputs = [midi.Output(port="Synth A", subprocess=True).connect() for _ in range(2)]
+    outputs = [midi.Output(port="Synth A", subprocess=True).open() for _ in range(2)]
     write_ports(topology, "!fatal!\n")
     deadline = monotonic() + 3
     with pytest.raises(
@@ -1072,7 +1101,7 @@ def test_mpe_excludes_hotplug_and_releases_the_original_outputs(
 
     def play_and_change_topology(
         send: Callable[[object], None],
-        prepare: Callable[[], Iterable[tuple[int, object, bool]]],
+        prepare: Callable[[], Iterable[tuple[int, object, bool, int | None]]],
         *,
         cancel: events.Cancellation | None = None,
         metrics: bool = False,
@@ -1161,7 +1190,7 @@ def test_output_can_open_before_any_selected_device_is_connected(
     assert output_packets(log) == [("Future Synth", "b:f8")]
 
 
-def test_selected_ump_outputs_receive_commands_without_midi1_cleanup(
+def test_selected_ump_outputs_release_held_notes_in_ump(
     output_topology: tuple[Path, Path],
 ) -> None:
     _, log = output_topology
@@ -1172,6 +1201,8 @@ def test_selected_ump_outputs_receive_commands_without_midi1_cleanup(
     assert output_packets(log) == [
         ("Synth A", "u:40923c00ffff0000"),
         ("Synth B", "u:40923c00ffff0000"),
+        ("Synth A", "u:40823c0000000000"),
+        ("Synth B", "u:40823c0000000000"),
     ]
 
 
@@ -1271,7 +1302,7 @@ def test_port_collection_follows_only_matching_devices_and_opens_overlaps_once(
         subprocess=True,
     )
     if callback:
-        source.connect(callback=incoming.put)
+        source.open(callback=incoming.put)
 
     def receive(timeout: float = 3) -> object:
         if not callback:
@@ -1345,7 +1376,7 @@ def test_default_input_accepts_a_message_before_initial_attachment_returns(
     monkeypatch.setenv("MIDDY_TEST_MODE", "early")
     incoming: Queue[object] = Queue()
     source = midi.Input(subprocess=True)
-    source.connect(callback=incoming.put if callback else None)
+    source.open(callback=incoming.put if callback else None)
     with source:
         message = incoming.get(timeout=3) if callback else source.receive(timeout=3)
         assert isinstance(message, messages.NoteOn)
@@ -1375,7 +1406,7 @@ def test_typed_input_exposes_receive_drops_without_another_packet(
     monkeypatch.setenv("MIDDY_TEST_MODE", "native_drop_idle")
     source = midi.Input(subprocess=True, timeout=1)
     with (
-        source.connect() if all_ports else source.connect(source.ports()[0])
+        source.open() if all_ports else source.connect(source.ports()[0])
     ) as connection:
         deadline = monotonic() + 3
         while connection.dropped_packets != 7 and monotonic() < deadline:
@@ -1494,7 +1525,7 @@ def test_python_bootstrap_runs_the_rust_worker_without_native_initialization(
         data = value.encode()
         return b"\x03" + len(data).to_bytes(8) + data
 
-    magic = b"MDWORK\x00\x01"
+    magic = b"MDWORK\x00\x02"
     request = b"\x06" + (2).to_bytes(8) + string("shutdown") + b"\x05" + bytes(8)
     shadow = tmp_path / "middy"
     shadow.mkdir()

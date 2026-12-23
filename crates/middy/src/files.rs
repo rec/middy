@@ -32,15 +32,15 @@ impl From<bool> for WriteOptions {
     }
 }
 
-/// Write a fallible record stream, choosing the format from the filename.
+/// Write records, or results yielded by a reader, choosing the format from the filename.
 /// To salvage data, write the verified prefix and preserve the reader's
 /// terminal error with `Writer::finish_with_status`.
 /// With overwrite enabled, replace the destination only after successful completion.
 /// Both creation modes publish the file only after successful finalization.
 /// SYX output selects SysEx messages, discards timing and other MIDI traffic,
 /// and rejects empty selections, recorded gaps and discontinuities.
-pub fn write<T: WriteRecord>(
-    records: impl IntoIterator<Item = io::Result<T>>,
+pub fn write(
+    records: impl IntoIterator<Item = impl WriteItem>,
     filename: impl AsRef<std::path::Path>,
     options: impl Into<WriteOptions>,
 ) -> io::Result<()> {
@@ -50,11 +50,42 @@ pub fn write<T: WriteRecord>(
         |error| error,
         |writer| {
             for record in records {
-                writer.write(&record?)?;
+                record.write_item(writer)?;
             }
             Ok(())
         },
     )
+}
+
+/// Accept either records or the results yielded by a reader.
+#[doc(hidden)]
+pub trait WriteItem {
+    fn write_item(self, writer: &mut Writer) -> io::Result<()>;
+}
+
+impl<T: WriteRecord> WriteItem for T {
+    fn write_item(self, writer: &mut Writer) -> io::Result<()> {
+        writer.write(&self)
+    }
+}
+
+impl<T: WriteRecord> WriteItem for io::Result<T> {
+    fn write_item(self, writer: &mut Writer) -> io::Result<()> {
+        writer.write(&self?)
+    }
+}
+
+/// Open a destination for streaming output. Shared with the language binding.
+#[doc(hidden)]
+pub fn open_output(path: impl AsRef<Path>, overwrite: bool) -> io::Result<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true);
+    if overwrite {
+        options.create(true).truncate(true);
+    } else {
+        options.create_new(true);
+    }
+    options.open(path)
 }
 
 /// Shared path-writing transaction used by the language binding.
@@ -285,13 +316,32 @@ enum Input<R> {
     Clip(crate::clip::Reader<Prefixed<R>>),
 }
 
+#[derive(Default)]
+struct ReadStatus {
+    complete: bool,
+    failure: Option<String>,
+}
+
+impl ReadStatus {
+    fn track<T>(&mut self, next: Option<io::Result<T>>) -> Option<io::Result<T>> {
+        match &next {
+            Some(Err(error)) => {
+                self.complete = false;
+                self.failure.get_or_insert_with(|| error.to_string());
+            }
+            None => self.complete = self.failure.is_none(),
+            Some(Ok(_)) => (),
+        }
+        next
+    }
+}
+
 /// Detect MIDI files, MIDI Clips, SysEx streams and middy archives from contents.
 /// Use format-specific readers for other formats and detailed codec control.
 pub struct Reader<R = std::io::BufReader<std::fs::File>> {
     input: Input<R>,
     header: Option<crate::smf::Header>,
-    complete: bool,
-    failure: Option<String>,
+    status: ReadStatus,
     started: bool,
     limit: usize,
 }
@@ -354,17 +404,16 @@ impl<R: Read> Reader<R> {
         Ok(Self {
             input,
             header,
-            complete: false,
-            failure: None,
+            status: ReadStatus::default(),
             started: false,
             limit,
         })
     }
     pub fn complete(&self) -> bool {
-        self.complete
+        self.status.complete
     }
     pub fn failure(&self) -> Option<&str> {
-        self.failure.as_deref()
+        self.status.failure.as_deref()
     }
 }
 impl<R: Read> Iterator for Reader<R> {
@@ -374,66 +423,49 @@ impl<R: Read> Iterator for Reader<R> {
         if let Some(header) = self.header.take() {
             return Some(Ok(Record::Header(header)));
         }
-        match &mut self.input {
+        let next = match &mut self.input {
             Input::Archive(reader) => {
                 let result = reader.next().map(|v| v.map(Record::Archive));
-                self.complete = reader.complete;
-                self.failure = reader.failure.clone();
-                result
+                self.status.complete = reader.complete;
+                self.status.failure = reader.failure.clone();
+                return result;
             }
-            Input::Smf(reader) => {
-                let result = reader.next().map(|v| v.map(Record::Event));
-                if let Some(Err(error)) = &result {
-                    self.failure = Some(error.to_string());
-                }
-                if result.is_none() && self.failure.is_none() {
-                    self.complete = true;
-                }
-                result
-            }
-            Input::Syx(reader) => {
-                let result = reader.next().map(|v| {
-                    v.map(|m| {
-                        Record::Archive(crate::archive::Record::Event(Box::new(
-                            crate::events::Payload::Message(crate::messages::AnyMessage::SysEx(m)),
-                        )))
-                    })
-                });
-                if let Some(Err(error)) = &result {
-                    self.failure = Some(error.to_string());
-                }
-                if result.is_none() && self.failure.is_none() {
-                    self.complete = true;
-                }
-                result
-            }
-            Input::Clip(reader) => {
-                let result = reader.next().map(|v| v.map(Record::Clip));
-                if let Some(Err(error)) = &result {
-                    self.failure = Some(error.to_string());
-                }
-                if result.is_none() && self.failure.is_none() {
-                    self.complete = true;
-                }
-                result
-            }
-        }
+            Input::Smf(reader) => reader.next().map(|v| v.map(Record::Event)),
+            Input::Syx(reader) => reader.next().map(|v| {
+                v.map(|m| {
+                    Record::Archive(crate::archive::Record::Event(Box::new(
+                        crate::events::Payload::Message(crate::messages::AnyMessage::SysEx(m)),
+                    )))
+                })
+            }),
+            Input::Clip(reader) => reader.next().map(|v| v.map(Record::Clip)),
+        };
+        self.status.track(next)
     }
 }
 
 /// One bounded lookahead event per track, in stable tick/track order.
 pub struct MergedEvents<R> {
     reader: crate::smf::MergedReader<R>,
+    status: ReadStatus,
 }
 impl<R: Read + Seek> MergedEvents<R> {
     pub fn header(&self) -> &crate::smf::Header {
         &self.reader.header
     }
+    /// True once iteration has reached the end without an error.
+    pub fn complete(&self) -> bool {
+        self.status.complete
+    }
+    /// Details of the terminal read error, if one occurred.
+    pub fn failure(&self) -> Option<&str> {
+        self.status.failure.as_deref()
+    }
 }
 impl<R: Read + Seek> Iterator for MergedEvents<R> {
     type Item = io::Result<crate::smf::Event>;
     fn next(&mut self) -> Option<Self::Item> {
-        self.reader.next()
+        self.status.track(self.reader.next())
     }
 }
 
@@ -444,6 +476,7 @@ enum TimedInput<R> {
 /// Timestamped performance messages. Reading does not wait in real time.
 pub struct TimedMessages<R> {
     input: TimedInput<R>,
+    status: ReadStatus,
 }
 impl<R: Read + Seek> TimedMessages<R> {
     pub fn header(&self) -> Option<&crate::smf::Header> {
@@ -464,14 +497,22 @@ impl<R: Read + Seek> TimedMessages<R> {
             TimedInput::Clip(reader) => reader.origin(),
         }
     }
+    /// True once iteration has reached the end without an error.
+    pub fn complete(&self) -> bool {
+        self.status.complete
+    }
+    /// Details of the terminal read error, if one occurred.
+    pub fn failure(&self) -> Option<&str> {
+        self.status.failure.as_deref()
+    }
 }
 impl<R: Read + Seek> Iterator for TimedMessages<R> {
     type Item = io::Result<crate::live::Item>;
     fn next(&mut self) -> Option<Self::Item> {
-        match &mut self.input {
+        self.status.track(match &mut self.input {
             TimedInput::Smf(reader) => reader.next(),
             TimedInput::Clip(reader) => reader.next(),
-        }
+        })
     }
 }
 
@@ -547,6 +588,7 @@ impl<R: Read + Seek> Reader<R> {
                 buffer_limit,
                 sequence,
             )?,
+            status: ReadStatus::default(),
         })
     }
 
@@ -590,7 +632,10 @@ impl<R: Read + Seek> Reader<R> {
                 ))
             }
         };
-        Ok(TimedMessages { input })
+        Ok(TimedMessages {
+            input,
+            status: ReadStatus::default(),
+        })
     }
 }
 
@@ -610,14 +655,24 @@ pub struct Writer<W = std::fs::File> {
 }
 impl Writer {
     pub fn create(path: impl AsRef<std::path::Path>) -> io::Result<Self> {
+        Self::create_with(path, WriteOptions::default())
+    }
+
+    /// Open a streaming destination. Overwrite replaces existing contents immediately.
+    pub fn create_with(
+        path: impl AsRef<Path>,
+        options: impl Into<WriteOptions>,
+    ) -> io::Result<Self> {
         let path = path.as_ref();
         let extension = path_extension(path);
         validate_extension(extension)?;
-        let file = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(path)?;
-        Self::new(file, extension, DEFAULT_PAYLOAD_LIMIT)
+        let options = options.into();
+        let limits = Limits {
+            payload_limit: options.payload_limit,
+            descriptor_limit: options.descriptor_limit,
+        }
+        .validate()?;
+        Self::new(open_output(path, options.overwrite)?, extension, limits)
     }
 }
 fn path_extension(path: &Path) -> &str {
@@ -758,6 +813,23 @@ impl WriteRecord for crate::archive::Record {
         writer.write_record(&Record::Archive(self.clone()))
     }
 }
+
+macro_rules! file_records {
+    ($($kind:ident: $record:ty),* $(,)?) => {$(
+        impl WriteRecord for $record {
+            fn write_to<W: Write + Seek>(&self, writer: &mut Writer<W>) -> io::Result<()> {
+                writer.write_record(&Record::$kind(self.clone()))
+            }
+        }
+    )*};
+}
+
+file_records! {
+    Header: crate::smf::Header,
+    Event: crate::smf::Event,
+    Clip: crate::clip::Entry,
+}
+
 impl<T: Clone + Into<crate::events::Payload>> WriteRecord for T {
     fn write_to<W: Write + std::io::Seek>(&self, writer: &mut Writer<W>) -> io::Result<()> {
         writer.write_record(&Record::Archive(crate::archive::Record::Event(Box::new(
