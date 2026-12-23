@@ -15,7 +15,7 @@ fn timestamp() -> Timestamp {
 fn metadata() -> Metadata {
     Metadata {
         port: Some(
-            middy::PortInfo {
+            middy::events::PortInfo {
                 identity: "connection".into(),
                 name: "Keyboard".into(),
                 backend: middy::Backend::CoreMidi,

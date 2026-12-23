@@ -4,10 +4,10 @@ import pytest
 
 from middy import (
     ci,
-    codecs,
     events,
     messages,
     midi,
+    midi1,
     routing,
     testing,
     ump,
@@ -42,7 +42,7 @@ def test_fragments_reuse_running_status_and_preserve_signed_timestamp_spans() ->
 
 
 def test_raw_overflow_keeps_older_packets_and_reports_loss_even_after_silence() -> None:
-    i = testing.Input(stream="s", encoding="bytes", packet_limit=1)
+    i = testing.Input(stream="s", encoding=midi.Encoding.Midi1Bytes, packet_limit=1)
     i.inject(b"\x90\x3c", clock=clock())
     assert not i.inject(b"\x64", clock=clock())
     saved = i.snapshot()
@@ -59,7 +59,7 @@ def test_raw_overflow_keeps_older_packets_and_reports_loss_even_after_silence() 
 
 
 def test_decoded_overflow_and_explicit_loss_reset_interpretation() -> None:
-    i = testing.Input(stream="s", encoding="bytes", event_limit=1)
+    i = testing.Input(stream="s", encoding=midi.Encoding.Midi1Bytes, event_limit=1)
     i.inject(b"\x90\x3c\x64\x3d\x65", clock=clock())
     assert isinstance(i.receive(), messages.Message)
     loss = i.receive()
@@ -75,22 +75,23 @@ def test_ump_values_keep_native_width_and_protocol_mismatches_are_rejected() -> 
     message = messages.ControlChange(
         version=2, group=4, channel=2, controller=7, value=0xFEDCBA98
     )
-    o = testing.Output(encoding="ump")
+    o = testing.Output(encoding=midi.Encoding.Ump)
     o.send(message)
     packet = o.take_packet()
     assert isinstance(packet, midi.UmpPacket)
-    i = testing.Input(stream="s", encoding="ump")
+    i = testing.Input(stream="s", encoding=midi.Encoding.Ump)
     i.inject(packet, clock=clock())
     result = i.receive()
     assert isinstance(result, messages.Message) and result == message
     with pytest.raises(ValueError):
         i.inject(b"\xf8", clock=clock())
-    with pytest.raises(ValueError, match="group"):
+    with pytest.raises(events.PlaybackError, match="group") as failure:
         o.send(messages.TimingClock())
+    assert isinstance(failure.value.__cause__, ValueError)
 
 
 def test_worker_failure_is_visible_and_close_retires_input_without_devices() -> None:
-    i = testing.Input(stream="s", encoding="bytes")
+    i = testing.Input(stream="s", encoding=midi.Encoding.Midi1Bytes)
     i.inject(b"\xf8", clock=clock())
     i.fail("simulated disconnect")
     assert isinstance(i.failure, midi.WorkerError)
@@ -111,22 +112,26 @@ def test_send_failure_records_explicit_sink_effect_without_claiming_a_returned_h
 ) -> None:
     o = testing.Output()
     o.fail_next_send(accepted=accepted, reason="uncertain")
-    with pytest.raises(midi.SendError, match="uncertain"):
+    with pytest.raises(events.PlaybackError, match="uncertain") as failure:
         o.send(messages.TimingClock())
+    assert isinstance(failure.value.__cause__, midi.SendError)
+    assert failure.value.report.sent_events == 0
     report = o.snapshot()
     assert report.attempts == 1 and report.accepted == int(accepted)
     o.close()
     assert o.drain_packets() == ([b"\xf8"] if accepted else [])
     assert o.snapshot().accepted == int(accepted)
-    with pytest.raises(midi.StateError):
+    with pytest.raises(events.PlaybackError) as failure:
         o.send(b"\xf8")
+    assert isinstance(failure.value.__cause__, midi.StateError)
 
 
 def test_output_capacity_never_discards_accepted_evidence() -> None:
-    o = testing.Output(encoding="bytes", packet_limit=1, byte_limit=3)
+    o = testing.Output(encoding=midi.Encoding.Midi1Bytes, packet_limit=1, byte_limit=3)
     o.send(b"\x90\x3c\x64")
-    with pytest.raises(midi.ResourceError):
+    with pytest.raises(events.PlaybackError) as failure:
         o.send(b"\x80\x3c\x00")
+    assert isinstance(failure.value.__cause__, midi.ResourceError)
     assert o.snapshot().attempts == 2 and o.snapshot().accepted == 1
     assert o.take_packet() == b"\x90\x3c\x64"
     o.send(b"\x80\x3c\x00")
@@ -135,7 +140,7 @@ def test_output_capacity_never_discards_accepted_evidence() -> None:
 
 def test_drain_packets_shares_the_fifo_and_releases_capacity() -> None:
     o = testing.Output(packet_limit=3, byte_limit=9)
-    packets = [b"\x90\x3c\x64", b"\x90\x3d\x64", b"\x90\x3e\x64"]
+    packets = [b"\xf8", b"\xfa", b"\xfc"]
     for packet in packets:
         o.send(packet)
     assert o.take_packet() == packets[0]
@@ -152,7 +157,7 @@ def test_drain_packets_shares_the_fifo_and_releases_capacity() -> None:
 
 
 def test_drain_packets_preserves_ump_words_and_send_order() -> None:
-    o = testing.Output(encoding="ump")
+    o = testing.Output(encoding=midi.Encoding.Ump)
     packets = [
         midi.UmpPacket(words=[0x40903C00, 0xFFFF0000]),
         midi.UmpPacket(words=[0x40803C00, 0xFEDC0000]),
@@ -164,7 +169,7 @@ def test_drain_packets_preserves_ump_words_and_send_order() -> None:
 
 def test_empty_receive_and_cancellation_never_advance_manual_time() -> None:
     time = testing.ManualClock(now_ns=100)
-    with testing.Input(stream="s", encoding="bytes") as i:
+    with testing.Input(stream="s", encoding=midi.Encoding.Midi1Bytes) as i:
         assert i.receive(timeout=3600) is None and time.now_ns == 100
         cancel = events.Cancellation()
         cancel.cancel()
@@ -180,15 +185,15 @@ def test_empty_receive_and_cancellation_never_advance_manual_time() -> None:
 
 
 def test_routing_conformance_uses_shared_injected_decode_and_recorded_output() -> None:
-    i = testing.Input(stream="s", encoding="bytes")
-    o = testing.Output(encoding="bytes")
+    i = testing.Input(stream="s", encoding=midi.Encoding.Midi1Bytes)
+    o = testing.Output(encoding=midi.Encoding.Midi1Bytes)
     router = routing.Router(
         routes=[
             routing.Route(
                 name="r",
                 source="s",
                 destination="out",
-                encoding="bytes",
+                encoding=midi.Encoding.Midi1Bytes,
                 remap_channel=2,
             )
         ]
@@ -213,7 +218,7 @@ def test_routing_conformance_uses_shared_injected_decode_and_recorded_output() -
 def test_ci_browser_conformance_uses_caller_driven_time_and_in_memory_endpoints(
     group: int | None,
 ) -> None:
-    encoding = "bytes" if group is None else "ump"
+    encoding = midi.Encoding.Midi1Bytes if group is None else midi.Encoding.Ump
     i = testing.Input(stream="s", encoding=encoding)
     o = testing.Output(encoding=encoding)
     time = testing.ManualClock()
@@ -227,7 +232,7 @@ def test_ci_browser_conformance_uses_caller_driven_time_and_in_memory_endpoints(
     )
 
     def packets(message: messages.Message) -> list[bytes | midi.UmpPacket]:
-        wire = codecs.encode(message)
+        wire = midi1.encode(message)
         if group is None:
             return [wire]
         return [
@@ -283,7 +288,7 @@ def test_ci_browser_conformance_uses_caller_driven_time_and_in_memory_endpoints(
 
 
 def test_output_accepts_messages_packets_and_compound_commands() -> None:
-    output = testing.Output(encoding="bytes")
+    output = testing.Output(encoding=midi.Encoding.Midi1Bytes)
     note = messages.NoteOn(channel=1, note=60, velocity=100)
     output.send(note)
     output.send(b"\x90\x3c\x64")
@@ -300,13 +305,52 @@ def test_output_accepts_messages_packets_and_compound_commands() -> None:
 
 
 def test_compound_output_failure_preserves_prefix_and_reports_progress() -> None:
-    output = testing.Output(encoding="bytes", packet_limit=1)
-    with pytest.raises(midi.CompoundSendError) as failure:
+    output = testing.Output(encoding=midi.Encoding.Midi1Bytes, packet_limit=1)
+    with pytest.raises(events.PlaybackError) as failure:
         output.send(
             messages.ControlChange(resolution=14, channel=1, controller=7, value=128)
         )
-    assert failure.value.completed_messages == 1
-    assert failure.value.total_messages == 2
-    assert isinstance(failure.value.__cause__, midi.ResourceError)
+    cause = failure.value.__cause__
+    assert isinstance(cause, midi.CompoundSendError)
+    assert cause.completed_messages == 1
+    assert cause.total_messages == 2
+    assert isinstance(cause.__cause__, midi.ResourceError)
     assert output.take_packet() == b"\xb0\x07\x01"
     assert output.take_packet() is None
+
+
+def test_output_schedules_notes_and_rest_then_cleans_up_held_notes() -> None:
+    time = testing.ManualClock(now_ns=7)
+    with testing.Output(clock=time, channel=2) as output:
+        report = output.send(messages.Note("10 ms", 60), messages.Rest("5 ms"))
+        assert report.sent_events == 2
+        assert time.now_ns == 15_000_007
+        assert time.deadlines_ns == [7, 10_000_007, 15_000_007]
+        assert output.drain_packets() == [b"\x91\x3c\x5a", b"\x81\x3c\x00"]
+        report = output.send(messages.NoteOn(note=62))
+        assert report.sent_events == 1 and report.max_lateness_ns == 0
+    assert time.deadlines_ns[-1] == 15_000_007
+    assert output.drain_packets() == [b"\x91\x3e\x5a", b"\x81\x3e\x00"]
+
+
+def test_silence_defaults_to_all_channels_and_validates_the_selection() -> None:
+    with testing.Output(channel=2) as output:
+        output.send(messages.NoteOn(note=60))
+        output.drain_packets()
+        with pytest.raises(ValueError):
+            output.silence([2, 17])
+        assert output.drain_packets() == []
+        time = output.clock.now_ns
+        output.silence()
+        assert output.clock.now_ns == time
+        assert output.drain_packets() == [bytes((0xB0 + c, 120, 0)) for c in range(16)]
+    assert output.drain_packets() == []
+
+
+def test_silence_addresses_explicit_ump_group_and_channels() -> None:
+    with testing.Output(encoding=midi.Encoding.Ump) as output:
+        output.silence([16, 2], group=3)
+    assert output.drain_packets() == [
+        midi.UmpPacket(words=[0x22BF7800]),
+        midi.UmpPacket(words=[0x22B17800]),
+    ]

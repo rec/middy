@@ -6,17 +6,17 @@ from tempfile import TemporaryDirectory
 from uuid import uuid4
 
 from middy import (
-    codecs,
     events,
-    file_io,
+    files,
     messages,
     midi,
+    midi1,
     tuning,
 )
 
 
 def connect(name: str, run_in_subprocess: bool) -> midi.Output:
-    client = midi.Output(run_in_subprocess=run_in_subprocess)
+    client = midi.Output(subprocess=run_in_subprocess)
     matches = [p for p in client.ports() if p.name == name]
     assert len(matches) == 1, "test-owned endpoint was not discovered uniquely"
     return client.connect(matches[0])
@@ -30,7 +30,7 @@ def respond(
 ) -> None:
     received = receiver.receive(timeout=3)
     assert isinstance(received, messages.Message), received
-    assert codecs.encode(received) == codecs.encode(request)
+    assert midi1.encode(received) == midi1.encode(request)
     # Keep nonmatching traffic observable without pretending it is a reply.
     output.send(messages.TimingClock())
     output.send(messages.SysEx(data=b"\x7d\x01"))
@@ -42,12 +42,8 @@ def exercise(run_in_subprocess: bool, directory: Path) -> None:
     suffix = uuid4().hex
     names = [f"middy-syx-{suffix}-{n}" for n in (1, 2)]
     with (
-        midi.Input(run_in_subprocess=run_in_subprocess).create_virtual(
-            names[0]
-        ) as receiver,
-        midi.Input(run_in_subprocess=run_in_subprocess).create_virtual(
-            names[1]
-        ) as peer,
+        midi.Input(subprocess=run_in_subprocess).create_virtual(names[0]) as receiver,
+        midi.Input(subprocess=run_in_subprocess).create_virtual(names[1]) as peer,
         connect(names[1], run_in_subprocess) as output,
         connect(names[0], run_in_subprocess) as peer_output,
         ThreadPoolExecutor(max_workers=1) as worker,
@@ -57,7 +53,7 @@ def exercise(run_in_subprocess: bool, directory: Path) -> None:
             messages.SysEx(data=b"\x7d" + bytes(range(128)) * 32),
         ]
         with (
-            midi.Input(run_in_subprocess=run_in_subprocess).create_virtual(
+            midi.Input(subprocess=run_in_subprocess).create_virtual(
                 names[0] + "-dump"
             ) as dump_input,
             connect(names[0] + "-dump", run_in_subprocess) as dump_output,
@@ -69,10 +65,10 @@ def exercise(run_in_subprocess: bool, directory: Path) -> None:
         assert delivery.result(timeout=4).sent_events == 2
         captured = [m for m in recording if isinstance(m, messages.SysEx)]
         capture_path = directory / f"capture-{run_in_subprocess}.syx"
-        with file_io.Writer(capture_path) as writer:
+        with files.Writer(capture_path) as writer:
             for m in captured:
                 writer.write(m)
-        expected = b"".join(codecs.encode(m) for m in messages_to_capture)
+        expected = b"".join(midi1.encode(m) for m in messages_to_capture)
         assert capture_path.read_bytes() == expected
 
         table = tuning.TuningTable(values=[tuning.NoChange() for _ in range(128)])
@@ -101,7 +97,7 @@ def exercise(run_in_subprocess: bool, directory: Path) -> None:
             ),
         ]
         for index, (request, value) in enumerate(cases):
-            wire = bytearray(codecs.encode(value))
+            wire = bytearray(midi1.encode(value))
             if index == 0:
                 wire[-2] ^= 1  # Original dump checksum status must survive saving.
             reply = messages.SysEx(data=wire[1:-1])
@@ -114,7 +110,7 @@ def exercise(run_in_subprocess: bool, directory: Path) -> None:
             assert result.status == "completed", result.reason
             assert result.request_sent and not result.uncertain_send
             assert result.ignored_events == 2
-            assert result.reply is not None and codecs.encode(result.reply) == wire
+            assert result.reply is not None and midi1.encode(result.reply) == wire
             assert result.decoded is not None
             assert result.decoded.checksum == (
                 tuning.ChecksumStatus.LegacyMismatch
@@ -137,7 +133,7 @@ def exercise(run_in_subprocess: bool, directory: Path) -> None:
         )
         received = peer.receive(timeout=1)
         assert isinstance(received, messages.Message)
-        assert codecs.encode(received) == codecs.encode(silent_request)
+        assert midi1.encode(received) == midi1.encode(silent_request)
         token = events.Cancellation()
         token.cancel()
         cancelled = tuning.Query(
@@ -151,7 +147,7 @@ def exercise(run_in_subprocess: bool, directory: Path) -> None:
     assert receiver.closed and peer.closed and output.closed and peer_output.closed
     print(
         "native SysEx capture and three MTS query formats passed: "
-        f"run_in_subprocess={run_in_subprocess}",
+        f"subprocess={run_in_subprocess}",
         flush=True,
     )
 

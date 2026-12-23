@@ -8,14 +8,17 @@ fn inserts_a_gap_after_each_generic_item_including_the_last() {
         with_gap(["a", "b"], gap).collect::<Vec<_>>(),
         [
             GapItem::Item("a"),
-            GapItem::Gap(gap),
+            GapItem::Rest(middy::Rest::new(gap)),
             GapItem::Item("b"),
-            GapItem::Gap(gap)
+            GapItem::Rest(middy::Rest::new(gap))
         ]
     );
     assert_eq!(
         with_gap([42], Duration::ZERO).collect::<Vec<_>>(),
-        [GapItem::Item(42), GapItem::Gap(Duration::ZERO)]
+        [
+            GapItem::Item(42),
+            GapItem::Rest(middy::Rest::new(Duration::ZERO))
+        ]
     );
     assert_eq!(with_gap(std::iter::empty::<u8>(), gap).count(), 0);
 }
@@ -30,7 +33,7 @@ fn source_advances_only_when_the_next_item_is_requested() {
     assert_eq!(consumed.get(), 1);
     assert_eq!(
         values.next(),
-        Some(GapItem::Gap(Duration::from_millis(100)))
+        Some(GapItem::Rest(middy::Rest::new(Duration::from_millis(100))))
     );
     assert_eq!(consumed.get(), 1);
     assert_eq!(values.next(), Some(GapItem::Item(1)));

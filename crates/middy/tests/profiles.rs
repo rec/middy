@@ -1,5 +1,5 @@
 use middy::messages::{AnyMessage, Command, PrimitiveMessage, SysEx};
-use middy::{codecs, controls, gm, mpe, timecode, universal};
+use middy::{controls, gm, midi1, mpe, timecode, universal};
 use std::collections::HashSet;
 
 #[test]
@@ -17,7 +17,7 @@ fn independent_vectors_preserve_expansion_order_and_primitive_wire_layouts() {
             .map(|v| u8::from_str_radix(v, 16).unwrap())
             .collect();
         let actual = match name {
-            "ProgramChange" => codecs::expand(
+            "ProgramChange" => midi1::expand(
                 &middy::messages::ProgramChange::new(v[3])
                     .and_then(|m| m.with_bank(0, 0))
                     .and_then(|m| m.with_bank(v[1], v[2]))
@@ -26,15 +26,13 @@ fn independent_vectors_preserve_expansion_order_and_primitive_wire_layouts() {
             )
             .unwrap()
             .iter()
-            .flat_map(|m| codecs::encode(m).unwrap())
+            .flat_map(|m| midi1::encode(m).unwrap())
             .collect(),
-            "ZoneConfiguration" => {
-                codecs::expand(&mpe::ZoneConfiguration::new(v[0], v[1]).unwrap())
-                    .unwrap()
-                    .iter()
-                    .flat_map(|m| codecs::encode(m).unwrap())
-                    .collect()
-            }
+            "ZoneConfiguration" => midi1::expand(&mpe::ZoneConfiguration::new(v[0], v[1]).unwrap())
+                .unwrap()
+                .iter()
+                .flat_map(|m| midi1::encode(m).unwrap())
+                .collect(),
             "Gm1On" => gm::GmMode::new(gm::Mode::Gm1, v[0])
                 .unwrap()
                 .encode()

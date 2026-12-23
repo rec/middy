@@ -13,7 +13,11 @@ from middy._resource import ResourceModel
 
 @pytest.mark.parametrize(
     "create",
-    [midi.Input, midi.Output, lambda: discovery.Poller(encoding="bytes")],
+    [
+        midi.Input,
+        midi.Output,
+        lambda: discovery.Poller(encoding=midi.Encoding.Midi1Bytes),
+    ],
 )
 def test_settings_roundtrip_creates_a_distinct_resource_without_runtime_state(
     create: Callable[[], ResourceModel],
@@ -60,7 +64,12 @@ def test_unit_values_and_iterable_channels_become_validated_fields() -> None:
         (lambda: midi.Input(event_limit="128"), "event_limit"),  # ty: ignore[invalid-argument-type]
         (lambda: midi.Output(channel=True), "channel"),
         (lambda: midi.Output(bpm="120 Hz"), "bpm"),
-        (lambda: discovery.Poller(encoding="bytes", port_limit=True), "port_limit"),
+        (
+            lambda: discovery.Poller(
+                encoding=midi.Encoding.Midi1Bytes, port_limit=True
+            ),
+            "port_limit",
+        ),
     ],
 )
 def test_invalid_settings_report_the_field_without_coercing_values(

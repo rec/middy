@@ -1,5 +1,6 @@
 //! Python routing surfaces; policies and admission are owned by the Rust core.
 use crate::files::{limit, os_error, Stream};
+use crate::packets::Encoding;
 use middy::routing;
 use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
@@ -18,7 +19,7 @@ impl Route {
         name: String,
         source: String,
         destination: String,
-        encoding: &str,
+        encoding: Encoding,
         channel: Option<u8>,
         group: Option<u8>,
         remap_channel: Option<u8>,
@@ -30,11 +31,7 @@ impl Route {
                 name,
                 source,
                 destination,
-                match encoding {
-                    "bytes" => middy::transport::Encoding::Bytes,
-                    "ump" => middy::transport::Encoding::Ump,
-                    _ => return Err(PyValueError::new_err("encoding must be bytes or ump")),
-                },
+                encoding.native(),
                 channel,
                 group,
                 remap_channel,
@@ -57,11 +54,8 @@ impl Route {
         self.value.destination()
     }
     #[getter]
-    fn encoding(&self) -> &str {
-        match self.value.encoding() {
-            middy::transport::Encoding::Bytes => "bytes",
-            middy::transport::Encoding::Ump => "ump",
-        }
+    fn encoding(&self) -> Encoding {
+        self.value.encoding().into()
     }
     #[getter]
     fn channel(&self) -> Option<u8> {
@@ -259,8 +253,8 @@ impl Preview {
         self.value.complete
     }
     #[getter]
-    fn problem(&self) -> Option<&str> {
-        self.value.problem.as_deref()
+    fn failure(&self) -> Option<&str> {
+        self.value.failure.as_deref()
     }
     #[getter]
     fn records(&self) -> u64 {

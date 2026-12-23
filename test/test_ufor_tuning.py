@@ -4,15 +4,12 @@ from fractions import Fraction
 
 import pytest
 from ufor import scala
+from ufor.tuning import Computed, FrequencyTable, IntervalPattern, RatioTable, Tuning
 
 from middy import (
-    Computed,
-    FrequencyTable,
-    IntervalPattern,
-    RatioTable,
-    Tuning,
-    codecs,
     messages,
+    midi,
+    midi1,
     tuning,
 )
 
@@ -105,7 +102,7 @@ def test_bulk_preserves_omitted_keys_and_missing_source_mappings() -> None:
             for i, p in enumerate(message.table.values)
             if i != 69
         )
-        encoded = codecs.encode(message)
+        encoded = midi1.encode(message)
         decoded = tuning.decode(messages.SysEx(data=encoded[1:-1]))
         assert decoded is not None and decoded.message == message
 
@@ -165,9 +162,7 @@ def test_partial_bulk_and_note_changes_preserve_unselected_keys() -> None:
     message = tuning.note_changes(result, device_id=1, program=0, realtime=True)[0]
     assert isinstance(message, tuning.NoteChange)
     assert [p.note for p in message.changes] == [69]
-    assert codecs.encode(message) == bytes.fromhex(
-        "F0 7F 01 08 02 00 01 45 45 00 00 F7"
-    )
+    assert midi1.encode(message) == bytes.fromhex("F0 7F 01 08 02 00 01 45 45 00 00 F7")
 
 
 def test_full_keyboard_builds_both_bulk_formats_and_bounded_note_batches() -> None:
@@ -191,7 +186,7 @@ def test_full_keyboard_builds_both_bulk_formats_and_bounded_note_batches() -> No
         assert [len(m.changes) for m in outgoing] == [127, 1]
         assert [p.note for m in outgoing for p in m.changes] == list(range(128))
         for message in outgoing:
-            encoded = codecs.encode(message)
+            encoded = midi1.encode(message)
             decoded = tuning.decode(messages.SysEx(data=encoded[1:-1]))
             assert decoded is not None and decoded.message == message
 
@@ -269,9 +264,9 @@ def test_bulk_dump_can_be_sent_as_sysex_with_library_broadcast(
         name="dump",
         bank=bank,
     )
-    wire = codecs.encode(dump)
+    wire = midi1.encode(dump)
     message = messages.SysEx(data=wire[1:-1])
-    output = Output(encoding="bytes")
+    output = Output(encoding=midi.Encoding.Midi1Bytes)
     output.send(message)
     assert output.take_packet() == wire
     output.close()

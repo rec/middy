@@ -49,8 +49,8 @@ impl CallbackBridge {
         self.callback.discarded()
     }
     #[getter]
-    fn last_message_time(&self) -> Option<f64> {
-        self.callback.last_message_time()
+    fn last_packet_time(&self) -> Option<f64> {
+        self.callback.last_packet_time()
     }
 
     #[getter]
@@ -100,7 +100,7 @@ impl Callback {
                 callable: Some(callable),
                 clock: Some(PyModule::import(py, "time")?.getattr("monotonic")?.unbind()),
                 result_types: Some(result_types.unbind()),
-                last_message_time: None,
+                last_packet_time: None,
                 accepting: true,
                 active: 0,
                 failure: None,
@@ -166,7 +166,7 @@ impl Callback {
                 .call0()
                 .and_then(|value| value.extract::<f64>())
             {
-                Ok(time) => self.recover(self.state.lock()).last_message_time = Some(time),
+                Ok(time) => self.recover(self.state.lock()).last_packet_time = Some(time),
                 Err(error) => {
                     error.write_unraisable(py, Some(callable));
                     return;
@@ -210,8 +210,8 @@ impl Callback {
         visit.call(&state.failure)
     }
 
-    pub fn last_message_time(&self) -> Option<f64> {
-        self.recover(self.state.lock()).last_message_time
+    pub fn last_packet_time(&self) -> Option<f64> {
+        self.recover(self.state.lock()).last_packet_time
     }
 
     pub fn retire(&self) {
@@ -278,7 +278,7 @@ struct DispatchState {
     callable: Option<Py<PyAny>>,
     clock: Option<Py<PyAny>>,
     result_types: Option<Py<PyTuple>>,
-    last_message_time: Option<f64>,
+    last_packet_time: Option<f64>,
     accepting: bool,
     active: usize,
     failure: Option<Py<PyAny>>,

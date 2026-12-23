@@ -6,7 +6,7 @@ use middy::{
     events::{Clock, Payload, Rational, Timestamp},
     events::{InputItem as Item, PacketDecoder as Decoder, StreamDiagnosticKind as DiagnosticKind},
     messages::{AnyMessage, NoteOn},
-    testing::PlaybackTestClock,
+    testing::ManualClock,
     transport::{Encoding, Packet},
 };
 use std::io::{self, Write};
@@ -43,21 +43,27 @@ fn event(ticks: i64) -> Payload {
 }
 #[test]
 fn completion_timestamps_and_spans_survive_realtime_and_running_status() {
-    let port = middy::PortInfo::new("Keyboard".into(), middy::Backend::CoreMidi, 1).unwrap();
-    let mut d = Decoder::new("s".into(), Encoding::Bytes, 1024)
+    let port =
+        middy::events::PortInfo::new("Keyboard".into(), middy::Backend::CoreMidi, 1).unwrap();
+    let mut d = Decoder::new("s".into(), Encoding::Midi1Bytes, 1024)
         .unwrap()
         .with_port(port);
     assert!(d
-        .feed(&Packet::Bytes(vec![0x90, 60]), &clock(), Some(10), Some(0))
+        .feed(&middy::ReceivedPacket {
+            packet: Packet::Bytes(vec![0x90, 60]),
+            clock: clock(),
+            timestamp_ns: Some(10),
+            sequence: Some(0)
+        })
         .unwrap()
         .is_empty());
     let out = d
-        .feed(
-            &Packet::Bytes(vec![0xf8, 100, 61, 101]),
-            &clock(),
-            Some(20),
-            Some(1),
-        )
+        .feed(&middy::ReceivedPacket {
+            packet: Packet::Bytes(vec![0xf8, 100, 61, 101]),
+            clock: clock(),
+            timestamp_ns: Some(20),
+            sequence: Some(1),
+        })
         .unwrap();
     assert_eq!(out.len(), 3);
     let Item::Message(e) = &out[1] else { panic!() };
@@ -83,11 +89,21 @@ fn completion_timestamps_and_spans_survive_realtime_and_running_status() {
 }
 #[test]
 fn gaps_protocol_errors_and_clock_changes_cannot_join_old_fragments() {
-    let mut d = Decoder::new("s".into(), Encoding::Bytes, 1024).unwrap();
-    d.feed(&Packet::Bytes(vec![0x90, 60]), &clock(), Some(1), Some(0))
-        .unwrap();
+    let mut d = Decoder::new("s".into(), Encoding::Midi1Bytes, 1024).unwrap();
+    d.feed(&middy::ReceivedPacket {
+        packet: Packet::Bytes(vec![0x90, 60]),
+        clock: clock(),
+        timestamp_ns: Some(1),
+        sequence: Some(0),
+    })
+    .unwrap();
     let out = d
-        .feed(&Packet::Bytes(vec![100]), &clock(), Some(2), Some(2))
+        .feed(&middy::ReceivedPacket {
+            packet: Packet::Bytes(vec![100]),
+            clock: clock(),
+            timestamp_ns: Some(2),
+            sequence: Some(2),
+        })
         .unwrap();
     assert!(matches!(&out[0],Item::Diagnostic(v)if v.kind==DiagnosticKind::Loss&&v.lost==1));
     assert!(out.iter().all(|v| !matches!(v, Item::Message(_))));
@@ -101,25 +117,40 @@ fn gaps_protocol_errors_and_clock_changes_cannot_join_old_fragments() {
     .unwrap()
     .with_transport(1, true);
     let out = d
-        .feed(&Packet::Bytes(vec![0x90, 60, 100]), &c, None, Some(3))
+        .feed(&middy::ReceivedPacket {
+            packet: Packet::Bytes(vec![0x90, 60, 100]),
+            clock: c,
+            timestamp_ns: None,
+            sequence: Some(3),
+        })
         .unwrap();
     assert!(matches!(&out[0],Item::Diagnostic(v)if v.kind==DiagnosticKind::ClockChange));
     let Item::Message(e) = &out[1] else { panic!() };
     assert!(e.timestamp().is_none());
     let mut d = Decoder::new("u".into(), Encoding::Ump, 1024).unwrap();
     assert!(d
-        .feed(&Packet::Ump(vec![0x40903c00]), &clock(), Some(4), Some(0))
+        .feed(&middy::ReceivedPacket {
+            packet: Packet::Ump(vec![0x40903c00]),
+            clock: clock(),
+            timestamp_ns: Some(4),
+            sequence: Some(0)
+        })
         .unwrap()
         .is_empty());
     let out = d
-        .feed(&Packet::Ump(vec![0xffff0000]), &clock(), Some(5), Some(1))
+        .feed(&middy::ReceivedPacket {
+            packet: Packet::Ump(vec![0xffff0000]),
+            clock: clock(),
+            timestamp_ns: Some(5),
+            sequence: Some(1),
+        })
         .unwrap();
     let Item::Message(e) = &out[0] else { panic!() };
     assert_eq!(e.span().unwrap().first_packet, 0);
 }
 #[test]
 fn scheduler_keeps_absolute_order_reports_lateness_and_stops_at_failure() {
-    let mut clock = PlaybackTestClock::new(7);
+    let mut clock = ManualClock::new(7);
     let mut sent = Vec::new();
     let report = playback::play(
         vec![Ok(event(100)), Ok(event(100)), Ok(event(120))].into_iter(),
@@ -161,7 +192,7 @@ fn scheduler_keeps_absolute_order_reports_lateness_and_stops_at_failure() {
             false,
         )
         .unwrap(),
-        &mut PlaybackTestClock::default(),
+        &mut ManualClock::default(),
         &Cancellation::default(),
         |_| {
             sent += 1;
@@ -179,7 +210,7 @@ fn scheduler_keeps_absolute_order_reports_lateness_and_stops_at_failure() {
     assert_eq!(failure.report.lateness.as_ref().unwrap().count(), 1);
     assert_eq!(sent, 2);
     let cancel = Cancellation::default();
-    let mut clock = PlaybackTestClock::default();
+    let mut clock = ManualClock::default();
     let report = playback::play(
         [Ok(event(0)), Ok(event(20))].into_iter(),
         playback::PlaybackPlan::new(
@@ -373,11 +404,11 @@ fn recording_reports_descriptor_exhaustion_in_its_incomplete_trailer() {
     let prefix: Vec<_> = reader.by_ref().map_while(Result::ok).collect();
     assert_eq!(prefix.len(), 129);
     assert_eq!(prefix[2], played);
-    let problem = reader.problem.unwrap();
-    assert!(problem.contains("incomplete capture"));
+    let failure = reader.failure.unwrap();
+    assert!(failure.contains("incomplete capture"));
     let failure = report.failure.as_deref().unwrap();
     assert!(failure.contains("descriptor count limit (128)"));
-    assert!(problem.contains(failure));
+    assert!(failure.contains(failure));
 }
 
 #[test]

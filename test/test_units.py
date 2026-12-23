@@ -8,17 +8,17 @@ from reccy.configuration import units
 
 from middy import (
     ci,
-    codecs,
     controls,
     events,
     messages,
     midi,
+    midi1,
     smf,
+    state,
     testing,
     timecode,
     tuning,
     ump,
-    universe,
 )
 from middy._cli import WatchPorts
 
@@ -85,7 +85,10 @@ def test_smf_tempo_conversion_preserves_event_ticks() -> None:
 
 def test_simulated_receive_accepts_seconds_and_packet_timestamps() -> None:
     source = testing.Input(
-        stream="test", encoding="bytes", byte_limit="1 KiB", sysex_limit="512 byte"
+        stream="test",
+        encoding=midi.Encoding.Midi1Bytes,
+        byte_limit="1 KiB",
+        sysex_limit="512 byte",
     )
     clock = events.Clock(identity="test")
     source.inject(b"\x90\x3c\x40", clock=clock, timestamp_ns="2 ms")
@@ -93,7 +96,7 @@ def test_simulated_receive_accepts_seconds_and_packet_timestamps() -> None:
 
 
 def test_encoded_units_retain_integral_ranges() -> None:
-    assert codecs.Decoder(sysex_limit="1 KiB").sysex_limit == 1024
+    assert midi1.Decoder(sysex_limit="1 KiB").sysex_limit == 1024
     assert ump.JrTimestamp(ticks="2 tick").ticks == 2
     assert controls.channel_coarse_tuning(
         channel=1, semitones="100 cents"
@@ -105,7 +108,7 @@ def test_encoded_units_retain_integral_ranges() -> None:
         == tuning.ScaleOffsets.from_cents(resolution=14, cents=[1.0] * 12).offsets
     )
     with pytest.raises(ValueError):
-        codecs.Decoder(sysex_limit="1 bit")
+        midi1.Decoder(sysex_limit="1 bit")
     with pytest.raises(ValueError):
         ump.tempo(group=1, bpm="1 ns / beat")
     with pytest.raises(ValueError):
@@ -203,7 +206,7 @@ def test_clock_mapping_retains_exact_time_and_dimensionless_rate_strings() -> No
 
 
 def test_universe_timestamps_convert_units_before_observation() -> None:
-    cache = universe.Universe(timecode_timeout="1 s")
+    cache = state.Tracker(timecode_timeout="1 s")
     cache.feed(messages.Start(), now_ns="1 ms")
     assert cache.poll(now_ns="2 ms") == []
     for value in ("1 beat", "1 ns / 3", "-1 ns"):

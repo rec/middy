@@ -41,7 +41,7 @@ fn unopened_diagnostics_survive_close_without_opening_native_clients() {
 fn high_level_raw_input_preserves_fragments_and_reports_queue_loss() {
     use middy::{events::InputItem, midi};
     let _fixture = enable_fixture();
-    for encoding in [Encoding::Bytes, Encoding::Ump] {
+    for encoding in [Encoding::Midi1Bytes, Encoding::Ump] {
         let name = format!("raw-input-{encoding:?}");
         let mut input = midi::Input::new()
             .raw()
@@ -66,8 +66,12 @@ fn high_level_raw_input_preserves_fragments_and_reports_queue_loss() {
             .into_iter()
             .find(|p| p.name() == name)
             .unwrap();
+        let endpoint = middy::topology::Endpoint::from_port(&port, "output").unwrap();
+        let info = middy::events::PortInfo::from_port(&port).unwrap();
+        assert_eq!(endpoint.name(), info.name);
+        assert_eq!(endpoint.encoding(), encoding);
         let output = output.connect(&port).unwrap();
-        let packet = if encoding == Encoding::Bytes {
+        let packet = if encoding == Encoding::Midi1Bytes {
             Packet::Bytes(vec![0x90, 60])
         } else {
             Packet::Ump(vec![0x40903c00, 0xc0000000])
@@ -82,7 +86,7 @@ fn high_level_raw_input_preserves_fragments_and_reports_queue_loss() {
             panic!("packet expected")
         };
         assert_eq!(first.packet, packet);
-        assert_eq!(first.sequence, 0);
+        assert_eq!(first.sequence, Some(0));
         assert!(first.timestamp_ns.is_some());
         let InputItem::Diagnostic(loss) = input
             .receive(Some(Duration::from_secs(1)), None)
@@ -100,7 +104,7 @@ fn high_level_raw_input_preserves_fragments_and_reports_queue_loss() {
         else {
             panic!("packet expected")
         };
-        assert_eq!(next.sequence, 2);
+        assert_eq!(next.sequence, Some(2));
         assert_eq!(next.clock, first.clock);
         input.close().unwrap();
         assert!(matches!(
@@ -138,7 +142,7 @@ fn high_level_callbacks_are_serial_guard_blocking_io_and_drain_on_close() {
         .create_virtual("high-level-callback")
         .unwrap();
     assert!(input.receive(Some(Duration::ZERO), None).is_err());
-    assert!(input.with_errors().next().unwrap().is_err());
+    assert!(input.items().next().unwrap().is_err());
     let output = Output::new(OutputOptions::default()).unwrap();
     let port = output
         .ports()
@@ -184,7 +188,7 @@ fn attached_recording_with_callbacks_retains_activity_and_marks_panics_incomplet
             .create_virtual(&name)
             .unwrap();
         input
-            .start(Some(&path), &midi::RecordingOptions::default())
+            .start_recording(Some(&path), &midi::RecordingOptions::default())
             .unwrap();
         let output = Output::new(OutputOptions::default()).unwrap();
         let port = output
@@ -208,9 +212,9 @@ fn attached_recording_with_callbacks_retains_activity_and_marks_panics_incomplet
             input.close().unwrap();
         }
         assert_eq!(input.recording_report().unwrap().complete, !panic);
-        let activity = input.last_message_time().unwrap();
+        let activity = input.last_packet_time().unwrap();
         assert!(activity >= start);
-        assert_eq!(input.last_message_time(), Some(activity));
+        assert_eq!(input.last_packet_time(), Some(activity));
         let mut reader =
             archive::Reader::new(std::fs::File::open(&path).unwrap(), 1_048_576, false).unwrap();
         let records: Vec<_> = reader.by_ref().map_while(Result::ok).collect();
@@ -336,7 +340,7 @@ fn high_level_callbacks_report_native_loss_during_silence_and_close_failure() {
 fn high_level_virtual_ports_preserve_messages_and_terminal_close() {
     use middy::{events::InputItem, messages::Message, midi};
     let _fixture = enable_fixture();
-    for encoding in [Encoding::Bytes, Encoding::Ump] {
+    for encoding in [Encoding::Midi1Bytes, Encoding::Ump] {
         for virtual_input in [true, false] {
             let name = format!("Clavier é 🎹-{encoding:?}-{virtual_input}");
             let mut input = midi::Input::new()
@@ -374,7 +378,7 @@ fn high_level_virtual_ports_preserve_messages_and_terminal_close() {
             let stream = input.stream().unwrap().to_owned();
             let clock = input.clock().unwrap().clone();
             let packet = match encoding {
-                Encoding::Bytes => Packet::Bytes(vec![0x90, 60, 100]),
+                Encoding::Midi1Bytes => Packet::Bytes(vec![0x90, 60, 100]),
                 Encoding::Ump => Packet::Ump(vec![0x40903c00, 0xc0000000]),
             };
             output.send(packet.clone()).unwrap();
@@ -417,7 +421,7 @@ fn high_level_virtual_ports_preserve_messages_and_terminal_close() {
 #[test]
 fn failed_discovery_returns_no_snapshot_and_allows_explicit_rediscovery() {
     let _fixture = enable_fixture();
-    for encoding in [Encoding::Bytes, Encoding::Ump] {
+    for encoding in [Encoding::Midi1Bytes, Encoding::Ump] {
         let name = format!("discovery-recovery-{encoding:?}");
         let input = Input::new(InputOptions {
             encoding,
@@ -470,7 +474,7 @@ fn compound_send_stops_at_each_failed_boundary_and_reports_known_progress() {
                 .unwrap(),
         ),
     ] {
-        let expected = middy::codecs::expand(&command).unwrap();
+        let expected = middy::midi1::expand(&command).unwrap();
         let total = expected.len();
         for accepted in 0..expected.len() {
             let name = format!("compound-failure-{accepted}");
@@ -496,7 +500,7 @@ fn compound_send_stops_at_each_failed_boundary_and_reports_known_progress() {
             let actual: Vec<_> = receiver.try_iter().collect();
             let expected: Vec<_> = expected[..accepted]
                 .iter()
-                .map(|m| Packet::Bytes(middy::codecs::encode(m).unwrap()))
+                .map(|m| Packet::Bytes(middy::midi1::encode(m).unwrap()))
                 .collect();
             assert_eq!(actual, expected);
             drop(output);
@@ -562,7 +566,7 @@ fn simultaneous_raw_and_compound_sends_do_not_interleave_command_messages() {
             }
         });
     });
-    let expected: Vec<_> = middy::codecs::expand(
+    let expected: Vec<_> = middy::midi1::expand(
         &middy::messages::ParameterSet::new(0, 128)
             .and_then(|m| m.with_resolution(14))
             .and_then(|m| m.with_channel(1))
@@ -570,7 +574,7 @@ fn simultaneous_raw_and_compound_sends_do_not_interleave_command_messages() {
     )
     .unwrap()
     .iter()
-    .map(|m| Packet::Bytes(middy::codecs::encode(m).unwrap()))
+    .map(|m| Packet::Bytes(middy::midi1::encode(m).unwrap()))
     .collect();
     let mut received = received.lock().unwrap().clone().into_iter().peekable();
     let mut commands = 0;
@@ -595,7 +599,7 @@ fn simultaneous_raw_and_compound_sends_do_not_interleave_command_messages() {
 fn ffi_round_trip_preserves_bytes_ump_clocks_and_client_ownership() {
     let _fixture = enable_fixture();
     for (encoding, packet) in [
-        (Encoding::Bytes, Packet::Bytes(vec![0x90, 60, 100])),
+        (Encoding::Midi1Bytes, Packet::Bytes(vec![0x90, 60, 100])),
         (Encoding::Ump, Packet::Ump(vec![0x40903c00, 0xc0000000])),
     ] {
         for timestamps in [TimestampMode::Absolute, TimestampMode::Off] {
@@ -652,7 +656,7 @@ fn ffi_round_trip_preserves_bytes_ump_clocks_and_client_ownership() {
 #[test]
 fn ffi_input_connect_and_virtual_output_use_cloned_source_metadata() {
     let _fixture = enable_fixture();
-    for encoding in [Encoding::Bytes, Encoding::Ump] {
+    for encoding in [Encoding::Midi1Bytes, Encoding::Ump] {
         let options = InputOptions {
             encoding,
             ..InputOptions::default()
@@ -678,7 +682,7 @@ fn ffi_input_connect_and_virtual_output_use_cloned_source_metadata() {
                 sender.send(packet).unwrap();
             })
             .unwrap();
-        let packet = if encoding == Encoding::Bytes {
+        let packet = if encoding == Encoding::Midi1Bytes {
             Packet::Bytes(vec![0x90, 60, 100])
         } else {
             Packet::Ump(vec![0x40903c00, 0xc0000000])

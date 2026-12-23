@@ -4,12 +4,12 @@ from secrets import randbelow
 from time import monotonic_ns
 from uuid import uuid4
 
-from middy import ci, codecs, messages, midi, ump
+from middy import ci, messages, midi, midi1, ump
 
 
 def dispatch(session: ci.Session, action: ci.Action, output: midi.Output) -> None:
     assert action.route.group is not None
-    wire = codecs.encode(action.message)
+    wire = midi1.encode(action.message)
     try:
         for p in ump.packetize_sysex7(
             messages.SysEx(wire[1:-1], group=action.route.group)

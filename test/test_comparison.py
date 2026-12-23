@@ -98,7 +98,7 @@ def test_differences_are_bounded_but_both_trailers_are_checked() -> None:
     a = take("s", "c", 0).getvalue()
     report = inspection.compare_files(BytesIO(a[:-1]), BytesIO(a), format="archive")
     assert not report.equal and not report.left_complete and report.right_complete
-    assert "truncated" in str(report.left_problem)
+    assert "truncated" in str(report.left_failure)
     report = inspection.compare_files(
         BytesIO(b"bad"), BytesIO(b"bad"), format="archive"
     )

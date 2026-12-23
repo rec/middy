@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicIsize, Ordering};
 use middy::controls::ParameterFamily;
 use middy::events::Payload;
 use middy::messages::{AnyMessage, Command, ControlChange, NoteOn, ParameterSet, ProgramChange};
-use middy::universe::{CacheOptions, Retention, Universe};
+use middy::state::{Retention, RetentionOptions, Tracker};
 
 struct Counted;
 static BYTES: AtomicIsize = AtomicIsize::new(0);
@@ -32,7 +32,7 @@ static ALLOCATOR: Counted = Counted;
 
 fn retained(retention: Retention, workload: u8) -> isize {
     let before = BYTES.load(Ordering::Relaxed);
-    let mut cache = Universe::new(CacheOptions {
+    let mut cache = Tracker::new(RetentionOptions {
         default: retention,
         ..Default::default()
     });
@@ -83,7 +83,7 @@ fn retained(retention: Retention, workload: u8) -> isize {
             )
             .unwrap();
     }
-    let used = BYTES.load(Ordering::Relaxed) - before + std::mem::size_of::<Universe>() as isize;
+    let used = BYTES.load(Ordering::Relaxed) - before + std::mem::size_of::<Tracker>() as isize;
     drop(cache);
     used
 }

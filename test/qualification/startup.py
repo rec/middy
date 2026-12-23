@@ -8,12 +8,12 @@ from time import perf_counter_ns, process_time_ns
 def main() -> None:
     start = perf_counter_ns()
     cpu = process_time_ns()
-    from middy import archive, ci, codecs, messages, midi, tuning, ump
+    from middy import archive, ci, messages, midi, midi1, tuning, ump
 
     elapsed = perf_counter_ns() - start
     cpu_elapsed = process_time_ns() - cpu
     # Keep imports observable without opening a transport client.
-    assert all((archive, ci, codecs, messages, midi, tuning, ump))
+    assert all((archive, ci, midi1, messages, midi, tuning, ump))
     peak_rss = None
     if sys.platform != "win32":
         import resource

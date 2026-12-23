@@ -45,7 +45,7 @@ def test_interpreters_require_reset_between_anonymous_and_named_sources(
     )
     assert result.value.resolution == 14
 
-    decoder = events.PacketDecoder(stream="keyboard", encoding=midi.Encoding.Bytes)
+    decoder = events.PacketDecoder(stream="keyboard", encoding=midi.Encoding.Midi1Bytes)
     loss = decoder.loss(lost=3, reason="known loss")
     interpreter.feed(prefix.replace(stream="keyboard"))
     reported = interpreter.feed(loss)[0].value
@@ -133,7 +133,7 @@ def test_inactive_parameter_selectors_retain_their_contributor_times() -> None:
         observation.first_timestamp is not None
         and observation.first_timestamp.ticks == 50
     )
-    decoder = events.PacketDecoder(stream="s", encoding=midi.Encoding.Bytes)
+    decoder = events.PacketDecoder(stream="s", encoding=midi.Encoding.Midi1Bytes)
     interpreter.feed(decoder.loss(lost=1, reason="known loss"))
     assert interpreter.parameter_state(1, controls.ParameterFamily.Nrpn, 131) is None
     assert interpreter.parameter_state(1, controls.ParameterFamily.Nrpn, 132) is None
@@ -205,7 +205,7 @@ def test_group_selection_and_reported_loss_cannot_mix_control_state() -> None:
         )
         == []
     )
-    decoder = events.PacketDecoder(stream="s", encoding=midi.Encoding.Bytes)
+    decoder = events.PacketDecoder(stream="s", encoding=midi.Encoding.Midi1Bytes)
     loss = decoder.loss(lost=1, reason="known loss")
     view.feed(loss)
     observation = view.feed(

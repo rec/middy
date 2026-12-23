@@ -9,7 +9,9 @@ from ._routing_cli import configured_routes, routing_data
 
 
 def run_patch(config: Patch) -> int:
-    encoding = midi.Encoding.Bytes if config.encoding == "bytes" else midi.Encoding.Ump
+    encoding = (
+        midi.Encoding.Midi1Bytes if config.encoding == "bytes" else midi.Encoding.Ump
+    )
     backend = None if config.backend is None else getattr(midi.Backend, config.backend)
     router: routing.Router | None = None
     connection: midi.Input | None = None
@@ -23,7 +25,7 @@ def run_patch(config: Patch) -> int:
                 client = midi.Output(
                     encoding=encoding,
                     backend=backend,
-                    run_in_subprocess=config.run_in_subprocess,
+                    subprocess=config.run_in_subprocess,
                     subprocess_worker=config.subprocess_worker,
                     subprocess_executable=config.subprocess_executable,
                 )
@@ -32,7 +34,7 @@ def run_patch(config: Patch) -> int:
             client_input = midi.Input(
                 encoding=encoding,
                 backend=backend,
-                run_in_subprocess=config.run_in_subprocess,
+                subprocess=config.run_in_subprocess,
                 subprocess_worker=config.subprocess_worker,
                 subprocess_executable=config.subprocess_executable,
                 event_limit=config.event_limit,
@@ -53,12 +55,6 @@ def run_patch(config: Patch) -> int:
             router.stop("interrupted with pending deliveries")
     except (
         midi.MidiError,
-        midi.StateError,
-        midi.CallbackThreadError,
-        midi.NativePanicError,
-        midi.ResourceError,
-        midi.WorkerError,
-        midi.WorkerTimeoutError,
         OSError,
         ValueError,
         ExceptionGroup,

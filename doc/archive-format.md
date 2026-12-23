@@ -8,11 +8,15 @@ import middy as md
 
 source = md.Input()
 port, = source.ports()
-md.write(source.connect(port).record('10 s'), 'rec.middy')
+capture = source.connect(port).record('10 s')
+md.write(capture, 'rec.middy')
 
 # later
 md.Output().send(md.Reader('rec.middy'))
 ```
+
+The capture contains the records and the final recording report, available as
+`capture.records` and `capture.report`.
 
 With several inputs, replace the port selection with a unique match.
 
@@ -32,9 +36,9 @@ import middy as md
 source = md.Input()
 port, = source.ports()
 with source.connect(port):
-    source.start('concert.middy')
+    source.start_recording('concert.middy')
     input('Press Enter to stop')
-    report = source.stop()
+    report = source.stop_recording()
     if not report.complete or report.gap_records:
         print(report.failure, report.gap_records)
 ```

@@ -2,7 +2,7 @@
 use crate::messages::Message;
 use crate::{
     events::{Clock, Payload, Rational, Timestamp},
-    file_io::invalid,
+    files::invalid,
 };
 use std::fmt;
 use std::io;
@@ -265,7 +265,7 @@ impl Report {
 }
 #[derive(Debug)]
 pub enum Cause<E> {
-    Input(io::Error),
+    Source(io::Error),
     Send(E),
     Cleanup {
         error: E,
@@ -290,7 +290,7 @@ impl<E: fmt::Display> fmt::Display for Failure<E> {
 impl<E: fmt::Display> fmt::Display for Cause<E> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Input(error) => error.fmt(f),
+            Self::Source(error) => error.fmt(f),
             Self::Send(error) => error.fmt(f),
             Self::Cleanup { error, trigger } => {
                 if let Some(trigger) = trigger {
@@ -304,7 +304,7 @@ impl<E: fmt::Display> fmt::Display for Cause<E> {
 impl<E: std::error::Error + 'static> std::error::Error for Failure<E> {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         Some(match &self.cause {
-            Cause::Input(e) => e,
+            Cause::Source(e) => e,
             Cause::Send(e) | Cause::Cleanup { error: e, .. } => e,
         })
     }
@@ -332,11 +332,11 @@ pub fn play<E>(
         };
         let event = event.map_err(|e| Failure {
             report: report.clone(),
-            cause: Cause::Input(e),
+            cause: Cause::Source(e),
         })?;
         let planned = planner.deadline(&event).map_err(|e| Failure {
             report: report.clone(),
-            cause: Cause::Input(e),
+            cause: Cause::Source(e),
         })?;
         let Some(lateness) = report
             .wait(clock, planned.delay_ns, cancel, |c, d, token| {
@@ -344,7 +344,7 @@ pub fn play<E>(
             })
             .map_err(|e| Failure {
                 report: report.clone(),
-                cause: Cause::Input(e),
+                cause: Cause::Source(e),
             })?
         else {
             return Ok(report);
@@ -361,7 +361,7 @@ pub fn play<E>(
             )
             .map_err(|error| Failure {
                 report: report.clone(),
-                cause: Cause::Input(error),
+                cause: Cause::Source(error),
             })?;
     }
 }

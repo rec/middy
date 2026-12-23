@@ -4,7 +4,7 @@ pub use crate::comparison::{
 };
 pub use crate::inspection_timing::{TimingDiagnostic, TimingSegment};
 use crate::messages::Message;
-use crate::{archive, clip, events, file_io, messages, smf, ump};
+use crate::{archive, clip, events, files, messages, smf, ump};
 use std::collections::BTreeMap;
 use std::io::{self, BufReader, Read};
 
@@ -16,14 +16,14 @@ pub enum Format {
     Clip,
 }
 
-/// Counts describe successfully decoded records before the first problem.
+/// Counts describe successfully decoded records before the first failure.
 /// Completion does not certify lossless capture, device support or safe replay.
 #[derive(Clone, Debug, Default)]
 pub struct Report {
     timing: crate::inspection_timing::Timing,
     notes: crate::notes::Tracker,
     complete: bool,
-    problem: Option<String>,
+    failure: Option<String>,
     records: u64,
     message_counts: BTreeMap<&'static str, u64>,
     clocks: Vec<events::Clock>,
@@ -43,8 +43,8 @@ impl Report {
     pub fn complete(&self) -> bool {
         self.complete
     }
-    pub fn problem(&self) -> &Option<String> {
-        &self.problem
+    pub fn failure(&self) -> &Option<String> {
+        &self.failure
     }
     pub fn records(&self) -> u64 {
         self.records
@@ -132,6 +132,7 @@ impl Observer {
             ));
         }
         let report = Report {
+            notes: crate::notes::Tracker::new(detail_limit)?,
             clocks: vec![clock.clone()],
             streams: vec![archive::Record::Stream {
                 id: stream.clone(),
@@ -150,7 +151,7 @@ impl Observer {
     pub fn feed(&mut self, item: &crate::live::Item) -> io::Result<()> {
         if let crate::live::Item::Message(e) = item {
             if e.stream().is_none() {
-                return Err(crate::file_io::invalid(
+                return Err(crate::files::invalid(
                     0,
                     "observation requires a source identity",
                 ));
@@ -192,7 +193,7 @@ impl Observer {
                     kind,
                     self.detail_limit,
                 );
-                self.report.notes.boundary(&self.stream, self.detail_limit);
+                self.report.notes.invalidate(&self.stream);
             }
         }
         Ok(())
@@ -200,7 +201,7 @@ impl Observer {
     /// Asynchronous counters can overlap sequence gaps. Reset without adding
     /// their counts to sequence-derived lost_events a second time.
     pub fn loss_counter_changed(&mut self) {
-        self.report.notes.boundary(&self.stream, self.detail_limit);
+        self.report.notes.invalidate(&self.stream);
         self.report.timing.boundary(
             &self.stream,
             self.report.records,
@@ -226,7 +227,10 @@ pub fn inspect<R: Read>(
             "payload and detail limits must be positive",
         ));
     }
-    let mut report = Report::default();
+    let mut report = Report {
+        notes: crate::notes::Tracker::new(detail_limit)?,
+        ..Report::default()
+    };
     let result = report.scan(
         BufReader::new(source),
         format,
@@ -242,7 +246,7 @@ pub fn inspect<R: Read>(
                 io::ErrorKind::InvalidData | io::ErrorKind::Unsupported
             ) =>
         {
-            report.problem = Some(e.to_string());
+            report.failure = Some(e.to_string());
         }
         Err(e) => return Err(e),
     }
@@ -277,14 +281,14 @@ impl Report {
                             self.observe_event(&e, clock.as_deref(), detail_limit);
                         }
                         archive::Record::Gap { stream, lost, .. } => {
-                            self.notes.boundary(&stream, detail_limit);
+                            self.notes.invalidate(&stream);
                             self.timing
                                 .boundary(&stream, self.records - 1, "gap", detail_limit);
                             self.gap_records += 1;
                             self.lost_events += u128::from(lost);
                         }
                         archive::Record::Discontinuity { stream, .. } => {
-                            self.notes.boundary(&stream, detail_limit);
+                            self.notes.invalidate(&stream);
                             self.discontinuities += 1;
                             self.timing.boundary(
                                 &stream,
@@ -317,11 +321,10 @@ impl Report {
                     match event.record {
                         smf::Record::Message(v) => {
                             self.count(midi1_kind(&v));
-                            self.notes.feed(
+                            self.notes.observe(
                                 &format!("track:{}", event.track),
                                 &events::Payload::Message(v),
                                 Some("smf_ticks"),
-                                detail_limit,
                             );
                         }
                         smf::Record::SysEx { .. } => self.count("SysExFragment"),
@@ -331,7 +334,7 @@ impl Report {
                 }
             }
             Format::Syx => {
-                for record in file_io::syx::Reader::new(source, limit)? {
+                for record in files::syx::Reader::new(source, limit)? {
                     record?;
                     self.records += 1;
                     self.count("SysEx");
@@ -350,7 +353,7 @@ impl Report {
                         events::Payload::Command(v) => self.count(command_kind(v)),
                     }
                     self.notes
-                        .feed("clip", &entry.message, Some("clip_ticks"), detail_limit);
+                        .observe("clip", &entry.message, Some("clip_ticks"));
                     self.timing.observe(
                         "clip",
                         Some("clip_ticks"),
@@ -376,8 +379,7 @@ impl Report {
         detail_limit: usize,
     ) {
         let clock = e.timestamp().map(|t| t.clock.identity()).or(default_clock);
-        self.notes
-            .feed(e.stream().unwrap_or_default(), e, clock, detail_limit);
+        self.notes.observe(e.stream().unwrap_or_default(), e, clock);
         self.timing.observe(
             e.stream().unwrap_or_default(),
             clock,
@@ -483,7 +485,7 @@ pub struct MonitorOptions {
 impl Default for MonitorOptions {
     fn default() -> Self {
         Self {
-            encoding: crate::transport::Encoding::Bytes,
+            encoding: crate::transport::Encoding::Midi1Bytes,
             types: Vec::new(),
             channel: None,
             group: None,
@@ -532,7 +534,7 @@ impl Monitor {
             .into_iter()
             .flatten()
             .any(|v| !(1..=16).contains(&v))
-            || options.encoding == crate::transport::Encoding::Bytes && options.group.is_some()
+            || options.encoding == crate::transport::Encoding::Midi1Bytes && options.group.is_some()
         {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -540,7 +542,7 @@ impl Monitor {
             ));
         }
         let interpret =
-            options.encoding == crate::transport::Encoding::Bytes || options.group.is_some();
+            options.encoding == crate::transport::Encoding::Midi1Bytes || options.group.is_some();
         Ok(Self {
             observer: Observer::new(stream, clock, options.detail_limit)?,
             controls: interpret
@@ -622,7 +624,7 @@ impl Monitor {
             }
         }
     }
-    pub fn counter(&mut self, total: u64) -> Option<MonitorEntry> {
+    pub fn observe_drops(&mut self, total: u64) -> Option<MonitorEntry> {
         if total <= self.transport_drops {
             return None;
         }
@@ -691,7 +693,7 @@ pub fn run_with(
                 monitor.interrupted = true;
                 break;
             }
-            if let Some(entry) = monitor.counter(receiver.dropped_packets()?) {
+            if let Some(entry) = monitor.observe_drops(receiver.dropped_packets()?) {
                 callback(&entry)?;
             }
             receiver.check_monitor()?;
@@ -714,7 +716,7 @@ pub fn run_with(
     })();
     let final_counter = receiver
         .dropped_packets()
-        .map(|total| monitor.counter(total));
+        .map(|total| monitor.observe_drops(total));
     if let Some(delivery) = delivery {
         monitor.delivery = Some(delivery.snapshot(clock.now_ns())?);
     }
@@ -845,8 +847,8 @@ mod monitor_tests {
             panic!("expected note")
         };
         assert_eq!(note_state[0].notes[0].released, 1);
-        assert!(monitor.counter(2).is_some());
-        assert!(monitor.counter(2).is_none());
+        assert!(monitor.observe_drops(2).is_some());
+        assert!(monitor.observe_drops(2).is_none());
         let report = monitor.snapshot();
         assert_eq!(report.filtered, 1);
         assert!(report.inspection.note_state().channels[0].uncertain);

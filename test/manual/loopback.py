@@ -21,8 +21,8 @@ from middy.events import ReceivedPacket
 @pytest.fixture(params=[True, False], autouse=True)
 def isolation(request: pytest.FixtureRequest) -> Iterator[bool]:
     with (
-        patch.object(midi, "Input", partial(Input, run_in_subprocess=request.param)),
-        patch.object(midi, "Output", partial(Output, run_in_subprocess=request.param)),
+        patch.object(midi, "Input", partial(Input, subprocess=request.param)),
+        patch.object(midi, "Output", partial(Output, subprocess=request.param)),
     ):
         yield request.param
 
@@ -44,7 +44,7 @@ class Collector:
 
 
 @pytest.mark.parametrize("direction", ["input", "output"])
-@pytest.mark.parametrize("encoding", [midi.Encoding.Bytes, midi.Encoding.Ump])
+@pytest.mark.parametrize("encoding", [midi.Encoding.Midi1Bytes, midi.Encoding.Ump])
 @pytest.mark.parametrize(
     "timestamps", [midi.TimestampMode.Absolute, midi.TimestampMode.Off]
 )
@@ -67,7 +67,7 @@ def test_virtual_loopback_preserves_raw_packets_and_clock_metadata(
             incoming = stack.enter_context(source.connect(port, receiver))
         data = (
             b"\x90\x3c\x7f"
-            if encoding == midi.Encoding.Bytes
+            if encoding == midi.Encoding.Midi1Bytes
             else midi.UmpPacket(words=[0x40903C00, 0xFFFFFFFF])
         )
         outgoing.send(data)

@@ -10,14 +10,12 @@ from middy import archive, events, messages, midi
 
 def exercise(run_in_subprocess: bool, destination: Path) -> None:
     name = f"middy-typed-test-{uuid4().hex}"
-    with midi.Input(run_in_subprocess=run_in_subprocess).create_virtual(
-        name
-    ) as receiver:
-        sender = midi.Output(run_in_subprocess=run_in_subprocess)
+    with midi.Input(subprocess=run_in_subprocess).create_virtual(name) as receiver:
+        sender = midi.Output(subprocess=run_in_subprocess)
         matches = [p for p in sender.ports() if p.name == name]
         assert len(matches) == 1, "test-owned endpoint was not discovered uniquely"
         with sender.connect(matches[0]) as output:
-            receiver.start(destination, metrics=True)
+            receiver.start_recording(destination, metrics=True)
             notes = [
                 messages.NoteOn(channel=1, note=60, velocity=1),
                 messages.NoteOff(channel=1, note=60, velocity=0),
@@ -27,7 +25,7 @@ def exercise(run_in_subprocess: bool, destination: Path) -> None:
             received = [receiver.receive(timeout=3) for _ in notes]
             assert all(isinstance(e, messages.Message) for e in received), received
             assert [e for e in received if isinstance(e, messages.Message)] == notes
-            report = receiver.stop()
+            report = receiver.stop_recording()
             assert report.complete and report.gap_records == 0, report.failure
             pressure = report.pressure
             assert pressure is not None and pressure.accepted_records == 2
@@ -67,7 +65,7 @@ def exercise(run_in_subprocess: bool, destination: Path) -> None:
             assert not waiter.is_alive() and len(failures) == 1
     print(
         "typed capture/replay metrics and cancellation passed: "
-        f"run_in_subprocess={run_in_subprocess}"
+        f"subprocess={run_in_subprocess}"
     )
 
 

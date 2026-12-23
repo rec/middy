@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from middy import codecs, controls, gm, messages, mpe, timecode
+from middy import controls, gm, messages, midi1, mpe, timecode
 
 
 def test_extended_sysex_preserves_unknown_ids_order_and_mixed_endianness() -> None:
@@ -54,13 +54,13 @@ def test_extended_sysex_preserves_unknown_ids_order_and_mixed_endianness() -> No
     for (v, wire), expected in zip(values, expected_values[:4], strict=True):
         assert bytes.fromhex(wire) == expected
         assert isinstance(v, messages.Message)
-        assert codecs.encode(v) == expected
+        assert midi1.encode(v) == expected
         assert gm.decode(messages.SysEx(data=expected[1:-1])) == v
         assert v.replace() == v
         assert hash(v.replace()) == hash(v)
         with pytest.raises(AttributeError):
             v.device_id = 0  # ty: ignore[invalid-assignment]
-    assert codecs.encode(
+    assert midi1.encode(
         gm.reverb_parameter(device_id=1, parameter=1, value=64)
     ) == bytes.fromhex("f0 7f 01 04 05 01 01 01 02 01 01 40 f7")
     assert gm.chorus_parameter(device_id=1, parameter=4, value=127).slot_path == (258,)
@@ -81,7 +81,7 @@ def test_extended_sysex_preserves_unknown_ids_order_and_mixed_endianness() -> No
         device_id=1, channel=1, note=1, entries=entries, max_entries=1025
     )
     assert large.replace() == large
-    raw = messages.SysEx(data=codecs.encode(large)[1:-1])
+    raw = messages.SysEx(data=midi1.encode(large)[1:-1])
     with pytest.raises(ValueError):
         gm.decode(raw)
     assert gm.decode(raw, max_entries=1025) == large

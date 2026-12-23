@@ -1,12 +1,16 @@
 //! Convenient caller-thread output with exact sequence timing and scoped cleanup.
-use crate::codecs::{DecodeItem, Decoder};
 use crate::events::{Payload, Rational};
+#[cfg(test)]
+use crate::messages::Beats;
 use crate::messages::{self, AnyCommand, AnyMessage, Command, Message, PrimitiveMessage};
-use crate::messages::{Beats, Chord, Note, NoteDuration, Rest};
+use crate::messages::{Chord, Note, Rest};
+use crate::midi1::{DecodeItem, Decoder};
 use crate::playback::{Cancellation, MonotonicClock, PlaybackClock};
 use crate::transport::{self, Encoding, Packet, Port};
 use std::collections::BTreeMap;
 use std::io::{self, Write};
+use std::sync::{Arc, Mutex};
+#[cfg(test)]
 use std::time::Duration;
 #[path = "output_group.rs"]
 mod group;
@@ -56,7 +60,7 @@ pub const DEFAULT_SEQUENCE_LIMIT: usize = 65_536;
 pub const DEFAULT_SEQUENCE_BYTE_LIMIT: usize = 64 * 1024 * 1024;
 
 /// One element of a heterogeneous output sequence. `From` conversions allow
-/// notes, rests, messages, packets, Duration and Beats to be passed directly.
+/// notes, rests, messages and packets to be passed directly.
 #[derive(Clone, Debug)]
 pub enum OutputValue {
     Message(Payload),
@@ -64,7 +68,7 @@ pub enum OutputValue {
     Note(Note),
     Chord(Chord),
     Rest(Rest),
-    Wait(NoteDuration),
+
     Record(crate::archive::Record),
 }
 
@@ -113,14 +117,14 @@ impl<T: OutputItem> OutputItem for crate::events::GapItem<T> {
     fn output_item(self) -> io::Result<OutputValue> {
         match self {
             Self::Item(i) => i.output_item(),
-            Self::Gap(gap) => Ok(OutputValue::Wait(gap.into())),
+            Self::Rest(rest) => Ok(OutputValue::Rest(rest)),
         }
     }
 }
-impl OutputItem for io::Result<crate::file_io::Record> {
+impl OutputItem for io::Result<crate::files::Record> {
     fn output_item(self) -> io::Result<OutputValue> {
         match self? {
-            crate::file_io::Record::Archive(record) => Ok(OutputValue::Record(record)),
+            crate::files::Record::Archive(record) => Ok(OutputValue::Record(record)),
             _ => Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "use Reader::timed for MIDI-file playback",
@@ -197,6 +201,22 @@ impl Default for Output {
     }
 }
 impl Output {
+    pub(crate) fn testing(
+        encoding: Encoding,
+        sink: Arc<Mutex<crate::testing::PacketOutput>>,
+        clock: crate::testing::ManualClock,
+    ) -> Self {
+        let mut output = Self::new();
+        output.options.encoding = encoding;
+        output.connection = Some(Connection::Test(sink));
+        output.clock = Box::new(clock);
+        output
+    }
+
+    pub(crate) fn set_test_clock(&mut self, clock: crate::testing::ManualClock) {
+        self.clock = Box::new(clock);
+    }
+
     /// Construction opens no ports and creates no transport workers.
     pub fn new() -> Self {
         Self {
@@ -265,7 +285,7 @@ impl Output {
         self.port = Some(patterns);
         Ok(self)
     }
-    pub fn with_run_in_subprocess(mut self, enabled: bool) -> crate::midi::Result<Self> {
+    pub fn with_subprocess(mut self, enabled: bool) -> crate::midi::Result<Self> {
         if self.client.is_some() || self.connection.is_some() || self.closed {
             return Err(invalid("configure subprocess before discovery or connection").into());
         }
@@ -360,7 +380,7 @@ impl Output {
             transport::ensure_control_thread()
                 .map_err(|e| Cause::Send(crate::midi::Error::Transport(e)))?;
             if self.closed {
-                return Err(Cause::Input(invalid("output is closed")));
+                return Err(Cause::Source(invalid("output is closed")));
             }
             let cancel = &options.cancel;
             if cancel.cancelled() {
@@ -414,7 +434,7 @@ impl Output {
                     }
                     continue;
                 };
-                let first = first.map_err(Cause::Input)?;
+                let first = first.map_err(Cause::Source)?;
                 let timed = timestamps
                     && matches!(&first, OutputValue::Message(m) if m.timestamp().is_some());
                 if timed {
@@ -428,8 +448,8 @@ impl Output {
                         .expect("timestamped message");
                     let mut planner =
                         Planner::new(origin, options.mappings.clone(), options.allow_rounding)
-                            .map_err(Cause::Input)?;
-                    self.prepare_message(first.clone()).map_err(Cause::Input)?;
+                            .map_err(Cause::Source)?;
+                    self.prepare_message(first.clone()).map_err(Cause::Source)?;
                     self.open().map_err(|e| Cause::Send(e.into()))?;
                     let start = *origin_ns.get_or_insert_with(|| self.clock.now_ns());
                     let mut duration = Rational::from(0);
@@ -438,17 +458,17 @@ impl Output {
                             report.cancelled = true;
                             break;
                         }
-                        let OutputValue::Message(message) = value.map_err(Cause::Input)? else {
+                        let OutputValue::Message(message) = value.map_err(Cause::Source)? else {
                             unreachable!("source timing checked before dispatch");
                         };
-                        let planned = planner.deadline(&message).map_err(Cause::Input)?;
+                        let planned = planner.deadline(&message).map_err(Cause::Source)?;
                         duration = Rational::new(i128::from(planned.delay_ns), 1_000_000_000)
-                            .map_err(Cause::Input)?;
+                            .map_err(Cause::Source)?;
                         let offset = elapsed
                             .checked_add(duration)
                             .and_then(nanoseconds)
-                            .map_err(Cause::Input)?;
-                        let prepared = self.prepare_message(message).map_err(Cause::Input)?;
+                            .map_err(Cause::Source)?;
+                        let prepared = self.prepare_message(message).map_err(Cause::Source)?;
                         if !self.emit(
                             start,
                             (
@@ -464,10 +484,12 @@ impl Output {
                         }
                     }
                     report.cancelled |= cancel.cancelled();
-                    elapsed = elapsed.checked_add(duration).map_err(Cause::Input)?;
+                    elapsed = elapsed.checked_add(duration).map_err(Cause::Source)?;
                 } else {
                     let ordinary = std::iter::once(Ok(first)).chain(values);
-                    let plan = self.prepare(ordinary, &mut elapsed).map_err(Cause::Input)?;
+                    let plan = self
+                        .prepare(ordinary, &mut elapsed)
+                        .map_err(Cause::Source)?;
                     if cancel.cancelled() {
                         report.cancelled = true;
                         break;
@@ -480,7 +502,7 @@ impl Output {
                     // Validate the final absolute deadline before this sequence sends.
                     start
                         .checked_add(end)
-                        .ok_or_else(|| Cause::Input(invalid("sequence deadline overflow")))?;
+                        .ok_or_else(|| Cause::Source(invalid("sequence deadline overflow")))?;
                     for event in plan {
                         if !self.emit(start, event, cancel, &mut report, &mut histogram)? {
                             break;
@@ -505,6 +527,31 @@ impl Output {
             }),
         }
     }
+    /// Send All Sound Off on channels 1 through 16 in UMP group 1.
+    pub fn silence(&mut self) -> crate::midi::Result<()> {
+        self.silence_with(1..=16, 1)
+    }
+
+    /// Send All Sound Off on the selected channels, in iteration order.
+    pub fn silence_with(
+        &mut self,
+        channels: impl IntoIterator<Item = i64>,
+        group: i64,
+    ) -> crate::midi::Result<()> {
+        transport::ensure_control_thread().map_err(crate::midi::Error::Transport)?;
+        if self.closed {
+            return Err(crate::midi::Error::Closed);
+        }
+        let packets = silence_packets(self.options.encoding, channels, group)?;
+        if !packets.is_empty() {
+            self.open()?;
+        }
+        for packet in packets {
+            self.transmit(Prepared::Packet(packet))?;
+        }
+        Ok(())
+    }
+
     pub fn closed(&self) -> bool {
         self.closed
             || self
@@ -629,9 +676,6 @@ impl Output {
                 OutputValue::Rest(rest) => {
                     *elapsed = elapsed.checked_add(rest.duration().seconds(self.bpm)?)?
                 }
-                OutputValue::Wait(duration) => {
-                    *elapsed = elapsed.checked_add(duration.seconds(self.bpm)?)?
-                }
                 OutputValue::Message(message) => {
                     plan.push((start, Some(self.prepare_message(message)?), rounded))
                 }
@@ -700,7 +744,7 @@ impl Output {
         message.validate()?;
         let message = message.resolve_channel(self.channel)?;
         match message {
-            Payload::Message(message) if self.options.encoding == Encoding::Bytes => {
+            Payload::Message(message) if self.options.encoding == Encoding::Midi1Bytes => {
                 Ok(Prepared::Packet(Packet::Bytes(message.encode()?)))
             }
             Payload::Message(message) if self.options.encoding == Encoding::Ump => {
@@ -717,7 +761,7 @@ impl Output {
                     .map_err(transport_error)?;
                 Ok(Prepared::Packet(packet))
             }
-            Payload::Command(command) if self.options.encoding == Encoding::Bytes => {
+            Payload::Command(command) if self.options.encoding == Encoding::Midi1Bytes => {
                 let packets = command
                     .expand()?
                     .iter()
@@ -760,7 +804,7 @@ impl Output {
         use crate::playback::Cause;
         let deadline = start
             .checked_add(offset)
-            .ok_or_else(|| Cause::Input(invalid("sequence deadline overflow")))?;
+            .ok_or_else(|| Cause::Source(invalid("sequence deadline overflow")))?;
         let Some(lateness) = report
             .wait(
                 &mut *self.clock,
@@ -768,7 +812,7 @@ impl Output {
                 cancel,
                 |clock, deadline, cancel| clock.wait_until(deadline, cancel),
             )
-            .map_err(Cause::Input)?
+            .map_err(Cause::Source)?
         else {
             return Ok(false);
         };
@@ -776,7 +820,7 @@ impl Output {
             self.transmit(packet).map_err(|e| Cause::Send(e.into()))?;
             report
                 .sent(lateness, rounded, histogram)
-                .map_err(Cause::Input)?;
+                .map_err(Cause::Source)?;
         }
         Ok(true)
     }
@@ -926,17 +970,16 @@ fn replay_message(record: io::Result<crate::archive::Record>) -> Option<io::Resu
 enum Connection {
     Native(transport::OutputConnection),
     Group(Box<OutputGroup>),
-    #[cfg(test)]
-    Test(std::rc::Rc<std::cell::RefCell<crate::testing::Output>>),
+    Test(Arc<Mutex<crate::testing::PacketOutput>>),
 }
 impl Connection {
     fn send(&mut self, packet: &Packet) -> crate::midi::Result<()> {
         match self {
             Self::Native(connection) => connection.send(packet).map_err(crate::midi::Error::Send),
             Self::Group(group) => group.send(packet),
-            #[cfg(test)]
             Self::Test(connection) => connection
-                .borrow_mut()
+                .lock()
+                .unwrap()
                 .send(packet.clone())
                 .map_err(crate::midi::Error::Send),
         }
@@ -947,22 +990,11 @@ impl Connection {
                 .send_byte_batch(packets)
                 .map_err(crate::midi::Error::Send),
             Self::Group(group) => group.send_byte_batch(packets),
-            #[cfg(test)]
-            Self::Test(connection) => {
-                for (index, bytes) in packets.iter().enumerate() {
-                    connection
-                        .borrow_mut()
-                        .send(Packet::Bytes(bytes.clone()))
-                        .map_err(|cause| {
-                            crate::midi::Error::Send(transport::Error::CompoundSend {
-                                completed_messages: Some(index),
-                                total_messages: packets.len(),
-                                cause: Box::new(cause),
-                            })
-                        })?;
-                }
-                Ok(())
-            }
+            Self::Test(connection) => connection
+                .lock()
+                .unwrap()
+                .send_byte_batch(packets)
+                .map_err(crate::midi::Error::Send),
         }
     }
     fn close(self) -> crate::midi::Result<()> {
@@ -972,13 +1004,41 @@ impl Connection {
                 .map(drop)
                 .map_err(crate::midi::Error::Transport),
             Self::Group(group) => group.close().map(drop),
-            #[cfg(test)]
             Self::Test(connection) => {
-                connection.borrow_mut().close();
+                connection.lock().unwrap().close();
                 Ok(())
             }
         }
     }
+}
+#[doc(hidden)]
+pub fn silence_packets(
+    encoding: Encoding,
+    channels: impl IntoIterator<Item = i64>,
+    group: i64,
+) -> io::Result<Vec<Packet>> {
+    use crate::ump::UmpValue;
+    if !(1..=16).contains(&group) {
+        return Err(invalid("group must be in 1..=16"));
+    }
+    if encoding != Encoding::Ump && group != 1 {
+        return Err(invalid("selecting a group requires UMP output"));
+    }
+    let mut selected = [false; 16];
+    let mut packets = Vec::new();
+    for channel in channels {
+        let message = crate::controls::all_sound_off(channel)?;
+        if std::mem::replace(&mut selected[(channel - 1) as usize], true) {
+            continue;
+        }
+        let packet = if encoding == Encoding::Ump {
+            Packet::Ump(message.with_group(group)?.encode_words()?)
+        } else {
+            Packet::Bytes(message.encode()?)
+        };
+        packets.push(packet);
+    }
+    Ok(packets)
 }
 #[doc(hidden)]
 #[derive(Clone)]
@@ -1174,21 +1234,6 @@ impl From<Rest> for OutputValue {
         Self::Rest(v)
     }
 }
-impl From<Duration> for OutputValue {
-    fn from(v: Duration) -> Self {
-        Self::Wait(v.into())
-    }
-}
-impl From<Beats> for OutputValue {
-    fn from(v: Beats) -> Self {
-        Self::Wait(v.into())
-    }
-}
-impl From<NoteDuration> for OutputValue {
-    fn from(v: NoteDuration) -> Self {
-        Self::Wait(v)
-    }
-}
 impl From<AnyMessage> for OutputValue {
     fn from(v: AnyMessage) -> Self {
         Self::Message(v.into())
@@ -1256,13 +1301,13 @@ mod tests {
     }
     struct Fixture {
         output: Output,
-        sink: Rc<RefCell<crate::testing::Output>>,
+        sink: Arc<Mutex<crate::testing::PacketOutput>>,
         deadlines: Rc<RefCell<Vec<u64>>>,
     }
     impl Fixture {
         fn new() -> Self {
-            let sink = Rc::new(RefCell::new(
-                crate::testing::Output::new(Encoding::Bytes, 128, 4096).unwrap(),
+            let sink = Arc::new(Mutex::new(
+                crate::testing::PacketOutput::new(Encoding::Midi1Bytes, 128, 4096).unwrap(),
             ));
             let deadlines = Rc::new(RefCell::new(Vec::new()));
             let mut output = Output::new();
@@ -1276,7 +1321,7 @@ mod tests {
         }
         fn packets(&self) -> Vec<Packet> {
             let mut packets = Vec::new();
-            while let Some(packet) = self.sink.borrow_mut().take_packet() {
+            while let Some(packet) = self.sink.lock().unwrap().take_packet() {
                 packets.push(packet);
             }
             packets
@@ -1346,7 +1391,7 @@ mod tests {
     #[test]
     fn timed_reader_schedules_messages_directly() {
         let data = b"MThd\0\0\0\x06\0\0\0\x01\x01\xe0MTrk\0\0\0\x13\0\xff\x51\x03\x07\xa1\x20\0\x90\x3c\x64\x83\x60\x3c\0\0\xff\x2f\0";
-        let timed = crate::file_io::Reader::new(std::io::Cursor::new(data), 1024, false)
+        let timed = crate::files::Reader::new(std::io::Cursor::new(data), 1024, false)
             .unwrap()
             .timed("song".into(), None, 128, 8192, false)
             .unwrap();
@@ -1360,13 +1405,13 @@ mod tests {
     #[test]
     fn timed_reader_diagnostic_stops_playback() {
         let data = b"MThd\0\0\0\x06\0\0\0\x01\x01\xe0MTrk\0\0\0\x08\0\xf0\x01\x7d\0\xff\x2f\0";
-        let timed = crate::file_io::Reader::new(std::io::Cursor::new(data), 1024, false)
+        let timed = crate::files::Reader::new(std::io::Cursor::new(data), 1024, false)
             .unwrap()
             .timed("song".into(), None, 128, 8192, false)
             .unwrap();
         let mut fixture = Fixture::new();
         let failure = fixture.output.send(timed).unwrap_err();
-        assert!(matches!(failure.cause, crate::playback::Cause::Input(_)));
+        assert!(matches!(failure.cause, crate::playback::Cause::Source(_)));
         assert_eq!(failure.report.sent_events, 0);
         assert!(fixture.packets().is_empty());
     }
@@ -1375,7 +1420,7 @@ mod tests {
     fn with_gap_schedules_fallible_sysex_and_a_trailing_wait() {
         let mut fixture = Fixture::new();
         let source =
-            crate::file_io::Reader::new(&b"\xf0\x7d\xf7\xf0\x7d\xf7"[..], 1024, false).unwrap();
+            crate::files::Reader::new(&b"\xf0\x7d\xf7\xf0\x7d\xf7"[..], 1024, false).unwrap();
         let report = fixture
             .output
             .send(crate::events::with_gap(source, Duration::from_millis(100)))
@@ -1391,13 +1436,12 @@ mod tests {
     #[test]
     fn with_gap_preserves_source_errors_before_sending() {
         let mut fixture = Fixture::new();
-        let source =
-            crate::file_io::Reader::new(&b"\xf0\x7d\xf7\xf0\x7d"[..], 1024, false).unwrap();
+        let source = crate::files::Reader::new(&b"\xf0\x7d\xf7\xf0\x7d"[..], 1024, false).unwrap();
         let failure = fixture
             .output
             .send(crate::events::with_gap(source, Duration::ZERO))
             .unwrap_err();
-        assert!(matches!(failure.cause, crate::playback::Cause::Input(_)));
+        assert!(matches!(failure.cause, crate::playback::Cause::Source(_)));
         assert_eq!(failure.report.sent_events, 0);
         assert!(fixture.packets().is_empty());
     }
@@ -1420,7 +1464,7 @@ mod tests {
     #[test]
     fn replay_uses_first_message_as_origin_after_previous_output_activity() {
         let mut f = Fixture::new();
-        f.output.send(Duration::from_secs(2)).unwrap();
+        f.output.send(Rest::new(Duration::from_secs(2))).unwrap();
         let report = f
             .output
             .send([
@@ -1487,7 +1531,7 @@ mod tests {
             ])
             .unwrap_err();
         assert_eq!(failure.report.sent_events, 1);
-        assert!(matches!(failure.cause, crate::playback::Cause::Input(_)));
+        assert!(matches!(failure.cause, crate::playback::Cause::Source(_)));
         assert_eq!(f.packets(), bytes(&[&[0x90, 60, 90]]));
         let failure = f
             .output
@@ -1533,7 +1577,7 @@ mod tests {
             .send(Reader::new(data.as_slice(), 1024, false).unwrap())
             .unwrap_err();
         assert_eq!(failure.report.sent_events, 1);
-        assert!(matches!(failure.cause, crate::playback::Cause::Input(_)));
+        assert!(matches!(failure.cause, crate::playback::Cause::Source(_)));
     }
 
     #[test]
@@ -1590,7 +1634,7 @@ mod tests {
                     .unwrap()
                     .into(),
                 Rest::new(Beats::new(1, 3).unwrap()).into(),
-                Duration::from_millis(500).into(),
+                Rest::new(Duration::from_millis(500)).into(),
                 messages::ProgramChange::new(2).unwrap().into(),
             ])
             .unwrap();
@@ -1643,7 +1687,7 @@ mod tests {
             .send(std::iter::repeat(note.clone()))
             .unwrap_err();
         assert!(
-            matches!(failure.cause, Cause::Input(e) if e.to_string().contains("sequence limit"))
+            matches!(failure.cause, Cause::Source(e) if e.to_string().contains("sequence limit"))
         );
         let chord = Chord::new([
             Note::new(Duration::ZERO, 60).unwrap(),
@@ -1651,7 +1695,7 @@ mod tests {
         ]);
         let failure = fixture.output.send(chord).unwrap_err();
         assert!(
-            matches!(failure.cause, Cause::Input(e) if e.to_string().contains("sequence limit"))
+            matches!(failure.cause, Cause::Source(e) if e.to_string().contains("sequence limit"))
         );
         let playback = PlaybackOptions::default();
         let cancel = playback.cancel.clone();
@@ -1736,7 +1780,7 @@ mod tests {
                 &[0xa0, 60, 0]
             ])
         );
-        assert!(f.sink.borrow().snapshot().closed);
+        assert!(f.sink.lock().unwrap().snapshot().closed);
     }
 
     #[test]
@@ -1746,19 +1790,19 @@ mod tests {
             .output
             .send([
                 OutputValue::from(messages::NoteOn::new(60).unwrap()),
-                Beats::from(1).into(),
+                Rest::new(Beats::from(1)).into(),
             ])
             .is_err());
-        assert_eq!(f.sink.borrow().snapshot().attempts, 0);
+        assert_eq!(f.sink.lock().unwrap().snapshot().attempts, 0);
         assert!(f.deadlines.borrow().is_empty());
         assert!(f
             .output
             .send([
                 OutputValue::from(messages::NoteOn::new(60).unwrap()),
-                Duration::MAX.into(),
+                Rest::new(Duration::MAX).into(),
             ])
             .is_err());
-        assert_eq!(f.sink.borrow().snapshot().attempts, 0);
+        assert_eq!(f.sink.lock().unwrap().snapshot().attempts, 0);
     }
 
     #[test]
@@ -1788,18 +1832,19 @@ mod tests {
             .unwrap_err()
             .to_string()
             .contains("held note limit"));
-        assert_eq!(f.sink.borrow().snapshot().attempts, 0);
+        assert_eq!(f.sink.lock().unwrap().snapshot().attempts, 0);
         f.output.send(messages::NoteOff::new(60).unwrap()).unwrap();
         f.output.send(messages::NoteOn::new(62).unwrap()).unwrap();
         f.output.state.feed(&[0xb0, 123, 0]).unwrap();
-        assert_eq!(f.sink.borrow().snapshot().attempts, 2);
+        assert_eq!(f.sink.lock().unwrap().snapshot().attempts, 2);
     }
     #[test]
     fn cleanup_failure_still_closes_and_cannot_send_again() {
         let mut f = Fixture::new();
         f.output.send(messages::NoteOn::new(60).unwrap()).unwrap();
         f.sink
-            .borrow_mut()
+            .lock()
+            .unwrap()
             .fail_next_send(false, "disconnected")
             .unwrap();
         assert!(f
@@ -1809,7 +1854,7 @@ mod tests {
             .to_string()
             .contains("disconnected"));
         assert!(f.output.closed());
-        assert!(f.sink.borrow().snapshot().closed);
+        assert!(f.sink.lock().unwrap().snapshot().closed);
         assert_eq!(f.packets(), bytes(&[&[0x90, 60, 90]]));
         f.output.close().unwrap();
         assert!(f.output.send(messages::NoteOn::new(62).unwrap()).is_err());
@@ -1818,8 +1863,8 @@ mod tests {
     #[test]
     fn compound_prefix_is_tracked_when_later_packet_cannot_be_accepted() {
         let mut f = Fixture::new();
-        f.sink = Rc::new(RefCell::new(
-            crate::testing::Output::new(Encoding::Bytes, 1, 3).unwrap(),
+        f.sink = Arc::new(Mutex::new(
+            crate::testing::PacketOutput::new(Encoding::Midi1Bytes, 1, 3).unwrap(),
         ));
         f.output.connection = Some(Connection::Test(f.sink.clone()));
         let error = f
@@ -1851,10 +1896,10 @@ mod tests {
             .and_then(|m| m.with_attribute_data(0))
             .unwrap();
         assert!(f.output.send(note.clone()).is_err());
-        assert_eq!(f.sink.borrow().snapshot().attempts, 0);
+        assert_eq!(f.sink.lock().unwrap().snapshot().attempts, 0);
         f.output.options.encoding = Encoding::Ump;
-        f.sink = Rc::new(RefCell::new(
-            crate::testing::Output::new(Encoding::Ump, 8, 128).unwrap(),
+        f.sink = Arc::new(Mutex::new(
+            crate::testing::PacketOutput::new(Encoding::Ump, 8, 128).unwrap(),
         ));
         f.output.connection = Some(Connection::Test(f.sink.clone()));
         f.output = f.output.with_channel(9).unwrap();
@@ -1878,8 +1923,8 @@ mod tests {
     fn ump_semantics_resolve_per_note_channels_and_batch_logical_values() {
         let mut f = Fixture::new();
         f.output.options.encoding = Encoding::Ump;
-        f.sink = Rc::new(RefCell::new(
-            crate::testing::Output::new(Encoding::Ump, 8, 128).unwrap(),
+        f.sink = Arc::new(Mutex::new(
+            crate::testing::PacketOutput::new(Encoding::Ump, 8, 128).unwrap(),
         ));
         f.output.connection = Some(Connection::Test(f.sink.clone()));
         f.output = f.output.with_channel(3).unwrap();
@@ -1927,7 +1972,7 @@ mod tests {
         let mut output = Output::new();
         let deadlines = Rc::new(RefCell::new(Vec::new()));
         output.clock = Box::new(Clock(deadlines.clone()));
-        output.send(Duration::from_millis(500)).unwrap();
+        output.send(Rest::new(Duration::from_millis(500))).unwrap();
         assert_eq!(*deadlines.borrow(), [500_000_000]);
         assert!(output.client.is_none());
         assert!(output.connection.is_none());
@@ -2011,9 +2056,10 @@ mod tests {
     #[test]
     fn invalid_scalar_delay_prevents_the_entire_tuple_run_from_sending() {
         let mut f = Fixture::new();
-        let result = f
-            .output
-            .send((messages::NoteOn::new(60).unwrap(), Beats::from(1)));
+        let result = f.output.send((
+            messages::NoteOn::new(60).unwrap(),
+            Rest::new(Beats::from(1)),
+        ));
         let failure = result.unwrap_err();
         assert_eq!(failure.report.sent_events, 0);
         assert!(failure.to_string().contains("tempo"));

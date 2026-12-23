@@ -1,4 +1,4 @@
-use middy::{codecs, controls as velocity, gm, messages::*, mpe, timecode};
+use middy::{controls as velocity, gm, messages::*, midi1, mpe, timecode};
 
 #[test]
 fn extended_sysex_limits_unknown_ids_and_byte_order_are_preserved() {
@@ -49,7 +49,7 @@ fn mpe_exhaustion_sustain_and_ambiguous_notes_do_not_invent_voice_attribution() 
     let mut a = mpe::Allocator::new(zone.clone());
     let v = a.allocate(60, 100).unwrap();
     assert_eq!(v.channel(), 2);
-    assert_eq!(codecs::encode(&v.note_on()).unwrap(), [145, 60, 100]);
+    assert_eq!(midi1::encode(&v.note_on()).unwrap(), [145, 60, 100]);
     a.allocate(61, 100).unwrap();
     assert!(a.allocate(62, 100).is_err());
     a.set_sustain(true);

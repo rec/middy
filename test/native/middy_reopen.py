@@ -6,18 +6,14 @@ from middy import messages, midi
 
 
 def main() -> None:
-    for encoding in (midi.Encoding.Bytes, midi.Encoding.Ump):
+    for encoding in (midi.Encoding.Midi1Bytes, midi.Encoding.Ump):
         for run_in_subprocess in (True, False):
             for cycle in range(1, 4):
-                source = midi.Input(
-                    encoding=encoding, run_in_subprocess=run_in_subprocess
-                )
-                sender = midi.Output(
-                    encoding=encoding, run_in_subprocess=run_in_subprocess
-                )
+                source = midi.Input(encoding=encoding, subprocess=run_in_subprocess)
+                sender = midi.Output(encoding=encoding, subprocess=run_in_subprocess)
                 name = f"middy-reopen-{uuid4().hex}"
                 context = (
-                    f"{encoding}, run_in_subprocess={run_in_subprocess}, "
+                    f"{encoding}, subprocess={run_in_subprocess}, "
                     f"cycle={cycle}, name={name}"
                 )
                 print(f"creating virtual input: {context}", flush=True)
@@ -29,7 +25,7 @@ def main() -> None:
                     with sender.connect(matches[0]) as output:
                         value = (
                             messages.ControlChange(channel=16, controller=7, value=127)
-                            if encoding == midi.Encoding.Bytes
+                            if encoding == midi.Encoding.Midi1Bytes
                             else messages.ControlChange(
                                 version=2,
                                 group=16,
@@ -51,7 +47,7 @@ def main() -> None:
                 print(f"connections closed: {context}", flush=True)
             print(
                 f"three open/send/close cycles passed: {encoding}, "
-                f"run_in_subprocess={run_in_subprocess}"
+                f"subprocess={run_in_subprocess}"
             )
 
 

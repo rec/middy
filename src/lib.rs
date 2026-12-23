@@ -16,7 +16,6 @@ mod lifecycle;
 
 mod archive;
 mod ci;
-mod codecs;
 mod comparison;
 mod controls;
 mod event_values;
@@ -28,6 +27,7 @@ mod live;
 mod messages;
 mod messages_midi2;
 mod metrics;
+mod midi1;
 mod packets;
 mod playback;
 mod ports;
@@ -124,7 +124,7 @@ fn populate_controls(module: &Bound<'_, PyModule>) -> PyResult<()> {
 
 #[pyfunction]
 fn populate_codecs(module: &Bound<'_, PyModule>) -> PyResult<()> {
-    codecs::register(module)
+    midi1::register(module)
 }
 
 #[pyfunction]
@@ -167,10 +167,16 @@ fn populate_midi(module: &Bound<'_, PyModule>) -> PyResult<()> {
     )?;
     module.add("ResourceError", py.get_type::<errors::ResourceError>())?;
     module.add("WorkerError", py.get_type::<errors::WorkerError>())?;
-    module.add(
+    let errors = PyModule::import(py, "middy._errors")?;
+    for name in [
+        "CompoundSendError",
+        "BroadcastSendError",
         "WorkerTimeoutError",
-        py.get_type::<errors::WorkerTimeoutError>(),
-    )?;
+    ] {
+        let error = errors.getattr(name)?;
+        error.setattr("__module__", "middy.midi")?;
+        module.add(name, error)?;
+    }
     let native = PyModule::new(py, "middy._native")?;
     for name in [
         "MidiError",
@@ -194,6 +200,7 @@ fn populate_midi(module: &Bound<'_, PyModule>) -> PyResult<()> {
     native.add_class::<output::Output>()?;
     native.add_class::<output::OutputConnection>()?;
     native.add_class::<output::OutputState>()?;
+    native.add_function(wrap_pyfunction!(output::silence_packets, &native)?)?;
     native.add(
         "DEFAULT_SEQUENCE_LIMIT",
         middy::midi::DEFAULT_SEQUENCE_LIMIT,
@@ -215,21 +222,16 @@ fn populate_midi(module: &Bound<'_, PyModule>) -> PyResult<()> {
     native.add_function(wrap_pyfunction!(messages::schedule_notes, &native)?)?;
     native.add_function(wrap_pyfunction!(live::resolve_output_channel, &native)?)?;
     native.add_function(wrap_pyfunction!(live::live_size, &native)?)?;
+    native.add_function(wrap_pyfunction!(live::input_loss, &native)?)?;
     playback::register_native(&native)?;
     PyModule::import(py, "sys")?
         .getattr("modules")?
         .set_item("middy._native", native)?;
     let clients = PyModule::import(py, "middy._clients")?;
-    for name in ["Input", "Output"] {
+    for name in ["AttachedRecording", "Input", "Output", "Recording"] {
         let class = clients.getattr(name)?;
         class.setattr("__module__", "middy.midi")?;
         module.add(name, class)?;
-    }
-    let errors = PyModule::import(py, "middy._errors")?;
-    for name in ["CompoundSendError", "BroadcastSendError"] {
-        let error = errors.getattr(name)?;
-        error.setattr("__module__", "middy.midi")?;
-        module.add(name, error)?;
     }
     Ok(())
 }

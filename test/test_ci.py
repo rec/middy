@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from middy import ci, codecs, messages, ump
+from middy import ci, messages, midi1, ump
 
 
 def identity() -> ci.Identity:
@@ -65,7 +65,7 @@ def test_management_matches_shared_vectors_and_preserves_immutable_values() -> N
     assert len(vectors) == len(values())
     for value, wire in zip(values(), vectors, strict=True):
         assert isinstance(value, messages.Message)
-        assert codecs.encode(value) == wire
+        assert midi1.encode(value) == wire
         decoded = ci.decode(messages.SysEx(data=wire[1:-1]))
         assert decoded == value and hash(decoded) == hash(value)
         assert decoded is not None and decoded.replace() == value
@@ -74,7 +74,7 @@ def test_management_matches_shared_vectors_and_preserves_immutable_values() -> N
     assert ci.Address.channel(channel=16).channel_number == 16
     assert ci.Address.GROUP.channel_number is None
     assert ci.decode(messages.SysEx(data=b"\x7d\x01")) is None
-    decoder = codecs.Decoder()
+    decoder = midi1.Decoder()
     assert isinstance(decoder.feed(vectors[0])[0], messages.SysEx)
     assert isinstance(ci.decode(decoder.feed(vectors[0])[0]), ci.Discovery)  # ty: ignore[invalid-argument-type]
 
@@ -86,7 +86,7 @@ def test_invalid_local_muid_values_are_not_coerced(invalid: object) -> None:
 
 
 def test_versions_malformed_frames_and_ump_sysex_keep_explicit_interpretation() -> None:
-    wire = codecs.encode(values()[0])
+    wire = midi1.encode(values()[0])
     for cut in range(3, len(wire) - 2):
         with pytest.raises(ValueError):
             ci.decode(messages.SysEx(data=wire[1 : cut + 1]))
@@ -95,7 +95,7 @@ def test_versions_malformed_frames_and_ump_sysex_keep_explicit_interpretation() 
     future.extend(b"\x01\x7f")
     value = ci.decode(messages.SysEx(data=future))
     assert value is not None and value.extensions == b"\x01\x7f"
-    assert codecs.encode(value)[1:-1] == future
+    assert midi1.encode(value)[1:-1] == future
     future[4] = 32
     with pytest.raises(ValueError):
         ci.decode(messages.SysEx(data=future))
@@ -183,7 +183,7 @@ def test_deadlines_rejected_categories_and_responder_collisions_are_bounded() ->
         for u in updates
     )
     a.restart(local_muid=3, now_ns=3_000_000_002)
-    unknown = bytearray(codecs.encode(ci.EndpointInquiry(header=header(2, 3)))[1:-1])
+    unknown = bytearray(midi1.encode(ci.EndpointInquiry(header=header(2, 3)))[1:-1])
     unknown[3] = 0x34
     updates = a.feed(messages.SysEx(data=unknown), input="a", now_ns=3_000_000_003)
     assert any(

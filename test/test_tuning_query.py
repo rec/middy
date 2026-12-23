@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from middy import codecs, events, messages, testing, tuning
+from middy import events, messages, midi, midi1, testing, tuning
 
 
 def query(bank: int | None = None) -> tuning.Query:
@@ -26,7 +26,7 @@ def reply(bank: int | None = None) -> bytes:
             device_id=1, bank=bank, program=2, name="dump", table=table
         )
     )
-    return codecs.encode(value)
+    return midi1.encode(value)
 
 
 def test_query_exports_original_checksum_bytes_and_freezes_snapshots(
@@ -37,7 +37,7 @@ def test_query_exports_original_checksum_bytes_and_freezes_snapshots(
     with pytest.raises(ValueError, match="completed"):
         q.write(path)
     assert not path.exists()
-    assert codecs.encode(q.prepare(0)) == b"\xf0\x7e\x01\x08\x00\x02\xf7"
+    assert midi1.encode(q.prepare(0)) == b"\xf0\x7e\x01\x08\x00\x02\xf7"
     q.confirm(1)
     q.feed((messages.TimingClock()).replace(stream="s"), 2)
     saved = q.snapshot()
@@ -50,7 +50,7 @@ def test_query_exports_original_checksum_bytes_and_freezes_snapshots(
         and report.request_sent
         and not report.uncertain_send
     )
-    assert report.reply is not None and codecs.encode(report.reply) == raw
+    assert report.reply is not None and midi1.encode(report.reply) == raw
     assert (
         report.decoded is not None
         and report.decoded.checksum == tuning.ChecksumStatus.LegacyMismatch
@@ -74,8 +74,8 @@ def test_host_reuses_typed_decoding_and_existing_reply_matcher(
     bank: int | None,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    receiver = testing.Input(stream="s", encoding="bytes")
-    output = testing.Output(encoding="bytes")
+    receiver = testing.Input(stream="s", encoding=midi.Encoding.Midi1Bytes)
+    output = testing.Output(encoding=midi.Encoding.Midi1Bytes)
     clock = events.Clock(identity="c")
     raw = reply(bank)
     receiver.inject(b"\xf0\x7d\xf7\xf8" + raw[:30], clock=clock)
@@ -86,7 +86,7 @@ def test_host_reuses_typed_decoding_and_existing_reply_matcher(
     assert report.status == "completed" and report.ignored_events == 2
     assert not receiver.closed and not output.snapshot().closed
     assert output.snapshot().accepted == 1 and output.take_packet() is not None
-    assert report.reply is not None and codecs.encode(report.reply) == raw
+    assert report.reply is not None and midi1.encode(report.reply) == raw
     with pytest.raises(ValueError, match="fresh"):
         tuning.query(q, receiver, output)  # ty: ignore[invalid-argument-type]
     receiver.close()
@@ -98,8 +98,8 @@ def test_send_failure_is_uncertain_even_when_test_transport_knows_acceptance(
     accepted: bool,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    receiver = testing.Input(stream="s", encoding="bytes")
-    output = testing.Output(encoding="bytes")
+    receiver = testing.Input(stream="s", encoding=midi.Encoding.Midi1Bytes)
+    output = testing.Output(encoding=midi.Encoding.Midi1Bytes)
     output.fail_next_send(accepted=accepted)
     monkeypatch.setattr(tuning, "monotonic_ns", lambda: 0)
     report = tuning.query(query(), receiver, output)  # ty: ignore[invalid-argument-type]
@@ -117,8 +117,8 @@ def test_host_stops_without_export_on_input_faults_and_cancellation(
     fault: str,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    receiver = testing.Input(stream="s", encoding="bytes")
-    output = testing.Output(encoding="bytes")
+    receiver = testing.Input(stream="s", encoding=midi.Encoding.Midi1Bytes)
+    output = testing.Output(encoding=midi.Encoding.Midi1Bytes)
     token = events.Cancellation()
     if fault == "loss":
         receiver.lose(1)
@@ -152,7 +152,6 @@ def test_fault_at_final_receive_or_during_send_cannot_complete_a_query(
     fault: str,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from middy import midi
 
     class Receiver:
         dropped_packets = 0

@@ -12,11 +12,11 @@ mod recording;
 pub use recording::Recording;
 #[path = "input_api.rs"]
 mod api;
-pub use api::{Input, InputErrors, PortPatterns, RecordingOptions};
+pub use api::{AttachedRecording, Input, InputItems, PortPatterns, RecordingOptions};
 
-/// Iterate over all current and subsequently connected inputs, reporting diagnostics to stderr.
+/// Iterate over all current and subsequently connected inputs.
 /// No native client is created until discovery or receiving. Drop closes input.
-/// Use `with_errors` to receive diagnostics and terminal errors explicitly.
+/// Use `items` to receive diagnostics as well as messages and terminal errors.
 ///
 /// ```no_run
 /// use middy::midi::Input;
@@ -46,15 +46,14 @@ pub(super) struct Core {
     closed: bool,
     raw: bool,
     native_dropped: u64,
-    raw_pending: VecDeque<io::Result<Item<transport::ReceivedPacket>>>,
-    native_clock: Option<transport::Clock>,
+    raw_pending: VecDeque<io::Result<Item<events::ReceivedPacket>>>,
     recording: Option<recording::Attachment>,
     recording_report: Option<crate::archive::RecordingReport>,
 }
 
 /// Borrowed input iteration that retains decoding diagnostics and terminal errors.
 #[cfg(test)]
-struct CoreErrors<'a> {
+struct CoreItems<'a> {
     input: &'a mut Core,
 }
 impl Default for Core {
@@ -119,7 +118,6 @@ impl Core {
             self.sysex_limit,
         )?);
         self.stream = Some(stream);
-        self.native_clock = Some(native_clock);
         self.all_diagnostics = Some(connection.diagnostics());
         self.all_connection = Some(connection);
         Ok(())
@@ -178,7 +176,7 @@ impl Core {
             subprocess_options: Default::default(),
             port: None,
             channels: None,
-            sysex_limit: crate::codecs::Decoder::DEFAULT_SYSEX_LIMIT,
+            sysex_limit: crate::midi1::Decoder::DEFAULT_SYSEX_LIMIT,
             queue: Arc::new(Queue::new(128, 8 * 1024 * 1024)),
             client: None,
             connection: None,
@@ -192,7 +190,6 @@ impl Core {
             raw: false,
             native_dropped: 0,
             raw_pending: VecDeque::new(),
-            native_clock: None,
             recording: None,
             recording_report: None,
         }
@@ -228,7 +225,7 @@ impl Core {
         self.port = Some(patterns);
         Ok(self)
     }
-    pub fn with_run_in_subprocess(mut self, enabled: bool) -> crate::midi::Result<Self> {
+    pub fn with_subprocess(mut self, enabled: bool) -> crate::midi::Result<Self> {
         if self.client.is_some()
             || self.connection.is_some()
             || self.all_connection.is_some()
@@ -336,8 +333,8 @@ impl Core {
         Ok(())
     }
     #[cfg(test)]
-    fn with_errors(&mut self) -> CoreErrors<'_> {
-        CoreErrors { input: self }
+    fn items(&mut self) -> CoreItems<'_> {
+        CoreItems { input: self }
     }
     /// Stop native delivery, drain accepted packets and finish partial decoding.
     /// Remaining messages/diagnostics can still be drained by either iterator.
@@ -357,7 +354,7 @@ impl Core {
                 .state
                 .lock()
                 .unwrap_or_else(|p| p.into_inner())
-                .last_message_time = diagnostics.last_message_time();
+                .last_packet_time = diagnostics.last_packet_time();
             loop {
                 let item = self
                     .all_queue
@@ -368,8 +365,8 @@ impl Core {
                     .pop_front();
                 match item {
                     Some(transport::all::AllItem::Decoded(item)) => self.accept_item(item),
-                    Some(transport::all::AllItem::Raw(item, _)) => {
-                        self.raw_pending.push_back(Ok(item))
+                    Some(transport::all::AllItem::Raw(item, clock)) => {
+                        self.raw_pending.push_back(Ok(Self::raw_item(item, clock)))
                     }
                     None => break,
                 }
@@ -478,7 +475,6 @@ impl Core {
         }
         .map_err(|e| io::Error::from(crate::midi::Error::Connect(e)))?;
         let native_clock = connection.clock();
-        self.native_clock = Some(native_clock);
         let enabled = native_clock.mode == transport::TimestampMode::Absolute;
         self.clock = Some(
             Clock::new(
@@ -513,12 +509,16 @@ impl Core {
     }
     fn decode(&mut self, packet: Ingress) {
         self.expected = packet.sequence.saturating_add(1);
-        let result = self.decoder.as_mut().expect("connected decoder").feed(
-            &packet.packet,
-            self.clock.as_ref().expect("connected clock"),
-            packet.timestamp,
-            Some(packet.sequence),
-        );
+        let result = self
+            .decoder
+            .as_mut()
+            .expect("connected decoder")
+            .feed_parts(
+                &packet.packet,
+                self.clock.as_ref().expect("connected clock"),
+                packet.timestamp,
+                Some(packet.sequence),
+            );
         match result {
             Ok(items) => {
                 for item in items {
@@ -568,6 +568,20 @@ impl Core {
             reason: reason.into(),
         }
     }
+    fn raw_item(
+        item: Item<transport::ReceivedPacket>,
+        clock: Clock,
+    ) -> Item<events::ReceivedPacket> {
+        match item {
+            Item::Diagnostic(d) => Item::Diagnostic(d),
+            Item::Message(packet) => Item::Message(Box::new(events::ReceivedPacket {
+                packet: packet.packet,
+                sequence: Some(packet.sequence),
+                timestamp_ns: packet.timestamp_ns,
+                clock,
+            })),
+        }
+    }
     fn raw_packet(&mut self, packet: Ingress) {
         if packet.sequence > self.expected {
             let lost = packet.sequence - self.expected;
@@ -577,24 +591,24 @@ impl Core {
         }
         self.expected = packet.sequence.saturating_add(1);
         self.raw_pending
-            .push_back(Ok(Item::Message(Box::new(transport::ReceivedPacket {
+            .push_back(Ok(Item::Message(Box::new(events::ReceivedPacket {
                 packet: packet.packet,
-                sequence: packet.sequence,
+                sequence: Some(packet.sequence),
                 timestamp_ns: packet.timestamp,
-                clock: self.native_clock.expect("opened native clock"),
+                clock: self.clock.clone().expect("opened clock"),
             }))));
     }
     fn next_raw(
         &mut self,
         deadline: Option<Instant>,
-    ) -> Option<io::Result<Item<transport::ReceivedPacket>>> {
+    ) -> Option<io::Result<Item<events::ReceivedPacket>>> {
         if let Err(error) = self.open() {
             return Some(Err(error));
         }
         if self.all_connection.is_some() {
             return self.next_all(deadline).map(|r| {
                 r.and_then(|item| match item {
-                    transport::all::AllItem::Raw(item, _) => Ok(item),
+                    transport::all::AllItem::Raw(item, clock) => Ok(Self::raw_item(item, clock)),
                     _ => Err(invalid("decoded event in raw input")),
                 })
             });
@@ -612,17 +626,13 @@ impl Core {
     }
     fn next_item(&mut self, deadline: Option<Instant>) -> Option<io::Result<Item>> {
         if let Err(error) = self.open() {
-            if let Err(close_error) = self.close() {
-                report(&close_error);
-            }
+            let _ = self.close();
             return Some(Err(error));
         }
         loop {
             if let Some(item) = self.pending.pop_front() {
                 if item.is_err() {
-                    if let Err(close_error) = self.close() {
-                        report(&close_error);
-                    }
+                    let _ = self.close();
                     self.pending.clear();
                     return Some(item);
                 }
@@ -650,9 +660,7 @@ impl Core {
                     return Some(Ok(item));
                 }
                 Err(error) => {
-                    if let Err(close_error) = self.close() {
-                        report(&close_error);
-                    }
+                    let _ = self.close();
                     self.pending.push_back(Err(error));
                 }
             }
@@ -730,25 +738,8 @@ fn all_size(item: &transport::all::AllItem) -> usize {
         | transport::all::AllItem::Raw(Item::Diagnostic(d), _) => d.reason.len(),
     }
 }
-impl Iterator for Core {
-    type Item = Payload;
-    fn next(&mut self) -> Option<Payload> {
-        loop {
-            match self.next_item(None)? {
-                Ok(Item::Message(message)) => return Some(*message),
-                Ok(Item::Diagnostic(diagnostic)) => {
-                    let _ = writeln!(io::stderr().lock(), "middy: {diagnostic:?}");
-                }
-                Err(error) => {
-                    report(&error);
-                    return None;
-                }
-            }
-        }
-    }
-}
 #[cfg(test)]
-impl Iterator for CoreErrors<'_> {
+impl Iterator for CoreItems<'_> {
     type Item = crate::midi::Result<Item>;
     fn next(&mut self) -> Option<Self::Item> {
         self.input
@@ -802,7 +793,7 @@ struct QueueState {
     lost: u64,
     closed: bool,
     next_sequence: u64,
-    last_message_time: Option<Instant>,
+    last_packet_time: Option<Instant>,
 }
 impl Queue {
     fn new(packet_limit: usize, byte_limit: usize) -> Self {
@@ -818,7 +809,7 @@ impl Queue {
         if state.closed {
             return;
         }
-        state.last_message_time = Some(Instant::now());
+        state.last_packet_time = Some(Instant::now());
         state.next_sequence = packet.sequence.saturating_add(1);
         let size = packet.size();
         if state.packets.len() == self.packet_limit || size > self.byte_limit - state.bytes {
@@ -860,7 +851,9 @@ mod tests {
     }
     #[test]
     fn cancellation_preserves_queued_input_and_closure_is_distinct_from_timeout() {
-        let core = input(transport::Encoding::Bytes).with_channel(2).unwrap();
+        let core = input(transport::Encoding::Midi1Bytes)
+            .with_channel(2)
+            .unwrap();
         let queue = core.queue.clone();
         let start = Instant::now();
         queue.push(packet(0, &[0x90, 60, 90, 0x91, 62, 90]));
@@ -872,7 +865,7 @@ mod tests {
             Err(crate::midi::Error::Cancelled)
         ));
         assert!(!input.closed() && input.failure().is_none());
-        let activity = input.last_message_time().unwrap();
+        let activity = input.last_packet_time().unwrap();
         assert!(activity >= start);
         let Some(Item::Message(message)) = input.receive(Some(Duration::ZERO), None).unwrap()
         else {
@@ -883,20 +876,20 @@ mod tests {
         );
         assert!(input.receive(Some(Duration::ZERO), None).unwrap().is_none());
         input.close().unwrap();
-        assert_eq!(input.last_message_time(), Some(activity));
+        assert_eq!(input.last_packet_time(), Some(activity));
         assert_eq!(input.stream().unwrap(), "keyboard");
         assert_eq!(input.clock().unwrap().identity(), "test-clock");
         assert!(matches!(
             input.receive(Some(Duration::ZERO), None),
             Err(crate::midi::Error::Closed)
         ));
-        assert!(input.with_errors().next().is_none());
+        assert!(input.items().next().is_none());
         assert!(input.failure().is_none());
     }
 
     #[test]
     fn attached_recording_runs_without_receiving_and_has_independent_capacity() {
-        let core = input(transport::Encoding::Bytes)
+        let core = input(transport::Encoding::Midi1Bytes)
             .with_receive_limits(1, 8192, 1024)
             .unwrap();
         let queue = core.queue.clone();
@@ -915,7 +908,7 @@ mod tests {
                 .as_nanos()
         ));
         let recorder = input
-            .start(
+            .start_recording(
                 Some(&path),
                 &RecordingOptions {
                     metrics: true,
@@ -929,7 +922,7 @@ mod tests {
             assert!(Instant::now() < deadline, "background recorder did not run");
             std::thread::yield_now();
         }
-        let report = input.stop(Duration::from_secs(1)).unwrap();
+        let report = input.stop_recording(Duration::from_secs(1)).unwrap();
         assert!(report.complete && report.records == 5);
         assert!(input.failure().is_some()); // receive capacity is independent
         let records = crate::archive::Reader::open(&path)
@@ -950,7 +943,7 @@ mod tests {
 
     #[test]
     fn recording_stop_accounts_for_a_lost_tail_once() {
-        let core = input(transport::Encoding::Bytes)
+        let core = input(transport::Encoding::Midi1Bytes)
             .with_receive_limits(2, 8192, 1024)
             .unwrap();
         let queue = core.queue.clone();
@@ -967,7 +960,7 @@ mod tests {
         ));
         let mut input = Input::decoded(core);
         input
-            .start(
+            .start_recording(
                 Some(&path),
                 &RecordingOptions {
                     best_effort: true,
@@ -975,7 +968,7 @@ mod tests {
                 },
             )
             .unwrap();
-        let report = input.stop(Duration::from_secs(1)).unwrap();
+        let report = input.stop_recording(Duration::from_secs(1)).unwrap();
         assert!(report.complete);
         assert_eq!(report.gap_records, 1);
         input.close().unwrap();
@@ -1001,14 +994,16 @@ mod tests {
 
     #[test]
     fn input_iterates_messages_with_provenance_and_channel_filtering() {
-        let mut input = input(transport::Encoding::Bytes)
+        let mut input = input(transport::Encoding::Midi1Bytes)
             .with_channels([Some(1), Some(3), None])
             .unwrap();
         input
             .queue
             .push(packet(0, &[0x90, 60, 90, 0x91, 62, 70, 0x92, 64, 80, 0xf8]));
         input.close().unwrap();
-        let messages: Vec<_> = input.collect();
+        let messages: Vec<_> = Input::decoded(input)
+            .collect::<crate::midi::Result<_>>()
+            .unwrap();
         assert_eq!(messages.len(), 3);
         assert!(matches!(&messages[0],Payload::Message(AnyMessage::NoteOn(m)) if m.note()==60));
         assert!(matches!(&messages[1],Payload::Message(AnyMessage::NoteOn(m)) if m.note()==64));
@@ -1024,13 +1019,17 @@ mod tests {
     }
     #[test]
     fn channel_selection_is_exact_for_midi1() {
-        let mut input = input(transport::Encoding::Bytes).with_channel(1).unwrap();
+        let mut input = input(transport::Encoding::Midi1Bytes)
+            .with_channel(1)
+            .unwrap();
         input.queue.push(packet(
             0,
             &[0x90, 60, 90, 0x91, 62, 70, 0xf8, 0xf0, 0x7d, 1, 0xf7],
         ));
         input.close().unwrap();
-        let messages: Vec<_> = input.collect();
+        let messages: Vec<_> = Input::decoded(input)
+            .collect::<crate::midi::Result<_>>()
+            .unwrap();
         assert_eq!(messages.len(), 1);
         assert!(
             matches!(&messages[0],Payload::Message(AnyMessage::NoteOn(m)) if m.channel()==Some(1))
@@ -1070,7 +1069,9 @@ mod tests {
                 });
             }
             input.close().unwrap();
-            let messages: Vec<_> = input.collect();
+            let messages: Vec<_> = Input::decoded(input)
+                .collect::<crate::midi::Result<_>>()
+                .unwrap();
             assert_eq!(
                 messages,
                 expected
@@ -1082,57 +1083,51 @@ mod tests {
     }
     #[test]
     fn queue_loss_is_reported_during_silence_without_double_counting_next_packet() {
-        let mut input = input(transport::Encoding::Bytes)
+        let mut input = input(transport::Encoding::Midi1Bytes)
             .with_receive_limits(1, 3, 1024)
             .unwrap();
         input.queue.push(packet(0, &[0x90, 60, 90]));
         input.queue.push(packet(1, &[0x90, 62, 90]));
         assert!(matches!(
-            input.with_errors().next().unwrap().unwrap(),
+            input.items().next().unwrap().unwrap(),
             Item::Message(_)
         ));
-        assert!(
-            matches!(input.with_errors().next().unwrap().unwrap(), Item::Diagnostic(d) if d.lost==1)
-        );
+        assert!(matches!(input.items().next().unwrap().unwrap(), Item::Diagnostic(d) if d.lost==1));
         input.queue.push(packet(2, &[0x90, 64, 90]));
         assert!(matches!(
-            input.with_errors().next().unwrap().unwrap(),
+            input.items().next().unwrap().unwrap(),
             Item::Message(_)
         ));
         input.close().unwrap();
-        assert!(input.with_errors().next().is_none());
+        assert!(input.items().next().is_none());
     }
 
     #[test]
     fn bounded_queue_reports_tail_loss_after_accepted_prefix() {
-        let mut input = input(transport::Encoding::Bytes)
+        let mut input = input(transport::Encoding::Midi1Bytes)
             .with_receive_limits(1, 3, 1024)
             .unwrap();
         input.queue.push(packet(0, &[0x90, 60, 90]));
         input.queue.push(packet(1, &[0x90, 62, 90]));
         input.close().unwrap();
-        let items: Vec<_> = input
-            .with_errors()
-            .collect::<crate::midi::Result<_>>()
-            .unwrap();
+        let items: Vec<_> = input.items().collect::<crate::midi::Result<_>>().unwrap();
         assert_eq!(items.len(), 2);
         assert!(matches!(&items[0], Item::Message(_)));
         assert!(
             matches!(&items[1],Item::Diagnostic(d) if d.kind==DiagnosticKind::Loss && d.lost==1)
         );
-        assert!(input.next().is_none());
+        assert!(input.items().next().is_none());
     }
     #[test]
     fn gaps_reset_partial_messages_and_are_not_reported_twice_on_close() {
-        let mut input = input(transport::Encoding::Bytes).with_channel(2).unwrap();
+        let mut input = input(transport::Encoding::Midi1Bytes)
+            .with_channel(2)
+            .unwrap();
         input.queue.push(packet(0, &[0x90, 60]));
         input.queue.push(packet(2, &[90, 0x91, 64, 70]));
         input.queue.state.lock().unwrap().lost = 1;
         input.close().unwrap();
-        let items: Vec<_> = input
-            .with_errors()
-            .collect::<crate::midi::Result<_>>()
-            .unwrap();
+        let items: Vec<_> = input.items().collect::<crate::midi::Result<_>>().unwrap();
         assert_eq!(
             items
                 .iter()
@@ -1153,14 +1148,13 @@ mod tests {
         assert_eq!(notes, [64]);
     }
     #[test]
-    fn errors_iterator_retains_malformed_and_truncated_diagnostics() {
-        let mut input = input(transport::Encoding::Bytes).with_channels([]).unwrap();
+    fn items_retains_malformed_and_truncated_diagnostics() {
+        let mut input = input(transport::Encoding::Midi1Bytes)
+            .with_channels([])
+            .unwrap();
         input.queue.push(packet(0, &[1, 0x90, 60]));
         input.close().unwrap();
-        let items: Vec<_> = input
-            .with_errors()
-            .collect::<crate::midi::Result<_>>()
-            .unwrap();
+        let items: Vec<_> = input.items().collect::<crate::midi::Result<_>>().unwrap();
         assert!(items
             .iter()
             .any(|i| matches!(i,Item::Diagnostic(d) if d.kind==DiagnosticKind::Malformed)));
@@ -1170,22 +1164,23 @@ mod tests {
     }
     #[test]
     fn drop_retires_queue_without_ownership_cycle() {
-        let input = input(transport::Encoding::Bytes);
+        let input = input(transport::Encoding::Midi1Bytes);
         let weak = Arc::downgrade(&input.queue);
         drop(input);
         assert!(weak.upgrade().is_none());
         let mut input = Core::new();
         input.close().unwrap();
-        assert!(input.with_errors().next().is_none());
+        assert!(input.items().next().is_none());
         assert!(input.client.is_none());
     }
     #[test]
     fn default_iteration_continues_after_malformed_input_from_callback_queue() {
-        let mut input = input(transport::Encoding::Bytes);
-        let queue = input.queue.clone();
+        let core = input(transport::Encoding::Midi1Bytes);
+        let queue = core.queue.clone();
+        let mut input = Input::decoded(core);
         let producer = std::thread::spawn(move || queue.push(packet(0, &[1, 0x90, 60, 90])));
         assert!(
-            matches!(input.next(), Some(Payload::Message(AnyMessage::NoteOn(m))) if m.note()==60)
+            matches!(input.next(), Some(Ok(Payload::Message(AnyMessage::NoteOn(m)))) if m.note()==60)
         );
         producer.join().unwrap();
         input.close().unwrap();
@@ -1194,14 +1189,14 @@ mod tests {
 
     #[test]
     fn memory_recording_stops_without_closing_input() {
-        let core = input(transport::Encoding::Bytes);
+        let core = input(transport::Encoding::Midi1Bytes);
         core.queue.push(packet(0, &[0x90, 60, 90]));
         let queue = core.queue.clone();
         let mut input = Input::decoded(core);
         let recorder = input
-            .start(None::<&std::path::Path>, &Default::default())
+            .start_recording(None::<&std::path::Path>, &Default::default())
             .unwrap();
-        let report = input.stop(Duration::from_secs(1)).unwrap();
+        let report = input.stop_recording(Duration::from_secs(1)).unwrap();
         assert!(report.complete);
         assert!(!input.closed());
         assert_eq!(input.recording_report(), Some(report));
@@ -1224,7 +1219,7 @@ mod tests {
     #[test]
     fn recording_preserves_messages_loss_and_finalization_diagnostics() {
         use crate::archive::Record;
-        let input = input(transport::Encoding::Bytes);
+        let input = input(transport::Encoding::Midi1Bytes);
         input.queue.push(packet(0, &[0x90, 60, 90]));
         input.queue.push(packet(2, &[0x90, 62]));
         let recording = Input::decoded(input).record(Duration::ZERO).unwrap();
@@ -1247,13 +1242,19 @@ mod tests {
 
     #[test]
     fn recording_retains_terminal_receive_failure_as_a_discontinuity() {
-        let input = input(transport::Encoding::Bytes);
+        let input = input(transport::Encoding::Midi1Bytes);
         input.queue.push(packet(u64::MAX, &[0x90, 60, 90]));
         let recording = Input::decoded(input).record(Duration::ZERO).unwrap();
         assert!(
             matches!(recording.records.last().unwrap(), crate::archive::Record::Discontinuity { reason, .. } if reason.contains("sequence exhausted"))
         );
         assert_eq!(recording.records.len(), 3);
+        assert!(!recording.report.complete);
+        assert!(recording
+            .report
+            .failure
+            .unwrap()
+            .contains("sequence exhausted"));
         assert!(Input::new()
             .record(Duration::MAX)
             .unwrap_err()
@@ -1263,7 +1264,7 @@ mod tests {
 
     #[test]
     fn recording_times_out_on_silence_and_releases_the_receiver() {
-        let input = input(transport::Encoding::Bytes);
+        let input = input(transport::Encoding::Midi1Bytes);
         let queue = Arc::downgrade(&input.queue);
         let recording = Input::decoded(input)
             .record(Duration::from_millis(1))
@@ -1282,7 +1283,7 @@ mod tests {
                 .unwrap()
                 .as_nanos()
         ));
-        let first = input(transport::Encoding::Bytes);
+        let first = input(transport::Encoding::Midi1Bytes);
         first.queue.push(packet(0, &[0x90, 60, 90, 0x80, 60, 0]));
         let recording = Input::decoded(first).record(Duration::ZERO).unwrap();
         crate::write(recording.clone(), &path, false).unwrap();
@@ -1299,7 +1300,7 @@ mod tests {
             io::ErrorKind::AlreadyExists
         );
         assert_eq!(std::fs::read(&path).unwrap(), original);
-        let second = Input::decoded(input(transport::Encoding::Bytes))
+        let second = Input::decoded(input(transport::Encoding::Midi1Bytes))
             .record(Duration::ZERO)
             .unwrap();
         crate::write(second.clone(), &path, true).unwrap();
@@ -1316,10 +1317,31 @@ mod tests {
 
     #[test]
     fn terminal_decode_error_stops_iteration() {
-        let mut input = input(transport::Encoding::Bytes);
+        let mut input = input(transport::Encoding::Midi1Bytes);
         input.queue.push(packet(u64::MAX, &[0x90, 60, 90]));
-        assert!(input.with_errors().next().unwrap().is_err());
-        assert!(input.with_errors().next().is_none());
+        assert!(input.items().next().unwrap().is_err());
+        assert!(input.items().next().is_none());
         assert!(input.closed);
+    }
+
+    #[test]
+    fn public_input_iterators_return_terminal_failure_once() {
+        for detailed in [false, true] {
+            let core = input(transport::Encoding::Midi1Bytes);
+            core.queue.push(packet(0, &[0x90, 60, 90]));
+            core.queue.push(packet(u64::MAX, &[0x90, 62, 90]));
+            let mut input = Input::decoded(core);
+            if detailed {
+                let mut items = input.items();
+                assert!(matches!(items.next(), Some(Ok(Item::Message(_)))));
+                assert!(matches!(items.next(), Some(Err(_))));
+                assert!(items.next().is_none());
+            } else {
+                assert!(matches!(input.next(), Some(Ok(_))));
+                assert!(matches!(input.next(), Some(Err(_))));
+                assert!(input.next().is_none());
+            }
+            assert!(input.failure().is_some());
+        }
     }
 }

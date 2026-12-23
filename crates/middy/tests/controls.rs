@@ -1,8 +1,8 @@
-use middy::codecs::{encode, expand};
 use middy::controls::{
     ControlInterpreter, DiagnosticKind, Observation, ParameterFamily, StepDirection,
 };
 use middy::messages::*;
+use middy::midi1::{encode, expand};
 
 #[test]
 fn controller_resolution_preserves_wire_values_and_rejects_incompatible_formats() {

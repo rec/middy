@@ -23,12 +23,11 @@ class Scope:
     @property
     def version(self) -> int: ...
 
-class CacheOptions:
+class RetentionOptions:
     def __init__(
         self,
         *,
         default: Retention = Retention.Full,
-        universe: Retention | None = None,
         categories: dict[Category, Retention] | None = None,
     ) -> None: ...
     def effective(self, category: Category) -> Retention: ...
@@ -185,11 +184,11 @@ class Snapshot:
     @property
     def mpe(self) -> tuple[tuple[int | None, ChannelState], ...]: ...
 
-class Universe:
+class Tracker:
     def __init__(
         self,
         *,
-        options: CacheOptions | None = None,
+        options: RetentionOptions | None = None,
         timecode_timeout: float | str = 1.0,
     ) -> None: ...
     def feed(

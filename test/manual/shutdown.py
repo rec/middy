@@ -21,9 +21,9 @@ def receive(packet: ReceivedPacket) -> None:
 def open_connections() -> tuple[midi.Input[ReceivedPacket], midi.Output]:
     token = f"middy-shutdown-{uuid4().hex}"
     run_in_subprocess = environ.get("MIDDY_TEST_ISOLATED", "1") == "1"
-    source = midi.Input(raw=True, run_in_subprocess=run_in_subprocess)
+    source = midi.Input(raw=True, subprocess=run_in_subprocess)
     incoming = source.create_virtual(token, receive)
-    target = midi.Output(run_in_subprocess=run_in_subprocess)
+    target = midi.Output(subprocess=run_in_subprocess)
     (port,) = (p for p in target.ports() if token in p.name)
     outgoing = target.connect(port)
     outgoing.send(b"\x90\x3c\x7f")

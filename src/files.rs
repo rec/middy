@@ -287,6 +287,18 @@ impl Reader {
             .map(|v| v.map(|value| Event { value }))
             .map_err(os_error)
     }
+    fn __enter__(slf: PyRef<'_, Self>) -> PyResult<PyRef<'_, Self>> {
+        slf.value.as_ref().ok_or_else(closed)?;
+        Ok(slf)
+    }
+    fn __exit__(
+        &mut self,
+        _kind: &Bound<'_, PyAny>,
+        _error: &Bound<'_, PyAny>,
+        _traceback: &Bound<'_, PyAny>,
+    ) {
+        self.close();
+    }
     fn close(&mut self) {
         self.value = None;
     }
@@ -342,8 +354,8 @@ impl ClipEntry {
         self.value.tick
     }
     #[getter]
-    fn sequence(&self) -> bool {
-        self.value.sequence
+    fn in_sequence(&self) -> bool {
+        self.value.in_sequence
     }
     #[getter]
     fn message(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
@@ -376,6 +388,18 @@ impl ClipReader {
         py.detach(|| value.next().transpose())
             .map_err(os_error)
             .map(|v| v.map(|value| ClipEntry { value }))
+    }
+    fn __enter__(slf: PyRef<'_, Self>) -> PyResult<PyRef<'_, Self>> {
+        slf.value.as_ref().ok_or_else(closed)?;
+        Ok(slf)
+    }
+    fn __exit__(
+        &mut self,
+        _kind: &Bound<'_, PyAny>,
+        _error: &Bound<'_, PyAny>,
+        _traceback: &Bound<'_, PyAny>,
+    ) {
+        self.close();
     }
     fn close(&mut self) {
         self.value = None;

@@ -44,7 +44,7 @@ class ParameterState:
     @property
     def fine(self) -> int | None: ...
 
-class ParameterStep:
+class ParameterStepObservation:
     @property
     def channel(self) -> int: ...
     @property

@@ -2,7 +2,7 @@ use std::io::{self, Write};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
 use pyo3::create_exception;
-use pyo3::exceptions::{PyException, PyRuntimeError, PyTimeoutError};
+use pyo3::exceptions::PyRuntimeError;
 use pyo3::prelude::*;
 
 /// Callers must invalidate affected ownership when a native call unwinds.
@@ -31,7 +31,7 @@ pub fn report_failure(message: &str) {
 create_exception!(
     middy.midi,
     MidiError,
-    PyException,
+    PyRuntimeError,
     "A native MIDI operation failed."
 );
 create_exception!(
@@ -158,36 +158,31 @@ create_exception!(
 create_exception!(
     middy.midi,
     StateError,
-    PyRuntimeError,
+    MidiError,
     "MIDI ownership state prevents this operation."
 );
 create_exception!(
     middy.midi,
     CallbackThreadError,
-    PyRuntimeError,
+    MidiError,
     "A blocking MIDI operation was attempted from a callback."
 );
 create_exception!(
     middy.midi,
     NativePanicError,
-    PyRuntimeError,
+    MidiError,
     "A recoverable native MIDI panic occurred."
 );
 create_exception!(
     middy.midi,
     ResourceError,
-    PyRuntimeError,
+    MidiError,
     "MIDI lifecycle resources could not be allocated."
 );
 create_exception!(
     middy.midi,
     WorkerError,
-    PyRuntimeError,
+    MidiError,
     "The MIDI worker exited or communication failed."
 );
-create_exception!(
-    middy.midi,
-    WorkerTimeoutError,
-    PyTimeoutError,
-    "A MIDI worker operation exceeded its deadline."
-);
+pyo3::import_exception!(middy.midi, WorkerTimeoutError);

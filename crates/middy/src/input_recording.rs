@@ -1,9 +1,8 @@
 //! In-memory capture with the same records used by file archives and replay.
 use super::{Core, Input};
-use crate::archive::Record;
 use crate::archive::RecordingSources;
+use crate::archive::{Record, RecordingReport};
 use crate::live::Item;
-use std::io;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -14,10 +13,12 @@ use std::time::{Duration, Instant};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Recording {
     pub records: Vec<Record>,
+    pub report: RecordingReport,
 }
 impl IntoIterator for Recording {
-    type Item = io::Result<Record>;
-    type IntoIter = std::iter::Map<std::vec::IntoIter<Record>, fn(Record) -> io::Result<Record>>;
+    type Item = std::io::Result<Record>;
+    type IntoIter =
+        std::iter::Map<std::vec::IntoIter<Record>, fn(Record) -> std::io::Result<Record>>;
     fn into_iter(self) -> Self::IntoIter {
         self.records.into_iter().map(Ok)
     }
@@ -48,7 +49,7 @@ impl Input {
         Instant::now()
             .checked_add(duration)
             .ok_or_else(|| super::invalid("recording duration exceeds clock range"))?;
-        let recorder = self.start(
+        let recorder = self.attach_recorder(
             None::<&Path>,
             &super::RecordingOptions {
                 record_limit: 65_536,
@@ -73,6 +74,9 @@ impl Input {
         }
         Ok(Recording {
             records: recorder.take_records().expect("stopped memory recording"),
+            report: self
+                .recording_report()
+                .expect("stopped memory recording report"),
         })
     }
 }
@@ -188,7 +192,7 @@ mod tests {
         midi,
         transport::Encoding,
     };
-    use std::io::Write;
+    use std::io::{self, Write};
     use std::sync::{mpsc, Condvar, Mutex};
 
     #[test]
@@ -260,7 +264,7 @@ mod tests {
         let mut core = Core::new();
         core.stream = Some("retry".into());
         core.clock = Some(clock);
-        core.decoder = Some(Decoder::new("retry".into(), Encoding::Bytes, 1024).unwrap());
+        core.decoder = Some(Decoder::new("retry".into(), Encoding::Midi1Bytes, 1024).unwrap());
         core.recording = Some(Attachment {
             sources: RecordingSources::new("retry".into(), "retry"),
             recorder,
@@ -268,7 +272,7 @@ mod tests {
         });
         let mut input = Input::decoded(core);
         assert!(
-            matches!(input.stop(Duration::from_millis(1)), Err(midi::Error::Io(e)) if e.kind() == io::ErrorKind::TimedOut)
+            matches!(input.stop_recording(Duration::from_millis(1)), Err(midi::Error::Io(e)) if e.kind() == io::ErrorKind::TimedOut)
         );
         assert!(input.recording_report().is_none());
         assert!(input.close().is_err());
@@ -276,7 +280,7 @@ mod tests {
         assert!(input.recording_report().is_none());
         gate.0.lock().unwrap().released = true;
         gate.1.notify_all();
-        let report = input.stop(Duration::from_secs(1)).unwrap();
+        let report = input.stop_recording(Duration::from_secs(1)).unwrap();
         assert!(report.complete);
         assert_eq!(input.recording_report(), Some(report));
         input.close().unwrap();

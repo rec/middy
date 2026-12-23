@@ -1,9 +1,9 @@
 //! Source-local typed decoding with explicit packet loss and completion-time spans.
 use crate::messages::Message;
 use crate::{
-    codecs,
     events::{Clock, Payload, SourceSpan, Timestamp},
-    file_io::invalid,
+    files::invalid,
+    midi1,
     transport::{Encoding, Packet},
     ump,
 };
@@ -37,7 +37,7 @@ pub struct Decoder {
     port: Option<std::sync::Arc<crate::events::PortInfo>>,
     stream: std::sync::Arc<str>,
     encoding: Encoding,
-    bytes: codecs::Decoder,
+    bytes: midi1::Decoder,
     words: ump::Decoder,
     pending: Option<Marker>,
     expected: u64,
@@ -53,7 +53,7 @@ impl Decoder {
             port: None,
             stream: stream.into(),
             encoding,
-            bytes: codecs::Decoder::new(limit).map_err(|e| invalid(0, e))?,
+            bytes: midi1::Decoder::new(limit).map_err(|e| invalid(0, e))?,
             words: ump::Decoder::new(false),
             pending: None,
             expected: 0,
@@ -89,7 +89,18 @@ impl Decoder {
         self.reset();
         self.diagnostic(DiagnosticKind::Loss, lost, reason, self.expected)
     }
-    pub fn feed(
+    pub fn feed(&mut self, packet: &crate::events::ReceivedPacket) -> io::Result<Vec<Item>> {
+        self.feed_parts(
+            &packet.packet,
+            &packet.clock,
+            packet.timestamp_ns,
+            packet.sequence,
+        )
+    }
+
+    /// Borrow the binding's packet storage without copying large SysEx payloads.
+    #[doc(hidden)]
+    pub fn feed_parts(
         &mut self,
         packet: &Packet,
         clock: &Clock,
@@ -141,7 +152,7 @@ impl Decoder {
         };
         let previous = self.pending.take();
         let (mut decoded, offset, pending) = match (self.encoding, packet) {
-            (Encoding::Bytes, Packet::Bytes(b)) => {
+            (Encoding::Midi1Bytes, Packet::Bytes(b)) => {
                 let offset = self.bytes.offset();
                 let values: Vec<_> = self
                     .bytes
@@ -150,8 +161,8 @@ impl Decoder {
                     .map(|(v, start, _)| {
                         (
                             match v {
-                                codecs::DecodeItem::Message(v) => Ok(v.into()),
-                                codecs::DecodeItem::Diagnostic(d) => {
+                                midi1::DecodeItem::Message(v) => Ok(v.into()),
+                                midi1::DecodeItem::Diagnostic(d) => {
                                     Err(format!("{:?} at byte {}", d.kind, d.offset))
                                 }
                             },
@@ -235,7 +246,7 @@ impl Decoder {
         self.stopped = true;
         let mut reasons = vec![];
         for d in self.bytes.finish() {
-            if let codecs::DecodeItem::Diagnostic(d) = d {
+            if let midi1::DecodeItem::Diagnostic(d) = d {
                 reasons.push(format!("{:?}", d.kind));
             }
         }

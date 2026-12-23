@@ -474,13 +474,13 @@ def run(args: list[str] | None = None) -> int:
                     "equal",
                     "left_complete",
                     "right_complete",
-                    "left_problem",
-                    "right_problem",
                     "left_records",
                     "right_records",
                     "differences",
                 )
             }
+            data["left_problem"] = report.left_failure
+            data["right_problem"] = report.right_failure
             data["examples"] = [
                 {"record": d.record, "reason": d.reason} for d in report.examples
             ]
@@ -509,7 +509,7 @@ def run(args: list[str] | None = None) -> int:
             }
             data = {
                 "complete": report.complete,
-                "problem": report.problem,
+                "problem": report.failure,
                 "quality_problems": quality,
             }
             if isinstance(command, Inspect):
@@ -527,7 +527,6 @@ def inspection_data(report: inspection.Report) -> dict[str, object]:
         n: getattr(report, n)
         for n in (
             "complete",
-            "problem",
             "records",
             "message_counts",
             "source_counts",
@@ -542,6 +541,7 @@ def inspection_data(report: inspection.Report) -> dict[str, object]:
             "omitted_diagnostics",
         )
     }
+    data["problem"] = report.failure
     data["clocks"] = [
         {
             "identity": c.identity,
@@ -610,17 +610,17 @@ def channel_state_data(channel: notes.ChannelState) -> dict[str, object]:
             "source",
             "group",
             "channel",
-            "protocol",
             "sustain",
             "sostenuto",
             "uncertain",
             "unmatched_releases",
         )
     } | {
+        "protocol": f"midi{channel.version}",
         "notes": [
             {"note": n.note, "held": n.held, "released": n.released}
             for n in channel.notes
-        ]
+        ],
     }
 
 

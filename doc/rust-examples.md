@@ -16,6 +16,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 To choose a synth, replace `Output::new()` with
 `Output::new().with_port("Synth")?`. Every matching output receives the notes.
 
+`middy::notes::number("C4", None)?` returns 60. If your keyboard calls middle C
+C3, use `middy::notes::number("C3", Some(3))?` and `middy::notes::name(60, Some(3))?`.
+
 ## Play in beats
 
 Replace the send line in `main` with this sequence. Each note lasts one

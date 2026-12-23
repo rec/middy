@@ -2,7 +2,7 @@
 
 from contextlib import ExitStack
 
-from . import codecs, tuning
+from . import midi1, tuning
 from ._cli import TuningPreview, TuningQuery, emit
 
 
@@ -36,7 +36,7 @@ def run_query(config: TuningPreview) -> int:
                 "kind": "tuning_preview",
                 "dry_run": True,
                 "request_type": type(request).__name__,
-                "wire_hex": codecs.encode(request).hex(),
+                "wire_hex": midi1.encode(request).hex(),
                 "timeout": config.timeout,
             },
             config.output,
@@ -58,16 +58,16 @@ def run_query(config: TuningPreview) -> int:
         )
         with ExitStack() as stack:
             output_client = midi.Output(
-                encoding=midi.Encoding.Bytes,
+                encoding=midi.Encoding.Midi1Bytes,
                 backend=backend,
-                run_in_subprocess=config.run_in_subprocess,
+                subprocess=config.run_in_subprocess,
                 subprocess_worker=config.subprocess_worker,
                 subprocess_executable=config.subprocess_executable,
             )
             input_client = midi.Input(
-                encoding=midi.Encoding.Bytes,
+                encoding=midi.Encoding.Midi1Bytes,
                 backend=backend,
-                run_in_subprocess=config.run_in_subprocess,
+                subprocess=config.run_in_subprocess,
                 subprocess_worker=config.subprocess_worker,
                 subprocess_executable=config.subprocess_executable,
                 receive_byte_limit=config.receive_byte_limit,
@@ -94,12 +94,6 @@ def run_query(config: TuningPreview) -> int:
             query.cancel("interrupted during setup, close or export")
     except (
         midi.MidiError,
-        midi.StateError,
-        midi.CallbackThreadError,
-        midi.NativePanicError,
-        midi.ResourceError,
-        midi.WorkerError,
-        midi.WorkerTimeoutError,
         OSError,
         ValueError,
         ExceptionGroup,

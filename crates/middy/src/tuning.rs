@@ -1041,7 +1041,7 @@ impl Query {
                     "only a completed query can be exported",
                 )
             })?;
-        crate::file_io::syx::write(writer, reply, reply.data().len())?;
+        crate::files::syx::write(writer, reply, reply.data().len())?;
         writer.flush()
     }
     fn finish(&mut self, status: &'static str, reason: &str) {

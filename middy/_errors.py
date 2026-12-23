@@ -4,10 +4,14 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, cast
 
-from .midi import SendError
+from .midi import MidiError, SendError
 
 if TYPE_CHECKING:
     from .events import PortInfo
+
+
+class WorkerTimeoutError(MidiError, TimeoutError):
+    """A MIDI worker operation exceeded its deadline."""
 
 
 class BroadcastSendError(SendError):

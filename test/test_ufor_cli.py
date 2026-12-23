@@ -7,12 +7,11 @@ import pytest
 
 pytest.importorskip("tyro", reason="install middy[cli]")
 
+from ufor.tuning import Computed, FrequencyTable, Tuning
+
 from middy import (
-    Computed,
-    FrequencyTable,
-    Tuning,
     cli,
-    file_io,
+    files,
     messages,
     midi,
     tuning,
@@ -69,7 +68,7 @@ def test_scala_export_converts_each_selected_note(
     )
     report = json.loads(capsys.readouterr().out)
     assert report["converted_keys"] == 4
-    plan = list(file_io.Reader(destination))
+    plan = list(files.Reader(destination))
     message = plan[0]
     assert isinstance(message, messages.SysEx)
     decoded = tuning.decode(message)
@@ -109,7 +108,7 @@ def test_complete_bulk_export_is_transfer_ready_and_refuses_overwrite(
         and report["converted_keys"] == 128
         and report["preserved_keys"] == 0
     )
-    plan = list(file_io.Reader(destination))
+    plan = list(files.Reader(destination))
     assert len(plan) == 1
     message = plan[0]
     assert isinstance(message, messages.SysEx)
@@ -150,7 +149,7 @@ def test_partial_export_preserves_missing_keys_and_never_hides_invalid_pitches(
     assert invoke(args) == 0
     report = json.loads(capsys.readouterr().out)
     assert report["converted_keys"] == 2 and report["preserved_keys"] == 126
-    reader = file_io.Reader(destination)
+    reader = files.Reader(destination)
     message = next(reader)
     assert isinstance(message, messages.SysEx)
     decoded = tuning.decode(message)

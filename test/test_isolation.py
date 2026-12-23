@@ -22,7 +22,7 @@ from unittest.mock import patch
 
 import pytest
 
-from middy import _native, events, messages, midi, mpe, set_scan_interval
+from middy import _native, controls, events, messages, midi, mpe
 from middy._native import CallbackBridge
 from middy._transport import ReceiveQueue
 from middy.events import Clock, ReceivedPacket
@@ -71,7 +71,7 @@ def workers(monkeypatch: pytest.MonkeyPatch, worker_binary: Path) -> Iterator[No
 def test_defaults_select_in_process_transport_and_five_second_deadlines() -> None:
     for c in (midi.Input, midi.Output):
         parameters = inspect.signature(c).parameters
-        assert parameters["run_in_subprocess"].default is False
+        assert parameters["subprocess"].default is False
         assert "isolated" not in parameters
         assert parameters["timeout"].default == 5.0
     assert (
@@ -119,7 +119,7 @@ def test_send_snapshots_mutable_and_strided_buffers(
         worker_failure = None
         clock = Clock(identity="test")
         dropped_packets = 0
-        last_message_time = None
+        last_packet_time = None
         closed = False
 
         def send(self, message: bytes) -> None:
@@ -143,7 +143,7 @@ def test_send_snapshots_mutable_and_strided_buffers(
             return LocalConnection()
 
     with patch("middy._native.Output", LocalClient):
-        output = output_client("check_bytes", run_in_subprocess=run_in_subprocess)
+        output = output_client("check_bytes", subprocess=run_in_subprocess)
         connection = output.connect(output.ports()[0])
         connection.send(message)
         connection.close()
@@ -180,12 +180,12 @@ def test_input_callback_can_receive_during_open_without_being_pickled(
     with source.connect(source.ports()[0], callback) as connection:
         assert messages.get(timeout=3) == (17, b"\x90<\x7f")
         assert connection.dropped_packets == 0
-        assert connection.last_message_time is not None
+        assert connection.last_packet_time is not None
 
 
 @pytest.mark.parametrize("run_in_subprocess", [True, False])
 @pytest.mark.parametrize("delivered", [True, False])
-def test_last_message_time_uses_monotonic_clock_and_survives_close(
+def test_last_packet_time_uses_monotonic_clock_and_survives_close(
     run_in_subprocess: bool, delivered: bool, workers: None
 ) -> None:
     received = Event()
@@ -200,8 +200,8 @@ def test_last_message_time_uses_monotonic_clock_and_survives_close(
             self.bridge = bridge
 
         @property
-        def last_message_time(self) -> float | None:
-            return self.bridge.last_message_time
+        def last_packet_time(self) -> float | None:
+            return self.bridge.last_packet_time
 
         def close(self) -> None:
             self.bridge.retire()
@@ -229,19 +229,19 @@ def test_last_message_time_uses_monotonic_clock_and_survives_close(
 
     with patch("middy._native.Input", LocalClient):
         source = input_client(
-            "early" if delivered else "quiet", run_in_subprocess=run_in_subprocess
+            "early" if delivered else "quiet", subprocess=run_in_subprocess
         )
         start = monotonic()
         connection = source.connect(source.ports()[0], lambda packet: received.set())
         if delivered:
             assert received.wait(3)
-            assert connection.last_message_time is not None
-            assert start <= connection.last_message_time <= monotonic()
+            assert connection.last_packet_time is not None
+            assert start <= connection.last_packet_time <= monotonic()
         else:
-            assert connection.last_message_time is None
-        observed = connection.last_message_time
+            assert connection.last_packet_time is None
+        observed = connection.last_packet_time
         connection.close()
-        assert connection.last_message_time == observed
+        assert connection.last_packet_time == observed
         assert connection.worker_failure is None
 
 
@@ -269,7 +269,7 @@ def test_incompatible_callback_signatures_do_not_consume_the_client(
             return [local_port()]
 
     with patch("middy._native.Input", LocalClient):
-        source = input_client("early", run_in_subprocess=run_in_subprocess)
+        source = input_client("early", subprocess=run_in_subprocess)
         for c in (one_argument, extra_argument, keyword_only):
             with pytest.raises(TypeError, match="one positional ReceivedPacket"):
                 source.connect(source.ports()[0], c)  # ty: ignore[invalid-argument-type]
@@ -313,7 +313,7 @@ def test_deferred_callbacks_are_rejected_without_consuming_the_client(
             return [local_port()]
 
     with patch("middy._native.Input", LocalClient):
-        source = input_client("early", run_in_subprocess=run_in_subprocess)
+        source = input_client("early", subprocess=run_in_subprocess)
         for c in (callback, partial(callback), Receiver(), partial(Receiver())):
             with pytest.raises(TypeError, match="synchronous and not a generator"):
                 if operation == "connect":
@@ -416,7 +416,7 @@ def test_deferred_results_stop_delivery_without_execution(
         worker_failure = None
         clock = Clock(identity="test")
         dropped_packets = 0
-        last_message_time = None
+        last_packet_time = None
         closed = False
 
         def __init__(self, bridge: CallbackBridge) -> None:
@@ -452,7 +452,7 @@ def test_deferred_results_stop_delivery_without_execution(
         warnings.catch_warnings(record=True) as warning_records,
     ):
         warnings.simplefilter("always")
-        source = input_client("twice", run_in_subprocess=run_in_subprocess)
+        source = input_client("twice", subprocess=run_in_subprocess)
         connection = source.connect(source.ports()[0], receive)
         assert reported.wait(3)
         assert not delivered.is_set()
@@ -532,7 +532,7 @@ def input_client(mode: str, **settings: object) -> midi.Input[events.ReceivedPac
             **(
                 {
                     "raw": True,
-                    "run_in_subprocess": True,
+                    "subprocess": True,
                     "backend": midi.Backend.CoreMidiUmp
                     if settings.get("encoding") == midi.Encoding.Ump
                     else midi.Backend.CoreMidi,
@@ -550,7 +550,7 @@ def output_client(mode: str, **settings: object) -> midi.Output:
         client = cast(Callable[..., midi.Output], midi.Output)(
             **(
                 {
-                    "run_in_subprocess": True,
+                    "subprocess": True,
                     "backend": midi.Backend.CoreMidiUmp
                     if settings.get("encoding") == midi.Encoding.Ump
                     else midi.Backend.CoreMidi,
@@ -560,6 +560,15 @@ def output_client(mode: str, **settings: object) -> midi.Output:
         )
         client.ports()
         return client
+
+
+def playback_cause[Error: Exception](
+    error: events.PlaybackError, expected_type: type[Error]
+) -> Error:
+    assert error.report.sent_events == 0
+    cause = error.__cause__
+    assert isinstance(cause, expected_type)
+    return cause
 
 
 def local_port() -> midi.Port:
@@ -671,13 +680,18 @@ def test_compound_failure_preserves_progress_through_the_worker_pipe(
     source = output_client(f"partial_command_{accepted}")
     connection = source.connect(source.ports()[0])
     command = messages.ParameterSet(
-        family="nrpn", channel=1, parameter=1234, value=10000, resolution=14
+        family=controls.ParameterFamily.Nrpn,
+        channel=1,
+        parameter=1234,
+        value=10000,
+        resolution=14,
     )
-    with pytest.raises(midi.CompoundSendError, match="device disconnected") as error:
+    with pytest.raises(events.PlaybackError, match="device disconnected") as error:
         connection.send(command)
-    assert isinstance(error.value, midi.SendError)
-    assert error.value.completed_messages == accepted
-    assert error.value.total_messages == 6
+    cause = playback_cause(error.value, midi.CompoundSendError)
+    assert isinstance(cause, midi.SendError)
+    assert cause.completed_messages == accepted
+    assert cause.total_messages == 6
     assert connection.closed
     failure = source.worker_failure
     assert isinstance(failure, midi.CompoundSendError)
@@ -691,12 +705,13 @@ def test_compound_worker_loss_reports_unknown_progress(
 ) -> None:
     source = output_client(mode, timeout=1)
     connection = source.connect(source.ports()[0])
-    with pytest.raises(midi.CompoundSendError) as error:
+    with pytest.raises(events.PlaybackError) as error:
         connection.send(
             messages.ControlChange(resolution=14, channel=1, controller=7, value=10000)
         )
-    assert error.value.completed_messages is None
-    assert error.value.total_messages == 2
+    cause = playback_cause(error.value, midi.CompoundSendError)
+    assert cause.completed_messages is None
+    assert cause.total_messages == 2
     assert connection.closed
 
 
@@ -705,23 +720,29 @@ def test_compound_wire_roundtrip_and_validation_precede_worker_operations(
 ) -> None:
     source = output_client("check_command")
     connection = source.connect(source.ports()[0])
-    with pytest.raises(TypeError):
+    with pytest.raises(events.PlaybackError) as error:
         connection.send(object())  # ty: ignore[invalid-argument-type]
+    playback_cause(error.value, TypeError)
     connection.send(
         messages.ParameterSet(
-            family="nrpn", channel=1, parameter=1234, value=10000, resolution=14
+            family=controls.ParameterFamily.Nrpn,
+            channel=1,
+            parameter=1234,
+            value=10000,
+            resolution=14,
         )
     )
     connection.close()
     assert source.worker_failure is None
     ump = output_client("healthy", encoding=midi.Encoding.Ump)
     with ump.connect(ump.ports()[0]) as connection:
-        with pytest.raises(ValueError, match="group"):
+        with pytest.raises(events.PlaybackError, match="group") as error:
             connection.send(
                 messages.ControlChange(
                     resolution=14, channel=1, controller=7, value=10000
                 )
             )
+        playback_cause(error.value, ValueError)
         assert not connection.closed
 
 
@@ -737,9 +758,10 @@ def test_profile_commands_preserve_types_bytes_and_progress_across_the_worker_pi
         else messages.ProgramChange(channel=16, bank_msb=121, bank_lsb=3, program=128)
     )
     if mode == "partial_command_2":
-        with pytest.raises(midi.CompoundSendError) as error:
+        with pytest.raises(events.PlaybackError) as error:
             connection.send(command)
-        assert (error.value.completed_messages, error.value.total_messages) == (2, 3)
+        cause = playback_cause(error.value, midi.CompoundSendError)
+        assert (cause.completed_messages, cause.total_messages) == (2, 3)
         assert connection.closed
     else:
         connection.send(command)
@@ -756,14 +778,14 @@ def test_default_input_tracks_hotplug_duplicate_names_and_new_connection_identit
     raw: bool,
     callback: bool,
 ) -> None:
-    from middy import file_io
+    from middy import files
 
     topology = tmp_path / "ports"
     topology.write_text("")
     monkeypatch.setenv("MIDDY_TEST_MODE", "hotplug")
     monkeypatch.setenv("MIDDY_TEST_PORTS", str(topology))
     incoming: Queue[object] = Queue()
-    source = midi.Input(raw=raw, run_in_subprocess=True)
+    source = midi.Input(raw=raw, subprocess=True)
     if callback:
         source.connect(callback=incoming.put)
 
@@ -774,7 +796,7 @@ def test_default_input_tracks_hotplug_duplicate_names_and_new_connection_identit
         assert incoming.empty()
         if not callback:
             assert source.receive(timeout=0) is None
-        recorder = None if raw else source.start()
+        recorder = None if raw else source.start_recording()
         write_ports(topology, "Keyboard\nKeyboard B\n")
         first = receive()
         second = receive()
@@ -800,11 +822,11 @@ def test_default_input_tracks_hotplug_duplicate_names_and_new_connection_identit
             assert isinstance(second, messages.Message)
             assert reconnected.port is not None and first.port is not None
             assert reconnected.port.identity != first.port.identity
-            source.stop()
+            source.stop_recording()
             assert recorder is not None and recorder.records is not None
             path = tmp_path / "ports.middy"
-            file_io.write(recorder.records, path)
-            with file_io.Reader(path) as reader:
+            files.write(recorder.records, path)
+            with files.Reader(path) as reader:
                 saved = [r for r in reader if isinstance(r, messages.Message)]
             assert [r.port for r in saved] == [
                 first.port,
@@ -868,7 +890,7 @@ def test_cleanup_reaches_sustain_after_recoverable_release_failure(
 ) -> None:
     topology, log = output_topology
     write_ports(topology, "ReleaseFail\n")
-    output = midi.Output(port="ReleaseFail" if group else None, run_in_subprocess=True)
+    output = midi.Output(port="ReleaseFail" if group else None, subprocess=True)
     output.send(messages.NoteOn(60), messages.ControlChange(64, 127))
     with pytest.raises(midi.SendError, match="release failed"):
         output.close()
@@ -882,11 +904,10 @@ def test_inputs_and_outputs_share_scans_independently_of_send_rate(
     scans = log.with_suffix(".scans")
     with ExitStack() as stack:
         inputs = [
-            stack.enter_context(midi.Input(port=[], run_in_subprocess=True))
-            for _ in range(3)
+            stack.enter_context(midi.Input(port=[], subprocess=True)) for _ in range(3)
         ]
         outputs = [
-            stack.enter_context(midi.Output(port="Synth A", run_in_subprocess=True))
+            stack.enter_context(midi.Output(port="Synth A", subprocess=True))
             for _ in range(3)
         ]
         before = len(scans.read_text().splitlines())
@@ -922,7 +943,7 @@ def test_output_broadcast_follows_new_matches_and_cleans_only_what_each_port_rec
     output_topology: tuple[Path, Path], port: str | list[str]
 ) -> None:
     topology, log = output_topology
-    with midi.Output(port=port, run_in_subprocess=True) as output:
+    with midi.Output(port=port, subprocess=True) as output:
         assert output.send(messages.NoteOn(60)).sent_events == 1
         change_outputs(topology, log, "Synth A\nSynth B\nSynth C\nOther\n")
         output.send(messages.NoteOn(61))
@@ -958,7 +979,7 @@ def test_output_broadcast_follows_new_matches_and_cleans_only_what_each_port_rec
 )
 def test_scan_interval_rejects_invalid_durations(value: float | str) -> None:
     with pytest.raises((TypeError, ValueError)):
-        set_scan_interval(value)
+        midi.set_scan_interval(value)
 
 
 def test_scan_interval_changes_existing_and_future_inputs_and_outputs(
@@ -966,11 +987,11 @@ def test_scan_interval_changes_existing_and_future_inputs_and_outputs(
 ) -> None:
     _, log = output_topology
     scans = log.with_suffix(".scans")
-    set_scan_interval("30 s")
+    midi.set_scan_interval("30 s")
     try:
         with (
-            midi.Input(port=[], run_in_subprocess=True),
-            midi.Output(port="Synth A", run_in_subprocess=True),
+            midi.Input(port=[], subprocess=True),
+            midi.Output(port="Synth A", subprocess=True),
         ):
             before = scans.read_text()
             catalogs = midi.scan_status()
@@ -979,11 +1000,11 @@ def test_scan_interval_changes_existing_and_future_inputs_and_outputs(
                 s.last_success_age is not None and s.error is None for s in catalogs
             )
             with pytest.raises(ValueError):
-                set_scan_interval(0)
+                midi.set_scan_interval(0)
             sleep(0.2)
             assert scans.read_text() == before
             previous = Counter(s.split("\t")[1] for s in before.splitlines())
-            set_scan_interval(0.02)
+            midi.set_scan_interval(0.02)
             deadline = monotonic() + 3
             while True:
                 counts = Counter(
@@ -996,24 +1017,28 @@ def test_scan_interval_changes_existing_and_future_inputs_and_outputs(
                 )
                 sleep(0.005)
     finally:
-        set_scan_interval("100 ms")
+        midi.set_scan_interval("100 ms")
 
 
 def test_shared_scan_failure_reaches_each_output_subscriber(
     output_topology: tuple[Path, Path],
 ) -> None:
     topology, _ = output_topology
-    outputs = [
-        midi.Output(port="Synth A", run_in_subprocess=True).connect() for _ in range(2)
-    ]
+    outputs = [midi.Output(port="Synth A", subprocess=True).connect() for _ in range(2)]
     write_ports(topology, "!fatal!\n")
     deadline = monotonic() + 3
-    with pytest.raises(midi.ConnectError, match="device enumeration failed"):
+    with pytest.raises(
+        events.PlaybackError, match="device enumeration failed"
+    ) as first:
         while monotonic() < deadline:
             outputs[0].send(messages.TimingClock())
             sleep(0.005)
-    with pytest.raises(midi.ConnectError, match="device enumeration failed"):
+    playback_cause(first.value, midi.ConnectError)
+    with pytest.raises(
+        events.PlaybackError, match="device enumeration failed"
+    ) as second:
         outputs[1].send(messages.TimingClock())
+    playback_cause(second.value, midi.ConnectError)
     for o in outputs:
         with pytest.raises(midi.StateError):
             o.close()
@@ -1023,7 +1048,7 @@ def test_output_keeps_open_destinations_after_a_transient_catalog_error(
     output_topology: tuple[Path, Path],
 ) -> None:
     topology, log = output_topology
-    with midi.Output(port="Synth *", run_in_subprocess=True) as output:
+    with midi.Output(port="Synth *", subprocess=True) as output:
         change_outputs(topology, log, "!fail!\n")
         output.send(messages.TimingClock())
         assert output.worker_failure is None
@@ -1033,7 +1058,7 @@ def test_output_keeps_open_destinations_after_a_transient_catalog_error(
 
 
 @pytest.mark.parametrize("interrupt", [False, True])
-@pytest.mark.parametrize("encoding", [midi.Encoding.Bytes, midi.Encoding.Ump])
+@pytest.mark.parametrize("encoding", [midi.Encoding.Midi1Bytes, midi.Encoding.Ump])
 def test_mpe_excludes_hotplug_and_releases_the_original_outputs(
     output_topology: tuple[Path, Path],
     monkeypatch: pytest.MonkeyPatch,
@@ -1052,6 +1077,7 @@ def test_mpe_excludes_hotplug_and_releases_the_original_outputs(
         cancel: events.Cancellation | None = None,
         metrics: bool = False,
         finish: Callable[[], None] | None = None,
+        clock: None = None,
     ) -> events.PlaybackReport:
         def send_and_cancel(value: object) -> None:
             send(value)
@@ -1061,13 +1087,16 @@ def test_mpe_excludes_hotplug_and_releases_the_original_outputs(
                     cancellation.cancel()
 
         return play(
-            send_and_cancel, prepare, cancel=cancel, metrics=metrics, finish=finish
+            send_and_cancel,
+            prepare,
+            cancel=cancel,
+            metrics=metrics,
+            finish=finish,
+            clock=clock,
         )
 
     monkeypatch.setattr(_native, "output_sequence", play_and_change_topology)
-    with midi.Output(
-        port="Synth *", run_in_subprocess=True, encoding=encoding
-    ) as output:
+    with midi.Output(port="Synth *", subprocess=True, encoding=encoding) as output:
         report = output.send(
             messages.Note("20 ms", 60).bend(at="10 ms", semitones=2),
             cancel=cancellation,
@@ -1075,7 +1104,7 @@ def test_mpe_excludes_hotplug_and_releases_the_original_outputs(
         assert report.cancelled is interrupt
         packets = output_packets(log)
         assert all(name == "Synth A" for name, _ in packets)
-        if encoding == midi.Encoding.Bytes:
+        if encoding == midi.Encoding.Midi1Bytes:
             attack, release, disable, clock = "b:913c5a", "b:813c00", "b:b00600", "b:f8"
             tick = messages.TimingClock()
         else:
@@ -1099,10 +1128,10 @@ def test_partial_mpe_setup_cleans_only_destinations_that_were_attempted(
     topology, log = output_topology
     write_ports(topology, "Good\nFail\nLater\n")
     monkeypatch.setenv("MIDDY_TEST_FAIL_AFTER", "1")
-    output = midi.Output(port="*", run_in_subprocess=True)
-    with pytest.raises(ExceptionGroup) as raised:
+    output = midi.Output(port="*", subprocess=True)
+    with pytest.raises(events.PlaybackError) as raised:
         output.send(messages.Note("20 ms", 60).bend(at=0, semitones=2))
-    playback, cleanup = raised.value.exceptions
+    playback, cleanup = playback_cause(raised.value, ExceptionGroup).exceptions
     assert isinstance(playback, midi.BroadcastSendError)
     assert [port.name for port in playback.completed_ports] == ["Good"]
     assert isinstance(cleanup, midi.MidiError)
@@ -1117,7 +1146,7 @@ def test_default_output_still_selects_the_first_device(
     output_topology: tuple[Path, Path],
 ) -> None:
     _, log = output_topology
-    with midi.Output(run_in_subprocess=True) as output:
+    with midi.Output(subprocess=True) as output:
         output.send(messages.TimingClock())
     assert output_packets(log) == [("Synth A", "b:f8")]
 
@@ -1126,7 +1155,7 @@ def test_output_can_open_before_any_selected_device_is_connected(
     output_topology: tuple[Path, Path],
 ) -> None:
     topology, log = output_topology
-    with midi.Output(port=("Future *",), run_in_subprocess=True) as output:
+    with midi.Output(port=("Future *",), subprocess=True) as output:
         change_outputs(topology, log, "Synth A\nFuture Synth\n")
         output.send(messages.TimingClock())
     assert output_packets(log) == [("Future Synth", "b:f8")]
@@ -1137,7 +1166,7 @@ def test_selected_ump_outputs_receive_commands_without_midi1_cleanup(
 ) -> None:
     _, log = output_topology
     with midi.Output(
-        port="Synth *", encoding=midi.Encoding.Ump, channel=3, run_in_subprocess=True
+        port="Synth *", encoding=midi.Encoding.Ump, channel=3, subprocess=True
     ) as output:
         output.send(messages.NoteOn(60, 65535, version=2))
     assert output_packets(log) == [
@@ -1153,17 +1182,17 @@ def test_broadcast_failure_preserves_device_and_command_progress_and_cleans_othe
     topology, log = output_topology
     topology.write_text("Good\nFail\nLater\n")
     monkeypatch.setenv("MIDDY_TEST_FAIL_AFTER", "1" if compound else "0")
-    output = midi.Output(port="*", run_in_subprocess=True)
-    with pytest.raises(midi.BroadcastSendError) as caught:
+    output = midi.Output(port="*", subprocess=True)
+    with pytest.raises(events.PlaybackError) as caught:
         output.send(
             messages.ControlChange(1, 10000, resolution=14)
             if compound
             else messages.NoteOn(60)
         )
-    error = caught.value
+    error = playback_cause(caught.value, midi.BroadcastSendError)
     assert [p.name for p in error.completed_ports] == ["Good"]
     assert error.failed_port.name == "Fail" and error.total_ports == 3
-    assert vars(error)["completed_events"] == 0
+    assert not hasattr(error, "completed_events")
     assert isinstance(output.worker_failure, midi.BroadcastSendError)
     if compound:
         assert isinstance(error.__cause__, midi.CompoundSendError)
@@ -1183,12 +1212,13 @@ def test_output_selection_rejects_duplicates_and_rejects_sending_to_no_ports(
     topology, log = output_topology
     topology.write_text("Synth\nSynth\nOther\n")
     with pytest.raises(ValueError, match="ambiguous MIDI port"):
-        with midi.Output(port=["Synth", "Synth*"], run_in_subprocess=True) as output:
+        with midi.Output(port=["Synth", "Synth*"], subprocess=True) as output:
             output.send(messages.TimingClock())
     assert output_packets(log) == []
-    empty = midi.Output(port=[], run_in_subprocess=True)
-    with pytest.raises(ValueError, match="no matching"):
+    empty = midi.Output(port=[], subprocess=True)
+    with pytest.raises(events.PlaybackError, match="no matching") as error:
         empty.send(messages.TimingClock())
+    playback_cause(error.value, ValueError)
     empty.close()
 
 
@@ -1197,16 +1227,18 @@ def test_output_recovers_from_no_matches_and_reports_partial_attachment(
 ) -> None:
     topology, log = output_topology
     write_ports(topology, "Other\n")
-    with midi.Output(port=["Synth *", "OpenFail"], run_in_subprocess=True) as output:
-        with pytest.raises(ValueError, match="no matching"):
+    with midi.Output(port=["Synth *", "OpenFail"], subprocess=True) as output:
+        with pytest.raises(events.PlaybackError, match="no matching") as error:
             output.send(messages.TimingClock())
+        playback_cause(error.value, ValueError)
         assert output.worker_failure is None
 
         change_outputs(topology, log, "Synth A\nOpenFail\n")
-        with pytest.raises(midi.BroadcastSendError) as partial:
+        with pytest.raises(events.PlaybackError) as partial:
             output.send(messages.TimingClock())
-        assert [p.name for p in partial.value.completed_ports] == ["Synth A"]
-        assert partial.value.failed_port.name == "OpenFail"
+        cause = playback_cause(partial.value, midi.BroadcastSendError)
+        assert [p.name for p in cause.completed_ports] == ["Synth A"]
+        assert cause.failed_port.name == "OpenFail"
         assert output.worker_failure is None
 
         change_outputs(topology, log, "Synth A\nSynth B\n")
@@ -1236,7 +1268,7 @@ def test_port_collection_follows_only_matching_devices_and_opens_overlaps_once(
     source = midi.Input(
         port=("Keyboard *", "* A", "Pad[!2]", "Future?"),
         raw=raw,
-        run_in_subprocess=True,
+        subprocess=True,
     )
     if callback:
         source.connect(callback=incoming.put)
@@ -1281,7 +1313,7 @@ def test_string_and_singleton_collection_follow_all_current_and_future_matches(
     topology.write_text("Pad\n")
     monkeypatch.setenv("MIDDY_TEST_MODE", "hotplug")
     monkeypatch.setenv("MIDDY_TEST_PORTS", str(topology))
-    with midi.Input(port=port, run_in_subprocess=True) as source:
+    with midi.Input(port=port, subprocess=True) as source:
         assert source.receive(timeout=0.2) is None
         write_ports(topology, "Pad\nKeyboard A\nKeyboard B\n")
         received = [source.receive(timeout=3) for _ in range(2)]
@@ -1300,7 +1332,7 @@ def test_empty_port_collection_stays_empty_when_devices_appear(
     topology.write_text("Keyboard\n")
     monkeypatch.setenv("MIDDY_TEST_MODE", "hotplug")
     monkeypatch.setenv("MIDDY_TEST_PORTS", str(topology))
-    with midi.Input(port=[], run_in_subprocess=True) as source:
+    with midi.Input(port=[], subprocess=True) as source:
         assert source.receive(timeout=0.2) is None
         write_ports(topology, "Keyboard\nPad\n")
         assert source.receive(timeout=0.2) is None
@@ -1312,7 +1344,7 @@ def test_default_input_accepts_a_message_before_initial_attachment_returns(
 ) -> None:
     monkeypatch.setenv("MIDDY_TEST_MODE", "early")
     incoming: Queue[object] = Queue()
-    source = midi.Input(run_in_subprocess=True)
+    source = midi.Input(subprocess=True)
     source.connect(callback=incoming.put if callback else None)
     with source:
         message = incoming.get(timeout=3) if callback else source.receive(timeout=3)
@@ -1324,14 +1356,14 @@ def test_all_port_recording_detects_a_partial_message_without_a_completed_event(
     workers: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("MIDDY_TEST_MODE", "fragment")
-    with midi.Input(run_in_subprocess=True) as source:
+    with midi.Input(subprocess=True) as source:
         deadline = monotonic() + 3
-        while source.last_message_time is None and monotonic() < deadline:
+        while source.last_packet_time is None and monotonic() < deadline:
             sleep(0.01)
-        assert source.last_message_time is not None
+        assert source.last_packet_time is not None
         assert source.receive(timeout=0) is None
-        source.start()
-        report = source.stop()
+        source.start_recording()
+        report = source.stop_recording()
         assert not report.complete
         assert report.failure is not None and "unfinished" in report.failure
 
@@ -1341,7 +1373,7 @@ def test_typed_input_exposes_receive_drops_without_another_packet(
     workers: None, monkeypatch: pytest.MonkeyPatch, all_ports: bool
 ) -> None:
     monkeypatch.setenv("MIDDY_TEST_MODE", "native_drop_idle")
-    source = midi.Input(run_in_subprocess=True, timeout=1)
+    source = midi.Input(subprocess=True, timeout=1)
     with (
         source.connect() if all_ports else source.connect(source.ports()[0])
     ) as connection:
@@ -1361,7 +1393,7 @@ def test_typed_queue_reports_overflow_and_retains_primitive_events(
 ) -> None:
 
     monkeypatch.setenv("MIDDY_TEST_MODE", "twice")
-    source = midi.Input(run_in_subprocess=True, timeout=1, event_limit=1)
+    source = midi.Input(subprocess=True, timeout=1, event_limit=1)
     with source.connect(source.ports()[0]) as connection:
         deadline = monotonic() + 2
         while connection.failure is None and monotonic() < deadline:
@@ -1380,7 +1412,7 @@ def test_typed_receive_wakes_on_cancellation_and_close(
     from middy.events import Cancellation
 
     monkeypatch.setenv("MIDDY_TEST_MODE", "input")
-    source = midi.Input(run_in_subprocess=True, timeout=1)
+    source = midi.Input(subprocess=True, timeout=1)
     connection = source.connect(source.ports()[0])
     cancel = Cancellation()
     errors: Queue[BaseException] = Queue()
@@ -1413,10 +1445,10 @@ def test_typed_callback_retains_the_blocking_operation_guard(
 
     def callback(value: messages.Message | events.StreamDiagnostic) -> None:
         with pytest.raises(midi.CallbackThreadError):
-            midi.Output(run_in_subprocess=True, timeout=1)
+            midi.Output(subprocess=True, timeout=1)
         called.set()
 
-    source = midi.Input(run_in_subprocess=True, timeout=1)
+    source = midi.Input(subprocess=True, timeout=1)
     with source.connect(source.ports()[0], callback):
         assert called.wait(2)
 
@@ -1448,8 +1480,9 @@ def test_output_mixes_packets_messages_commands_and_playback_on_one_connection(
         )
         assert report.sent_events == 2 and not report.cancelled
         assert report.lateness is not None and report.lateness.count == 2
-        with pytest.raises(midi.CapabilityError, match="encodings differ"):
+        with pytest.raises(events.PlaybackError, match="encodings differ") as error:
             output.send(note.replace(group=1))
+        playback_cause(error.value, midi.CapabilityError)
         assert not output.closed and output.worker_failure is None
     assert output.closed
 
@@ -1520,7 +1553,7 @@ def test_launcher_selection_is_lazy_and_reaches_the_shared_rust_binding(
 
     monkeypatch.setattr(_native, direction, NativeClient)
     client = getattr(midi, direction)(
-        run_in_subprocess=True,
+        subprocess=True,
         subprocess_worker=worker,
         subprocess_executable="chosen-worker",
     )
@@ -1554,8 +1587,13 @@ def test_terminal_subprocess_failures_preserve_categories_and_prevent_reuse(
     else:
         client = output_client(mode, timeout=1)
         client.connect(client.ports()[0])
-        with pytest.raises(error):
-            client.send(b"\xf8") if operation == "send" else client.close()
+        if operation == "send":
+            with pytest.raises(events.PlaybackError) as playback:
+                client.send(b"\xf8")
+            playback_cause(playback.value, error)
+        else:
+            with pytest.raises(error):
+                client.close()
         assert client.closed
         assert isinstance(client.worker_failure, error)
         with pytest.raises(midi.StateError):

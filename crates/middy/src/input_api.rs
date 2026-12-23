@@ -2,12 +2,12 @@
 use super::{invalid, report, Core};
 use crate::{
     archive::{Record, Recorder, RecordingReport},
-    events::{Clock, Payload},
+    events::{Clock, Payload, ReceivedPacket},
     live::Item,
     midi,
     output::{Sequence, Single},
     playback::Cancellation,
-    transport::{self, Port, ReceivedPacket},
+    transport::{self, Port},
 };
 use std::{
     collections::VecDeque,
@@ -44,7 +44,8 @@ where
     }
 }
 
-/// A lazy input yielding decoded messages; raw() selects unchanged packets.
+/// A lazy input yielding decoded messages or a terminal error.
+/// `raw()` selects unchanged packets. `items()` includes stream diagnostics.
 /// By default it follows all visible ports of the selected backend/encoding,
 /// including ports connected later. with_port filters names/patterns;
 /// connect selects one discovery snapshot.
@@ -53,6 +54,7 @@ where
 /// ```no_run
 /// use middy::midi::Input;
 /// for packet in Input::new().raw().unwrap() {
+///     let packet = packet.unwrap();
 ///     println!("{:?}", packet.packet);
 /// }
 /// ```
@@ -66,7 +68,7 @@ where
 /// ```
 /// ```compile_fail
 /// use middy::midi::Input;
-/// Input::new().raw().unwrap().start(Some("rec.middy"), &Default::default());
+/// Input::new().raw().unwrap().start_recording(Some("rec.middy"), &Default::default());
 /// ```
 pub struct Input<T: Send + 'static = Payload> {
     core: Arc<Mutex<Core>>,
@@ -78,6 +80,7 @@ pub struct Input<T: Send + 'static = Payload> {
     delivery: Arc<Delivery<T>>,
     stream: Option<String>,
     clock: Option<Clock>,
+    iteration_finished: bool,
 }
 struct Dispatch {
     stop: Arc<AtomicBool>,
@@ -104,9 +107,25 @@ impl<T> Default for State<T> {
     }
 }
 /// Borrowed iteration including diagnostics and one terminal failure.
-pub struct InputErrors<'a, T: Send + 'static = Payload> {
+pub struct InputItems<'a, T: Send + 'static = Payload> {
     input: &'a mut Input<T>,
     finished: bool,
+}
+/// Access to an attached recording's status and captured records.
+pub struct AttachedRecording(Arc<Recorder>);
+impl AttachedRecording {
+    pub fn records(&self) -> Option<Vec<Record>> {
+        self.0.records()
+    }
+    pub fn take_records(&self) -> Option<Vec<Record>> {
+        self.0.take_records()
+    }
+    pub fn failure(&self) -> Option<String> {
+        self.0.failure()
+    }
+    pub fn pressure(&self) -> Option<crate::metrics::Pressure> {
+        self.0.pressure()
+    }
 }
 /// Attached recording controls, corresponding to Python start keywords.
 #[derive(Clone, Debug)]
@@ -191,7 +210,14 @@ impl Input<Payload> {
     /// Record independently of receive calls. None applies the record and byte limits to retained records;
     /// Some(path) uses a bounded background archive writer. Stop through the input
     /// to finalize diagnostics and detach while keeping the connection open.
-    pub fn start(
+    pub fn start_recording(
+        &mut self,
+        path: Option<impl AsRef<Path>>,
+        options: &RecordingOptions,
+    ) -> midi::Result<AttachedRecording> {
+        self.attach_recorder(path, options).map(AttachedRecording)
+    }
+    pub(super) fn attach_recorder(
         &mut self,
         path: Option<impl AsRef<Path>>,
         options: &RecordingOptions,
@@ -293,6 +319,7 @@ impl<T: Send + 'static> Input<T> {
             }),
             stream: None,
             clock: None,
+            iteration_finished: false,
         }
     }
     fn take_core(&mut self) -> midi::Result<Core> {
@@ -313,8 +340,8 @@ impl<T: Send + 'static> Input<T> {
         self.core = Arc::new(Mutex::new(core));
         Ok(self)
     }
-    pub fn with_run_in_subprocess(mut self, enabled: bool) -> midi::Result<Self> {
-        let core = self.take_core()?.with_run_in_subprocess(enabled)?;
+    pub fn with_subprocess(mut self, enabled: bool) -> midi::Result<Self> {
+        let core = self.take_core()?.with_subprocess(enabled)?;
         self.core = Arc::new(Mutex::new(core));
         Ok(self)
     }
@@ -434,17 +461,17 @@ impl<T: Send + 'static> Input<T> {
             .dropped_packets()
     }
     /// Host ingress activity, independent of channel filters and consumers.
-    pub fn last_message_time(&self) -> Option<Instant> {
+    pub fn last_packet_time(&self) -> Option<Instant> {
         let core = self.core.lock().unwrap_or_else(|p| p.into_inner());
         if let Some(connection) = &core.all_connection {
-            return connection.diagnostics().last_message_time();
+            return connection.diagnostics().last_packet_time();
         }
         let value = core
             .queue
             .state
             .lock()
             .unwrap_or_else(|p| p.into_inner())
-            .last_message_time;
+            .last_packet_time;
         value
     }
     pub fn recording_report(&self) -> Option<RecordingReport> {
@@ -455,7 +482,7 @@ impl<T: Send + 'static> Input<T> {
             .clone()
     }
     /// Timeout retains the stopping handle; retry to obtain the final report.
-    pub fn stop(&mut self, timeout: Duration) -> midi::Result<RecordingReport> {
+    pub fn stop_recording(&mut self, timeout: Duration) -> midi::Result<RecordingReport> {
         transport::ensure_control_thread().map_err(midi::Error::Transport)?;
         finish_recording(&self.core, timeout)?
             .ok_or_else(|| invalid("no recording is attached").into())
@@ -583,8 +610,9 @@ impl<T: Send + 'static> Input<T> {
         self.delivery.changed.notify_all();
         error
     }
-    pub fn with_errors(&mut self) -> InputErrors<'_, T> {
-        InputErrors {
+    /// Iterate over messages and stream diagnostics, ending after a terminal error.
+    pub fn items(&mut self) -> InputItems<'_, T> {
+        InputItems {
             input: self,
             finished: false,
         }
@@ -830,8 +858,14 @@ fn finish_recording(
     };
     let report = recorder.stop(timeout)?;
     let mut core = core.lock().unwrap_or_else(|p| p.into_inner());
-    core.recording_report = Some(report.clone());
-    core.recording = None;
+    if core
+        .recording
+        .as_ref()
+        .is_some_and(|attachment| Arc::ptr_eq(&attachment.recorder, &recorder))
+    {
+        core.recording_report = Some(report.clone());
+        core.recording = None;
+    }
     Ok(Some(report))
 }
 fn retained(error: midi::Error) -> Arc<midi::Error> {
@@ -841,23 +875,25 @@ fn retained(error: midi::Error) -> Arc<midi::Error> {
     }
 }
 impl<T: Send + 'static> Iterator for Input<T> {
-    type Item = T;
-    fn next(&mut self) -> Option<T> {
+    type Item = midi::Result<T>;
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.iteration_finished {
+            return None;
+        }
         loop {
             match self.receive(None, None) {
-                Ok(Some(Item::Message(value))) => return Some(*value),
-                Ok(Some(Item::Diagnostic(d))) => report(&format!("{d:?}")),
-                Ok(None) => continue,
+                Ok(Some(Item::Message(value))) => return Some(Ok(*value)),
+                Ok(Some(Item::Diagnostic(_)) | None) => continue,
                 Err(midi::Error::Closed) => return None,
                 Err(e) => {
-                    report(&e);
-                    return None;
+                    self.iteration_finished = true;
+                    return Some(Err(e));
                 }
             }
         }
     }
 }
-impl<T: Send + 'static> Iterator for InputErrors<'_, T> {
+impl<T: Send + 'static> Iterator for InputItems<'_, T> {
     type Item = midi::Result<Item<T>>;
     fn next(&mut self) -> Option<Self::Item> {
         if self.finished {

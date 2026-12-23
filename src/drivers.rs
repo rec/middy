@@ -62,12 +62,6 @@ impl<'py> Calls<'py> {
 }
 fn expected(py: Python<'_>, error: &PyErr) -> bool {
     error.is_instance_of::<crate::errors::MidiError>(py)
-        || error.is_instance_of::<crate::errors::StateError>(py)
-        || error.is_instance_of::<crate::errors::CallbackThreadError>(py)
-        || error.is_instance_of::<crate::errors::NativePanicError>(py)
-        || error.is_instance_of::<crate::errors::ResourceError>(py)
-        || error.is_instance_of::<crate::errors::WorkerError>(py)
-        || error.is_instance_of::<crate::errors::WorkerTimeoutError>(py)
         || error.is_instance_of::<PyOSError>(py)
         || error.is_instance_of::<PyValueError>(py)
 }
@@ -465,13 +459,13 @@ pub(crate) fn run_routing(
 #[pyclass(module = "middy._core")]
 pub(crate) struct DiscoveryPollState {
     value: middy::discovery::PollState,
-    encoding: String,
+    encoding: middy::transport::Encoding,
 }
 #[pymethods]
 impl DiscoveryPollState {
     #[new]
     fn new(
-        encoding: String,
+        encoding: crate::packets::Encoding,
         #[pyo3(from_py_with=crate::files::limit)] port_limit: usize,
         #[pyo3(from_py_with=crate::files::limit)] detail_limit: usize,
         #[pyo3(from_py_with=crate::files::limit)] history_limit: usize,
@@ -479,7 +473,7 @@ impl DiscoveryPollState {
         Ok(Self {
             value: middy::discovery::PollState::new(port_limit, detail_limit, history_limit)
                 .map_err(|e| PyValueError::new_err(e.to_string()))?,
-            encoding,
+            encoding: encoding.native(),
         })
     }
     fn poll(
@@ -505,7 +499,7 @@ impl DiscoveryPollState {
                 let name: String = calls.convert(port.getattr("name").and_then(|v| v.extract()))?;
                 endpoints.push(middy::topology::Endpoint::new(
                     format!("{:?}", backend.native()),
-                    self.encoding.clone(),
+                    self.encoding,
                     direction.into(),
                     id,
                     name,

@@ -10,7 +10,7 @@ import pytest
 pytest.importorskip("tyro", reason="install middy[cli]")
 pytest.importorskip("pydantic", reason="install middy[cli]")
 
-from middy import cli, codecs, messages, midi
+from middy import cli, events, messages, midi, midi1
 
 
 class Connection:
@@ -25,15 +25,15 @@ class Connection:
     def __exit__(self, *args: object) -> None:
         self.closed = True
 
-    def send(self, values: Iterator[messages.SysEx | float]) -> SimpleNamespace:
+    def send(self, values: Iterator[messages.SysEx | messages.Rest]) -> SimpleNamespace:
         for v in values:
-            if isinstance(v, (int, float)):
+            if isinstance(v, messages.Rest):
                 continue
-            self.sent.append(codecs.encode(v))
+            self.sent.append(midi1.encode(v))
             if self.fail and len(self.sent) == 2:
-                error = midi.SendError("uncertain send")
-                vars(error)["completed_events"] = 1
-                raise error
+                error = events.PlaybackError("uncertain send")
+                vars(error)["report"] = SimpleNamespace(sent_events=1)
+                raise error from midi.SendError("uncertain send")
         return SimpleNamespace(sent_events=len(self.sent), cancelled=False)
 
 
@@ -45,8 +45,8 @@ def install(
     class Client:
         def __init__(self, **kwargs: object) -> None:
             assert (
-                kwargs["encoding"] == midi.Encoding.Bytes
-                and kwargs["run_in_subprocess"] is True
+                kwargs["encoding"] == midi.Encoding.Midi1Bytes
+                and kwargs["subprocess"] is True
             )
             actions.append("created")
 

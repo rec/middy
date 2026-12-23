@@ -27,7 +27,7 @@ impl Input {
     #[new]
     // Match the Python keyword interface without introducing a second options type.
     #[allow(clippy::too_many_arguments)]
-    #[pyo3(signature = (*, identity, encoding=Encoding::Bytes, backend=None, timestamps=TimestampMode::Absolute, receive_byte_limit=8_388_608, worker_program=None, worker_args=None, worker_timeout=5.0))]
+    #[pyo3(signature = (*, identity, encoding=Encoding::Midi1Bytes, backend=None, timestamps=TimestampMode::Absolute, receive_byte_limit=8_388_608, worker_program=None, worker_args=None, worker_timeout=5.0))]
     fn new(
         py: Python<'_>,
         identity: String,
@@ -200,11 +200,11 @@ impl InputConnection {
             .or_else(|| self.resource.callback.as_ref().and_then(|c| c.failure(py)))
     }
     #[getter]
-    fn last_message_time(&self) -> Option<f64> {
+    fn last_packet_time(&self) -> Option<f64> {
         self.resource
             .callback
             .as_ref()
-            .and_then(|c| c.last_message_time())
+            .and_then(|c| c.last_packet_time())
     }
     fn __enter__(slf: Py<Self>, py: Python<'_>) -> PyResult<Py<Self>> {
         slf.get().resource.native.check_failed()?;
@@ -375,10 +375,10 @@ impl AllInputConnection {
             .or_else(|| self.resource.callback.as_ref().and_then(|c| c.failure(py)))
     }
     #[getter]
-    fn last_message_time(&self) -> Option<f64> {
+    fn last_packet_time(&self) -> Option<f64> {
         self.diagnostics
             .get()
-            .and_then(|d| d.last_message_time())
+            .and_then(|d| d.last_packet_time())
             .map(|t| self.time_origin.1 + t.duration_since(self.time_origin.0).as_secs_f64())
     }
     fn __traverse__(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {

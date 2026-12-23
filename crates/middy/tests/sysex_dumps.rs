@@ -3,7 +3,7 @@ use middy::drivers::{Receiver, Sender};
 use middy::events::InputItem;
 use middy::events::{Cancellation, Payload, PlaybackClock};
 use middy::messages::{AnyMessage, Message, SysEx};
-use middy::{file_io, midi, sysex, universal};
+use middy::{files, midi, sysex, universal};
 use std::{
     cell::{Cell, RefCell},
     collections::VecDeque,
@@ -144,7 +144,7 @@ fn documented_requests_retain_exact_opaque_replies() {
         );
         assert_eq!(output.sent, selected.len());
         let mut saved = io::Cursor::new(vec![]);
-        let mut writer = file_io::Writer::new(&mut saved, "syx", 1_048_576).unwrap();
+        let mut writer = files::Writer::new(&mut saved, "syx", 1_048_576).unwrap();
         for m in &report.messages {
             writer.write(m).unwrap();
         }
@@ -152,11 +152,10 @@ fn documented_requests_retain_exact_opaque_replies() {
         drop(writer);
         saved.set_position(0);
         assert_eq!(
-            file_io::Reader::new(saved, 1_048_576, false)
+            files::Reader::new(saved, 1_048_576, false)
                 .unwrap()
                 .map(|m| {
-                    let file_io::Record::Archive(middy::archive::Record::Event(message)) =
-                        m.unwrap()
+                    let files::Record::Archive(middy::archive::Record::Event(message)) = m.unwrap()
                     else {
                         panic!("expected SysEx event")
                     };

@@ -15,7 +15,7 @@ pub struct ScanStatus {
 }
 #[pyfunction]
 pub fn scan_status() -> Vec<ScanStatus> {
-    middy::scan_status()
+    middy::midi::scan_status()
         .into_iter()
         .map(|s| {
             let (program, args, timeout) = s.subprocess.map_or((None, None, None), |w| {
@@ -42,7 +42,7 @@ pub fn set_scan_interval(
     #[pyo3(from_py_with = crate::units::duration)] interval: u64,
 ) -> PyResult<()> {
     crate::callback::check_blocking_thread()?;
-    py.detach(|| middy::set_scan_interval(std::time::Duration::from_nanos(interval)))
+    py.detach(|| middy::midi::set_scan_interval(std::time::Duration::from_nanos(interval)))
         .map_err(|e| crate::errors::transport_error(e, "configure"))
 }
 
@@ -52,6 +52,11 @@ pub struct PortInfo {
 }
 #[pymethods]
 impl PortInfo {
+    #[staticmethod]
+    fn from_port(port: &Port) -> PyResult<Self> {
+        Self::new(port.name.clone(), port.backend, port.backend_id, None)
+    }
+
     #[new]
     #[pyo3(signature=(*,name,backend,backend_id,identity=None))]
     fn new(

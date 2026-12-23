@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from middy import codecs, controls, messages, tuning
+from middy import controls, messages, midi1, tuning
 
 
 def test_bank_absence_is_distinct_from_zero_and_note_change_realtime_is_checked() -> (
@@ -15,8 +15,8 @@ def test_bank_absence_is_distinct_from_zero_and_note_change_realtime_is_checked(
     request = tuning.BulkDumpRequest(device_id=1, program=2)
     banked = request.replace(bank=0)
     assert request.bank is None and banked.bank == 0 and request != banked
-    assert codecs.encode(request) == b"\xf0\x7e\x01\x08\x00\x02\xf7"
-    assert codecs.encode(banked) == b"\xf0\x7e\x01\x08\x03\x00\x02\xf7"
+    assert midi1.encode(request) == b"\xf0\x7e\x01\x08\x00\x02\xf7"
+    assert midi1.encode(banked) == b"\xf0\x7e\x01\x08\x03\x00\x02\xf7"
     assert banked.replace(bank=None) == request
     note = tuning.NoteTuning(note=69, pitch=tuning.Pitch(semitone=69, fraction=0))
     change = tuning.NoteChange(device_id=1, program=2, changes=[note])
@@ -29,7 +29,7 @@ def test_bank_absence_is_distinct_from_zero_and_note_change_realtime_is_checked(
         quiet.replace(bank=None)
     assert quiet.replace(realtime=True, bank=None) == change
     for value in (request, banked, change, quiet):
-        decoded = tuning.decode(messages.SysEx(codecs.encode(value)[1:-1]))
+        decoded = tuning.decode(messages.SysEx(midi1.encode(value)[1:-1]))
         assert decoded is not None and decoded.message == value
     with pytest.raises(TypeError):
         request.replace(bank=True)
@@ -102,9 +102,9 @@ def tuning_vectors() -> Iterator[tuple[messages.Message, bytes]]:
 def test_shared_vectors_encode_and_decode_only_when_explicitly_requested() -> None:
     for m, b in tuning_vectors():
         assert isinstance(m, messages.Message)
-        assert codecs.encode(m) == b
+        assert midi1.encode(m) == b
         assert controls.ControlInterpreter().feed(m) == []
-        decoder = codecs.Decoder()
+        decoder = midi1.Decoder()
         raw = decoder.feed(b)
         assert raw == [messages.SysEx(data=b[1:-1])]
         result = tuning.decode(raw[0])  # ty: ignore[invalid-argument-type]
@@ -194,12 +194,12 @@ def test_mutable_collections_are_snapshotted_and_wire_order_is_preserved() -> No
     )
     selected.clear()
     assert change.channels == (1, 8, 16)
-    assert codecs.encode(change)[5:8] == bytes([2, 1, 1])
+    assert midi1.encode(change)[5:8] == bytes([2, 1, 1])
     empty = change.replace(channels=[])
-    decoded = tuning.decode(messages.SysEx(data=codecs.encode(empty)[1:-1]))
+    decoded = tuning.decode(messages.SysEx(data=midi1.encode(empty)[1:-1]))
     assert decoded is not None and decoded.message == empty
     empty_notes = value.replace(changes=[])
-    decoded = tuning.decode(messages.SysEx(data=codecs.encode(empty_notes)[1:-1]))
+    decoded = tuning.decode(messages.SysEx(data=midi1.encode(empty_notes)[1:-1]))
     assert decoded is not None and decoded.message == empty_notes
     with pytest.raises(ValueError):
         change.replace(channels=[1, 1])
@@ -262,7 +262,7 @@ def test_dump_checksum_policy_and_ascii_names() -> None:
             assert result is not None
             assert result.checksum == tuning.ChecksumStatus.LegacyMismatch
             assert result.message == m
-            assert codecs.encode(result.message) == b
+            assert midi1.encode(result.message) == b
         else:
             with pytest.raises(ValueError, match="checksum"):
                 tuning.decode(messages.SysEx(data=raw))

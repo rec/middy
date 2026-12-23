@@ -55,8 +55,8 @@ impl Report {
         self.value.complete()
     }
     #[getter]
-    fn problem(&self) -> Option<&str> {
-        self.value.problem().as_deref()
+    fn failure(&self) -> Option<&str> {
+        self.value.failure().as_deref()
     }
     #[getter]
     fn records(&self) -> u64 {
@@ -115,10 +115,10 @@ impl Report {
     }
     fn __repr__(&self) -> String {
         format!(
-            "Report(records={}, complete={}, problem={:?})",
+            "Report(records={}, complete={}, failure={:?})",
             self.value.records(),
             self.value.complete(),
-            self.value.problem()
+            self.value.failure()
         )
     }
 }
@@ -305,24 +305,19 @@ pub(crate) struct Monitor {
 #[pymethods]
 impl Monitor {
     #[new]
-    #[pyo3(signature=(*,stream,clock,encoding="bytes",types=Vec::new(),channel=None,group=None,detail_limit=128))]
+    #[pyo3(signature=(*,stream,clock,encoding=crate::packets::Encoding::Midi1Bytes,types=Vec::new(),channel=None,group=None,detail_limit=128))]
     #[allow(clippy::too_many_arguments)]
     fn new(
         stream: String,
         clock: PyRef<'_, crate::packets::Clock>,
-        encoding: &str,
+        encoding: crate::packets::Encoding,
         types: Vec<String>,
         channel: Option<u8>,
         group: Option<u8>,
         #[pyo3(from_py_with=limit)] detail_limit: usize,
     ) -> PyResult<Self> {
-        let encoding = match encoding {
-            "bytes" => middy::transport::Encoding::Bytes,
-            "ump" => middy::transport::Encoding::Ump,
-            _ => return Err(PyValueError::new_err("encoding must be bytes or ump")),
-        };
         let options = inspection::MonitorOptions {
-            encoding,
+            encoding: encoding.native(),
             types,
             channel,
             group,
@@ -344,9 +339,9 @@ impl Monitor {
             .map(|v| v.map(|value| MonitorEntry { value }))
             .map_err(|e| PyValueError::new_err(e.to_string()))
     }
-    fn counter(&mut self, total: u64) -> Option<MonitorEntry> {
+    fn observe_drops(&mut self, total: u64) -> Option<MonitorEntry> {
         self.value
-            .counter(total)
+            .observe_drops(total)
             .map(|value| MonitorEntry { value })
     }
     fn snapshot(&self) -> MonitorReport {

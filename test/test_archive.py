@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 import middy
-from middy import archive, events, messages, midi, mpe
+from middy import archive, controls, events, messages, midi, mpe
 
 
 def values() -> list[object]:
@@ -24,12 +24,21 @@ def values() -> list[object]:
         messages.ControlChange(resolution=14, channel=1, controller=7, value=16383),
         messages.ParameterSet(channel=2, parameter=0, value=8192, resolution=14),
         messages.ParameterSet(
-            family="nrpn", channel=3, parameter=16383, value=127, resolution=7
+            family=controls.ParameterFamily.Nrpn,
+            channel=3,
+            parameter=16383,
+            value=127,
+            resolution=7,
         ),
         messages.ParameterStep(0, channel=1),
-        messages.ParameterStep(1, -1, channel=1),
-        messages.ParameterStep(2, channel=1, family="nrpn"),
-        messages.ParameterStep(3, -1, channel=1, family="nrpn"),
+        messages.ParameterStep(1, controls.StepDirection.Decrement, channel=1),
+        messages.ParameterStep(2, channel=1, family=controls.ParameterFamily.Nrpn),
+        messages.ParameterStep(
+            3,
+            controls.StepDirection.Decrement,
+            channel=1,
+            family=controls.ParameterFamily.Nrpn,
+        ),
         messages.ProgramChange(channel=1, bank_msb=121, bank_lsb=0, program=128),
         mpe.ZoneConfiguration(manager_channel=1, members=15),
     ]
@@ -68,7 +77,7 @@ def test_archive_roundtrip_preserves_all_commands_exact_ticks_and_absence() -> N
     assert data.startswith(b"MIDDY\0\r\n\x00\x02\x00\x00")
     reader = archive.Reader(BytesIO(data), preserve_unknown=True)
     restored = list(reader)
-    assert restored == records and reader.complete and reader.problem is None
+    assert restored == records and reader.complete and reader.failure is None
     assert isinstance(restored[2], messages.Message)
     assert restored[2].timestamp is not None
     assert restored[2].timestamp.ticks == -(2**63)
@@ -79,7 +88,7 @@ def test_archive_roundtrip_preserves_all_commands_exact_ticks_and_absence() -> N
         with pytest.raises(OSError):
             prefix.extend(recovery)
         assert prefix == records[: len(prefix)]
-        assert not recovery.complete and recovery.problem
+        assert not recovery.complete and recovery.failure
     with pytest.raises(OSError, match="unknown record"):
         list(archive.Reader(BytesIO(data)))
 
@@ -101,7 +110,7 @@ def test_rejected_record_allows_only_an_incomplete_trailer() -> None:
     with pytest.raises(OSError, match="incomplete capture"):
         next(reader)
     assert not reader.complete
-    assert "incomplete capture: duplicate stream" in str(reader.problem)
+    assert "incomplete capture: duplicate stream" in str(reader.failure)
 
 
 def test_descriptor_count_can_exceed_the_old_limit_in_one_file(tmp_path: Path) -> None:
@@ -148,7 +157,7 @@ def test_crc_completion_and_limits_cannot_be_mistaken_for_success() -> None:
     prefix = []
     with pytest.raises(OSError, match="incomplete capture"):
         prefix.extend(recovery)
-    assert len(prefix) == 3 and "lost input" in str(recovery.problem)
+    assert len(prefix) == 3 and "lost input" in str(recovery.failure)
     with pytest.raises(OSError, match="limit"):
         list(archive.Reader(BytesIO(data[:12] + struct.pack(">I", 2**32 - 1))))
     body = struct.pack(">H", 65535) + struct.pack(">Q", 0) + b"\x01\x00\x00\x00\x00"
@@ -210,10 +219,10 @@ def test_v2_independent_vectors_check_future_headers_and_preserve_exact_bytes() 
             with pytest.raises(OSError, match=expected):
                 list(reader)
             assert not reader.complete
-            assert expected in str(reader.problem)
+            assert expected in str(reader.failure)
             continue
         restored = list(reader)
-        assert reader.complete and reader.problem is None, name
+        assert reader.complete and reader.failure is None, name
         assert save(restored) == data, name
         if name.startswith("future-"):
             assert isinstance(restored[-1], archive.Opaque)

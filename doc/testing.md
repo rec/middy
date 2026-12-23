@@ -3,9 +3,9 @@
 ## Python
 
 Pass your application a send callable. Use the live output's `send` in the
-application and `testing.Output.send` in tests that emit individual MIDI messages
-or raw packets. Both `testing.Input` and `testing.Output` default to MIDI 1 wire
-bytes. Pass `encoding="ump"` to work with Universal MIDI Packets instead.
+application and `testing.Output.send` to run the same playback and cleanup code
+against an in-memory destination. Both `testing.Input` and `testing.Output` default to MIDI 1 wire
+bytes. Pass `encoding=midi.Encoding.Ump` to work with Universal MIDI Packets instead.
 
 ```python
 from collections.abc import Callable, Iterator
@@ -40,14 +40,16 @@ raises. The parameter selects whether the simulated sink accepted the packet
 before reporting the failure.
 
 ```python
-from middy import midi
+from middy import events, midi
 
 
 @pytest.mark.parametrize("accepted", [False, True])
 def test_send_failure(output: testing.Output, accepted: bool) -> None:
     output.fail_next_send(accepted=accepted)
-    with pytest.raises(midi.SendError):
+    with pytest.raises(events.PlaybackError) as failure:
         play_middle_c(output.send)
+    assert isinstance(failure.value.__cause__, midi.SendError)
+    assert failure.value.report.sent_events == 0
     assert output.drain_packets() == ([b"\x90\x3c\x64"] if accepted else [])
 ```
 
@@ -74,23 +76,54 @@ def test_input_reports_loss_after_a_message() -> None:
 
 An empty `receive()` returns `None` immediately. To test timers in application
 code, pass a time-reading callable backed by `testing.ManualClock` and advance
-it from the test. For a test that only checks calls to the high-level live
-output, use `unittest.mock`. The in-memory test output accepts individual
-messages and packets. Timed notes and sequence playback use the live output's
-broader call contract.
+it from the test. Playback advances the output's manual clock to each deadline
+without sleeping.
+
+```python
+def test_timed_note(output: testing.Output) -> None:
+    report = output.send(messages.Note("10 ms", 60, velocity=100))
+    assert report.sent_events == 2
+    assert output.clock.now_ns == 10_000_000
+    assert output.drain_packets() == [b"\x90\x3c\x64", b"\x80\x3c\x00"]
+```
+
+Calling `close()` captures any packets sent by the normal playback cleanup.
+`silence()` sends All Sound Off on channels 1 through 16. To select channels
+on UMP output, use `silence([2, 4], group=3)`.
 
 ## Rust
 
 Pass a closure to the function that emits messages so a test can collect them
 in a `Vec` or return an error on a chosen send. Use `testing::Input` and
 `testing::Output` when the test also needs raw MIDI 1 or UMP packet handling,
-bounded queues or simulated transport failures.
+bounded queues or simulated transport failures. The test output's `send`
+and `send_with` run normal playback. The clock is available through `clock()`
+and the captured packets through `drain_packets()`, including after `close()`.
 
-For timestamped playback, pass a `testing::PlaybackTestClock` and a send
+```rust
+use middy::messages::Note;
+use middy::midi::Encoding;
+use middy::testing::Output;
+use middy::transport::Packet;
+use std::time::Duration;
+
+let mut output = Output::new(Encoding::Midi1Bytes, 8, 1024)?;
+let report = output.send(Note::new(Duration::from_millis(10), 60)?.with_velocity(100)?)?;
+assert_eq!(report.sent_events, 2);
+assert_eq!(output.clock().now_ns(), 10_000_000);
+assert_eq!(output.drain_packets(), [
+    Packet::Bytes(vec![0x90, 60, 100]),
+    Packet::Bytes(vec![0x80, 60, 0]),
+]);
+```
+
+For low-level timestamped playback, pass a `testing::ManualClock` and a send
 closure to `events::play`. The clock starts at zero by default, records each
 successful wait in `deadlines_ns()`, and advances without sleeping. Assert the
 deadlines and observed output order separately from the playback report. See the
-[compiling playback example](../crates/middy/src/testing.rs) on `PlaybackTestClock`.
+[compiling playback example](../crates/middy/src/testing.rs) on `ManualClock`.
+Use `silence()` for all channels, or `silence_with([2, 4], 3)` for selected
+channels in UMP group 3.
 
 For applications that store captures, use `archive::Writer` over a borrowed
 `Vec<u8>` and `archive::Reader` over a `std::io::Cursor` of the resulting bytes.

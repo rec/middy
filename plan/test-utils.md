@@ -1,8 +1,7 @@
 # Testing applications that use middy
 
-The first delivery for each language is documented in the
-[testing guide](../doc/testing.md). The trace helper and high-level Rust output
-injection are follow-up proposals.
+The [testing guide](../doc/testing.md) covers packet capture and high-level
+playback in both languages. The trace helper remains a follow-up proposal.
 
 ## Python
 
@@ -26,7 +25,7 @@ See the [Python test doubles](../middy/testing.pyi) for current signatures.
 For output, accept a send callable or a small duck-typed object at the point
 where the application emits a message. The application's composition code
 supplies the real `Output.send`. A fixture can supply `testing.Output.send`
-when it accepts the same single-message call. Use a function-scoped fixture
+for individual messages or sequences. Use a function-scoped fixture
 with `yield` inside the test output's context manager so every case starts with
 empty queues and closes its own output. A `Protocol` is useful when the
 application needs several methods and wants to type-check the common subset.
@@ -52,15 +51,13 @@ def test_play_middle_c():
 If the code under test constructs a client, inject the factory. For existing
 code with a hard-coded constructor, show `monkeypatch` on the name in the
 application module and `create_autospec` for signature checks where useful.
-For calls that use duration-bearing `Note` values, variadic batches, playback
-options or `PlaybackReport`, use an application-owned fake or mock that honors
-that call contract. `testing.Output.send` handles individual messages and
-packets. Keep fixture setup local to each test, with no global port registry or
+Use `testing.Output.send` for duration-bearing `Note` values, variadic batches,
+playback options and `PlaybackReport`. Keep fixture setup local to each test, with no global port registry or
 automatic patch of `middy` imports.
 
 ### Make packet assertions easier
 
-Add `testing.Output.drain_packets()` returning a list of the currently retained
+`testing.Output.drain_packets()` returns a list of the currently retained
 `bytes` or `midi.UmpPacket` values in send order. It consumes the same queue as
 `take_packet()`, works after close or a send failure, and returns an empty list
 when the queue is empty. It releases queue capacity and preserves the cumulative
@@ -71,7 +68,7 @@ UMP word width. For semantic tests use typed messages and assert timestamp,
 stream or span explicitly when relevant. Message equality ignores provenance.
 
 Document the two effects of `fail_next_send(accepted=...)` in a parametrized
-test. The application sees `midi.SendError` in both cases. In one case the failed
+test. Both raise `events.PlaybackError` caused by `midi.SendError`. In one case the failed
 packet is retained, and in the other the sink accepted nothing for that send.
 Assert the application's observable response, such as stopping a sequence,
 reporting uncertainty or asking for a reconnect. Simulated acceptance is
@@ -135,7 +132,7 @@ use middy::{testing, Encoding, NoteOn, Packet};
 
 #[test]
 fn captures_middle_c_on_channel_two() -> Result<(), Box<dyn std::error::Error>> {
-    let mut output = testing::Output::new(Encoding::Bytes, 8, 1024)?;
+    let mut output = testing::Output::new(Encoding::Midi1Bytes, 8, 1024)?;
     let note = NoteOn::new(60)?.with_velocity(100)?.with_channel(2)?;
     output.send(Packet::Bytes(note.encode()?))?;
     assert_eq!(output.take_packet(), Some(Packet::Bytes(vec![0x91, 60, 100])));
@@ -147,13 +144,12 @@ fn captures_middle_c_on_channel_two() -> Result<(), Box<dyn std::error::Error>> 
 Use `testing::Input` for raw MIDI 1 fragments, UMP input and queue overflow.
 Match on `InputItem::Message` and `InputItem::Diagnostic` so a test fails if the
 fixture produces an unexpected diagnostic. Use `snapshot()` to distinguish
-packet loss from decoded-event loss. The test output takes packets and returns
-transport errors. The live `Output::send` accepts sequences and returns a
-playback report. Choose the seam that covers the path the application uses.
+packet loss from decoded-event loss. Both test and live outputs accept
+sequences and return a playback report.
 
 ### Supply a clock for playback tests
 
-Add `testing::PlaybackTestClock`, implementing the existing
+Use `testing::ManualClock`, which implements
 [`events::PlaybackClock`](../crates/middy/src/events.rs). Each test owns its
 clock and chooses its initial time. A successful wait records the requested
 deadline and moves the clock to the later of current time and that deadline.
@@ -173,15 +169,9 @@ event was transmitted. For cancellation during a sequence, cancel from the
 first send closure and check the report on return. An application can implement
 `PlaybackClock` locally for special cases such as a failure inside a wait.
 
-The published clock would work at the `events::play` seam. Covering the full
-`Output::send_with` path would also require a packet sink seam. If downstream
-tests need the high-level note scheduler, MPE cleanup or partial broadcast
-errors, consider an explicitly constructed output with an owned clock and an
-injected packet sink per destination. Exercise the normal high-level playback
-code through it and preserve the original error and partial progress report.
-Choose the public signature after a concrete use case establishes what must
-be injectable. Keep port discovery and native workers outside this first
-delivery.
+Use `testing::Output` to exercise the full `send_with` scheduler and cleanup
+with a manual clock and one packet sink. Testing partial broadcasts across
+multiple destinations would require a sink for each destination.
 
 ### Test persisted captures with standard I/O traits
 

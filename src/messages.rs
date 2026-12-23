@@ -3,6 +3,8 @@
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
+use crate::controls::{ParameterFamily, StepDirection};
+
 use middy::messages;
 use middy::messages::PrimitiveMessage;
 use pyo3::buffer::PyBuffer;
@@ -783,8 +785,8 @@ macro_rules! short_messages {
             construct_message!(object, metadata;
                 SysEx => SysEx::new(&field(fields, "data")?, optional_field(fields, "group")?.as_ref()),
                 $($name => $name::from_fields(fields),)*
-                ParameterSet => ParameterSet::new(converted_field(fields,"parameter",strict_integer)?,converted_field(fields,"value",strict_integer)?,converted_field(fields,"resolution",strict_integer)?, optional_field(fields,"channel")?.as_ref(), &converted_field(fields,"family",|v|v.extract::<String>())?, optional_field(fields,"group")?.as_ref()),
-                ParameterStep => ParameterStep::new(converted_field(fields,"parameter",strict_integer)?,converted_field(fields,"direction",strict_integer)?, optional_field(fields,"channel")?.as_ref(), &converted_field(fields,"family",|v|v.extract::<String>())?, optional_field(fields,"group")?.as_ref())
+                ParameterSet => ParameterSet::new(converted_field(fields,"parameter",strict_integer)?,converted_field(fields,"value",strict_integer)?,converted_field(fields,"resolution",strict_integer)?, optional_field(fields,"channel")?.as_ref(), converted_field(fields,"family",|v|Ok(v.extract()?))?, optional_field(fields,"group")?.as_ref()),
+                ParameterStep => ParameterStep::new(converted_field(fields,"parameter",strict_integer)?,converted_field(fields,"direction",|v|Ok(v.extract()?))?, optional_field(fields,"channel")?.as_ref(), converted_field(fields,"family",|v|Ok(v.extract()?))?, optional_field(fields,"group")?.as_ref())
             );
             Ok(None)
         }
@@ -881,19 +883,6 @@ pub fn extract_command(command: &Bound<'_, PyAny>) -> PyResult<messages::AnyComm
     crate::profiles::extract_command(command)?
         .ok_or_else(|| PyTypeError::new_err("command must be a supported compound command"))
 }
-fn family_name(family: middy::controls::ParameterFamily) -> &'static str {
-    match family {
-        middy::controls::ParameterFamily::Rpn => "rpn",
-        middy::controls::ParameterFamily::Nrpn => "nrpn",
-    }
-}
-fn parameter_family(family: &str) -> PyResult<middy::controls::ParameterFamily> {
-    match family {
-        "rpn" => Ok(middy::controls::ParameterFamily::Rpn),
-        "nrpn" => Ok(middy::controls::ParameterFamily::Nrpn),
-        _ => Err(PyValueError::new_err("family must be rpn or nrpn")),
-    }
-}
 
 #[pyclass(frozen, extends = Message, module = "middy.messages")]
 struct ParameterSet {
@@ -906,18 +895,17 @@ impl ParameterSet {
         self.value.group()
     }
     #[new]
-    #[pyo3(signature=(parameter, value, resolution=14, channel=None, *, family="rpn", group=None))]
+    #[pyo3(signature=(parameter, value, resolution=14, channel=None, *, family=ParameterFamily::Rpn, group=None))]
     fn new(
         #[pyo3(from_py_with=strict_integer)] parameter: i64,
         #[pyo3(from_py_with=strict_integer)] value: i64,
         #[pyo3(from_py_with=strict_integer)] resolution: i64,
         channel: Option<&Bound<'_, PyAny>>,
-        family: &str,
+        family: ParameterFamily,
         group: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<MessageInitializer<Self>> {
-        let family = parameter_family(family)?;
         let mut value = messages::ParameterSet::new(0, value)
-            .and_then(|v| v.with_family(family))
+            .and_then(|v| v.with_family(family.into()))
             .and_then(|v| v.with_parameter(parameter))
             .and_then(|v| v.with_resolution(resolution))
             .map_err(value_error)?;
@@ -950,8 +938,8 @@ impl ParameterSet {
         self.value.channel()
     }
     #[getter]
-    fn family(&self) -> &'static str {
-        family_name(self.value.family())
+    fn family(&self) -> ParameterFamily {
+        self.value.family().into()
     }
     fn __repr__(slf: PyRef<'_, Self>) -> PyResult<String> {
         let py = slf.py();
@@ -1007,7 +995,7 @@ impl ParameterSet {
                 .getattr("Optional")?
                 .get_item(py.get_type::<PyInt>())?,
         )?;
-        fields.set_item("family", py.get_type::<pyo3::types::PyString>())?;
+        fields.set_item("family", py.get_type::<ParameterFamily>())?;
         fields.set_item(
             "group",
             py.import("typing")?
@@ -1033,26 +1021,19 @@ impl ParameterStep {
         self.value.group()
     }
     #[new]
-    #[pyo3(signature=(parameter, direction=1, channel=None, *, family="rpn", group=None))]
+    #[pyo3(signature=(parameter, direction=StepDirection::Increment, channel=None, *, family=ParameterFamily::Rpn, group=None))]
     fn new(
         #[pyo3(from_py_with=strict_integer)] parameter: i64,
-        #[pyo3(from_py_with=strict_integer)] direction: i64,
+        direction: StepDirection,
         channel: Option<&Bound<'_, PyAny>>,
-        family: &str,
+        family: ParameterFamily,
         group: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<MessageInitializer<Self>> {
-        use middy::controls::StepDirection;
-        let family = parameter_family(family)?;
-        let direction = match direction {
-            1 => StepDirection::Increment,
-            -1 => StepDirection::Decrement,
-            _ => return Err(PyValueError::new_err("direction must be 1 or -1")),
-        };
         let mut value = messages::ParameterStep::new(0)
-            .and_then(|v| v.with_family(family))
+            .and_then(|v| v.with_family(family.into()))
             .and_then(|v| v.with_parameter(parameter))
             .map_err(value_error)?
-            .with_direction(direction);
+            .with_direction(direction.into());
         if let Some(g) = group {
             value = value
                 .with_group(integer(g, "group")?)
@@ -1070,31 +1051,23 @@ impl ParameterStep {
         self.value.parameter()
     }
     #[getter]
-    fn direction(&self) -> i8 {
-        match self.value.direction() {
-            middy::controls::StepDirection::Increment => 1,
-            middy::controls::StepDirection::Decrement => -1,
-        }
+    fn direction(&self) -> StepDirection {
+        self.value.direction().into()
     }
     #[getter]
-    fn family(&self) -> &'static str {
-        match self.value.family() {
-            middy::controls::ParameterFamily::Rpn => "rpn",
-            middy::controls::ParameterFamily::Nrpn => "nrpn",
-        }
+    fn family(&self) -> ParameterFamily {
+        self.value.family().into()
     }
     #[getter]
     fn channel(&self) -> Option<u8> {
         self.value.channel()
     }
-    fn __repr__(&self) -> String {
-        format!(
-            "ParameterStep(parameter={}, direction={}, channel={}, family={:?})",
-            self.parameter(),
-            self.direction(),
-            self.channel()
-                .map_or_else(|| "None".into(), |v| v.to_string()),
-            self.family()
+    fn __repr__(slf: PyRef<'_, Self>) -> PyResult<String> {
+        let py = slf.py();
+        crate::tuning::render(
+            slf.into_pyobject(py)?.as_any(),
+            "ParameterStep",
+            &["parameter", "direction", "channel", "family", "group"],
         )
     }
     fn __eq__(&self, other: &Bound<'_, PyAny>) -> bool {
@@ -1121,14 +1094,14 @@ impl ParameterStep {
     fn __annotations__(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
         let annotations = PyDict::new(py);
         annotations.set_item("parameter", py.get_type::<PyInt>())?;
-        annotations.set_item("direction", py.get_type::<PyInt>())?;
+        annotations.set_item("direction", py.get_type::<StepDirection>())?;
         annotations.set_item(
             "channel",
             py.import("typing")?
                 .getattr("Optional")?
                 .get_item(py.get_type::<PyInt>())?,
         )?;
-        annotations.set_item("family", py.get_type::<pyo3::types::PyString>())?;
+        annotations.set_item("family", py.get_type::<ParameterFamily>())?;
         annotations.set_item(
             "group",
             py.import("typing")?

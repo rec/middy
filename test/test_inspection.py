@@ -34,7 +34,7 @@ def test_archive_completion_is_distinct_from_capture_loss() -> None:
     source = BytesIO(capture())
     report = inspection.inspect_file(source, format="archive")
     assert not source.closed
-    assert report.complete and report.problem is None
+    assert report.complete and report.failure is None
     assert report.records == 6
     assert report.message_counts == {"TimingClock": 1, "ControlChange": 1}
     assert report.streams[0].id == "keys"
@@ -59,19 +59,19 @@ def test_incomplete_corrupt_and_unknown_archives_keep_prefix_reports() -> None:
         BytesIO(capture(complete=False)), format="archive"
     )
     assert not incomplete.complete and incomplete.records == 6
-    assert "lost input" in str(incomplete.problem)
+    assert "lost input" in str(incomplete.failure)
     data = capture()
     corrupt = bytearray(data)
     corrupt[20] ^= 1
     report = inspection.inspect_file(BytesIO(corrupt), format="archive")
     assert not report.complete and report.records == 0
-    assert "CRC" in str(report.problem)
+    assert "CRC" in str(report.failure)
     for cut in range(len(data)):
         report = inspection.inspect_file(BytesIO(data[:cut]), format="archive")
-        assert not report.complete and report.problem
+        assert not report.complete and report.failure
     data = capture(opaque=True)
     report = inspection.inspect_file(BytesIO(data), format="archive")
-    assert not report.complete and "unknown record" in str(report.problem)
+    assert not report.complete and "unknown record" in str(report.failure)
     report = inspection.inspect_file(
         BytesIO(data), format="archive", preserve_unknown=True
     )
@@ -136,14 +136,14 @@ def test_clip_completion_and_syx_limits_use_existing_readers() -> None:
     assert report.complete and report.opaque_records == 1
     assert report.message_counts["UMP.Opaque"] == 1
     report = inspection.inspect_file(BytesIO(data[:-16]), format="clip")
-    assert not report.complete and "EndOfClip" in str(report.problem)
+    assert not report.complete and "EndOfClip" in str(report.failure)
     report = inspection.inspect_file(BytesIO(b"\xf0\x7d\xf7\xf0\x01"), format="syx")
     assert not report.complete and report.records == 1 and report.untimed_events == 1
-    assert "byte 5" in str(report.problem)
+    assert "byte 5" in str(report.failure)
     report = inspection.inspect_file(
         BytesIO(b"\xf0\x01\x02\xf7"), format="syx", payload_limit=1
     )
-    assert not report.complete and "limit" in str(report.problem)
+    assert not report.complete and "limit" in str(report.failure)
 
 
 def test_argument_and_file_access_errors_are_not_malformed_file_reports(
@@ -202,7 +202,7 @@ def test_timing_segments_preserve_exact_ranges_and_reset_after_loss() -> None:
 def test_live_monitor_reports_loss_and_typed_entries_without_owning_connection() -> (
     None
 ):
-    source = testing.Input(stream="s", encoding="bytes")
+    source = testing.Input(stream="s", encoding=midi.Encoding.Midi1Bytes)
     clock = events.Clock(identity="c")
     source.lose(2)
     source.inject(b"\x90\x3c\x5a", clock=clock)
@@ -233,7 +233,7 @@ def test_live_monitor_reports_loss_and_typed_entries_without_owning_connection()
 
 
 def test_live_monitor_propagates_terminal_failure_and_preserves_snapshot() -> None:
-    source = testing.Input(stream="s", encoding="bytes")
+    source = testing.Input(stream="s", encoding=midi.Encoding.Midi1Bytes)
     clock = events.Clock(identity="c")
     source.inject(b"\x90\x3c\x5a", clock=clock)
     monitor = inspection.Monitor(stream="s", clock=clock)

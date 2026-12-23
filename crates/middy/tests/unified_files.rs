@@ -1,4 +1,4 @@
-use middy::{archive, file_io, smf, AnyMessage, NoteOn, Reader, Writer};
+use middy::{archive, files, smf, AnyMessage, NoteOn, Reader, Writer};
 use std::io::{self, Cursor};
 
 #[test]
@@ -29,6 +29,13 @@ fn syx_write_selects_messages_from_a_recording() {
             )))),
             archive::Record::Event(Box::new(Payload::Message(AnyMessage::SysEx(message)))),
         ],
+        report: archive::RecordingReport {
+            complete: true,
+            records: 4,
+            gap_records: 0,
+            failure: None,
+            pressure: None,
+        },
     };
     let path = output_path("syx");
     middy::write(recording, &path, false).unwrap();
@@ -73,7 +80,7 @@ fn write_streams_reader_results_and_selects_the_filename_format() {
 
     let path = output_path("middy");
     middy::write(
-        std::iter::empty::<io::Result<file_io::Record>>(),
+        std::iter::empty::<io::Result<files::Record>>(),
         &path,
         false,
     )
@@ -129,13 +136,14 @@ fn bad_trailer_prevents_copy_and_salvage_stays_incomplete() {
     assert!(middy::write(reader.inspect(|_| {}), &destination, false).is_err());
     assert!(!destination.exists());
 
-    let mut reader = Reader::new(Cursor::new(damaged), file_io::DEFAULT_LIMIT, false).unwrap();
+    let mut reader =
+        Reader::new(Cursor::new(damaged), files::DEFAULT_PAYLOAD_LIMIT, false).unwrap();
     let mut writer = Writer::create(&destination).unwrap();
     for record in reader.by_ref().map_while(Result::ok) {
         writer.write(&record).unwrap();
     }
     writer
-        .finish_with_status(false, reader.problem().unwrap())
+        .finish_with_status(false, reader.failure().unwrap())
         .unwrap();
     drop(writer);
     let mut copy = Reader::open(&destination).unwrap();
@@ -151,12 +159,7 @@ fn bad_trailer_prevents_copy_and_salvage_stays_incomplete() {
 fn write_checks_the_format_before_overwriting() {
     let path = output_path("txt");
     std::fs::write(&path, b"keep").unwrap();
-    assert!(middy::write(
-        std::iter::empty::<io::Result<file_io::Record>>(),
-        &path,
-        true
-    )
-    .is_err());
+    assert!(middy::write(std::iter::empty::<io::Result<files::Record>>(), &path, true).is_err());
     assert_eq!(std::fs::read(&path).unwrap(), b"keep");
     std::fs::remove_file(path).unwrap();
 }
@@ -286,7 +289,7 @@ fn unified_loop_preserves_file_structure_and_transposes_only_selected_channels()
         writer.finish().unwrap();
     }
     assert!(source.complete());
-    assert_eq!(source.problem(), None);
+    assert_eq!(source.failure(), None);
     expected[2] = expected[2].clone().transpose(12);
     let reader = smf::Reader::new(Cursor::new(output.into_inner()), 1024).unwrap();
     assert_eq!(reader.header, header);
@@ -299,7 +302,7 @@ fn unified_loop_preserves_file_structure_and_transposes_only_selected_channels()
 #[test]
 fn unified_archive_records_keep_completion_and_support_output_sequences() {
     let mut bytes = Cursor::new(Vec::new());
-    let records = [file_io::Record::Archive(archive::Record::Metadata {
+    let records = [files::Record::Archive(archive::Record::Metadata {
         key: "title".into(),
         data: vec![1],
         stream: None,
@@ -324,14 +327,14 @@ fn unified_writer_requires_header_order_and_complete_tracks() {
     let (header, records, _) = fixture();
     let mut writer = Writer::new(Cursor::new(Vec::new()), "mid", 1024).unwrap();
     assert!(writer
-        .write(&file_io::Record::Event(records[1].clone()))
+        .write(&files::Record::Event(records[1].clone()))
         .is_err());
-    writer.write(&file_io::Record::Header(header)).unwrap();
+    writer.write(&files::Record::Header(header)).unwrap();
     assert!(writer.finish().is_err());
     assert!(Writer::new(Cursor::new(Vec::new()), "txt", 1024).is_err());
     let (_, _, bytes) = fixture();
     let mut reader = Reader::new(&bytes[..bytes.len() - 1], 1024, false).unwrap();
     assert!(reader.by_ref().collect::<io::Result<Vec<_>>>().is_err());
     assert!(!reader.complete());
-    assert!(reader.problem().is_some());
+    assert!(reader.failure().is_some());
 }

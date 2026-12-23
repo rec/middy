@@ -1,13 +1,13 @@
 //! M2-116-U 1.0 MIDI Clip framing. All UMPs, including clock/configuration, are retained.
 use crate::events::Payload;
-use crate::file_io::{invalid, Source};
 pub use crate::file_timing::ClipTimeline as Timeline;
+use crate::files::{invalid, Source};
 use crate::ump::{self, PacketValue, UmpValue};
 use std::io::{self, Read, Write};
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Entry {
     pub tick: Option<u64>,
-    pub sequence: bool,
+    pub in_sequence: bool,
     pub message: Payload,
 }
 #[derive(Default, Clone)]
@@ -103,7 +103,7 @@ impl State {
         self.last_dcs = is_dcs;
         Ok(Entry {
             tick: self.dcs.then_some(self.tick),
-            sequence: self.started,
+            in_sequence: self.started,
             message: v,
         })
     }

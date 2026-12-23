@@ -15,7 +15,9 @@ class Session:
         self.monitor = inspection.Monitor(
             stream=stream,
             clock=clock,
-            encoding=config.encoding,
+            encoding=midi.Encoding.Midi1Bytes
+            if config.encoding == "bytes"
+            else midi.Encoding.Ump,
             types=config.types,
             channel=config.channel,
             group=config.group,
@@ -101,13 +103,15 @@ def run_monitor(config: Monitor) -> int:
     }
     if any(t not in known for t in config.types):
         raise ValueError("--types must name concrete MIDI message classes")
-    encoding = midi.Encoding.Bytes if config.encoding == "bytes" else midi.Encoding.Ump
+    encoding = (
+        midi.Encoding.Midi1Bytes if config.encoding == "bytes" else midi.Encoding.Ump
+    )
     backend = None if config.backend is None else getattr(midi.Backend, config.backend)
     try:
         client = midi.Input(
             encoding=encoding,
             backend=backend,
-            run_in_subprocess=config.run_in_subprocess,
+            subprocess=config.run_in_subprocess,
             subprocess_worker=config.subprocess_worker,
             subprocess_executable=config.subprocess_executable,
             receive_byte_limit=config.receive_byte_limit,
@@ -116,15 +120,7 @@ def run_monitor(config: Monitor) -> int:
         )
         port = select_port(client.ports(), config.port)
         return watch(client.connect(port), config)
-    except (
-        midi.MidiError,
-        midi.StateError,
-        midi.CallbackThreadError,
-        midi.NativePanicError,
-        midi.ResourceError,
-        midi.WorkerError,
-        midi.WorkerTimeoutError,
-    ) as error:
+    except midi.MidiError as error:
         emit(
             {"kind": "failure", "reason": str(error)[: config.preview_bytes * 2]},
             config.output,
@@ -146,17 +142,11 @@ def watch(connection: midi.Input, config: Monitor) -> int:
             )
     except (
         midi.MidiError,
-        midi.StateError,
-        midi.CallbackThreadError,
-        midi.NativePanicError,
-        midi.ResourceError,
-        midi.WorkerError,
-        midi.WorkerTimeoutError,
         ExceptionGroup,
     ) as error:
         failure = str(error)[: config.preview_bytes * 2]
         emit({"kind": "failure", "reason": failure}, config.output)
-    if (entry := session.monitor.counter(connection.dropped_packets)) is not None:
+    if (entry := session.monitor.observe_drops(connection.dropped_packets)) is not None:
         session.present(entry)
     summary = session.monitor.snapshot()
     report = summary.inspection

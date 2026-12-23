@@ -1,5 +1,5 @@
 //! No MIDI endpoints: the real subprocess client talks to a controlled native peer.
-use middy::{midi, transport, Input, NoteOn, Output, SubprocessOptions};
+use middy::{midi, midi::SubprocessOptions, transport, Input, NoteOn, Output};
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -89,7 +89,7 @@ fn sent_to(log: &std::path::Path, name: &str) -> Vec<String> {
 fn discovery_poller_defaults_to_the_configured_worker() {
     let _serial = SERIAL.lock().unwrap();
     let (_, _, worker) = output_fixture("Synth\n");
-    let mut poller = middy::discovery::Poller::new(transport::Encoding::Bytes)
+    let mut poller = middy::discovery::Poller::new(transport::Encoding::Midi1Bytes)
         .unwrap()
         .with_subprocess_options(worker)
         .unwrap();
@@ -115,7 +115,7 @@ fn inputs_and_outputs_share_polling_and_sending_does_not_trigger_scans() {
     let mut outputs = Vec::new();
     for _ in 0..3 {
         let mut input = Input::new()
-            .with_run_in_subprocess(true)
+            .with_subprocess(true)
             .unwrap()
             .with_subprocess_options(worker.clone())
             .unwrap()
@@ -124,7 +124,7 @@ fn inputs_and_outputs_share_polling_and_sending_does_not_trigger_scans() {
         assert!(input.receive(Some(Duration::ZERO), None).unwrap().is_none());
         inputs.push(input);
         let mut output = Output::new()
-            .with_run_in_subprocess(true)
+            .with_subprocess(true)
             .unwrap()
             .with_subprocess_options(worker.clone())
             .unwrap()
@@ -189,7 +189,7 @@ fn selected_outputs_follow_new_matches_and_keep_independent_cleanup_state() {
     for collection in [false, true] {
         let (topology, log, worker) = output_fixture("Synth A\nSynth B\nOther\n");
         let output = Output::new()
-            .with_run_in_subprocess(true)
+            .with_subprocess(true)
             .unwrap()
             .with_subprocess_options(worker)
             .unwrap();
@@ -229,14 +229,14 @@ fn scan_interval_changes_existing_and_future_inputs_and_outputs() {
     struct Reset;
     impl Drop for Reset {
         fn drop(&mut self) {
-            middy::set_scan_interval(Duration::from_millis(100)).unwrap();
+            middy::midi::set_scan_interval(Duration::from_millis(100)).unwrap();
         }
     }
     let _reset = Reset;
-    middy::set_scan_interval(Duration::from_secs(30)).unwrap();
+    middy::midi::set_scan_interval(Duration::from_secs(30)).unwrap();
     let (_, log, worker) = output_fixture("Synth\n");
     let mut input = Input::new()
-        .with_run_in_subprocess(true)
+        .with_subprocess(true)
         .unwrap()
         .with_subprocess_options(worker.clone())
         .unwrap()
@@ -244,7 +244,7 @@ fn scan_interval_changes_existing_and_future_inputs_and_outputs() {
         .unwrap();
     assert!(input.receive(Some(Duration::ZERO), None).unwrap().is_none());
     let mut output = Output::new()
-        .with_run_in_subprocess(true)
+        .with_subprocess(true)
         .unwrap()
         .with_subprocess_options(worker)
         .unwrap()
@@ -255,7 +255,7 @@ fn scan_interval_changes_existing_and_future_inputs_and_outputs() {
     let before = std::fs::read_to_string(&scans).unwrap();
     for invalid in [Duration::ZERO, Duration::MAX] {
         assert!(matches!(
-            middy::set_scan_interval(invalid),
+            middy::midi::set_scan_interval(invalid),
             Err(transport::Error::Invalid(_))
         ));
     }
@@ -269,7 +269,7 @@ fn scan_interval_changes_existing_and_future_inputs_and_outputs() {
             .count()
     };
     let previous = directions.map(|direction| scans_for(&before, direction));
-    middy::set_scan_interval(Duration::from_millis(20)).unwrap();
+    middy::midi::set_scan_interval(Duration::from_millis(20)).unwrap();
     let deadline = Instant::now() + Duration::from_secs(3);
     loop {
         let after = std::fs::read_to_string(&scans).unwrap();
@@ -295,7 +295,7 @@ fn blocked_input_scan_allows_interval_changes_and_output_discovery() {
     let (topology, log, mut worker) = output_fixture("Synth\n");
     worker.timeout = Duration::from_secs(4);
     let mut input = Input::new()
-        .with_run_in_subprocess(true)
+        .with_subprocess(true)
         .unwrap()
         .with_subprocess_options(worker.clone())
         .unwrap()
@@ -312,9 +312,9 @@ fn blocked_input_scan_allows_interval_changes_and_output_discovery() {
         std::thread::sleep(Duration::from_millis(5));
     }
     let start = Instant::now();
-    middy::set_scan_interval(Duration::from_millis(100)).unwrap();
+    middy::midi::set_scan_interval(Duration::from_millis(100)).unwrap();
     let mut output = Output::new()
-        .with_run_in_subprocess(true)
+        .with_subprocess(true)
         .unwrap()
         .with_subprocess_options(worker)
         .unwrap()
@@ -334,7 +334,7 @@ fn shared_scan_failure_reaches_each_input_subscriber() {
     let mut inputs = Vec::new();
     for _ in 0..2 {
         let mut input = Input::new()
-            .with_run_in_subprocess(true)
+            .with_subprocess(true)
             .unwrap()
             .with_subprocess_options(worker.clone())
             .unwrap()
@@ -352,7 +352,7 @@ fn shared_scan_failure_reaches_each_input_subscriber() {
     }
     write_ports(&topology, "Synth\n");
     let mut reopened = Input::new()
-        .with_run_in_subprocess(true)
+        .with_subprocess(true)
         .unwrap()
         .with_subprocess_options(worker)
         .unwrap()
@@ -373,18 +373,18 @@ fn vanished_destination_is_reported_for_broadcast_and_pin() {
     let (topology, log, worker) = output_fixture("Good\nGone\n");
     let follower = |pattern| {
         Output::new()
-            .with_run_in_subprocess(true)
+            .with_subprocess(true)
             .unwrap()
             .with_subprocess_options(worker.clone())
             .unwrap()
             .with_port(pattern)
             .unwrap()
     };
-    middy::set_scan_interval(Duration::from_secs(60)).unwrap();
+    middy::midi::set_scan_interval(Duration::from_secs(60)).unwrap();
     struct Reset;
     impl Drop for Reset {
         fn drop(&mut self) {
-            middy::set_scan_interval(Duration::from_millis(100)).unwrap();
+            middy::midi::set_scan_interval(Duration::from_millis(100)).unwrap();
         }
     }
     let _reset = Reset;
@@ -416,7 +416,7 @@ fn broadcast_failure_reports_destinations_and_partial_command_progress() {
         let (_, log, mut worker) = output_fixture("Good\nFail\nLater\n");
         worker.args[3] = if compound { "1" } else { "0" }.into();
         let mut output = Output::new()
-            .with_run_in_subprocess(true)
+            .with_subprocess(true)
             .unwrap()
             .with_subprocess_options(worker)
             .unwrap()
@@ -467,7 +467,7 @@ fn selected_output_survives_no_matches_and_failed_attachment() {
     let _serial = SERIAL.lock().unwrap();
     let (topology, log, worker) = output_fixture("Other\n");
     let mut output = Output::new()
-        .with_run_in_subprocess(true)
+        .with_subprocess(true)
         .unwrap()
         .with_subprocess_options(worker)
         .unwrap()
@@ -500,7 +500,7 @@ fn cancelled_mpe_cleans_only_the_pinned_destinations() {
     let (topology, log, worker) = output_fixture("Synth A\n");
     let cancel = middy::Cancellation::default();
     let mut output = Output::new()
-        .with_run_in_subprocess(true)
+        .with_subprocess(true)
         .unwrap()
         .with_subprocess_options(worker)
         .unwrap()
@@ -544,7 +544,7 @@ fn failed_mpe_setup_preserves_send_and_cleanup_progress() {
     let (_, log, mut worker) = output_fixture("Good\nFail\nLater\n");
     worker.args[3] = "1".into();
     let mut output = Output::new()
-        .with_run_in_subprocess(true)
+        .with_subprocess(true)
         .unwrap()
         .with_subprocess_options(worker)
         .unwrap()
@@ -575,7 +575,7 @@ fn a_second_indistinguishable_endpoint_stops_following_before_broadcast() {
     let _serial = SERIAL.lock().unwrap();
     let (topology, log, worker) = output_fixture("Synth\nOther\n");
     let mut output = Output::new()
-        .with_run_in_subprocess(true)
+        .with_subprocess(true)
         .unwrap()
         .with_subprocess_options(worker.clone())
         .unwrap()
@@ -587,7 +587,7 @@ fn a_second_indistinguishable_endpoint_stops_following_before_broadcast() {
     assert!(error.to_string().contains("ambiguous MIDI port"));
     assert_eq!(sent_to(&log, "Synth"), ["b:f8"]);
     let mut input = Input::new()
-        .with_run_in_subprocess(true)
+        .with_subprocess(true)
         .unwrap()
         .with_subprocess_options(worker)
         .unwrap();
@@ -610,7 +610,7 @@ fn input_close_waits_for_serial_callbacks_from_two_sources() {
     let (release, gate) = mpsc::channel();
     let mut first = true;
     let mut input = Input::new()
-        .with_run_in_subprocess(true)
+        .with_subprocess(true)
         .unwrap()
         .with_subprocess_options(worker)
         .unwrap()
@@ -649,7 +649,7 @@ fn default_output_stays_single_and_selected_ump_outputs_do_not_generate_midi1_cl
     let _serial = SERIAL.lock().unwrap();
     let (_, log, worker) = output_fixture("Synth\nSynth\nOther\n");
     let mut output = Output::new()
-        .with_run_in_subprocess(true)
+        .with_subprocess(true)
         .unwrap()
         .with_subprocess_options(worker)
         .unwrap();
@@ -663,7 +663,7 @@ fn default_output_stays_single_and_selected_ump_outputs_do_not_generate_midi1_cl
             backend: None,
         })
         .unwrap()
-        .with_run_in_subprocess(true)
+        .with_subprocess(true)
         .unwrap()
         .with_subprocess_options(worker)
         .unwrap()
@@ -687,7 +687,7 @@ fn selected_inputs_follow_the_union_of_patterns_without_duplicate_connections() 
     let mut worker = options("hotplug");
     worker.args.push(path.clone().into_os_string());
     let mut input = Input::new()
-        .with_run_in_subprocess(true)
+        .with_subprocess(true)
         .unwrap()
         .with_subprocess_options(worker)
         .unwrap()
@@ -742,7 +742,7 @@ fn string_and_collection_selectors_follow_all_matches_even_when_initially_absent
         let mut worker = options("hotplug");
         worker.args.push(path.clone().into_os_string());
         let input = Input::new()
-            .with_run_in_subprocess(true)
+            .with_subprocess(true)
             .unwrap()
             .with_subprocess_options(worker)
             .unwrap();
@@ -789,7 +789,7 @@ fn an_empty_input_selection_never_falls_back_to_all_ports() {
     let mut input = Input::new()
         .raw()
         .unwrap()
-        .with_run_in_subprocess(true)
+        .with_subprocess(true)
         .unwrap()
         .with_subprocess_options(options("early"))
         .unwrap()
@@ -810,15 +810,15 @@ fn an_empty_input_selection_never_falls_back_to_all_ports() {
 fn all_port_recording_marks_pending_fragments_incomplete_without_completed_messages() {
     let _serial = SERIAL.lock().unwrap();
     let mut input = Input::new()
-        .with_run_in_subprocess(true)
+        .with_subprocess(true)
         .unwrap()
         .with_subprocess_options(options("fragment"))
         .unwrap();
     let recorder = input
-        .start(None::<&std::path::Path>, &Default::default())
+        .start_recording(None::<&std::path::Path>, &Default::default())
         .unwrap();
-    assert!(input.last_message_time().is_some());
-    let report = input.stop(Duration::from_secs(1)).unwrap();
+    assert!(input.last_packet_time().is_some());
+    let report = input.stop_recording(Duration::from_secs(1)).unwrap();
     assert!(!report.complete);
     assert!(report.failure.unwrap().contains("unfinished"));
     assert!(recorder.records().is_some());
@@ -879,13 +879,13 @@ fn default_input_follows_hotplug_and_preserves_port_descriptions_in_recordings()
     let mut worker = options("hotplug");
     worker.args.push(path.clone().into_os_string());
     let mut input = Input::new()
-        .with_run_in_subprocess(true)
+        .with_subprocess(true)
         .unwrap()
         .with_subprocess_options(worker)
         .unwrap();
     assert!(input.receive(Some(Duration::ZERO), None).unwrap().is_none());
     let recorder = input
-        .start(None::<&std::path::Path>, &Default::default())
+        .start_recording(None::<&std::path::Path>, &Default::default())
         .unwrap();
     write_ports(&path, "Keyboard\nKeyboard B\n");
     let mut ports = Vec::new();
@@ -902,7 +902,7 @@ fn default_input_follows_hotplug_and_preserves_port_descriptions_in_recordings()
         ports.push(port);
     }
     assert_ne!(ports[0].identity, ports[1].identity);
-    assert!(input.last_message_time().is_some());
+    assert!(input.last_packet_time().is_some());
     write_ports(&path, "");
     for _ in 0..2 {
         assert!(matches!(
@@ -919,7 +919,7 @@ fn default_input_follows_hotplug_and_preserves_port_descriptions_in_recordings()
     assert!(!ports.contains(message.port().unwrap()));
     ports.push(message.port().unwrap().clone());
     input.close().unwrap();
-    assert!(input.last_message_time().is_some());
+    assert!(input.last_packet_time().is_some());
     let records = recorder.records().unwrap();
     let mut bytes = Vec::new();
     let mut writer = archive::Writer::new(&mut bytes, 1_048_576).unwrap();
@@ -941,7 +941,7 @@ fn default_input_follows_hotplug_and_preserves_port_descriptions_in_recordings()
 fn high_level_input_and_output_use_the_shared_worker_without_python() {
     let _serial = SERIAL.lock().unwrap();
     let mut output = Output::new()
-        .with_run_in_subprocess(true)
+        .with_subprocess(true)
         .unwrap()
         .with_subprocess_options(options("healthy"))
         .unwrap();
@@ -953,7 +953,7 @@ fn high_level_input_and_output_use_the_shared_worker_without_python() {
     output.close().unwrap();
     assert!(output.closed());
     let mut input = Input::new()
-        .with_run_in_subprocess(true)
+        .with_subprocess(true)
         .unwrap()
         .with_subprocess_options(options("early"))
         .unwrap();
@@ -969,7 +969,7 @@ fn initialization_send_close_and_child_crash_have_bounded_failure() {
     let _serial = SERIAL.lock().unwrap();
     let start = Instant::now();
     let mut output = Output::new()
-        .with_run_in_subprocess(true)
+        .with_subprocess(true)
         .unwrap()
         .with_subprocess_options(options("hang_init"))
         .unwrap();

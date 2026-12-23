@@ -1,6 +1,6 @@
 //! Immutable events and exact clock arithmetic, independent of native transport.
 pub use crate::event_views::{Observation, Value as ObservationValue, View};
-use crate::file_io::invalid;
+use crate::files::invalid;
 pub use crate::live::{
     send_message, Decoder as PacketDecoder, Diagnostic as StreamDiagnostic,
     DiagnosticKind as StreamDiagnosticKind, Item as InputItem,
@@ -13,7 +13,14 @@ pub use crate::playback::{
     MonotonicClock, Planned as PlannedEvent, Planner as PlaybackPlan, PlaybackClock,
     Report as PlaybackReport,
 };
-pub use crate::transport::ReceivedPacket;
+/// A raw packet with the time base and admission order used by PacketDecoder.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReceivedPacket {
+    pub packet: crate::transport::Packet,
+    pub clock: Clock,
+    pub timestamp_ns: Option<i64>,
+    pub sequence: Option<u64>,
+}
 use crate::ump::PacketValue;
 use std::io;
 use std::sync::Arc;
@@ -23,7 +30,7 @@ use std::time::Duration;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum GapItem<T> {
     Item(T),
-    Gap(Duration),
+    Rest(crate::Rest),
 }
 
 /// Yield each item followed by a gap, including after the final item.
@@ -33,7 +40,7 @@ pub fn with_gap<T>(
 ) -> impl Iterator<Item = GapItem<T>> {
     items
         .into_iter()
-        .flat_map(move |i| [GapItem::Item(i), GapItem::Gap(gap)])
+        .flat_map(move |i| [GapItem::Item(i), GapItem::Rest(crate::Rest::new(gap))])
 }
 
 /// Immutable clock value backed by a shared source and timing description.
@@ -452,6 +459,11 @@ pub struct PortInfo {
     pub backend_id: u64,
 }
 impl PortInfo {
+    /// Copy the descriptor and allocate a fresh identity for this use of the port.
+    pub fn from_port(port: &crate::transport::Port) -> io::Result<Self> {
+        Self::new(port.name().into(), port.backend(), port.backend_id())
+    }
+
     pub fn new(
         name: String,
         backend: crate::transport::Backend,

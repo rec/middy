@@ -1,6 +1,64 @@
 //! Bounded observations of note traffic, not a model of an instrument's voices.
-use crate::{events::Payload, messages};
+use crate::{
+    events::{InputItem, Payload},
+    messages::{self, Message},
+};
 use std::collections::BTreeMap;
+
+fn middle_octave(middle_c: Option<i64>) -> Result<i64, messages::ValueError> {
+    match middle_c.unwrap_or(4) {
+        n @ 3..=5 => Ok(n),
+        _ => Err(messages::ValueError("middle_c must be 3, 4 or 5".into())),
+    }
+}
+
+/// Spell a MIDI note with sharps. None selects scientific pitch notation (C4 = 60).
+pub fn name(note: i64, middle_c: Option<i64>) -> Result<String, messages::ValueError> {
+    const NAMES: [&str; 12] = [
+        "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
+    ];
+    if !(0..=127).contains(&note) {
+        return Err(messages::ValueError("note must be in 0..=127".into()));
+    }
+    let octave = note / 12 + middle_octave(middle_c)? - 5;
+    Ok(format!("{}{octave}", NAMES[note as usize % 12]))
+}
+
+/// Parse a letter, optional sharp or flat and octave, e.g. C#4 or Db4.
+pub fn number(name: &str, middle_c: Option<i64>) -> Result<u8, messages::ValueError> {
+    let invalid = || messages::ValueError("expected a note name such as C4, C#4 or Db4".into());
+    let mut chars = name.chars();
+    let pitch = match chars.next().ok_or_else(invalid)?.to_ascii_uppercase() {
+        'C' => 0,
+        'D' => 2,
+        'E' => 4,
+        'F' => 5,
+        'G' => 7,
+        'A' => 9,
+        'B' => 11,
+        _ => return Err(invalid()),
+    };
+    let mut octave = chars.as_str();
+    let accidental = match chars.next() {
+        Some('#' | '♯') => {
+            octave = chars.as_str();
+            1
+        }
+        Some('b' | '♭') => {
+            octave = chars.as_str();
+            -1
+        }
+        _ => 0,
+    };
+    let octave = octave.parse::<i8>().map_err(|_| invalid())?;
+    let n = 60 + (i64::from(octave) - middle_octave(middle_c)?) * 12 + pitch + accidental;
+    if !(0..=127).contains(&n) {
+        return Err(messages::ValueError(
+            "note is outside MIDI range 0..=127".into(),
+        ));
+    }
+    Ok(n as u8)
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NoteState {
@@ -15,7 +73,7 @@ pub struct ChannelState {
     pub source: String,
     pub group: Option<u8>,
     pub channel: u8,
-    pub protocol: &'static str,
+    pub version: u8,
     pub notes: Vec<NoteState>,
     pub sustain: Option<u32>,
     pub sostenuto: Option<u32>,
@@ -32,16 +90,61 @@ pub struct Report {
     pub boundaries: u64,
 }
 
-/// One serialized caller; sources, groups and protocol families never merge.
-#[derive(Clone, Debug, Default)]
+/// One serialized caller; sources, groups and version families never merge.
+#[derive(Clone, Debug)]
 pub struct Tracker {
-    channels: BTreeMap<(String, Option<u8>, u8, &'static str), Channel>,
+    detail_limit: usize,
+    channels: BTreeMap<(String, Option<u8>, u8, u8), Channel>,
     sources: BTreeMap<String, bool>,
     omitted_events: u64,
     boundaries: u64,
 }
 
+impl Default for Tracker {
+    fn default() -> Self {
+        Self {
+            detail_limit: 128,
+            channels: BTreeMap::new(),
+            sources: BTreeMap::new(),
+            omitted_events: 0,
+            boundaries: 0,
+        }
+    }
+}
+
 impl Tracker {
+    pub fn new(detail_limit: usize) -> std::io::Result<Self> {
+        if detail_limit == 0 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "detail limit must be positive",
+            ));
+        }
+        Ok(Self {
+            detail_limit,
+            ..Self::default()
+        })
+    }
+
+    pub fn feed(&mut self, item: &InputItem) -> std::io::Result<()> {
+        match item {
+            InputItem::Message(message) => {
+                let stream = message.stream().ok_or_else(|| {
+                    std::io::Error::new(
+                        std::io::ErrorKind::InvalidInput,
+                        "message requires a stream",
+                    )
+                })?;
+                self.observe(
+                    stream,
+                    message,
+                    message.timestamp().map(|t| t.clock.identity()),
+                );
+            }
+            InputItem::Diagnostic(d) => self.invalidate(&d.stream),
+        }
+        Ok(())
+    }
     pub fn snapshot(&self) -> Report {
         Report {
             channels: self.channels.iter().map(|(k, v)| v.snapshot(k)).collect(),
@@ -50,7 +153,7 @@ impl Tracker {
         }
     }
 
-    /// Copy only one addressed channel's protocol views for live presentation.
+    /// Copy only one addressed channel's version views for live presentation.
     pub fn channel_states(
         &self,
         source: &str,
@@ -65,7 +168,8 @@ impl Tracker {
     }
 
     /// Forget affected history without inventing releases or sending anything.
-    pub fn boundary(&mut self, source: &str, limit: usize) {
+    pub fn invalidate(&mut self, source: &str) {
+        let limit = self.detail_limit;
         self.boundaries = self.boundaries.saturating_add(1);
         if self.admit_source(source, limit) {
             self.sources.insert(source.into(), true);
@@ -79,14 +183,15 @@ impl Tracker {
 
     /// Only note/pedal/mode messages admit a channel. Limits never evict a
     /// previously admitted channel; omitted_events counts untracked messages.
-    pub fn feed(&mut self, source: &str, message: &Payload, clock: Option<&str>, limit: usize) {
+    pub(crate) fn observe(&mut self, source: &str, message: &Payload, clock: Option<&str>) {
+        let limit = self.detail_limit;
         if let Some(clock) = clock {
             if self
                 .channels
                 .iter()
                 .any(|(k, c)| k.0 == source && c.clock.as_deref().is_some_and(|v| v != clock))
             {
-                self.boundary(source, limit);
+                self.invalidate(source);
             }
             for (k, c) in &mut self.channels {
                 if k.0 == source {
@@ -94,7 +199,7 @@ impl Tracker {
                 }
             }
         }
-        let Some((group, protocol, channel, action)) = action(message) else {
+        let Some((group, version, channel, action)) = action(message) else {
             return;
         };
         if !self.admit_source(source, limit) {
@@ -110,7 +215,7 @@ impl Tracker {
             }
             return;
         }
-        let key = (source.into(), group, channel, protocol);
+        let key = (source.into(), group, channel, version);
         if !self.channels.contains_key(&key) && self.channels.len() >= limit {
             self.omitted_events = self.omitted_events.saturating_add(1);
             return;
@@ -196,12 +301,12 @@ impl Default for Channel {
     }
 }
 impl Channel {
-    fn snapshot(&self, key: &(String, Option<u8>, u8, &'static str)) -> ChannelState {
+    fn snapshot(&self, key: &(String, Option<u8>, u8, u8)) -> ChannelState {
         ChannelState {
             source: key.0.clone(),
             group: key.1,
             channel: key.2,
-            protocol: key.3,
+            version: key.3,
             notes: self
                 .notes
                 .iter()
@@ -234,18 +339,11 @@ enum Action {
     Reset,
 }
 
-fn action(message: &Payload) -> Option<(Option<u8>, &'static str, u8, Action)> {
+fn action(message: &Payload) -> Option<(Option<u8>, u8, u8, Action)> {
     let Payload::Message(v) = message else {
         return None;
     };
-    midi1(v).map(|(c, a)| {
-        (
-            v.group(),
-            if v.version() == 1 { "midi1" } else { "midi2" },
-            c,
-            a,
-        )
-    })
+    midi1(v).map(|(c, a)| (v.group(), v.version(), c, a))
 }
 fn midi1(message: &messages::AnyMessage) -> Option<(u8, Action)> {
     use messages::AnyMessage::*;

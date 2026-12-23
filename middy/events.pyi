@@ -5,6 +5,8 @@ from collections.abc import Iterator
 from . import messages, metrics, midi
 
 class PortInfo:
+    @staticmethod
+    def from_port(port: midi.Port) -> PortInfo: ...
     def __init__(
         self,
         *,
@@ -23,7 +25,9 @@ class PortInfo:
     def identity(self) -> str: ...
     def __eq__(self, other: object) -> bool: ...
 
-def with_gap[T](items: Iterator[T], gap: float | str) -> Iterator[T | float | str]: ...
+def with_gap[T](
+    items: Iterator[T], gap: float | str
+) -> Iterator[T | messages.Rest]: ...
 
 class Clock:
     def __init__(
@@ -201,8 +205,7 @@ class PlaybackReport:
     @property
     def rounded_events(self) -> int: ...
 
-class PlaybackError(Exception):
-    completed_events: int
+class PlaybackError(midi.MidiError):
     report: PlaybackReport
 
 class Observation:

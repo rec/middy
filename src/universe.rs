@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use middy::universe as model;
+use middy::state as model;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyTuple};
@@ -12,7 +12,7 @@ fn error(e: std::io::Error) -> PyErr {
 
 macro_rules! enums {
     ($($name:ident { $($variant:ident),* };)*) => {$(
-        #[pyclass(eq,hash,frozen,from_py_object,module="middy.universe")]
+        #[pyclass(eq,hash,frozen,from_py_object,module="middy.state")]
         #[derive(Clone,Copy,PartialEq,Eq,Hash)]
         enum $name { $($variant),* }
         impl From<$name> for model::$name { fn from(v:$name)->Self { match v { $($name::$variant=>Self::$variant),* } } }
@@ -21,7 +21,7 @@ macro_rules! enums {
 }
 enums! { Retention { Full, Minimum }; Category { Controls, Performance, Notes, System }; }
 
-#[pyclass(frozen, module = "middy.universe")]
+#[pyclass(frozen, module = "middy.state")]
 #[derive(Clone)]
 struct Scope {
     value: model::Scope,
@@ -50,19 +50,15 @@ impl Scope {
     }
 }
 
-#[pyclass(frozen, module = "middy.universe")]
-struct CacheOptions {
-    value: model::CacheOptions,
+#[pyclass(frozen, module = "middy.state")]
+struct RetentionOptions {
+    value: model::RetentionOptions,
 }
 #[pymethods]
-impl CacheOptions {
+impl RetentionOptions {
     #[new]
-    #[pyo3(signature=(*,default=Retention::Full,universe=None,categories=None))]
-    fn new(
-        default: Retention,
-        universe: Option<Retention>,
-        categories: Option<&Bound<'_, PyDict>>,
-    ) -> PyResult<Self> {
+    #[pyo3(signature=(*,default=Retention::Full,categories=None))]
+    fn new(default: Retention, categories: Option<&Bound<'_, PyDict>>) -> PyResult<Self> {
         let mut values = BTreeMap::new();
         if let Some(categories) = categories {
             for (k, v) in categories {
@@ -73,9 +69,8 @@ impl CacheOptions {
             }
         }
         Ok(Self {
-            value: model::CacheOptions {
+            value: model::RetentionOptions {
                 default: default.into(),
-                universe: universe.map(Into::into),
                 categories: values,
             },
         })
@@ -87,7 +82,7 @@ impl CacheOptions {
 
 macro_rules! states {
     ($($name:ident {$($field:ident:$ty:ty),*} {$($extra:item)*});* $(;)?) => {$(
-        #[pyclass(frozen,module="middy.universe")]
+        #[pyclass(frozen,module="middy.state")]
         struct $name { value:model::$name }
         #[pymethods]
         impl $name {
@@ -211,7 +206,7 @@ fn family(py: Python<'_>, v: middy::controls::ParameterFamily) -> PyResult<Py<Py
         .getattr(name)?
         .unbind())
 }
-#[pyclass(frozen, module = "middy.universe")]
+#[pyclass(frozen, module = "middy.state")]
 struct Snapshot {
     value: model::Snapshot,
 }
@@ -246,19 +241,19 @@ snapshot_fields!(
     }
 );
 
-#[pyclass(module = "middy.universe")]
-struct Universe {
-    value: model::Universe,
+#[pyclass(module = "middy.state")]
+struct Tracker {
+    value: model::Tracker,
 }
 #[pymethods]
-impl Universe {
+impl Tracker {
     #[new]
     #[pyo3(signature=(*,options=None,timecode_timeout=1_000_000_000),text_signature="(*, options=None, timecode_timeout=1.0)")]
     fn new(
-        options: Option<PyRef<'_, CacheOptions>>,
+        options: Option<PyRef<'_, RetentionOptions>>,
         #[pyo3(from_py_with=crate::units::duration)] timecode_timeout: u64,
     ) -> PyResult<Self> {
-        let mut value = model::Universe::new(options.map(|v| v.value.clone()).unwrap_or_default());
+        let mut value = model::Tracker::new(options.map(|v| v.value.clone()).unwrap_or_default());
         value
             .set_timecode_timeout(Duration::from_nanos(timecode_timeout))
             .map_err(error)?;
@@ -431,8 +426,8 @@ pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<Retention>()?;
     module.add_class::<Category>()?;
     module.add_class::<Scope>()?;
-    module.add_class::<CacheOptions>()?;
-    module.add_class::<Universe>()?;
+    module.add_class::<RetentionOptions>()?;
+    module.add_class::<Tracker>()?;
     module.add_class::<Snapshot>()?;
     module.add_class::<ControllerState>()?;
     module.add_class::<CachedParameter>()?;

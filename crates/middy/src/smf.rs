@@ -1,8 +1,8 @@
 //! RP-001 v1.0 streaming Standard MIDI Files. File records are never sent implicitly.
-use crate::codecs::{DecodeItem, Decoder};
-use crate::file_io::{invalid, Source};
 pub use crate::file_timing::{export_smf as export_event, ExportReport, SmfTimeline as Timeline};
+use crate::files::{invalid, Source};
 use crate::messages::{AnyMessage, PrimitiveMessage};
+use crate::midi1::{DecodeItem, Decoder};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]

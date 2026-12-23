@@ -53,7 +53,7 @@ of an adjacent musical event. The default limit is 4,096 clock and stream
 descriptors combined per archive. Python accepts `descriptor_limit` on
 `Reader`, `Writer`, `write`, and file-backed `Input.start` and
 `archive.Recorder`. In Rust, pass `archive::Limits` to the reader, writer,
-or recorder constructor, set `file_io::WriteOptions::descriptor_limit` for
+or recorder constructor, set `files::WriteOptions::descriptor_limit` for
 `write`, or set `RecordingOptions::descriptor_limit` when starting an input
 recording. Set the reader's limit high enough for the archive you write.
 

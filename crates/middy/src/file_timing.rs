@@ -3,7 +3,7 @@ use crate::messages::Message;
 use crate::{
     clip,
     events::{Clock, Payload, Rational, Timestamp},
-    file_io::invalid,
+    files::invalid,
     live,
     messages::{Command, PrimitiveMessage},
     playback::Mapping,
@@ -57,7 +57,7 @@ impl SmfTimeline {
             "smf_timeline".into(),
             None,
         )?;
-        live::Decoder::new(stream.clone(), Encoding::Bytes, limit)?;
+        live::Decoder::new(stream.clone(), Encoding::Midi1Bytes, limit)?;
         Ok(Self {
             header,
             sequence,
@@ -150,7 +150,7 @@ impl SmfTimeline {
         if !self.decoders.contains_key(&track) {
             self.decoders.insert(
                 track,
-                live::Decoder::new(self.stream.clone(), Encoding::Bytes, self.limit)?,
+                live::Decoder::new(self.stream.clone(), Encoding::Midi1Bytes, self.limit)?,
             );
         }
         let decoder = self
@@ -158,7 +158,7 @@ impl SmfTimeline {
             .get_mut(&track)
             .expect("inserted track decoder");
         decoder.begin_at(self.index);
-        let out = decoder.feed(
+        let out = decoder.feed_parts(
             &Packet::Bytes(data.to_vec()),
             &self.clock,
             Some(timestamp),
@@ -272,7 +272,7 @@ impl ClipTimeline {
             None
         };
         let signature = matches!(&entry.message,Payload::Ump(PacketValue::FlexData(f))if f.status_bank()==0&&f.status()==1);
-        if !entry.sequence
+        if !entry.in_sequence
             && !file_only
             && !self.include_configuration
             && tempo.is_none()
@@ -283,7 +283,7 @@ impl ClipTimeline {
                 "clip configuration needs include_configuration=True or explicit handling",
             ));
         }
-        let suppress = file_only || !entry.sequence && !self.include_configuration;
+        let suppress = file_only || !entry.in_sequence && !self.include_configuration;
         let timestamp = self
             .elapsed
             .try_into()
@@ -293,16 +293,20 @@ impl ClipTimeline {
         {
             self.origin_ticks = Some(timestamp);
         }
-        let out = self.decoder.as_mut().expect("created with clock").feed(
-            &Packet::Ump(if suppress {
-                vec![]
-            } else {
-                entry.message.encode_words()?
-            }),
-            clock,
-            Some(timestamp),
-            Some(index),
-        )?;
+        let out = self
+            .decoder
+            .as_mut()
+            .expect("created with clock")
+            .feed_parts(
+                &Packet::Ump(if suppress {
+                    vec![]
+                } else {
+                    entry.message.encode_words()?
+                }),
+                clock,
+                Some(timestamp),
+                Some(index),
+            )?;
         if let Some(tempo) = tempo {
             self.tempo = tempo;
         }

@@ -2,14 +2,14 @@ use middy::events::{Clock, Payload, Timestamp};
 use middy::inspection::{inspect, Format};
 use middy::messages::Message;
 use middy::messages::{AnyMessage, NoteOn};
-use middy::{archive, file_io};
+use middy::{archive, files};
 use std::io::{self, Read};
 
 #[test]
 fn archive_completion_is_separate_from_capture_loss() {
     let clock = Clock::new("c".into(), 1001, 30000, "SMPTE".into(), None).unwrap();
     let mut data = vec![];
-    let mut writer = archive::Writer::new(&mut data, file_io::DEFAULT_LIMIT).unwrap();
+    let mut writer = archive::Writer::new(&mut data, files::DEFAULT_PAYLOAD_LIMIT).unwrap();
     for r in [
         archive::Record::Clock(clock.clone()),
         archive::Record::Stream {
@@ -56,13 +56,13 @@ fn archive_completion_is_separate_from_capture_loss() {
     let r = inspect(
         data.as_slice(),
         Format::Archive,
-        file_io::DEFAULT_LIMIT,
+        files::DEFAULT_PAYLOAD_LIMIT,
         false,
         128,
     )
     .unwrap();
     assert!(r.complete());
-    assert!(r.problem().is_none());
+    assert!(r.failure().is_none());
     assert_eq!(r.records(), 6);
     assert_eq!(r.message_counts()["NoteOn"], 1);
     assert_eq!(r.clocks(), &[clock]);
@@ -76,13 +76,13 @@ fn archive_completion_is_separate_from_capture_loss() {
     let r = inspect(
         data.as_slice(),
         Format::Archive,
-        file_io::DEFAULT_LIMIT,
+        files::DEFAULT_PAYLOAD_LIMIT,
         false,
         128,
     )
     .unwrap();
     assert!(!r.complete());
-    assert!(r.problem().as_ref().unwrap().contains("truncated"));
+    assert!(r.failure().as_ref().unwrap().contains("truncated"));
     assert_eq!(r.records(), 6);
 }
 
@@ -92,12 +92,12 @@ fn malformed_input_returns_only_verified_prefix_counts() {
     assert!(!r.complete());
     assert_eq!(r.records(), 1);
     assert_eq!(r.message_counts()["SysEx"], 1);
-    assert!(r.problem().as_ref().unwrap().contains("byte 5"));
+    assert!(r.failure().as_ref().unwrap().contains("byte 5"));
     let r = inspect(&b"invalid"[..], Format::Smf, 10, false, 128).unwrap();
     assert!(!r.complete());
     assert!(r.smf_header().is_none());
     assert_eq!(r.records(), 0);
-    assert!(r.problem().as_ref().unwrap().contains("MThd"));
+    assert!(r.failure().as_ref().unwrap().contains("MThd"));
 }
 
 #[test]

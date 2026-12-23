@@ -1,16 +1,16 @@
 //! Unified file API; format detection, validation and transformation stay in Rust.
 use crate::files::{closed, os_error, Stream};
 use middy::archive::{Limits, DEFAULT_DESCRIPTOR_LIMIT};
-use middy::file_io as model;
+use middy::files as model;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use std::path::PathBuf;
 
-#[pyclass(module = "middy.file_io")]
+#[pyclass(module = "middy.files")]
 struct Reader {
     value: Option<ReaderState>,
     complete: bool,
-    problem: Option<String>,
+    failure: Option<String>,
     started: bool,
 }
 enum ReaderState {
@@ -26,7 +26,7 @@ impl Reader {
             ReaderState::Records(reader) => {
                 let result = py.detach(|| reader.next().transpose());
                 self.complete = reader.complete();
-                self.problem = reader.problem().map(str::to_owned);
+                self.failure = reader.failure().map(str::to_owned);
                 result
                     .map_err(os_error)?
                     .map(|record| match record {
@@ -56,11 +56,11 @@ impl Reader {
         })();
         match &result {
             Err(error) => {
-                self.problem = Some(error.to_string());
+                self.failure = Some(error.to_string());
                 self.complete = false;
             }
             Ok(None) if !matches!(self.value, Some(ReaderState::Records(_))) => {
-                self.complete = self.problem.is_none();
+                self.complete = self.failure.is_none();
             }
             _ => {}
         }
@@ -98,7 +98,7 @@ impl Reader {
     }
 }
 
-#[pyclass(module = "middy.file_io")]
+#[pyclass(module = "middy.files")]
 struct MergedEvents {
     owner: Py<Reader>,
 }
@@ -122,7 +122,7 @@ impl MergedEvents {
     }
 }
 
-#[pyclass(module = "middy.file_io")]
+#[pyclass(module = "middy.files")]
 struct TimedMessages {
     owner: Py<Reader>,
 }
@@ -196,7 +196,7 @@ impl Reader {
                 .map_err(os_error)?,
             ))),
             complete: false,
-            problem: None,
+            failure: None,
             started: false,
         })
     }
@@ -287,12 +287,12 @@ impl Reader {
         self.complete
     }
     #[getter]
-    fn problem(&self) -> Option<&str> {
-        self.problem.as_deref()
+    fn failure(&self) -> Option<&str> {
+        self.failure.as_deref()
     }
 }
 
-#[pyclass(module = "middy.file_io")]
+#[pyclass(module = "middy.files")]
 struct Writer {
     value: Option<model::Writer<Stream>>,
 }
