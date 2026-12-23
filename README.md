@@ -14,6 +14,9 @@ and will stop if any are missing. You don't need a Rust compiler.
 python -m pip install --only-binary=:all: middy
 ```
 
+Install `middy[ufor]` to convert uFor tunings or export Scala scales to MIDI
+Tuning Standard SysEx. [Tuning guide](doc/tuning.md)
+
 ## Play middle C
 
 Connect a synthesizer and select its output port by the name shown by

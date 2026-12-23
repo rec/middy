@@ -32,9 +32,7 @@ def bulk_dump(
 
     Invalid frequencies and source evaluation errors propagate. No ports are opened.
     """
-    from ufor.tuning import Tuning
-
-    if not isinstance(source, Tuning):
+    if not isinstance(source, _ufor_tuning_type()):
         raise TypeError("source must be a Tuning")
     notes = _check_notes(notes)
     values: list[tuning.Pitch | tuning.NoChange] = [
@@ -54,9 +52,7 @@ def bulk_dump(
 
 def convert(source: Tuning, note: int) -> tuning.NoteTuning:
     """Convert one source note to MTS; raise KeyError outside finite coverage."""
-    from ufor.tuning import Tuning
-
-    if not isinstance(source, Tuning):
+    if not isinstance(source, _ufor_tuning_type()):
         raise TypeError("source must be a Tuning")
     _check_notes([note])
     if not _covered(source, note):
@@ -94,6 +90,18 @@ def query(
         events.Cancellation() if cancel is None else cancel,
         monotonic_ns,
     )
+
+
+def _ufor_tuning_type() -> type[Tuning]:
+    try:
+        from ufor.tuning import Tuning
+    except ModuleNotFoundError as error:
+        if error.name != "ufor":
+            raise
+        raise ModuleNotFoundError(
+            "Install middy[ufor] to convert uFor tunings", name="ufor"
+        ) from error
+    return Tuning
 
 
 def _check_notes(notes: list[int]) -> list[int]:

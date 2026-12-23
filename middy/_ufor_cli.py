@@ -2,22 +2,29 @@
 
 from __future__ import annotations
 
-from ufor import scala
-from ufor.tuning import Tuning
+import sys
 
-from . import files, midi1
+from . import files, midi1, tuning
 from ._cli import UforExport, emit
 
 
 def run_ufor(config: UforExport) -> int:
-    from . import tuning
+    try:
+        tuning_type = tuning._ufor_tuning_type()
+    except ModuleNotFoundError as error:
+        if error.name != "ufor":
+            raise
+        print(str(error), file=sys.stderr)
+        return 2
 
     text = config.source.read_text()
     if config.source_format == "tuning-json":
-        source = Tuning.model_validate_json(text)
+        source = tuning_type.model_validate_json(text)
     else:
+        from ufor import scala
+
         assert config.root_note is not None and config.root_frequency is not None
-        source = Tuning(
+        source = tuning_type(
             source=scala.parse_scala(text, name=config.source.stem),
             root_note=config.root_note,
             root_frequency=config.root_frequency,

@@ -3,6 +3,9 @@
 from fractions import Fraction
 
 import pytest
+
+pytest.importorskip("ufor", reason="install middy[ufor]")
+
 from ufor import scala
 from ufor.tuning import Computed, FrequencyTable, IntervalPattern, RatioTable, Tuning
 

@@ -1,6 +1,7 @@
 """Exercise CLI parsing and file operations without launching a MIDI runtime."""
 
 import json
+from importlib.util import find_spec
 from pathlib import Path
 
 import pytest
@@ -9,6 +10,32 @@ pytest.importorskip("tyro", reason="install middy[cli] for CLI tests")
 pytest.importorskip("pydantic", reason="install middy[cli] for CLI tests")
 
 from middy import archive, cli, events, messages
+
+
+@pytest.mark.skipif(
+    find_spec("ufor") is not None, reason="requires a base installation"
+)
+def test_ufor_export_reports_missing_extra_before_reading_input(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    destination = tmp_path / "dump.syx"
+    with pytest.raises(SystemExit) as result:
+        cli.main(
+            [
+                "ufor-export",
+                str(tmp_path / "missing.json"),
+                str(destination),
+                "--source-format",
+                "tuning-json",
+                "--device-id",
+                "1",
+                "--name",
+                "test",
+            ]
+        )
+    assert result.value.code == 2
+    assert "Install middy[ufor]" in capsys.readouterr().err
+    assert not destination.exists()
 
 
 def test_route_preview_is_offline_and_labels_simulated_deliveries(
