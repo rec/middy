@@ -12,7 +12,7 @@ use pyo3::IntoPyObjectExt;
 use crate::files::{os_error, Stream};
 use crate::messages::{integer, Message};
 
-#[pyclass(frozen, skip_from_py_object, module = "middy.tuning")]
+#[pyclass(frozen, module = "middy.tuning")]
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct NoChange;
 #[pymethods]

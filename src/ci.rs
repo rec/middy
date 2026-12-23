@@ -7,7 +7,7 @@ use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyDict, PyTuple};
 
-#[pyclass(frozen, skip_from_py_object, module = "middy.ci")]
+#[pyclass(frozen, module = "middy.ci")]
 #[derive(Clone)]
 struct Address {
     value: model::Address,
@@ -49,7 +49,7 @@ impl Address {
         crate::tuning::hash(&self.value)
     }
 }
-#[pyclass(frozen, skip_from_py_object, module = "middy.ci")]
+#[pyclass(frozen, module = "middy.ci")]
 #[derive(Clone)]
 struct Header {
     value: model::Header,
@@ -62,7 +62,7 @@ frozen!(Header;source_muid,destination_muid,version,address;{
     #[getter]fn version(&self)->u8{self.value.version()}
     #[getter]fn address(&self)->Address{Address{value:self.value.address()}}
 });
-#[pyclass(frozen, skip_from_py_object, module = "middy.ci")]
+#[pyclass(frozen, module = "middy.ci")]
 #[derive(Clone)]
 struct Identity {
     value: model::Identity,
@@ -75,7 +75,7 @@ frozen!(Identity;manufacturer,family,model,revision;{
     #[getter]fn model(&self)->u16{self.value.model()}
     #[getter]fn revision<'py>(&self,py:Python<'py>)->Bound<'py,PyBytes>{PyBytes::new(py,self.value.revision())}
 });
-#[pyclass(frozen, skip_from_py_object, module = "middy.ci")]
+#[pyclass(frozen, module = "middy.ci")]
 #[derive(Clone)]
 struct DiscoveryInfo {
     value: model::DiscoveryInfo,
@@ -88,7 +88,7 @@ frozen!(DiscoveryInfo;identity,capabilities,max_sysex,output_path;{
     #[getter]fn max_sysex(&self)->u32{self.value.max_sysex()}
     #[getter]fn output_path(&self)->Option<u8>{self.value.output_path()}
 });
-#[pyclass(frozen, skip_from_py_object, module = "middy.ci")]
+#[pyclass(frozen, module = "middy.ci")]
 #[derive(Clone)]
 struct Notice {
     value: model::Notice,
@@ -148,7 +148,7 @@ management_class!(Nak;notice;{
     fn new(header:PyRef<'_,Header>,notice:Option<PyRef<'_,Notice>>,extensions:Option<&Bound<'_,PyAny>>)->PyResult<crate::messages::MessageInitializer<Self>>{Ok(crate::messages::MessageInitializer(Self{value:build(&header,model::Body::Nak(notice.map(|v|v.value.clone())),extensions)?}))}
     #[getter]fn notice(&self)->Option<Notice>{let model::Body::Nak(value)=self.value.body()else{unreachable!()};value.clone().map(|value|Notice{value})}
 });
-#[pyclass(frozen, skip_from_py_object, module = "middy.ci")]
+#[pyclass(frozen, module = "middy.ci")]
 #[derive(Clone)]
 struct Route {
     value: session::Route,
