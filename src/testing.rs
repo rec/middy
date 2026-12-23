@@ -37,7 +37,7 @@ struct Input {
 #[pymethods]
 impl Input {
     #[new]
-    #[pyo3(signature=(*,stream,encoding,packet_limit=128,event_limit=128,byte_limit=8_388_608,sysex_limit=1_048_576))]
+    #[pyo3(signature=(*,stream,encoding="bytes",packet_limit=128,event_limit=128,byte_limit=8_388_608,sysex_limit=1_048_576))]
     fn new(
         stream: String,
         encoding: &str,
@@ -205,7 +205,7 @@ struct Output {
 #[pymethods]
 impl Output {
     #[new]
-    #[pyo3(signature=(*,encoding,packet_limit=128,byte_limit=8_388_608))]
+    #[pyo3(signature=(*,encoding="bytes",packet_limit=128,byte_limit=8_388_608))]
     fn new(
         encoding: &str,
         #[pyo3(from_py_with=limit)] packet_limit: usize,
@@ -255,6 +255,14 @@ impl Output {
                 transport::Packet::Ump(words) => Ok(Py::new(py, UmpPacket { words })?.into_any()),
             })
             .transpose()
+    }
+    /// Remove and return all retained packets in send order, even after close.
+    fn drain_packets(&mut self, py: Python<'_>) -> PyResult<Vec<Py<PyAny>>> {
+        let mut packets = Vec::new();
+        while let Some(packet) = self.take_packet(py)? {
+            packets.push(packet);
+        }
+        Ok(packets)
     }
     fn close(&mut self) {
         self.value.close();

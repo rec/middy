@@ -1,8 +1,10 @@
 //! Deterministic, caller-driven transport doubles. No devices, threads or sleeps.
-use crate::events::{Clock, Payload};
+use crate::events::{Cancellation, Clock, Payload, PlaybackClock};
 use crate::live::{Decoder, Item};
 use crate::transport::{validate_packet, Encoding, Error, Packet, Result};
 use std::collections::VecDeque;
+use std::io;
+use std::time::Duration;
 
 #[derive(Debug, Default)]
 pub struct ManualClock {
@@ -23,6 +25,85 @@ impl ManualClock {
         Ok(())
     }
 }
+
+/// A playback clock that records successful waits and advances without sleeping.
+///
+/// Pass the clock and a send closure to [`crate::events::play`] to exercise a
+/// timestamped sequence without opening a MIDI port.
+///
+/// ```
+/// use middy::events::{play, Cancellation, Payload, PlaybackPlan};
+/// use middy::messages::{Message, ValueError};
+/// use middy::testing::PlaybackTestClock;
+/// use middy::{Clock, NoteOn, Timestamp};
+/// use std::io;
+///
+/// let source_clock = Clock::new("test".into(), 1, 1_000_000_000, "manual".into(), None)?;
+/// let timestamp = |ticks| Timestamp { ticks, clock: source_clock.clone() };
+/// let plan = PlaybackPlan::new(timestamp(100), vec![], false)?;
+/// let event = |note, ticks| -> Result<Payload, ValueError> {
+///     let note = NoteOn::new(note)?.with_channel(1)?.with_timestamp(timestamp(ticks))?;
+///     Ok(note.into())
+/// };
+/// let expected = [event(60, 100)?, event(62, 100)?, event(64, 120)?];
+/// let input = expected.iter().cloned().map(Ok);
+/// let mut clock = PlaybackTestClock::new(7);
+/// let mut sent = Vec::new();
+/// let report = play(input, plan, &mut clock, &Cancellation::default(), |item| {
+///     sent.push(item.clone());
+///     Ok::<_, io::Error>(())
+/// }, false)?;
+/// assert_eq!(sent, expected);
+/// assert_eq!(clock.deadlines_ns(), &[0, 0, 20]);
+/// assert_eq!(report.max_lateness_ns, 7);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+#[derive(Debug, Default)]
+pub struct PlaybackTestClock {
+    now_ns: u64,
+    deadlines_ns: Vec<u64>,
+}
+
+impl PlaybackTestClock {
+    /// Start at the given time on the same nanosecond scale as playback deadlines.
+    pub fn new(now_ns: u64) -> Self {
+        Self {
+            now_ns,
+            ..Self::default()
+        }
+    }
+
+    /// Advance the clock, returning an error without changing time on overflow.
+    pub fn advance(&mut self, duration: Duration) -> io::Result<()> {
+        let elapsed_ns = u64::try_from(duration.as_nanos())
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
+        self.now_ns = self.now_ns.checked_add(elapsed_ns).ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidInput, "playback clock overflow")
+        })?;
+        Ok(())
+    }
+
+    /// Deadlines of successful waits, in call order, including repeated deadlines.
+    pub fn deadlines_ns(&self) -> &[u64] {
+        &self.deadlines_ns
+    }
+}
+
+impl PlaybackClock for PlaybackTestClock {
+    fn now_ns(&mut self) -> u64 {
+        self.now_ns
+    }
+
+    fn wait_until(&mut self, deadline_ns: u64, cancel: &Cancellation) -> io::Result<bool> {
+        if cancel.cancelled() {
+            return Ok(false);
+        }
+        self.deadlines_ns.push(deadline_ns);
+        self.now_ns = self.now_ns.max(deadline_ns);
+        Ok(true)
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct InputReport {
     pub next_sequence: u64,
