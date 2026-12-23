@@ -133,6 +133,7 @@ class StreamDiagnostic:
     def reason(self) -> str: ...
 
 class PacketDecoder:
+    def _skip_lost_packets(self, lost: int, reason: str) -> StreamDiagnostic: ...
     def __init__(
         self,
         *,

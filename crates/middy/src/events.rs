@@ -50,7 +50,6 @@ use crate::transport::{Backend, TimestampMode};
 use crate::ump::PacketValue;
 use std::io;
 use std::sync::Arc;
-use std::time::Duration;
 
 /// A sequence item or an explicit wait, as produced by [`with_gap`].
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -63,11 +62,12 @@ pub enum GapItem<T> {
 /// Output rejects timestamped messages in a sequence produced by this adapter.
 pub fn with_gap<T>(
     items: impl IntoIterator<Item = T>,
-    gap: Duration,
+    gap: impl Into<crate::messages::NoteDuration>,
 ) -> impl Iterator<Item = GapItem<T>> {
+    let rest = crate::Rest::new(gap);
     items
         .into_iter()
-        .flat_map(move |i| [GapItem::Item(i), GapItem::Rest(crate::Rest::new(gap))])
+        .flat_map(move |i| [GapItem::Item(i), GapItem::Rest(rest)])
 }
 
 /// Immutable clock value backed by a shared source and timing description.
@@ -310,6 +310,35 @@ semantic_payloads!(
     RelativeParameterController,
     PerNotePitchBend
 );
+
+macro_rules! structured_sysex_types {
+    ($impl:ident) => {
+        $impl!(gm: GmMode, ControllerDestination, KeyBasedControl, GlobalParameterControl);
+        $impl!(universal: IdentityRequest, IdentityReply, MasterVolume, MasterFineTuning, MasterCoarseTuning);
+        $impl!(timecode: FullFrame);
+        $impl!(ci: Management);
+        $impl!(tuning: TuningMessage, BulkDumpRequest, BulkDump, ScaleOctaveDump, NoteChange, ScaleOctaveChange);
+    };
+}
+pub(crate) use structured_sysex_types;
+
+macro_rules! profile_payloads {
+    ($module:ident: $($name:ident),* $(,)?) => {
+        $(impl From<crate::$module::$name> for Payload {
+            fn from(value: crate::$module::$name) -> Self {
+                use crate::messages::{Message, PrimitiveMessage, SysEx};
+                let wire = value.encode().expect("validated system message");
+                let sysex = SysEx::from_wire(&wire).expect("validated SysEx framing");
+                match value.metadata() {
+                    Some(metadata) => sysex.with_metadata(metadata.clone()).expect("validated message metadata").into(),
+                    None => sysex.into(),
+                }
+            }
+        })*
+    };
+}
+structured_sysex_types!(profile_payloads);
+
 macro_rules! command_payloads {
     ($module:ident: $($name:ident),*) => { $(impl From<crate::$module::$name> for Payload {
         fn from(value: crate::$module::$name) -> Self { Self::Command(AnyCommand::$name(value)) }

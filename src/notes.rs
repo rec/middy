@@ -38,7 +38,8 @@ impl Tracker {
         if let Ok(d) = item.extract::<PyRef<'_, crate::live::StreamDiagnostic>>() {
             self.value.feed(&d.value)
         } else {
-            self.value.feed(&crate::event_values::extract(item)?)
+            self.value
+                .feed(&crate::event_values::extract_with_profiles(item)?)
         }
         .map_err(|e| PyValueError::new_err(e.to_string()))
     }

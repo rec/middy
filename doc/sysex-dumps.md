@@ -22,6 +22,11 @@ with receiver.connect(source), output.connect(target):
 Keep your previous backup if the request fails. A partial reply can still
 contain messages.
 
+In the Python and Rust APIs, `message_limit` counts messages.
+`payload_limit` bounds one SysEx payload in bytes and `byte_limit` bounds
+the total bytes. For UMP assembly, `stream_limit` caps the number of
+simultaneous streams. Python accepts byte quantities such as `"1 MiB"`.
+
 ## Choose a backup method
 
 The default request covers these data. Follow the manual links for device settings.

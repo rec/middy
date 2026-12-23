@@ -11,8 +11,8 @@ use std::time::Duration;
 /// overload or send failure stops all routes; reports retain confirmed progress.
 pub fn run(
     router: &mut Router,
-    receiver: &mut crate::midi::Input,
-    outputs: &mut BTreeMap<String, crate::midi::Output>,
+    receiver: &mut impl crate::drivers::Receiver,
+    outputs: &mut BTreeMap<String, impl crate::drivers::Sender>,
     duration: Option<Duration>,
     cancel: Option<&events::Cancellation>,
 ) -> crate::midi::Result<Report> {
@@ -24,12 +24,6 @@ pub fn run(
                 .get_mut(&delivery.destination)
                 .ok_or_else(|| crate::drivers::invalid("routing destination has no output"))?
                 .send(delivery.event.clone())
-                .map(|_| ())
-                .map_err(|e| match e.cause {
-                    crate::playback::Cause::Send(e)
-                    | crate::playback::Cause::Cleanup { error: e, .. } => e,
-                    crate::playback::Cause::Source(e) => e.into(),
-                })
         },
         &mut events::MonotonicClock::default(),
         duration,

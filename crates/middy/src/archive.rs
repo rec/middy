@@ -594,7 +594,7 @@ fn encode_into(r: &Record, out: &mut Vec<u8>) -> io::Result<()> {
             6
         }
         Record::Opaque { kind, data } => {
-            if matches!(kind, 0 | 65535) {
+            if matches!(kind, 0..=2 | 4..=6 | 65535) {
                 return Err(invalid(0, "opaque kind is reserved"));
             }
             out.extend(data);
@@ -1078,6 +1078,17 @@ impl<W: Write> Writer<W> {
             self.buffer.extend([0; 4]);
             encode_into(r, &mut self.buffer)?;
             debug_assert!(self.buffer.len() <= size + 4);
+            if matches!(r, Record::Opaque { kind: 3, .. })
+                && !matches!(
+                    decode(&self.buffer[4..], &self.registry, true)?,
+                    Record::Opaque { .. }
+                )
+            {
+                return Err(invalid(
+                    self.offset,
+                    "known event cannot be written as opaque",
+                ));
+            }
             self.registry.check(r)?;
             self.state = WriterState::Closed;
             self.frame()?;

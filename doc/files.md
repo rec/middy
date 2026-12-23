@@ -37,3 +37,17 @@ import middy as md
 print(md.ump.word_count(0x40903C00))  # Two 32-bit words in this UMP packet.
 md.smf.validate_meta(81, b'\x07\xa1\x20')  # Valid tempo: 500,000 microseconds/beat.
 ```
+
+## Feed a MIDI Clip timeline directly
+
+For packets already in memory, construct entries with `clip.Entry` in Python
+or `clip::Entry::new` in Rust. Supply the packet, its absolute clip tick and
+whether the packet is in the performance sequence. Profile tags before the
+clip clock have no tick. The start and end markers are in the sequence.
+Feed entries in order to `clip.Timeline` or `clip::Timeline` to obtain
+timestamped performance messages.
+
+Structured SysEx messages such as those returned by `gm.reverb_parameter` in
+Python and `gm::reverb_parameter` in Rust can be sent in a timed sequence or
+passed to the unified file writer. SYX files store their wire bytes and omit
+timing. Middy archives preserve their timestamps and store the messages as SysEx.

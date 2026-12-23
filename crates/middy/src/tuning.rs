@@ -2,8 +2,8 @@
 pub use crate::event_views::Tuning as Decoder;
 use crate::{
     drivers::{self, Receiver, Sender},
+    events::InputItemRef,
     events::Payload,
-    live::Item,
     messages::{AnyMessage, Message, PrimitiveMessage, SysEx, ValueError},
     midi,
     playback::{Cancellation, MonotonicClock, PlaybackClock},
@@ -961,7 +961,11 @@ impl Query {
         }
         Ok(())
     }
-    pub fn feed(&mut self, item: &Item, now_ns: u64) -> Result<(), ValueError> {
+    pub fn feed<'a>(
+        &mut self,
+        item: impl Into<InputItemRef<'a>>,
+        now_ns: u64,
+    ) -> Result<(), ValueError> {
         if self.report.status != "waiting" {
             return Err(invalid("query must have a confirmed send before receiving"));
         }
@@ -969,18 +973,18 @@ impl Query {
         if self.report.status != "waiting" {
             return Ok(());
         }
-        let event = match item {
-            Item::Diagnostic(d) => {
+        let event = match item.into() {
+            InputItemRef::Diagnostic(d) => {
                 self.fail(&format!("input diagnostic {:?}: {}", d.kind, d.reason));
                 return Ok(());
             }
-            Item::Message(e) => e,
+            InputItemRef::Message(e) => e,
         };
         if !crate::events::source_matches(&self.stream, event.stream()) {
             self.fail("query received an unrelated source");
             return Ok(());
         }
-        match event.as_ref() {
+        match event {
             Payload::Message(AnyMessage::SysEx(raw)) => {
                 let decoded = match tuning::decode(raw) {
                     Ok(v) => v,
@@ -1041,7 +1045,7 @@ impl Query {
                     "only a completed query can be exported",
                 )
             })?;
-        crate::files::syx::write(writer, reply, reply.data().len())?;
+        crate::files::syx::write(writer, reply)?;
         writer.flush()
     }
     fn finish(&mut self, status: &'static str, reason: &str) {
@@ -1056,14 +1060,14 @@ fn invalid(reason: &str) -> ValueError {
 
 pub fn query(
     query: &mut Query,
-    receiver: &mut midi::Input,
-    output: &mut midi::Output,
+    receiver: &mut impl crate::drivers::StreamReceiver,
+    output: &mut impl Sender,
     cancel: Option<&Cancellation>,
 ) -> midi::Result<QueryReport> {
     if query.snapshot().status != "ready" {
         return Err(drivers::invalid("query must be fresh"));
     }
-    receiver.stream()?;
+    receiver.input_stream()?;
     query_with(
         query,
         receiver,

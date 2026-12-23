@@ -281,18 +281,18 @@ impl Tracker {
         };
         self.value.configure_mpe(zone).map_err(error)
     }
-    #[pyo3(signature=(event,*,now_ns=None))]
+    #[pyo3(signature=(item,*,now_ns=None))]
     fn feed(
         &mut self,
-        event: &Bound<'_, PyAny>,
+        item: &Bound<'_, PyAny>,
         now_ns: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Vec<crate::event_views::Observation>> {
         let now_ns = now_ns.map(crate::units::nanoseconds).transpose()?;
-        let out = if let Ok(d) = event.extract::<PyRef<'_, crate::live::StreamDiagnostic>>() {
+        let out = if let Ok(d) = item.extract::<PyRef<'_, crate::live::StreamDiagnostic>>() {
             self.value.feed(&d.value, now_ns)
         } else {
             self.value
-                .feed(&crate::event_values::extract(event)?, now_ns)
+                .feed(&crate::event_values::extract_with_profiles(item)?, now_ns)
         };
         Ok(out
             .map_err(error)?

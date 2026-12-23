@@ -140,6 +140,7 @@ impl Callback {
                 let state = self.recover(self.state.lock());
                 // Close may have started while this thread waited for the GIL.
                 if !state.accepting {
+                    self.discarded.fetch_add(1, Ordering::Relaxed);
                     return;
                 }
                 (
@@ -581,6 +582,36 @@ mod tests {
             assert_ne!(threads[0], main_thread);
             assert_eq!(threads[0], threads[1]);
             recorder.call_method0("verify_bytes").unwrap();
+        });
+    }
+
+    #[test]
+    fn retiring_a_callback_counts_delivery_waiting_for_python() {
+        let _test = TEST_LOCK.lock().unwrap();
+        Python::initialize();
+        Python::attach(|py| {
+            let sys = PyModule::import(py, "sys").unwrap();
+            if sys.hasattr("_is_gil_enabled").unwrap()
+                && !sys
+                    .call_method0("_is_gil_enabled")
+                    .unwrap()
+                    .extract::<bool>()
+                    .unwrap()
+            {
+                return;
+            }
+            let recorder = fixtures(py).getattr("Recorder").unwrap().call0().unwrap();
+            let callback = Arc::new(Callback::new(py, recorder.unbind()).unwrap());
+            let delivery = Arc::clone(&callback);
+            let thread = thread::spawn(move || deliver_packet(&delivery, 17, &[0xf8]));
+            let deadline = std::time::Instant::now() + DEADLINE;
+            while callback.state.lock().unwrap().active == 0 {
+                assert!(std::time::Instant::now() < deadline);
+                thread::yield_now();
+            }
+            callback.retire();
+            py.detach(move || thread.join().unwrap());
+            assert_eq!(callback.discarded(), 1);
         });
     }
 

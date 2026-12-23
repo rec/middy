@@ -1,12 +1,13 @@
+from collections.abc import Mapping
 from os import PathLike
 from typing import BinaryIO
 
-from . import events, messages, midi
+from . import events, messages, midi, testing
 
 def run(
     router: Router,
-    receiver: midi.Input,
-    outputs: dict[str, midi.Output],
+    receiver: midi.Input | testing.Input,
+    outputs: Mapping[str, midi.Output | testing.Output],
     *,
     duration: float | str | None = None,
     cancel: events.Cancellation | None = None,

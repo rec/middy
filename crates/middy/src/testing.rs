@@ -133,7 +133,18 @@ pub struct Input {
     failure: Option<Error>,
 }
 impl Input {
-    pub fn new(
+    /// Simulate a MIDI 1 input with the same default capacities as live input.
+    pub fn new(stream: impl Into<String>) -> Result<Self> {
+        Self::with_limits(
+            stream.into(),
+            Encoding::Midi1Bytes,
+            128,
+            128,
+            8_388_608,
+            crate::midi1::Decoder::DEFAULT_SYSEX_LIMIT,
+        )
+    }
+    pub fn with_limits(
         stream: String,
         encoding: Encoding,
         packet_limit: usize,
@@ -331,6 +342,22 @@ impl Input {
             return Err(error.clone());
         }
         Ok(())
+    }
+}
+impl crate::drivers::Receiver for Input {
+    fn receive(&mut self, _: std::time::Duration) -> midi::Result<Option<Item>> {
+        self.receive(None)
+    }
+    fn check_monitor(&self) -> midi::Result<()> {
+        self.available().map_err(midi::Error::Transport)
+    }
+    fn dropped_packets(&self) -> midi::Result<u64> {
+        Ok(self.dropped)
+    }
+}
+impl crate::drivers::StreamReceiver for Input {
+    fn input_stream(&mut self) -> midi::Result<&str> {
+        Ok(self.stream())
     }
 }
 #[derive(Clone, Debug)]

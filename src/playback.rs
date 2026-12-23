@@ -72,7 +72,7 @@ impl PlaybackPlan {
         })
     }
     fn deadline(&mut self, event: &Bound<'_, PyAny>) -> PyResult<PlannedEvent> {
-        let event = crate::event_values::extract(event)?;
+        let event = crate::event_values::extract_with_profiles(event)?;
         Ok(PlannedEvent {
             value: self
                 .value

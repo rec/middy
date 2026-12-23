@@ -29,6 +29,16 @@ def reply(bank: int | None = None) -> bytes:
     return midi1.encode(value)
 
 
+def test_query_accepts_a_structured_reply_with_source_metadata() -> None:
+    q = query()
+    q.prepare(0)
+    q.confirm(1)
+    decoded = tuning.decode(messages.SysEx(data=reply()[1:-1]))
+    assert decoded is not None
+    q.feed(item=decoded.message.replace(stream="s"), now_ns=2)
+    assert q.snapshot().status == "completed"
+
+
 def test_query_exports_original_checksum_bytes_and_freezes_snapshots(
     tmp_path: Path,
 ) -> None:
@@ -82,13 +92,13 @@ def test_host_reuses_typed_decoding_and_existing_reply_matcher(
     receiver.inject(raw[30:], clock=clock)
     monkeypatch.setattr(tuning, "monotonic_ns", lambda: 0)
     q = query(bank)
-    report = tuning.query(q, receiver, output)  # ty: ignore[invalid-argument-type]
+    report = tuning.query(q, receiver, output)
     assert report.status == "completed" and report.ignored_events == 2
     assert not receiver.closed and not output.snapshot().closed
     assert output.snapshot().accepted == 1 and output.take_packet() is not None
     assert report.reply is not None and midi1.encode(report.reply) == raw
     with pytest.raises(ValueError, match="fresh"):
-        tuning.query(q, receiver, output)  # ty: ignore[invalid-argument-type]
+        tuning.query(q, receiver, output)
     receiver.close()
     output.close()
 
@@ -102,7 +112,7 @@ def test_send_failure_is_uncertain_even_when_test_transport_knows_acceptance(
     output = testing.Output(encoding=midi.Encoding.Midi1Bytes)
     output.fail_next_send(accepted=accepted)
     monkeypatch.setattr(tuning, "monotonic_ns", lambda: 0)
-    report = tuning.query(query(), receiver, output)  # ty: ignore[invalid-argument-type]
+    report = tuning.query(query(), receiver, output)
     assert (
         report.status == "failed" and report.uncertain_send and not report.request_sent
     )
@@ -110,6 +120,15 @@ def test_send_failure_is_uncertain_even_when_test_transport_knows_acceptance(
     assert output.snapshot().attempts == 1
     receiver.close()
     output.close()
+
+
+def test_query_opens_input_before_sending() -> None:
+    receiver = midi.Input()
+    receiver.close()
+    output = testing.Output()
+    with pytest.raises(midi.StateError):
+        tuning.query(query(), receiver, output)
+    assert output.snapshot().attempts == 0
 
 
 @pytest.mark.parametrize("fault", ["loss", "malformed", "timeout", "cancel", "worker"])
@@ -135,7 +154,7 @@ def test_host_stops_without_export_on_input_faults_and_cancellation(
         lambda: next(ticks, 10 if fault == "timeout" else 0),
     )
     q = query()
-    report = tuning.query(q, receiver, output, cancel=token)  # ty: ignore[invalid-argument-type]
+    report = tuning.query(q, receiver, output, cancel=token)
     assert report.status == {"timeout": "timed_out", "cancel": "cancelled"}.get(
         fault, "failed"
     )
@@ -154,6 +173,7 @@ def test_fault_at_final_receive_or_during_send_cannot_complete_a_query(
 ) -> None:
 
     class Receiver:
+        stream = "s"
         dropped_packets = 0
         failure: Exception | None = None
 

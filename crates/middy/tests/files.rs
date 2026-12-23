@@ -173,7 +173,7 @@ fn clip_requires_timing_start_end_and_exact_big_endian_packets() {
         .collect::<io::Result<Vec<_>>>()
         .unwrap();
     assert_eq!(e.len(), 8);
-    assert_eq!(e[5].tick, Some(1));
+    assert_eq!(e[5].tick(), Some(1));
     let records = files::Reader::new(Cursor::new(b), 1024, false)
         .unwrap()
         .collect::<io::Result<Vec<_>>>()
@@ -228,9 +228,10 @@ fn clip_requires_timing_start_end_and_exact_big_endian_packets() {
     {
         let mut w = clip::Writer::new(&mut out).unwrap();
         for v in &e {
-            w.write(&v.message).unwrap();
+            w.write(v.message()).unwrap();
         }
         w.finish().unwrap();
+        assert!(w.finish().unwrap_err().to_string().contains("closed"));
     }
     assert_eq!(out, b);
     for cut in 0..b.len() {
@@ -249,6 +250,73 @@ fn clip_requires_timing_start_end_and_exact_big_endian_packets() {
         )))
         .is_err());
     assert!(w.finish().is_err());
+}
+
+#[test]
+fn missing_smf_track_end_can_be_written_after_failed_finish() {
+    let header = smf::Header::new(0, 1, 480, vec![]).unwrap();
+    let note = smf::Event {
+        track: 0,
+        tick: 0,
+        record: smf::Record::Message(middy::AnyMessage::NoteOn(
+            middy::NoteOn::new(60).unwrap().with_channel(1).unwrap(),
+        )),
+    };
+    let end = smf::Event {
+        track: 0,
+        tick: 1,
+        record: smf::Record::Meta {
+            kind: 47,
+            data: vec![],
+        },
+    };
+    let mut output = Cursor::new(Vec::new());
+    let mut writer = smf::Writer::new(&mut output, header, 1024).unwrap();
+    writer.write(&note).unwrap();
+    for _ in 0..2 {
+        assert!(writer
+            .finish()
+            .unwrap_err()
+            .to_string()
+            .contains("missing EndOfTrack"));
+    }
+    writer.write(&end).unwrap();
+    writer.finish().unwrap();
+    assert!(writer.finish().unwrap_err().to_string().contains("closed"));
+    let reader = smf::Reader::new(output.get_ref().as_slice(), 1024).unwrap();
+    assert_eq!(reader.collect::<io::Result<Vec<_>>>().unwrap(), [note, end]);
+}
+
+#[test]
+fn syx_partial_write_prevents_finalization() {
+    #[derive(Default)]
+    struct FailPayload(Cursor<Vec<u8>>);
+    impl Write for FailPayload {
+        fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+            if data == [0x7d] {
+                return Err(io::Error::other("disk full"));
+            }
+            self.0.write(data)
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+    impl io::Seek for FailPayload {
+        fn seek(&mut self, position: io::SeekFrom) -> io::Result<u64> {
+            io::Seek::seek(&mut self.0, position)
+        }
+    }
+    let mut output = FailPayload::default();
+    let mut writer = files::Writer::new(&mut output, "syx", 1024).unwrap();
+    let message = middy::SysEx::new(vec![0x7d]).unwrap();
+    assert_eq!(writer.write(&message).unwrap_err().to_string(), "disk full");
+    assert!(writer
+        .finish()
+        .unwrap_err()
+        .to_string()
+        .contains("closed or failed"));
+    assert_eq!(output.0.into_inner(), [0xf0]);
 }
 struct FullDisk;
 impl Write for FullDisk {

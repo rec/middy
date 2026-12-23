@@ -7,6 +7,15 @@ import pytest
 from middy import archive, events, messages, midi, routing, testing, ump
 
 
+def test_routing_stops_on_known_loss_before_sending() -> None:
+    source = testing.Input(stream="s")
+    source.lose(1)
+    output = testing.Output()
+    report = routing.run(routing.Router(routes=[route()]), source, {"out": output})
+    assert report.stopped and report.confirmed == 0
+    assert output.snapshot().attempts == 0
+
+
 def route(
     *,
     encoding: midi.Encoding = midi.Encoding.Midi1Bytes,
@@ -219,7 +228,7 @@ def test_live_driver_preserves_uncertain_send_and_leaves_connections_open() -> N
     output.fail_next_send(accepted=True)
     router = routing.Router(routes=[route()])
     with pytest.raises(events.PlaybackError, match="simulated send failure"):
-        routing.run(router, source, {"out": output})  # ty: ignore[invalid-argument-type]
+        routing.run(router, source, {"out": output})
     report = router.snapshot()
     assert report.stopped and report.confirmed == 0
     assert report.uncertain_delivery == 0 and report.pending == 1

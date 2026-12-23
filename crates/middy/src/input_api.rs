@@ -1,5 +1,6 @@
 //! Typed input, background recording and serial callback delivery.
 use super::{invalid, report, Core};
+use crate::transport::all::AllItem;
 use crate::{
     archive::{Record, Recorder, RecordingReport},
     events::{Clock, Payload, ReceivedPacket},
@@ -23,6 +24,7 @@ use std::{
 
 type Callback<T> = Box<dyn FnMut(Item<T>) + Send>;
 type Receive<T> = fn(&mut Core, Option<Instant>) -> Option<io::Result<Item<T>>>;
+type FollowItem<T> = fn(AllItem) -> transport::Result<Item<T>>;
 
 /// Port selectors accepted by Input::with_port and Output::with_port:
 /// one string or an iterable of strings.
@@ -73,6 +75,7 @@ where
 pub struct Input<T: Send + 'static = Payload> {
     core: Arc<Mutex<Core>>,
     next: Receive<T>,
+    follow_item: FollowItem<T>,
     size: fn(&Item<T>) -> usize,
     callback: Option<Callback<T>>,
     pub(super) callback_mode: bool,
@@ -163,7 +166,17 @@ impl Input<Payload> {
         Self::decoded(Core::new())
     }
     pub(super) fn decoded(core: Core) -> Self {
-        Self::from_core(core, Core::next_item, super::decoded_size)
+        Self::from_core(
+            core,
+            Core::next_item,
+            super::decoded_size,
+            |item| match item {
+                AllItem::Decoded(item) => Ok(item),
+                AllItem::Raw(..) => Err(transport::Error::Invalid(
+                    "raw event in decoded input".into(),
+                )),
+            },
+        )
     }
     pub fn raw(mut self) -> midi::Result<Input<ReceivedPacket>> {
         let core = self.take_core()?;
@@ -175,7 +188,17 @@ impl Input<Payload> {
         }
         let mut core = core;
         core.raw = true;
-        Ok(Input::from_core(core, Core::next_raw, super::raw_size))
+        Ok(Input::from_core(
+            core,
+            Core::next_raw,
+            super::raw_size,
+            |item| match item {
+                AllItem::Raw(item, clock) => Ok(Core::raw_item(item, clock)),
+                AllItem::Decoded(_) => Err(transport::Error::Invalid(
+                    "decoded event in raw input".into(),
+                )),
+            },
+        ))
     }
     /// Select exactly one channel, excluding messages without a channel.
     pub fn with_channel(mut self, channel: i64) -> midi::Result<Self> {
@@ -215,7 +238,10 @@ impl Input<Payload> {
         }
         if self.closed() {
             let core = self.core.lock().unwrap_or_else(|p| p.into_inner());
-            if core.closed || path.is_some() || core.consumer_failure().is_none() {
+            if core.closed
+                || path.is_some()
+                || (core.consumer_failure().is_none() && core.worker_failure().is_none())
+            {
                 return Err(midi::Error::Closed);
             }
         }
@@ -254,18 +280,15 @@ impl Input<Payload> {
         });
         let attached = {
             let mut core = self.core.lock().unwrap_or_else(|p| p.into_inner());
-            let attached = core.attach_recording(recorder.clone());
-            if attached.is_ok() && recorder.is_memory() {
-                let delivery = self
-                    .delivery
-                    .state
-                    .lock()
-                    .unwrap_or_else(|p| p.into_inner());
-                for (item, _) in &delivery.pending {
-                    core.record_item(item);
-                }
-            }
-            attached
+            let delivery = self
+                .delivery
+                .state
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
+            core.attach_recording(
+                recorder.clone(),
+                delivery.pending.iter().map(|(item, _)| item),
+            )
         };
         if let Err(error) = attached {
             recorder.fail(error.to_string());
@@ -285,10 +308,16 @@ impl Input<Payload> {
     }
 }
 impl<T: Send + 'static> Input<T> {
-    fn from_core(core: Core, next: Receive<T>, size: fn(&Item<T>) -> usize) -> Self {
+    fn from_core(
+        core: Core,
+        next: Receive<T>,
+        size: fn(&Item<T>) -> usize,
+        follow_item: FollowItem<T>,
+    ) -> Self {
         Self {
             core: Arc::new(Mutex::new(core)),
             next,
+            follow_item,
             size,
             callback: None,
             callback_mode: false,
@@ -379,6 +408,7 @@ impl<T: Send + 'static> Input<T> {
     /// Begin following all inputs matching the configured port patterns.
     pub fn open(mut self) -> midi::Result<Self> {
         transport::ensure_control_thread().map_err(midi::Error::Transport)?;
+        self.configure_follow_callback();
         self.core
             .lock()
             .unwrap_or_else(|p| p.into_inner())
@@ -413,6 +443,21 @@ impl<T: Send + 'static> Input<T> {
         self.stream = core.stream.clone();
         self.clock = core.clock.clone();
     }
+    fn configure_follow_callback(&mut self) {
+        if let Some(mut callback) = self.callback.take() {
+            let convert = self.follow_item;
+            self.core
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .all_callback = Some(Box::new(move |item| {
+                invoke_callback(&mut callback, convert(item)?)
+            }));
+        }
+    }
+    pub(crate) fn follows_ports(&self) -> bool {
+        let core = self.core.lock().unwrap_or_else(|p| p.into_inner());
+        core.stream.is_none() || core.all_diagnostics.is_some()
+    }
     pub fn closed(&self) -> bool {
         let closed = self
             .delivery
@@ -424,7 +469,7 @@ impl<T: Send + 'static> Input<T> {
             return true;
         }
         let core = self.core.lock().unwrap_or_else(|p| p.into_inner());
-        core.closed || core.consumer_failure().is_some()
+        core.closed || core.consumer_failure().is_some() || core.worker_failure().is_some()
     }
     pub fn failure(&self) -> Option<Arc<midi::Error>> {
         let failure = self
@@ -435,15 +480,15 @@ impl<T: Send + 'static> Input<T> {
             .failure
             .clone();
         failure.or_else(|| {
-            self.core
-                .lock()
-                .unwrap_or_else(|p| p.into_inner())
-                .consumer_failure()
+            let core = self.core.lock().unwrap_or_else(|p| p.into_inner());
+            core.consumer_failure()
+                .or_else(|| core.worker_failure())
                 .map(Arc::new)
         })
     }
     pub fn stream(&mut self) -> midi::Result<&str> {
         if self.stream.is_none() {
+            self.configure_follow_callback();
             {
                 let mut core = self.core.lock().unwrap_or_else(|p| p.into_inner());
                 if core.stream.is_none() {
@@ -578,7 +623,7 @@ impl<T: Send + 'static> Input<T> {
                         state.bytes += size;
                         state.pending.push_back((item, size));
                     } else if let Err(error) = result {
-                        let _ = self.core.lock().unwrap_or_else(|p| p.into_inner()).close();
+                        self.retire_after_receive_error();
                         self.retain(error.into());
                     }
                     return Err(midi::Error::Cancelled);
@@ -587,7 +632,7 @@ impl<T: Send + 'static> Input<T> {
                 match result {
                     Ok(Some(item)) => return Ok(Some(item)),
                     Err(error) => {
-                        let _ = self.core.lock().unwrap_or_else(|p| p.into_inner()).close();
+                        self.retire_after_receive_error();
                         let error = self.retain(error.into());
                         return Err(midi::Error::Shared(error));
                     }
@@ -604,6 +649,12 @@ impl<T: Send + 'static> Input<T> {
                     }
                 }
             }
+        }
+    }
+    fn retire_after_receive_error(&self) {
+        let mut core = self.core.lock().unwrap_or_else(|p| p.into_inner());
+        if !core.preserve_recording_after_receive_error() {
+            let _ = core.close();
         }
     }
     fn retain(&self, error: midi::Error) -> Arc<midi::Error> {
@@ -700,13 +751,14 @@ impl<T: Send + 'static> Input<T> {
         if self.dispatch.is_some() {
             return Ok(());
         }
-        let (events, bytes) = {
+        let (events, bytes, following) = {
             let mut core = self.core.lock().unwrap_or_else(|p| p.into_inner());
-            if self.callback.is_none() && core.recording.is_none() {
+            let following = core.all_connection.is_some();
+            if !self.callback_mode && (following || core.recording.is_none()) {
                 return Ok(());
             }
             core.dispatching = true;
-            (core.event_limit, core.queue.byte_limit)
+            (core.event_limit, core.queue.byte_limit, following)
         };
         let core = self.core.clone();
         let delivery = self.delivery.clone();
@@ -743,16 +795,8 @@ impl<T: Send + 'static> Input<T> {
                         }
                     };
                     if let Some(callback) = &mut callback {
-                        let delivered =
-                            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                                let _scope = transport::CallbackScope::enter();
-                                callback(item);
-                            }));
-                        if delivered.is_err() {
-                            let error = Arc::new(midi::Error::Transport(transport::Error::Worker(
-                                "input callback panicked".into(),
-                            )));
-                            report(&error);
+                        if let Err(error) = invoke_callback(callback, item) {
+                            let error = Arc::new(midi::Error::Transport(error));
                             let mut state =
                                 delivery.state.lock().unwrap_or_else(|p| p.into_inner());
                             state.closed = true;
@@ -777,21 +821,33 @@ impl<T: Send + 'static> Input<T> {
                     }
                     delivery.changed.notify_all();
                 } else {
-                    let queue = {
-                        let core = core.lock().unwrap_or_else(|p| p.into_inner());
-                        if core.closed {
-                            break;
+                    let core = core.lock().unwrap_or_else(|p| p.into_inner());
+                    if core.closed {
+                        break;
+                    }
+                    let queue = core.queue.clone();
+                    let all_queue = core.all_queue.clone();
+                    drop(core);
+                    if following {
+                        let state = all_queue.0.lock().unwrap_or_else(|p| p.into_inner());
+                        if state.items.is_empty() && state.failure.is_none() {
+                            drop(
+                                all_queue
+                                    .1
+                                    .wait_timeout(state, Duration::from_millis(20))
+                                    .unwrap_or_else(|p| p.into_inner()),
+                            );
                         }
-                        core.queue.clone()
-                    };
-                    let state = queue.state.lock().unwrap_or_else(|p| p.into_inner());
-                    if state.packets.is_empty() {
-                        drop(
-                            queue
-                                .changed
-                                .wait_timeout(state, Duration::from_millis(20))
-                                .unwrap_or_else(|p| p.into_inner()),
-                        );
+                    } else {
+                        let state = queue.state.lock().unwrap_or_else(|p| p.into_inner());
+                        if state.packets.is_empty() {
+                            drop(
+                                queue
+                                    .changed
+                                    .wait_timeout(state, Duration::from_millis(20))
+                                    .unwrap_or_else(|p| p.into_inner()),
+                            );
+                        }
                     }
                 }
             }
@@ -856,6 +912,17 @@ impl<T: Send + 'static> Input<T> {
         self.dispatch = Some(Dispatch { stop, thread });
         Ok(())
     }
+}
+fn invoke_callback<T>(callback: &mut Callback<T>, item: Item<T>) -> transport::Result<()> {
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _scope = transport::CallbackScope::enter();
+        callback(item);
+    }));
+    result.map_err(|_| {
+        let error = transport::Error::Worker("input callback panicked".into());
+        report(&error);
+        error
+    })
 }
 fn finish_recording(
     core: &Arc<Mutex<Core>>,

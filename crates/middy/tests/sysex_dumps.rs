@@ -43,7 +43,7 @@ impl Receiver for Input {
             .set(self.clock.0.get() + timeout.as_nanos() as u64);
         Ok(None)
     }
-    fn check(&self) -> midi::Result<()> {
+    fn check_monitor(&self) -> midi::Result<()> {
         Ok(())
     }
 }

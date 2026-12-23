@@ -1,6 +1,19 @@
 use middy::messages::Message;
 use middy::{archive, events, messages, routing, transport::Encoding, ump};
 
+#[test]
+fn routing_stops_on_known_loss_before_sending() {
+    let mut source = middy::testing::Input::new("s").unwrap();
+    source.lose(1).unwrap();
+    let mut outputs =
+        std::collections::BTreeMap::from([("out".into(), middy::testing::Output::new())]);
+    let mut router = routing::Router::new(vec![route("out", "s")], 8, 1024).unwrap();
+    let report = routing::run(&mut router, &mut source, &mut outputs, None, None).unwrap();
+    assert!(report.stopped);
+    assert_eq!(report.confirmed, 0);
+    assert_eq!(outputs["out"].snapshot().attempts, 0);
+}
+
 fn event(source: &str, note: i64) -> events::Payload {
     (events::Payload::Message(messages::AnyMessage::NoteOn(
         messages::NoteOn::new(note)
@@ -194,7 +207,7 @@ fn live_forwarding_retains_success_before_an_uncertain_fanout_send() {
         fn receive(&mut self, _: Duration) -> midi::Result<Option<events::InputItem>> {
             Ok(self.0.take())
         }
-        fn check(&self) -> midi::Result<()> {
+        fn check_monitor(&self) -> midi::Result<()> {
             Ok(())
         }
     }

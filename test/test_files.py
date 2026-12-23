@@ -82,6 +82,8 @@ def test_clip_preserves_big_endian_words_and_requires_completion() -> None:
     for p in packets:
         writer.write(p)
     writer.finish()
+    with pytest.raises(ValueError, match="closed"):
+        writer.finish()
     assert stream.getvalue().startswith(b"SMF2CLIP\x00\x40\x00\x00\x00\x30\x01\xe0")
     entries = list(clip.Reader(BytesIO(stream.getvalue())))
     copy = BytesIO()
@@ -103,6 +105,47 @@ class ShortWriter(BytesIO):
 class FullDisk(BytesIO):
     def write(self, data: Buffer, /) -> int:
         raise OSError(ENOSPC, "disk full")
+
+
+def test_syx_partial_write_prevents_finalization() -> None:
+    class FailPayload(BytesIO):
+        def write(self, data: Buffer, /) -> int:
+            if bytes(data) == b"\x7d":
+                raise OSError(ENOSPC, "disk full")
+            return super().write(data)
+
+    output = FailPayload()
+    writer = files.Writer(output, format="syx")
+    with pytest.raises(OSError, match="disk full"):
+        writer.write(messages.SysEx(data=b"\x7d"))
+    assert output.getvalue() == b"\xf0"
+    with pytest.raises(OSError, match="closed or failed"):
+        writer.finish()
+
+
+@pytest.mark.parametrize("unified", [False, True])
+def test_missing_smf_track_end_can_be_written_after_failed_finish(
+    unified: bool,
+) -> None:
+    output = BytesIO()
+    header = smf.Header(format=0, tracks=1, division=480)
+    if unified:
+        writer = files.Writer(output, format="mid")
+        writer.write(header)
+    else:
+        writer = smf.Writer(output, header=header)
+    note = smf.Event(track=0, tick=0, record=messages.NoteOn(60, channel=1))
+    end = smf.Event(track=0, tick=1, record=smf.Meta(kind=47, data=b""))
+    writer.write(note)
+    for _ in range(2):
+        with pytest.raises(OSError, match="missing EndOfTrack"):
+            writer.finish()
+    writer.write(end)
+    writer.finish()
+    with pytest.raises(ValueError, match="closed"):
+        writer.finish()
+    with smf.Reader(BytesIO(output.getvalue())) as reader:
+        assert list(reader) == [note, end]
 
 
 def test_short_writes_are_completed_and_disk_failures_are_reported() -> None:

@@ -28,6 +28,18 @@ if let(Some(a),Some(b))=(&value.first_timestamp,&value.last_timestamp){if a.cloc
 pub fn extract(object: &Bound<'_, PyAny>) -> PyResult<model::Payload> {
     with_metadata(object, payload(object)?)
 }
+pub(crate) fn extract_with_profiles(object: &Bound<'_, PyAny>) -> PyResult<model::Payload> {
+    let value = payload(object).or_else(|error| {
+        if !object.is_instance_of::<crate::messages::Message>() {
+            return Err(error);
+        }
+        let wire = crate::messages::encode_message(object)?;
+        middy::messages::SysEx::from_wire(&wire)
+            .map(Into::into)
+            .map_err(|e| PyValueError::new_err(e.to_string()))
+    })?;
+    with_metadata(object, value)
+}
 pub(crate) fn with_metadata(
     object: &Bound<'_, PyAny>,
     payload: model::Payload,

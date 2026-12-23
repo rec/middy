@@ -65,9 +65,7 @@ def timeline(
             continue
         items = chain((first,), source)
         if not isinstance(first, messages.Message) or first.timestamp is None:
-            plan, elapsed = _prepare_sequence(
-                output, items, elapsed, untimed_source=True
-            )
+            plan, elapsed = _prepare_sequence(output, items, elapsed)
             if cancel is not None and cancel.cancelled:
                 return
             yield from _batch(plan)
@@ -80,12 +78,12 @@ def timeline(
             allow_rounding=allow_rounding,
         )
         for m in cast(Iterable[messages.Message], items):
-            planned = planner.deadline(m)
+            resolved = _native.resolve_output_channel(m, output.channel)
+            planned = planner.deadline(cast(messages.Message, resolved))
             elapsed = base + Fraction(planned.delay_ns, 1_000_000_000)
             deadline = round(elapsed * 1_000_000_000)
             if deadline > 2**64 - 1:
                 raise ValueError("delay exceeds scheduler range")
-            resolved = _native.resolve_output_channel(m, output.channel)
             prepared = _native.prepare_output(output.encoding, resolved)
             yield (
                 deadline,
@@ -115,6 +113,17 @@ def _source_items(
     for item in source:
         if cancel is not None and cancel.cancelled:
             return
+        if isinstance(item, events.StreamDiagnostic):
+            raise OSError(
+                f"{item.stream}: {item.kind} at packet {item.packet} "
+                f"(lost {item.lost}): {item.reason}"
+            )
+        if isinstance(item, archive.Gap):
+            raise ValueError("cannot replay across input loss")
+        if isinstance(item, archive.Discontinuity):
+            raise ValueError("cannot replay across a discontinuity")
+        if isinstance(item, archive.Opaque):
+            raise ValueError("cannot replay an unknown archive record")
         timestamped = (
             None
             if isinstance(item, (events.Clock, archive.Stream, archive.Metadata))
@@ -128,27 +137,12 @@ def _prepare_sequence(
     output: _PlaybackOutput,
     values: Iterable[object],
     elapsed: Fraction,
-    *,
-    untimed_source: bool = False,
 ) -> tuple[list[tuple[int, object, bool]], Fraction]:
     timeline: list[tuple[int, object, bool]] = []
     remaining_bytes = output.sequence_byte_limit
     for index, v in enumerate(values):
         if index >= output.sequence_limit:
             raise ValueError("untimed playback exceeds the sequence limit")
-        if untimed_source:
-            if isinstance(
-                v,
-                (
-                    events.StreamDiagnostic,
-                    archive.Gap,
-                    archive.Discontinuity,
-                    archive.Opaque,
-                ),
-            ):
-                raise ValueError(
-                    "gap, discontinuity or opaque data requires an explicit send policy"
-                )
         deadline = round(elapsed * 1_000_000_000)
         rounded = (elapsed * 1_000_000_000).denominator != 1
         if isinstance(v, (messages.Note, messages.Chord)):

@@ -638,12 +638,12 @@ fn decode_packet(words: &[u32]) -> Result<Option<PacketValue>, ValueError> {
         _ => Ok(None),
     }
 }
-pub const DEFAULT_SYSEX_MESSAGE_LIMIT: usize = 1_048_576;
+pub const DEFAULT_SYSEX_PAYLOAD_LIMIT: usize = 1_048_576;
 
 /// Split a SysEx7 message into UMP packets. None uses the 1 MiB payload limit.
 pub fn packetize_sysex7(
     message: &SysEx,
-    message_limit: Option<usize>,
+    payload_limit: Option<usize>,
 ) -> Result<Vec<SysEx7Packet>, ValueError> {
     let group = i64::from(
         message
@@ -651,7 +651,7 @@ pub fn packetize_sysex7(
             .ok_or_else(|| ValueError("UMP encoding requires a group".into()))?,
     );
     let data = message.data();
-    check_sysex_payload_limit(data, message_limit)?;
+    check_sysex_payload_limit(data, payload_limit)?;
     bounded(group, 1, 16, "group")?;
     if data.iter().any(|&b| b > 127) {
         return Err(ValueError("SysEx7 requires seven-bit payload".into()));
@@ -672,9 +672,9 @@ pub fn packetize_sysex8(
     group: i64,
     stream_id: i64,
     data: &[u8],
-    message_limit: Option<usize>,
+    payload_limit: Option<usize>,
 ) -> Result<Vec<SysEx8Packet>, ValueError> {
-    check_sysex_payload_limit(data, message_limit)?;
+    check_sysex_payload_limit(data, payload_limit)?;
     bounded(group, 1, 16, "group")?;
     bounded(stream_id, 0, 255, "stream_id")?;
     let count = data.len().max(1).div_ceil(13);
@@ -692,10 +692,10 @@ pub fn packetize_sysex8(
 }
 fn check_sysex_payload_limit(data: &[u8], limit: Option<usize>) -> Result<(), ValueError> {
     if limit == Some(0) {
-        return Err(ValueError("message_limit must be positive".into()));
+        return Err(ValueError("payload_limit must be positive".into()));
     }
-    if data.len() > limit.unwrap_or(DEFAULT_SYSEX_MESSAGE_LIMIT) {
-        return Err(ValueError("SysEx payload exceeds message_limit".into()));
+    if data.len() > limit.unwrap_or(DEFAULT_SYSEX_PAYLOAD_LIMIT) {
+        return Err(ValueError("SysEx payload exceeds payload_limit".into()));
     }
     Ok(())
 }

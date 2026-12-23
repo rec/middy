@@ -5,7 +5,7 @@ use crate::archive::{Record, RecordingReport};
 use crate::live::Item;
 use std::io;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// A capture, including clock/source declarations and any receive diagnostics.
@@ -96,15 +96,27 @@ impl Input {
         })
     }
 }
+#[derive(Clone)]
 pub(super) struct Attachment {
-    sources: RecordingSources,
+    sources: Arc<Mutex<RecordingSources>>,
     pub recorder: Arc<crate::archive::Recorder>,
     stopping: bool,
 }
+impl Attachment {
+    pub(super) fn record(&self, item: &Item) {
+        if !self.stopping {
+            self.sources
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .record(&self.recorder, item);
+        }
+    }
+}
 impl Core {
-    pub(super) fn attach_recording(
+    pub(super) fn attach_recording<'a>(
         &mut self,
         recorder: Arc<crate::archive::Recorder>,
+        delivery: impl IntoIterator<Item = &'a Item>,
     ) -> crate::midi::Result<()> {
         if self.closed {
             return Err(crate::midi::Error::Closed);
@@ -113,41 +125,59 @@ impl Core {
             return Err(super::invalid("recording is already active").into());
         }
         let clock = self.clock.as_ref().expect("opened clock");
-        self.recording = Some(Attachment {
-            sources: RecordingSources::new(
+        let attachment = Attachment {
+            sources: Arc::new(Mutex::new(RecordingSources::new(
                 self.stream.clone().expect("opened stream"),
                 clock.identity(),
-            ),
+            ))),
             recorder: recorder.clone(),
             stopping: false,
-        });
+        };
         if recorder.is_memory() {
-            let pending: Vec<_> = self
-                .pending
-                .iter()
-                .filter_map(|r| r.as_ref().ok())
-                .cloned()
-                .collect();
-            for item in pending {
-                self.record_item(&item);
+            for item in delivery {
+                attachment.record(item);
+            }
+            for item in self.pending.iter().filter_map(|r| r.as_ref().ok()) {
+                attachment.record(item);
+            }
+            if self.event_overflow {
+                recorder.fail(super::event_overflow().to_string());
             }
         }
+        if self.all_diagnostics.is_some() {
+            let mut queue = self.all_queue.0.lock().unwrap_or_else(|p| p.into_inner());
+            if recorder.is_memory() {
+                for item in &queue.items {
+                    if let crate::transport::all::AllItem::Decoded(item) = item {
+                        attachment.record(item);
+                    }
+                }
+                if queue.receive_overflow {
+                    recorder.fail(super::event_overflow().to_string());
+                }
+            }
+            if let Some(error) = &queue.failure {
+                recorder.fail(error.to_string());
+            }
+            queue.recording = Some(attachment.clone());
+        }
+        if let Some(error) = self.worker_failure() {
+            recorder.fail(error.to_string());
+        }
+        self.recording = Some(attachment);
         Ok(())
     }
     pub(super) fn record_item(&mut self, item: &Item) {
-        let Some(attachment) = &mut self.recording else {
-            return;
-        };
-        if attachment.stopping {
-            return;
+        if let Some(attachment) = &self.recording {
+            attachment.record(item);
         }
-        attachment.sources.record(&attachment.recorder, item);
     }
     pub(super) fn stop_recording_admission(&mut self) -> Option<Arc<crate::archive::Recorder>> {
         let attachment = self.recording.as_ref()?;
         if attachment.stopping {
             return Some(attachment.recorder.clone());
         }
+        let recorder = attachment.recorder.clone();
         // Establish the boundary under the decode lock, including admitted ingress.
         let packets = {
             let mut state = self.queue.state.lock().unwrap_or_else(|p| p.into_inner());
@@ -157,30 +187,29 @@ impl Core {
         for packet in packets {
             self.decode(packet);
         }
-        let items = {
-            let mut queue = self.all_queue.0.lock().unwrap_or_else(|p| p.into_inner());
-            queue.bytes = 0;
-            std::mem::take(&mut queue.items)
-        };
-        for item in items {
-            if let crate::transport::all::AllItem::Decoded(item) = item {
-                self.accept_item(item);
+        let reported_loss = if self.all_diagnostics.is_some() {
+            let mut state = self.all_queue.0.lock().unwrap_or_else(|p| p.into_inner());
+            state.recording = None;
+            if let Some(error) = &state.failure {
+                recorder.fail(error.to_string());
             }
-        }
-        let lost = self.dropped_packets().saturating_sub(self.reported_loss);
+            state.reported_loss
+        } else {
+            self.reported_loss
+        };
+        let lost = self.dropped_packets().saturating_sub(reported_loss);
         if lost != 0 && self.all_diagnostics.is_some() {
-            self.recording
-                .as_ref()
-                .expect("attached recorder")
-                .recorder
-                .fail("known input loss at recording/close boundary".into());
+            recorder.fail("known input loss at recording/close boundary".into());
         } else if lost != 0 {
             let decoder = self.decoder.as_mut().expect("decoded recording");
-            let item = decoder.loss(lost, "known input loss at recording/close boundary".into());
+            let item = decoder
+                .skip_lost_packets(lost, "known input loss at recording/close boundary".into());
             self.expected = self.expected.saturating_add(lost);
-            decoder.begin_at(self.expected);
             self.accept_item(item);
             self.reported_loss = self.reported_loss.saturating_add(lost);
+        }
+        if let Some(error) = self.worker_failure() {
+            recorder.fail(error.to_string());
         }
         let attachment = self.recording.as_mut().expect("attached recorder");
         if self.all_diagnostics.as_ref().is_some_and(|d| d.pending())
@@ -189,12 +218,10 @@ impl Core {
                 .as_ref()
                 .is_some_and(crate::live::Decoder::pending)
         {
-            attachment
-                .recorder
-                .fail("recording ended with an unfinished message".into());
+            recorder.fail("recording ended with an unfinished message".into());
         }
         attachment.stopping = true;
-        Some(attachment.recorder.clone())
+        Some(recorder)
     }
 }
 
@@ -282,7 +309,7 @@ mod tests {
         core.clock = Some(clock);
         core.decoder = Some(Decoder::new("retry".into(), Encoding::Midi1Bytes, 1024).unwrap());
         core.recording = Some(Attachment {
-            sources: RecordingSources::new("retry".into(), "retry"),
+            sources: Arc::new(Mutex::new(RecordingSources::new("retry".into(), "retry"))),
             recorder,
             stopping: false,
         });

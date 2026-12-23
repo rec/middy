@@ -148,8 +148,9 @@ impl Observer {
             detail_limit,
         })
     }
-    pub fn feed(&mut self, item: &crate::live::Item) -> io::Result<()> {
-        if let crate::live::Item::Message(e) = item {
+    pub fn feed<'a>(&mut self, item: impl Into<events::InputItemRef<'a>>) -> io::Result<()> {
+        let item = item.into();
+        if let events::InputItemRef::Message(e) = item {
             if e.stream().is_none() {
                 return Err(crate::files::invalid(
                     0,
@@ -158,8 +159,8 @@ impl Observer {
             }
         }
         let stream = match item {
-            crate::live::Item::Message(e) => e.stream().unwrap_or_default(),
-            crate::live::Item::Diagnostic(d) => &d.stream,
+            events::InputItemRef::Message(e) => e.stream().unwrap_or_default(),
+            events::InputItemRef::Diagnostic(d) => &d.stream,
         };
         if stream != self.stream {
             return Err(io::Error::new(
@@ -169,11 +170,11 @@ impl Observer {
         }
         self.report.records += 1;
         match item {
-            crate::live::Item::Message(e) => {
+            events::InputItemRef::Message(e) => {
                 self.report
                     .observe_event(e, Some(self.clock.identity()), self.detail_limit)
             }
-            crate::live::Item::Diagnostic(d) => {
+            events::InputItemRef::Diagnostic(d) => {
                 let kind = match d.kind {
                     crate::live::DiagnosticKind::Loss => {
                         self.report.gap_records += 1;
@@ -347,21 +348,21 @@ impl Report {
                 for entry in clip::Reader::new(source, preserve)? {
                     let entry = entry?;
                     self.records += 1;
-                    match &entry.message {
+                    match entry.message() {
                         events::Payload::Ump(v) => self.count_ump(v),
                         events::Payload::Message(v) => self.count(v.kind()),
                         events::Payload::Command(v) => self.count(command_kind(v)),
                     }
                     self.notes
-                        .observe("clip", &entry.message, Some("clip_ticks"));
+                        .observe("clip", entry.message(), Some("clip_ticks"));
                     self.timing.observe(
                         "clip",
                         Some("clip_ticks"),
-                        entry.tick.map(i128::from),
+                        entry.tick().map(i128::from),
                         self.records - 1,
                         detail_limit,
                     );
-                    self.untimed_events += u64::from(entry.tick.is_none());
+                    self.untimed_events += u64::from(entry.tick().is_none());
                 }
             }
         }
@@ -570,15 +571,19 @@ impl Monitor {
             delivery: self.delivery.clone(),
         }
     }
-    pub fn feed(&mut self, item: &events::InputItem) -> io::Result<Option<MonitorEntry>> {
+    pub fn feed<'a>(
+        &mut self,
+        item: impl Into<events::InputItemRef<'a>>,
+    ) -> io::Result<Option<MonitorEntry>> {
+        let item = item.into();
         self.observer.feed(item)?;
         match item {
-            events::InputItem::Diagnostic(d) => {
+            events::InputItemRef::Diagnostic(d) => {
                 self.reset_views();
                 self.diagnostics += 1;
                 Ok(Some(MonitorEntry::Diagnostic(d.clone())))
             }
-            events::InputItem::Message(message) => {
+            events::InputItemRef::Message(message) => {
                 let mut observations = Vec::new();
                 if let Some(view) = &mut self.controls {
                     observations.extend(view.feed(item)?);
@@ -586,13 +591,12 @@ impl Monitor {
                 if let Some(view) = &mut self.velocity {
                     observations.extend(view.feed(item)?);
                 }
-                let kind = match message.as_ref() {
+                let kind = match message {
                     events::Payload::Message(v) => midi1_kind(v),
                     events::Payload::Ump(v) => v.kind(),
                     events::Payload::Command(v) => command_kind(v),
                 };
-                let inner = kind;
-                let (channel, group) = match message.as_ref() {
+                let (channel, group) = match message {
                     events::Payload::Ump(ump::PacketValue::FlexData(v)) => {
                         (v.channel(), Some(v.group()))
                     }
@@ -605,8 +609,7 @@ impl Monitor {
                         )
                     }
                 };
-                if (!self.options.types.is_empty()
-                    && !self.options.types.iter().any(|v| v == kind || v == inner))
+                if (!self.options.types.is_empty() && !self.options.types.iter().any(|v| v == kind))
                     || self.options.channel.is_some_and(|v| Some(v) != channel)
                     || self.options.group.is_some_and(|v| Some(v) != group)
                 {
@@ -617,7 +620,7 @@ impl Monitor {
                     .map(|c| self.observer.channel_states(group, c))
                     .unwrap_or_default();
                 Ok(Some(MonitorEntry::Message {
-                    message: message.clone(),
+                    message: Box::new(message.clone()),
                     observations,
                     note_state,
                 }))
@@ -647,12 +650,17 @@ impl Monitor {
 /// terminal failures return an error, with progress retained in monitor.snapshot().
 pub fn run(
     monitor: &mut Monitor,
-    receiver: &mut crate::midi::Input,
+    receiver: &mut impl crate::drivers::Receiver,
     callback: impl FnMut(&MonitorEntry) -> crate::midi::Result<()>,
     duration: Option<std::time::Duration>,
     cancel: Option<&events::Cancellation>,
     metrics: bool,
 ) -> crate::midi::Result<MonitorReport> {
+    if receiver.follows_ports() {
+        return Err(crate::drivers::invalid(
+            "monitor requires a single input opened with connect(port)",
+        ));
+    }
     run_with(
         monitor,
         receiver,
@@ -758,7 +766,7 @@ mod monitor_tests {
                 self.failed.set(true);
                 Ok(item)
             }
-            fn check(&self) -> midi::Result<()> {
+            fn check_monitor(&self) -> midi::Result<()> {
                 if self.failed.get() {
                     Err(crate::drivers::invalid("receiver stopped"))
                 } else {

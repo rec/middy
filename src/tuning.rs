@@ -822,14 +822,13 @@ impl Query {
         item: &Bound<'_, PyAny>,
         #[pyo3(from_py_with=crate::units::nanoseconds)] now_ns: u64,
     ) -> PyResult<()> {
-        let item = if let Ok(e) = crate::event_values::extract(item) {
-            middy::events::InputItem::Message(Box::new(e))
-        } else if let Ok(d) = item.extract::<PyRef<'_, crate::live::StreamDiagnostic>>() {
-            middy::events::InputItem::Diagnostic(d.value.clone())
+        if let Ok(d) = item.extract::<PyRef<'_, crate::live::StreamDiagnostic>>() {
+            self.value.feed(&d.value, now_ns)
         } else {
-            return Err(PyTypeError::new_err("expected Message or StreamDiagnostic"));
-        };
-        self.value.feed(&item, now_ns).map_err(value_error)
+            self.value
+                .feed(&crate::event_values::extract_with_profiles(item)?, now_ns)
+        }
+        .map_err(value_error)
     }
     fn fail(&mut self, reason: &str) {
         self.value.fail(reason);

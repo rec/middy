@@ -354,17 +354,33 @@ pub(crate) struct ClipEntry {
 }
 #[pymethods]
 impl ClipEntry {
+    #[new]
+    #[pyo3(signature=(*,tick,in_sequence,message))]
+    fn new(
+        tick: Option<&Bound<'_, PyAny>>,
+        #[pyo3(from_py_with=crate::ump::boolean)] in_sequence: bool,
+        message: &Bound<'_, PyAny>,
+    ) -> PyResult<Self> {
+        let tick = tick
+            .map(|value| uint(&crate::units::normalize(value, "tick", "integer")?))
+            .transpose()?;
+        let message = crate::event_values::extract(message)?;
+        Ok(Self {
+            value: clip::Entry::new(tick, in_sequence, message)
+                .map_err(|error| PyValueError::new_err(error.to_string()))?,
+        })
+    }
     #[getter]
     fn tick(&self) -> Option<u64> {
-        self.value.tick
+        self.value.tick()
     }
     #[getter]
     fn in_sequence(&self) -> bool {
-        self.value.in_sequence
+        self.value.in_sequence()
     }
     #[getter]
     fn message(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
-        crate::event_values::to_python(py, self.value.message.clone())
+        crate::event_values::to_python(py, self.value.message().clone())
     }
 }
 #[pyclass(name = "Reader", module = "middy.clip")]

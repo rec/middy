@@ -6,9 +6,55 @@ use crate::ump::{self, PacketValue, UmpValue};
 use std::io::{self, Read, Write};
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Entry {
-    pub tick: Option<u64>,
-    pub in_sequence: bool,
-    pub message: Payload,
+    tick: Option<u64>,
+    in_sequence: bool,
+    message: Payload,
+}
+impl Entry {
+    /// Construct a single entry. Ordering and accumulated time depend on the clip.
+    pub fn new(
+        tick: Option<u64>,
+        in_sequence: bool,
+        message: impl Into<Payload>,
+    ) -> io::Result<Self> {
+        let message = message.into();
+        validate_packet(&message, 0)?;
+        message.encode_words()?;
+        match (&message, tick) {
+            (Payload::Ump(PacketValue::SysEx7(_)), None) if !in_sequence => (),
+            (_, None) => return Err(invalid(0, "only profile-tag packets may omit a tick")),
+            (Payload::Ump(PacketValue::DeltaClockstamp(delta)), Some(tick))
+                if tick < u64::from(delta.ticks()) =>
+            {
+                return Err(invalid(0, "clip tick is less than the delta clockstamp"));
+            }
+            (Payload::Ump(PacketValue::DeltaClockstampTicksPerQuarter(_)), Some(tick))
+                if tick != 0 || in_sequence =>
+            {
+                return Err(invalid(0, "DCTPQ belongs before the sequence at tick zero"));
+            }
+            (Payload::Ump(PacketValue::Stream(marker)), Some(_))
+                if matches!(marker.status(), 32 | 33) && !in_sequence =>
+            {
+                return Err(invalid(0, "clip markers belong in the sequence"));
+            }
+            _ => (),
+        }
+        Ok(Self {
+            tick,
+            in_sequence,
+            message,
+        })
+    }
+    pub fn tick(&self) -> Option<u64> {
+        self.tick
+    }
+    pub fn in_sequence(&self) -> bool {
+        self.in_sequence
+    }
+    pub fn message(&self) -> &Payload {
+        &self.message
+    }
 }
 #[derive(Default, Clone)]
 struct State {
@@ -168,7 +214,7 @@ pub struct Writer<W> {
     inner: W,
     state: State,
     offset: u64,
-    failed: bool,
+    closed: bool,
 }
 impl<W: Write> Writer<W> {
     pub fn new(mut inner: W) -> io::Result<Self> {
@@ -177,25 +223,33 @@ impl<W: Write> Writer<W> {
             inner,
             state: State::default(),
             offset: 8,
-            failed: false,
+            closed: false,
         })
     }
     pub fn write(&mut self, message: &Payload) -> io::Result<()> {
-        if self.failed {
-            return Err(invalid(self.offset, "writer failed"));
+        self.write_packet(message, None)
+    }
+    pub(crate) fn write_entry(&mut self, entry: &Entry) -> io::Result<()> {
+        self.write_packet(entry.message(), Some((entry.tick(), entry.in_sequence())))
+    }
+    fn write_packet(
+        &mut self,
+        message: &Payload,
+        supplied_time: Option<(Option<u64>, bool)>,
+    ) -> io::Result<()> {
+        if self.closed {
+            return Err(invalid(self.offset, "writer closed or failed"));
         }
         let result = (|| {
-            if matches!(
-                message,
-                Payload::Command(_) | Payload::Message(crate::messages::AnyMessage::SysEx(_))
-            ) {
+            validate_packet(message, self.offset)?;
+            let mut state = self.state.clone();
+            let entry = state.accept(message.clone(), self.offset)?;
+            if supplied_time.is_some_and(|time| time != (entry.tick(), entry.in_sequence())) {
                 return Err(invalid(
                     self.offset,
-                    "expand commands and packetize complete SysEx explicitly for clip storage",
+                    "clip entry timing differs from its packet sequence",
                 ));
             }
-            let mut state = self.state.clone();
-            state.accept(message.clone(), self.offset)?;
             let bytes = ump::words_to_bytes(&message.encode_words()?, false);
             self.inner.write_all(&bytes)?;
             self.offset += bytes.len() as u64;
@@ -203,17 +257,31 @@ impl<W: Write> Writer<W> {
             Ok(())
         })();
         if result.is_err() {
-            self.failed = true;
+            self.closed = true;
         }
         result
     }
     pub fn finish(&mut self) -> io::Result<()> {
-        if self.failed {
-            return Err(invalid(self.offset, "writer failed"));
+        if self.closed {
+            return Err(invalid(self.offset, "writer closed or failed"));
         }
         self.state.finish(self.offset)?;
+        self.closed = true;
         self.inner.flush()
     }
+}
+
+fn validate_packet(message: &Payload, offset: u64) -> io::Result<()> {
+    if matches!(
+        message,
+        Payload::Command(_) | Payload::Message(crate::messages::AnyMessage::SysEx(_))
+    ) {
+        return Err(invalid(
+            offset,
+            "expand commands and packetize complete SysEx explicitly for clip storage",
+        ));
+    }
+    Ok(())
 }
 
 impl Reader<std::io::BufReader<std::fs::File>> {

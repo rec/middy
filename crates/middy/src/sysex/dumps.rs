@@ -61,15 +61,15 @@ impl Default for DumpOptions {
 /// Connections remain open. Capture consumes input; do not concurrently receive
 /// from the same connection. Inspect the report before exporting its messages.
 pub fn dump_sysex(
-    receiver: &mut midi::Input,
-    output: Option<&mut midi::Output>,
+    receiver: &mut impl crate::drivers::StreamReceiver,
+    output: Option<&mut dyn Sender>,
     model: Option<&str>,
     options: &DumpOptions,
 ) -> midi::Result<DumpReport> {
     dump_with(
         receiver,
         output,
-        |receiver| receiver.stream().map(str::to_owned),
+        |receiver| receiver.input_stream().map(str::to_owned),
         model,
         options,
         &mut MonotonicClock::default(),
@@ -79,7 +79,7 @@ pub fn dump_sysex(
 #[doc(hidden)]
 pub fn dump_with<R: Receiver>(
     receiver: &mut R,
-    mut output: Option<&mut impl Sender>,
+    mut output: Option<&mut (impl Sender + ?Sized)>,
     stream: impl FnOnce(&mut R) -> midi::Result<String>,
     model: Option<&str>,
     options: &DumpOptions,
@@ -260,7 +260,7 @@ impl Capture {
     fn detect(
         &mut self,
         receiver: &mut impl Receiver,
-        output: &mut impl Sender,
+        output: &mut (impl Sender + ?Sized),
         stream: &str,
         options: &DumpOptions,
         baseline: u64,
@@ -382,7 +382,7 @@ impl Capture {
         }
         false
     }
-    fn send(&mut self, output: &mut impl Sender, recipe: &Recipe) -> bool {
+    fn send(&mut self, output: &mut (impl Sender + ?Sized), recipe: &Recipe) -> bool {
         self.report.uncertain_send = true;
         match output.send(Payload::Message(AnyMessage::SysEx(
             recipe.steps[self.step].request.clone(),

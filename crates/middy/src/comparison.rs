@@ -350,21 +350,21 @@ fn records_equal(a: Record, b: Record, o: &Options) -> io::Result<bool> {
         (Record::Syx(a), Record::Syx(b)) => a == b,
         (Record::Clip(a), Record::Clip(b)) => {
             let ticks = o.ignore_timestamps
-                || match (a.tick, b.tick) {
+                || match (a.tick(), b.tick()) {
                     (Some(a), Some(b)) => tick_equal(i128::from(a), i128::from(b), o),
                     (None, None) => true,
                     _ => false,
                 };
             let delta = matches!(
-                (&a.message, &b.message),
+                (a.message(), b.message()),
                 (
                     events::Payload::Ump(ump::PacketValue::DeltaClockstamp(_)),
                     events::Payload::Ump(ump::PacketValue::DeltaClockstamp(_))
                 )
             );
             ticks
-                && a.in_sequence == b.in_sequence
-                && (a.message == b.message
+                && a.in_sequence() == b.in_sequence()
+                && (a.message() == b.message()
                     || delta && (o.ignore_timestamps || o.tick_tolerance > 0))
         }
         _ => false,

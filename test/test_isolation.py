@@ -1399,6 +1399,50 @@ def test_all_port_recording_detects_a_partial_message_without_a_completed_event(
         assert report.failure is not None and "unfinished" in report.failure
 
 
+def test_following_callback_delivers_every_message_in_an_admitted_packet(
+    workers: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("MIDDY_TEST_MODE", "combined")
+    incoming: Queue[int] = Queue()
+    release = Event()
+
+    def callback(item: events.InputItem) -> None:
+        if isinstance(item, messages.NoteOn):
+            incoming.put(item.note)
+            assert release.wait(3)
+
+    with midi.Input(subprocess=True, event_limit=1).open(callback):
+        try:
+            assert incoming.get(timeout=3) == 60
+        finally:
+            release.set()
+        assert [incoming.get(timeout=3) for _ in range(2)] == [61, 62]
+
+
+def test_following_recording_preserves_events_after_receive_overflow(
+    workers: None, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    path = tmp_path / "recording-overflow-ports"
+    path.write_text("")
+    monkeypatch.setenv("MIDDY_TEST_MODE", "hotplug")
+    monkeypatch.setenv("MIDDY_TEST_PORTS", str(path))
+    with midi.Input(subprocess=True, event_limit=1) as source:
+        recorder = source.start_recording()
+        write_ports(path, "Keys\nPad\n")
+        deadline = monotonic() + 3
+        while source.failure is None and monotonic() < deadline:
+            sleep(0.005)
+        assert isinstance(source.failure, midi.ResourceError)
+        assert source.stop_recording().complete
+        assert (
+            sum(isinstance(item, messages.NoteOn) for item in recorder.records or [])
+            == 2
+        )
+        assert isinstance(source.receive(timeout=0), messages.NoteOn)
+        with pytest.raises(midi.ResourceError):
+            source.receive(timeout=0)
+
+
 @pytest.mark.parametrize("all_ports", [False, True])
 def test_typed_input_exposes_receive_drops_without_another_packet(
     workers: None, monkeypatch: pytest.MonkeyPatch, all_ports: bool
@@ -1413,7 +1457,13 @@ def test_typed_input_exposes_receive_drops_without_another_packet(
             sleep(0.01)
         assert connection.dropped_packets == 7
         assert connection.failure is None
-        assert connection.receive(timeout=0) is None
+        item = connection.receive(timeout=0)
+        if all_ports:
+            assert item is None
+        else:
+            assert isinstance(item, events.StreamDiagnostic)
+            assert item.kind == "loss" and item.lost == 7
+            assert connection.receive(timeout=0) is None
         with pytest.raises(ValueError, match="frozen"):
             connection.dropped_packets = 0  # ty: ignore[invalid-assignment]
     assert connection.dropped_packets == 7
@@ -1630,6 +1680,21 @@ def test_terminal_subprocess_failures_preserve_categories_and_prevent_reuse(
         with pytest.raises(midi.StateError):
             client.ports()
     assert monotonic() - started < 5
+
+
+def test_implicit_open_retains_the_terminal_worker_failure() -> None:
+    output = output_client("failed_open")
+    with pytest.raises(
+        events.PlaybackError, match="device vanished during connect"
+    ) as failure:
+        output.send(messages.TimingClock())
+    playback_cause(failure.value, midi.ConnectError)
+    assert output.closed
+    with pytest.raises(events.PlaybackError) as next_failure:
+        output.send(messages.TimingClock())
+    playback_cause(next_failure.value, midi.StateError)
+    output.close()
+    assert str(output.worker_failure) == "device vanished during connect"
 
 
 @pytest.mark.parametrize(

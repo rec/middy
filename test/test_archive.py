@@ -113,6 +113,11 @@ def test_rejected_record_allows_only_an_incomplete_trailer() -> None:
     assert "incomplete capture: duplicate stream" in str(reader.failure)
 
 
+def test_opaque_records_cannot_replace_known_descriptors() -> None:
+    with pytest.raises(ValueError, match="reserved"):
+        archive.Opaque(kind=1, data=b"")
+
+
 def test_descriptor_count_can_exceed_the_old_limit_in_one_file(tmp_path: Path) -> None:
     path = tmp_path / "long.middy"
     records = [archive.Stream(id=str(n), label="Keyboard") for n in range(130)]
@@ -236,6 +241,8 @@ def test_v2_independent_vectors_check_future_headers_and_preserve_exact_bytes() 
         if name.startswith("future-"):
             assert isinstance(restored[-1], archive.Opaque)
             assert restored[-1].kind == 3
+            with pytest.raises(OSError):
+                archive.Writer(BytesIO()).write(restored[-1])
             with pytest.raises(OSError, match="unknown"):
                 list(archive.Reader(BytesIO(data)))
             continue

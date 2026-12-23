@@ -95,40 +95,23 @@ fn feed(
     view: &mut impl View,
     value: &Bound<'_, PyAny>,
     now: Option<u64>,
-    profiles: bool,
 ) -> PyResult<Vec<Observation>> {
-    let message = crate::event_values::extract(value).or_else(|error| {
-        if !profiles || !value.is_instance_of::<crate::messages::Message>() {
-            return Err(error);
-        }
-        let wire = crate::messages::encode_message(value)?;
-        if wire.first() != Some(&240) || wire.last() != Some(&247) {
-            return Err(error);
-        }
-        let sysex = middy::messages::SysEx::new(wire[1..wire.len() - 1].to_vec())
-            .map_err(|e| PyValueError::new_err(e.to_string()))?;
-        crate::event_values::with_metadata(
-            value,
-            middy::events::Payload::Message(middy::messages::AnyMessage::SysEx(sysex)),
-        )
-    });
-    let values = if let Ok(e) = message {
-        view.feed((&e).into(), now)
-    } else if let Ok(d) = value.extract::<PyRef<'_, StreamDiagnostic>>() {
+    let values = if let Ok(d) = value.extract::<PyRef<'_, StreamDiagnostic>>() {
         view.feed((&d.value).into(), now)
     } else {
-        return Err(PyTypeError::new_err("Message or StreamDiagnostic required"));
+        let message = crate::event_values::extract_with_profiles(value)?;
+        view.feed((&message).into(), now)
     };
     Ok(output(values.map_err(error)?))
 }
-macro_rules! view_methods{($name:ident, $profiles:expr;{$($ctor:item)*})=>{
-#[pymethods]impl $name{$($ctor)* fn feed(&mut self,value:&Bound<'_,PyAny>)->PyResult<Vec<Observation>>{feed(&mut self.value,value,None,$profiles)}fn reset(&mut self){self.value.reset();}}
+macro_rules! view_methods{($name:ident;{$($ctor:item)*})=>{
+#[pymethods]impl $name{$($ctor)* fn feed(&mut self,item:&Bound<'_,PyAny>)->PyResult<Vec<Observation>>{feed(&mut self.value,item,None)}fn reset(&mut self){self.value.reset();}}
 };}
 #[pyclass(name = "ControlInterpreter", module = "middy.controls")]
 struct Controls {
     value: middy::controls::ControlInterpreter,
 }
-view_methods!(Controls, true;{
+view_methods!(Controls;{
     #[new]
     #[pyo3(signature=(*,group=None))]
     fn new(group:Option<&Bound<'_,PyAny>>)->PyResult<Self>{Ok(Self{value:middy::controls::ControlInterpreter::new(selected(group)?).map_err(error)?})}
@@ -157,12 +140,12 @@ view_methods!(Controls, true;{
 struct Velocity {
     value: middy::controls::VelocityInterpreter,
 }
-view_methods!(Velocity, true;{#[new]#[pyo3(signature=(*,group=None))]fn new(group:Option<&Bound<'_,PyAny>>)->PyResult<Self>{Ok(Self{value:middy::controls::VelocityInterpreter::new(selected(group)?).map_err(error)?})}});
+view_methods!(Velocity;{#[new]#[pyo3(signature=(*,group=None))]fn new(group:Option<&Bound<'_,PyAny>>)->PyResult<Self>{Ok(Self{value:middy::controls::VelocityInterpreter::new(selected(group)?).map_err(error)?})}});
 #[pyclass(name = "Tracker", module = "middy.mpe")]
 struct Mpe {
     value: middy::mpe::Tracker,
 }
-view_methods!(Mpe, true;{
+view_methods!(Mpe;{
 #[pyo3(signature=(*,zone))] fn configure(&mut self, zone: &Bound<'_,PyAny>) -> PyResult<()> { let middy::messages::AnyCommand::ZoneConfiguration(zone)=crate::messages::extract_command(zone)? else { return Err(PyTypeError::new_err("ZoneConfiguration required")); }; self.value.configure(zone); Ok(()) }
 
 #[new]#[pyo3(signature=(*,zone,group=None))]fn new(zone:&Bound<'_,PyAny>,group:Option<&Bound<'_,PyAny>>)->PyResult<Self>{let middy::messages::AnyCommand::ZoneConfiguration(zone)=crate::messages::extract_command(zone)?else{return Err(PyTypeError::new_err("ZoneConfiguration required"));};Ok(Self{value:middy::mpe::Tracker::new(zone,selected(group)?).map_err(error)?})}
@@ -172,16 +155,16 @@ view_methods!(Mpe, true;{
 struct Ump {
     value: middy::ump::Assembler,
 }
-view_methods!(Ump, false;{
+view_methods!(Ump;{
 #[getter] fn retained_bytes(&self)->usize {self.value.retained_bytes()}
 #[getter] fn active_streams(&self)->usize {self.value.active_streams()}
 fn finish(&mut self)->Vec<Observation> {output(self.value.finish())}
-#[new]#[pyo3(signature=(*,message_limit=1_048_576,total_limit=8_388_608,max_streams=64))]fn new(#[pyo3(from_py_with=crate::units::bytes)]message_limit:usize,#[pyo3(from_py_with=crate::units::bytes)]total_limit:usize,#[pyo3(from_py_with=limit)]max_streams:usize)->PyResult<Self>{Ok(Self{value:middy::ump::Assembler::new(message_limit,total_limit,max_streams).map_err(error)?})}});
+#[new]#[pyo3(signature=(*,payload_limit=1_048_576,byte_limit=8_388_608,stream_limit=64))]fn new(#[pyo3(from_py_with=crate::units::bytes)]payload_limit:usize,#[pyo3(from_py_with=crate::units::bytes)]byte_limit:usize,#[pyo3(from_py_with=limit)]stream_limit:usize)->PyResult<Self>{Ok(Self{value:middy::ump::Assembler::new(payload_limit,byte_limit,stream_limit).map_err(error)?})}});
 #[pyclass(name = "Decoder", module = "middy.tuning")]
 struct Tuning {
     value: middy::tuning::Decoder,
 }
-view_methods!(Tuning, false;{
+view_methods!(Tuning;{
 #[new]#[pyo3(signature=(*,group=None))]fn new(group:Option<&Bound<'_,PyAny>>)->PyResult<Self>{Ok(Self{value:middy::tuning::Decoder::new(selected(group)?).map_err(error)?})}
 fn feed_assembled(&mut self,observation:PyRef<'_,Observation>)->PyResult<Vec<Observation>>{Ok(output(self.value.feed_assembled(&observation.value).map_err(error)?))}
 });
@@ -206,17 +189,16 @@ impl Timecode {
             .map_err(error)?,
         })
     }
-    #[pyo3(signature=(value,*,now_ns))]
+    #[pyo3(signature=(item,*,now_ns))]
     fn feed(
         &mut self,
-        value: &Bound<'_, PyAny>,
+        item: &Bound<'_, PyAny>,
         now_ns: &Bound<'_, PyAny>,
     ) -> PyResult<Vec<Observation>> {
         feed(
             &mut self.value,
-            value,
+            item,
             Some(crate::units::nanoseconds(now_ns)?),
-            true,
         )
     }
     #[pyo3(signature=(*,now_ns))]

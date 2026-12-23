@@ -189,6 +189,7 @@ def run(
         cast(midi.Input, receiver),
         cast(midi.Output, output),
         cancel=cancel,
+        payload_limit="1 MiB",
         byte_limit=byte_limit,
     )
 

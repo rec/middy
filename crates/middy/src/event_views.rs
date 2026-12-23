@@ -513,10 +513,10 @@ impl Ump {
         View::reset(self);
     }
 
-    pub fn new(message_limit: usize, total_limit: usize, max_streams: usize) -> io::Result<Self> {
+    pub fn new(payload_limit: usize, byte_limit: usize, stream_limit: usize) -> io::Result<Self> {
         Ok(Self {
             context: Context::default(),
-            state: ump::AssemblyState::new(message_limit, total_limit, max_streams)
+            state: ump::AssemblyState::new(payload_limit, byte_limit, stream_limit)
                 .map_err(|e| invalid(0, e))?,
         })
     }

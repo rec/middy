@@ -387,7 +387,7 @@ def test_replay_rejects_loss_records_and_missing_times() -> None:
     writer.write(archive.Stream(id="s", label=""))
     writer.write(archive.Gap(stream="s", lost=1, reason="loss"))
     writer.finish()
-    with pytest.raises(events.PlaybackError, match="gap"):
+    with pytest.raises(events.PlaybackError, match="input loss"):
         sink.send(
             archive.Reader(BytesIO(stream.getvalue())),
             origin=events.Timestamp(ticks=0, clock=clock()),
@@ -1162,6 +1162,93 @@ def test_cancelled_receive_preserves_data_and_filtered_packets_update_activity(
     with pytest.raises(midi.StateError, match="closed"):
         source.receive(timeout=0)
     assert list(source.items()) == []
+
+
+def test_blocked_receive_checks_cancellation_before_taking_the_next_item(
+    iterable_input: list[Callable[[events.ReceivedPacket], object]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from middy._transport import ReceiveQueue
+
+    waiting = Event()
+    wait = ReceiveQueue.wait_for_item
+
+    def signal_wait(queue: ReceiveQueue[object], timeout: float) -> None:
+        waiting.set()
+        wait(queue, timeout)
+
+    monkeypatch.setattr(ReceiveQueue, "wait_for_item", signal_wait)
+    with midi.Input() as source:
+        assert source.receive(timeout=0) is not None
+        cancel = events.Cancellation()
+        outcomes: list[object] = []
+
+        def receive() -> None:
+            try:
+                outcomes.append(source.receive(timeout=1, cancel=cancel))
+            except InterruptedError as error:
+                outcomes.append(error)
+
+        thread = Thread(target=receive, daemon=True)
+        thread.start()
+        assert waiting.wait(1)
+        cancel.cancel()
+        iterable_input[0](packet(b"\x90\x3e\x64", 1, 2))
+        thread.join(1)
+        assert len(outcomes) == 1 and isinstance(outcomes[0], InterruptedError)
+        assert source.receive(timeout=0) == messages.NoteOn(62, 100, 1)
+
+
+def test_invalid_stop_timeout_preserves_recording_admission(
+    iterable_input: list[Callable[[events.ReceivedPacket], object]],
+) -> None:
+    with midi.Input() as source:
+        assert source.receive(timeout=0) is not None
+        recording = source.start_recording()
+        with pytest.raises(ValueError, match="timeout"):
+            source.stop_recording(timeout=1e30)
+        iterable_input[0](packet(b"\x90\x3e\x64", 1, 2))
+        assert source.stop_recording().complete
+        assert messages.NoteOn(62, 100, 1) in (recording.records or [])
+
+
+def test_single_port_close_records_packets_delivered_during_native_teardown(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    capture_clock = clock()
+
+    class Connection:
+        closed = False
+        worker_failure = None
+        dropped_packets = 0
+        last_packet_time = None
+        clock = capture_clock
+
+        def __init__(self, callback: Callable[[events.ReceivedPacket], object]) -> None:
+            self.callback = callback
+
+        def close(self) -> None:
+            self.callback(packet(b"\x90\x3e\x64", 0, 0))
+            self.closed = True
+
+    class Client:
+        def __init__(self, **settings: object) -> None:
+            pass
+
+        def create_virtual(
+            self,
+            name: str,
+            callback: Callable[[events.ReceivedPacket], object],
+            identity: str,
+        ) -> Connection:
+            return Connection(callback)
+
+    monkeypatch.setattr(_native, "Input", Client)
+    source = midi.Input().create_virtual("recording-close")
+    recording = source.start_recording()
+    source.close()
+    assert source.recording_report is not None and source.recording_report.complete
+    assert messages.NoteOn(62, 100, 1) in (recording.records or [])
 
 
 def test_stopping_recording_can_be_retried_after_timeout_and_input_close(

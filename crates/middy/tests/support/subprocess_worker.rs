@@ -216,6 +216,7 @@ fn main() {
                         | "early_negative"
                         | "early_absent"
                         | "twice"
+                        | "combined"
                         | "burst"
                         | "hotplug"
                         | "retire_fault"
@@ -225,6 +226,8 @@ fn main() {
                         Value::Bytes(vec![0xf0, 0x7d, 1, 0xf8])
                     } else if mode == "fragment" {
                         Value::Bytes(vec![0xf0, 0x7d, 1])
+                    } else if mode == "combined" {
+                        Value::Bytes(vec![0x90, 60, 127, 61, 127, 62, 127])
                     } else if ump {
                         Value::Words(vec![0x40903c00, 0xc0000000])
                     } else {

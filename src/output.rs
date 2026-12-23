@@ -15,7 +15,7 @@ use std::sync::Arc;
 /// Binding to the same confirmed-output tracker used by Rust's Output.
 #[pyclass(module = "middy._native")]
 pub(crate) struct OutputState {
-    value: middy::midi::OutputState,
+    pub(crate) value: middy::midi::OutputState,
 }
 #[pymethods]
 impl OutputState {
@@ -272,7 +272,10 @@ impl Sender {
         Ok(())
     }
 
-    pub(crate) fn finish_mpe(&mut self) -> middy::midi::Result<()> {
+    pub(crate) fn finish_mpe(
+        &mut self,
+        mut tracked: Option<&mut middy::midi::OutputState>,
+    ) -> middy::midi::Result<()> {
         let result = self.mpe.take().map_or(Ok(()), |state| {
             let packets = state.cleanup()?;
             match &mut self.port {
@@ -280,7 +283,17 @@ impl Sender {
                 port => {
                     let mut failure = None;
                     for packet in &packets {
-                        if let Err(error) = port.send(packet) {
+                        let sent = (|| {
+                            if let Some(state) = tracked.as_deref_mut() {
+                                state.check_packet(packet)?;
+                            }
+                            port.send(packet)?;
+                            if let Some(state) = tracked.as_deref_mut() {
+                                state.feed_packet(packet)?;
+                            }
+                            Ok(())
+                        })();
+                        if let Err(error) = sent {
                             failure.get_or_insert(error);
                         }
                     }
@@ -295,7 +308,7 @@ impl Sender {
     }
 
     fn close(mut self) -> middy::midi::Result<transport::Output> {
-        let result = self.finish_mpe();
+        let result = self.finish_mpe(None);
         let closed = self.port.close();
         result.and(closed)
     }
@@ -383,12 +396,18 @@ impl OutputConnection {
         })
     }
 
-    fn finish_mpe(&self, py: Python<'_>) -> PyResult<()> {
+    #[pyo3(signature=(state))]
+    fn finish_mpe(
+        &self,
+        py: Python<'_>,
+        mut state: Option<PyRefMut<'_, OutputState>>,
+    ) -> PyResult<()> {
+        let tracked = state.as_deref_mut().map(|state| &mut state.value);
         let mut outcome = Ok(());
         self.resource
             .native
             .cleanup(&self.resource.client, py, |native| {
-                outcome = native.finish_mpe();
+                outcome = native.finish_mpe(tracked);
             })?;
         outcome.map_err(|error| midi_error(&error))
     }

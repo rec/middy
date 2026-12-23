@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 from . import _core, events, sysex
 
 if TYPE_CHECKING:
-    from . import midi
+    from . import midi, testing
 
 _core.populate_sysex(sys.modules[__name__])
 
@@ -17,8 +17,8 @@ del sys
 
 
 def dump_sysex(
-    receiver: midi.Input,
-    output: midi.Output | None = None,
+    receiver: midi.Input | testing.Input,
+    output: midi.Output | testing.Output | None = None,
     *,
     model: str | None = None,
     scope: str = "all",

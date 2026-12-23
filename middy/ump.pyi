@@ -201,14 +201,14 @@ def words_to_bytes(words: list[int] | tuple[int, ...], *, byteorder: str) -> byt
 def packetize_sysex7(
     message: messages.SysEx,
     *,
-    message_limit: int | str = 1_048_576,
+    payload_limit: int | str = 1_048_576,
 ) -> list[SysEx7Packet]: ...
 def packetize_sysex8(
     *,
     group: int,
     stream_id: int,
     data: bytes | bytearray | memoryview,
-    message_limit: int | str = 1_048_576,
+    payload_limit: int | str = 1_048_576,
 ) -> list[SysEx8Packet]: ...
 def packetize_flex_text(
     *, group: int, channel: int | None, status_bank: int, status: int, text: str
@@ -279,11 +279,11 @@ class Assembler:
     def __init__(
         self,
         *,
-        message_limit: int | str = 1_048_576,
-        total_limit: int | str = 8_388_608,
-        max_streams: int = 64,
+        payload_limit: int | str = 1_048_576,
+        byte_limit: int | str = 8_388_608,
+        stream_limit: int = 64,
     ) -> None: ...
-    def feed(self, value: events.InputItem) -> list[events.Observation]: ...
+    def feed(self, item: events.InputItem) -> list[events.Observation]: ...
     def reset(self) -> None: ...
     @property
     def retained_bytes(self) -> int: ...

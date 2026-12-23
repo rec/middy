@@ -101,7 +101,19 @@ controls, including in their original UMP groups.
 `silence()` sends All Sound Off on channels 1 through 16. To select channels
 on UMP output, use `silence([2, 4], group=3)`.
 
+In both languages, pass test inputs and outputs directly to
+`routing.run`, `inspection.run`, `tuning.query`, `ci.browse`,
+`universal.identify` and `sysex.dump_sysex`. Inject replies before running
+a query. The test input polls its queue immediately. Workflow deadlines
+use elapsed time, independently of the test output's playback clock.
+For an open-ended monitor or router, supply a duration or cancel it
+when the test has received enough data.
+
 ## Rust
+
+Use `testing::Input::new("keyboard")?` for the same defaults as
+`testing.Input(stream="keyboard")`. Use `Input::with_limits` to choose
+the encoding and queue sizes.
 
 Pass a closure to the function that emits messages so a test can collect them
 in a `Vec` or return an error on a chosen send. Use `testing::Input` and

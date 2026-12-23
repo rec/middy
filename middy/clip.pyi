@@ -8,6 +8,9 @@ from . import events
 from .messages import Message
 
 class Entry:
+    def __init__(
+        self, *, tick: int | str | None, in_sequence: bool, message: Message
+    ) -> None: ...
     @property
     def tick(self) -> int | None: ...
     @property

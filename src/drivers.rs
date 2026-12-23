@@ -87,21 +87,20 @@ impl Receiver for Input<'_, '_> {
         if !failure.is_none() {
             return self.calls.convert(Err(PyErr::from_value(failure)));
         }
-        Ok(())
-    }
-    fn check(&self) -> midi::Result<()> {
-        self.calls.check()?;
-        let dropped: u64 = self.calls.convert(
-            self.object
-                .getattr("dropped_packets")
-                .and_then(|v| v.extract()),
-        )?;
-        if dropped != 0 {
-            return Err(midi::Error::Transport(middy::transport::Error::Resource(
-                "input packet loss reported by transport counter".into(),
-            )));
+        if self
+            .calls
+            .convert(
+                self.object
+                    .getattr_opt("closed")
+                    .and_then(|v| v.map(|v| v.is_truthy()).transpose()),
+            )?
+            .unwrap_or(false)
+        {
+            return self
+                .calls
+                .convert(Err(crate::errors::StateError::new_err("input is closed")));
         }
-        self.check_monitor()
+        Ok(())
     }
     fn receive(&mut self, timeout: Duration) -> midi::Result<Option<InputItem>> {
         self.calls.check()?;
@@ -121,7 +120,7 @@ impl Receiver for Input<'_, '_> {
             return Ok(Some(InputItem::Diagnostic(d.value.clone())));
         }
         self.calls
-            .convert(crate::event_values::extract(&value))
+            .convert(crate::event_values::extract_with_profiles(&value))
             .map(|v| Some(InputItem::Message(Box::new(v))))
     }
 }
@@ -321,6 +320,7 @@ pub(crate) fn run_tuning(
     if query.value.snapshot().status != "ready" {
         return Err(PyValueError::new_err("query must be fresh"));
     }
+    receiver.getattr("stream")?.extract::<String>()?;
     let token = cancel
         .extract::<PyRef<'_, crate::playback::Cancellation>>()?
         .value
@@ -366,7 +366,7 @@ pub(crate) fn run_ci(
     output: Bound<'_, PyAny>,
     cancel: Bound<'_, PyAny>,
     now: Bound<'_, PyAny>,
-    #[pyo3(from_py_with=crate::files::limit)] message_limit: usize,
+    #[pyo3(from_py_with=crate::units::bytes)] payload_limit: usize,
     #[pyo3(from_py_with=crate::units::bytes)] byte_limit: usize,
 ) -> PyResult<crate::ci::BrowseReport> {
     if browser.value.snapshot().status != "ready" {
@@ -398,7 +398,7 @@ pub(crate) fn run_ci(
     };
     let options = middy::ci::Options {
         cancel: token,
-        message_limit,
+        payload_limit,
         byte_limit,
     };
     let result = middy::ci::browse_with(
@@ -420,7 +420,7 @@ pub(crate) fn run_routing(
     py: Python<'_>,
     mut router: PyRefMut<'_, crate::routing::Router>,
     receiver: Bound<'_, PyAny>,
-    outputs: Bound<'_, PyDict>,
+    outputs: Bound<'_, PyAny>,
     duration: Option<&Bound<'_, PyAny>>,
     cancel: Option<PyRef<'_, crate::playback::Cancellation>>,
 ) -> PyResult<crate::routing::Report> {
@@ -438,9 +438,7 @@ pub(crate) fn run_routing(
         &mut router.value,
         &mut receiver,
         |delivery| {
-            let object = calls.convert(outputs.get_item(&delivery.destination).and_then(|v| {
-                v.ok_or_else(|| pyo3::exceptions::PyKeyError::new_err(delivery.destination.clone()))
-            }))?;
+            let object = calls.convert(outputs.get_item(&delivery.destination))?;
             Output {
                 calls: &calls,
                 object,

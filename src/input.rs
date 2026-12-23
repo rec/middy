@@ -168,8 +168,12 @@ pub struct InputConnection {
 impl InputConnection {
     fn close(&self, py: Python<'_>) -> PyResult<()> {
         check_blocking_thread()?;
+        let result = py.detach(|| self.resource.close_native());
         self.resource.retire();
-        py.detach(|| self.resource.close())
+        if let Some(callback) = &self.resource.callback {
+            py.detach(|| callback.drain())?;
+        }
+        result
     }
     #[getter]
     fn closed(&self) -> bool {

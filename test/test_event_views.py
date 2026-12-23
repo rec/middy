@@ -327,7 +327,11 @@ def test_tuning_decoder_accepts_anonymous_messages_and_preserves_decode_errors()
     result = tuning.Decoder().feed(message)
     assert len(result) == 1 and result[0].stream is None
     assert isinstance(result[0].value, tuning.Decoded)
-    assert repr(result[0].value) == repr(tuning.decode(message))
+    decoded = tuning.decode(message)
+    assert decoded is not None
+    assert repr(result[0].value) == repr(decoded)
+    direct = tuning.Decoder().feed(decoded.message)
+    assert repr(direct[0].value) == repr(decoded)
     malformed = messages.SysEx(data=message.data[:-1])
     with pytest.raises(ValueError):
         tuning.decode(malformed)

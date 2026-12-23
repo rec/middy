@@ -44,7 +44,7 @@ def run_ci(
     output: object,
     cancel: events.Cancellation,
     now: Callable[[], int],
-    message_limit: int,
+    payload_limit: int | str,
     byte_limit: int | str,
 ) -> ci.BrowseReport: ...
 def run_tuning(

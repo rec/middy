@@ -10,12 +10,12 @@ from typing import TYPE_CHECKING
 from . import _core, archive, events, notes, smf
 
 if TYPE_CHECKING:
-    from . import inspection, midi
+    from . import inspection, midi, testing
 
 
 def run(
     monitor: inspection.Monitor,
-    receiver: midi.Input,
+    receiver: midi.Input | testing.Input,
     *,
     callback: Callable[[inspection.MonitorEntry], None] | None = None,
     duration: float | str | None = None,
@@ -28,6 +28,10 @@ def run(
     Known loss resets interpretation and continues; terminal failures raise.
     snapshot() preserves progress on failure. Callbacks must not reenter monitor.
     """
+    from ._clients import Input
+
+    if isinstance(receiver, Input) and receiver._follows_ports():
+        raise ValueError("monitor requires a single input opened with connect(port)")
     return _core.run_monitor(
         monitor,
         receiver,

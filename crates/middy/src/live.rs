@@ -89,6 +89,12 @@ impl Decoder {
         self.reset();
         self.diagnostic(DiagnosticKind::Loss, lost, reason, self.expected)
     }
+    #[doc(hidden)]
+    pub fn skip_lost_packets(&mut self, lost: u64, reason: String) -> Item {
+        let item = self.loss(lost, reason);
+        self.expected = self.expected.saturating_add(lost);
+        item
+    }
     pub fn feed(&mut self, packet: &crate::events::ReceivedPacket) -> io::Result<Vec<Item>> {
         packet.clock.validate_packet_time(packet.timestamp_ns)?;
         self.feed_parts(

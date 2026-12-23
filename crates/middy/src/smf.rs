@@ -337,7 +337,7 @@ pub struct Writer<W> {
     tick: u64,
     ended: bool,
     limit: usize,
-    failed: bool,
+    closed: bool,
 }
 impl<W: Write + Seek> Writer<W> {
     pub fn new(mut inner: W, header: Header, limit: usize) -> io::Result<Self> {
@@ -357,16 +357,16 @@ impl<W: Write + Seek> Writer<W> {
             tick: 0,
             ended: true,
             limit,
-            failed: false,
+            closed: false,
         })
     }
     pub fn write(&mut self, event: &Event) -> io::Result<()> {
-        if self.failed {
-            return Err(invalid(0, "writer failed"));
+        if self.closed {
+            return Err(invalid(0, "writer closed or failed"));
         }
         let result = self.write_event(event);
         if result.is_err() {
-            self.failed = true;
+            self.closed = true;
         }
         result
     }
@@ -438,10 +438,7 @@ impl<W: Write + Seek> Writer<W> {
         Ok(())
     }
     fn finish_track(&mut self) -> io::Result<()> {
-        if let Some(start) = self.start.take() {
-            if !self.ended {
-                return Err(invalid(start, "missing EndOfTrack"));
-            }
+        if let Some(start) = self.start {
             let end = self.inner.stream_position()?;
             let n: u32 = (end - start)
                 .try_into()
@@ -449,16 +446,24 @@ impl<W: Write + Seek> Writer<W> {
             self.inner.seek(SeekFrom::Start(start - 4))?;
             self.inner.write_all(&n.to_be_bytes())?;
             self.inner.seek(SeekFrom::Start(end))?;
+            self.start = None;
         }
         Ok(())
     }
     pub fn finish(&mut self) -> io::Result<()> {
-        if self.failed {
-            return Err(invalid(0, "writer failed"));
+        if self.closed {
+            return Err(invalid(0, "writer closed or failed"));
         }
         if self.track != self.header.tracks {
             return Err(invalid(0, "track count mismatch"));
         }
+        if !self.ended {
+            return Err(invalid(
+                self.start.unwrap_or_default(),
+                "missing EndOfTrack",
+            ));
+        }
+        self.closed = true;
         self.finish_track()?;
         self.inner.flush()
     }
