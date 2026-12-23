@@ -140,9 +140,9 @@ struct Pending {
 }
 #[derive(Clone, Debug)]
 pub(crate) struct AssemblyState {
-    message_limit: usize,
-    total_limit: usize,
-    max_streams: usize,
+    payload_limit: usize,
+    byte_limit: usize,
+    stream_limit: usize,
     pending: BTreeMap<Key, Pending>,
     bytes: usize,
     next_index: usize,
@@ -154,17 +154,17 @@ impl AssemblyState {
         self.next_index = index;
     }
     pub fn new(
-        message_limit: usize,
-        total_limit: usize,
-        max_streams: usize,
+        payload_limit: usize,
+        byte_limit: usize,
+        stream_limit: usize,
     ) -> Result<Self, ValueError> {
-        if message_limit == 0 || total_limit == 0 || max_streams == 0 {
+        if payload_limit == 0 || byte_limit == 0 || stream_limit == 0 {
             return Err(ValueError("assembly limits must be positive".into()));
         }
         Ok(Self {
-            message_limit,
-            total_limit,
-            max_streams,
+            payload_limit,
+            byte_limit,
+            stream_limit,
             pending: BTreeMap::new(),
             bytes: 0,
             next_index: 0,
@@ -269,7 +269,7 @@ impl AssemblyState {
                 false,
                 false,
                 usize::MAX,
-                self.message_limit,
+                self.payload_limit,
             ),
             PacketValue::SysEx8(v) => (
                 Key {
@@ -285,7 +285,7 @@ impl AssemblyState {
                 v.aborted(),
                 false,
                 usize::MAX,
-                self.message_limit,
+                self.payload_limit,
             ),
             PacketValue::FlexData(v) => (
                 Key {
@@ -339,7 +339,7 @@ impl AssemblyState {
                 self.remove(&key);
                 out.push(AssemblyItem::Diagnostic(AssemblyDiagnostic::Interrupted));
             }
-            if self.pending.len() >= self.max_streams {
+            if self.pending.len() >= self.stream_limit {
                 out.push(AssemblyItem::Diagnostic(AssemblyDiagnostic::StreamLimit));
                 return out;
             }
@@ -377,9 +377,9 @@ impl AssemblyState {
             if pending.packets > max_packets {
                 failure = Some(AssemblyDiagnostic::TooManyPackets);
             }
-            if data.len() > self.message_limit.saturating_sub(pending.data.len())
+            if data.len() > self.payload_limit.saturating_sub(pending.data.len())
                 || data.len() > max_len.saturating_sub(pending.data.len())
-                || data.len() > self.total_limit.saturating_sub(self.bytes)
+                || data.len() > self.byte_limit.saturating_sub(self.bytes)
             {
                 failure = Some(AssemblyDiagnostic::PayloadLimit);
             }

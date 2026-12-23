@@ -7,6 +7,84 @@ use middy::{
     translation,
 };
 use std::io::{self, Cursor};
+
+#[test]
+fn incremental_clip_timeline_accepts_constructed_entries() {
+    use middy::{clip, ump};
+    let delta = |ticks| Payload::from(ump::DeltaClockstamp::new(ticks).unwrap());
+    let note = NoteOn::new(60)
+        .unwrap()
+        .with_channel(1)
+        .unwrap()
+        .with_group(1)
+        .unwrap();
+    let entries = [
+        (0, false, delta(0)),
+        (
+            0,
+            false,
+            ump::DeltaClockstampTicksPerQuarter::new(480)
+                .unwrap()
+                .into(),
+        ),
+        (0, false, delta(0)),
+        (0, true, ump::start_of_clip().into()),
+        (480, true, delta(480)),
+        (480, true, note.into()),
+        (480, true, delta(0)),
+        (480, true, ump::end_of_clip().into()),
+    ];
+    let mut timeline = clip::Timeline::new("incremental".into(), false).unwrap();
+    assert!(timeline.clock().is_none() && timeline.origin().is_none());
+    let mut items = Vec::new();
+    for (tick, in_sequence, packet) in entries {
+        let entry = clip::Entry::new(Some(tick), in_sequence, packet).unwrap();
+        items.extend(timeline.feed(&entry).unwrap());
+    }
+    let [Item::Message(message)] = items.as_slice() else {
+        panic!("expected one message")
+    };
+    assert_eq!(&timeline.origin().unwrap().clock, timeline.clock().unwrap());
+    assert_eq!(
+        message.timestamp().unwrap().seconds().unwrap(),
+        Rational::new(1, 2).unwrap()
+    );
+    assert!(timeline.finish().is_empty());
+    assert!(clip::Entry::new(Some(1), true, delta(2))
+        .unwrap_err()
+        .to_string()
+        .contains("less than the delta"));
+}
+
+#[test]
+fn structured_sysex_keeps_timing_in_playback_and_writes_its_wire_bytes() {
+    use middy::{events::Clock, files, gm, messages::PrimitiveMessage, testing, transport::Packet};
+    let clock = Clock::new("effect".into(), 1, 1_000_000_000, "test".into(), None).unwrap();
+    let first = gm::reverb_parameter(127, 0, 1)
+        .unwrap()
+        .with_timestamp(Timestamp {
+            ticks: 100,
+            clock: clock.clone(),
+        })
+        .unwrap();
+    let last = first
+        .clone()
+        .with_timestamp(Timestamp { ticks: 140, clock })
+        .unwrap();
+    let mut output = testing::Output::new();
+    let wire = first.encode().unwrap();
+    assert_eq!(output.send([first.clone(), last]).unwrap().sent_events, 2);
+    assert_eq!(output.clock().deadlines_ns(), [0, 40]);
+    assert_eq!(
+        output.drain_packets(),
+        [Packet::Bytes(wire.clone()), Packet::Bytes(wire.clone())]
+    );
+    let mut destination = Cursor::new(Vec::new());
+    let mut writer = files::Writer::new(&mut destination, "syx", 1024).unwrap();
+    writer.write(&first).unwrap();
+    writer.finish().unwrap();
+    assert_eq!(destination.into_inner(), wire);
+}
 fn file() -> Vec<u8> {
     let mut b = Cursor::new(vec![]);
     {

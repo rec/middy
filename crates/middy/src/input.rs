@@ -2,6 +2,7 @@
 use crate::events::{self, Clock, Payload};
 use crate::live::{Decoder, DiagnosticKind, Item};
 use crate::output::transport_error;
+use crate::transport::all::AllItem;
 use crate::transport::{self, Packet, Port};
 use std::collections::VecDeque;
 use std::io::{self, Write};
@@ -28,6 +29,7 @@ pub(super) struct Core {
     all_connection: Option<transport::all::AllInputConnection>,
     all_diagnostics: Option<transport::all::AllDiagnostics>,
     all_queue: Arc<(Mutex<AllQueue>, Condvar)>,
+    all_callback: Option<AllCallback>,
     options: transport::InputOptions,
     run_in_subprocess: bool,
     subprocess_options: transport::subprocess::SubprocessOptions,
@@ -56,6 +58,8 @@ pub(super) struct Core {
     recording_report: Option<crate::archive::RecordingReport>,
 }
 
+type AllCallback = Box<dyn FnMut(AllItem) -> transport::Result<()> + Send>;
+
 /// Borrowed input iteration that retains decoding diagnostics and terminal errors.
 #[cfg(test)]
 struct CoreItems<'a> {
@@ -73,6 +77,7 @@ impl Core {
         let queue = Arc::clone(&self.all_queue);
         let (events, bytes) = (self.event_limit, self.queue.byte_limit);
         let channels = self.channels;
+        let mut callback = self.all_callback.take();
         let connection = self
             .client
             .take()
@@ -104,10 +109,29 @@ impl Core {
                         queue.1.notify_all();
                         return;
                     }
+                    if let AllItem::Decoded(Item::Diagnostic(diagnostic)) = &item {
+                        if diagnostic.kind == DiagnosticKind::Loss {
+                            state.reported_loss =
+                                state.reported_loss.saturating_add(diagnostic.lost);
+                        }
+                    }
+                    if let (Some(recording), AllItem::Decoded(item)) = (&state.recording, &item) {
+                        recording.record(item);
+                    }
+                    if let Some(callback) = &mut callback {
+                        drop(state);
+                        if let Err(error) = callback(item) {
+                            let mut state = queue.0.lock().unwrap_or_else(|p| p.into_inner());
+                            state.failure.get_or_insert(error);
+                            queue.1.notify_all();
+                        }
+                        return;
+                    }
+                    if state.receive_overflow {
+                        return;
+                    }
                     if state.items.len() >= events || size > bytes.saturating_sub(state.bytes) {
-                        state.failure = Some(transport::Error::Resource(
-                            "input receive queue overflowed".into(),
-                        ));
+                        state.receive_overflow = true;
                         queue.1.notify_all();
                         return;
                     }
@@ -144,10 +168,7 @@ impl Core {
         self.all_connection = Some(connection);
         Ok(())
     }
-    fn next_all(
-        &mut self,
-        deadline: Option<Instant>,
-    ) -> Option<io::Result<transport::all::AllItem>> {
+    fn next_all(&mut self, deadline: Option<Instant>) -> Option<io::Result<AllItem>> {
         loop {
             {
                 let mut state = self.all_queue.0.lock().unwrap_or_else(|p| p.into_inner());
@@ -158,6 +179,9 @@ impl Core {
                 if let Some(error) = &state.failure {
                     return Some(Err(crate::midi::Error::Transport(error.clone()).into()));
                 }
+                if state.receive_overflow {
+                    return Some(Err(event_overflow().into()));
+                }
             }
             if let Err(error) = self.check_health() {
                 return Some(Err(error.into()));
@@ -166,7 +190,7 @@ impl Core {
                 return None;
             }
             let state = self.all_queue.0.lock().unwrap_or_else(|p| p.into_inner());
-            if !state.items.is_empty() || state.failure.is_some() {
+            if !state.items.is_empty() || state.failure.is_some() || state.receive_overflow {
                 continue;
             }
             let wait = deadline.map_or(Duration::from_millis(50), |d| {
@@ -190,9 +214,13 @@ impl Core {
                     items: VecDeque::new(),
                     bytes: 0,
                     failure: None,
+                    receive_overflow: false,
+                    recording: None,
+                    reported_loss: 0,
                 }),
                 Condvar::new(),
             )),
+            all_callback: None,
             options: transport::InputOptions::default(),
             run_in_subprocess: false,
             subprocess_options: Default::default(),
@@ -368,12 +396,33 @@ impl Core {
         if self.event_overflow {
             return Some(event_overflow());
         }
-        self.all_queue
-            .0
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
+        let state = self.all_queue.0.lock().unwrap_or_else(|p| p.into_inner());
+        state
             .failure
             .clone()
+            .map(crate::midi::Error::Transport)
+            .or_else(|| state.receive_overflow.then(event_overflow))
+    }
+
+    fn preserve_recording_after_receive_error(&self) -> bool {
+        let state = self.all_queue.0.lock().unwrap_or_else(|p| p.into_inner());
+        state.receive_overflow && state.failure.is_none() && state.recording.is_some()
+    }
+
+    fn worker_failure(&self) -> Option<crate::midi::Error> {
+        self.all_connection
+            .as_ref()
+            .and_then(transport::all::AllInputConnection::worker_failure)
+            .or_else(|| {
+                self.connection
+                    .as_ref()
+                    .and_then(transport::InputConnection::worker_failure)
+            })
+            .or_else(|| {
+                self.client
+                    .as_ref()
+                    .and_then(transport::Input::worker_failure)
+            })
             .map(crate::midi::Error::Transport)
     }
 
@@ -381,12 +430,8 @@ impl Core {
         if self.closed {
             return Err(invalid("input is closed").into());
         }
-        if let Some(error) = self
-            .all_connection
-            .as_ref()
-            .and_then(|c| c.worker_failure())
-        {
-            return Err(crate::midi::Error::Transport(error));
+        if let Some(error) = self.worker_failure() {
+            return Err(error);
         }
         if let Some(connection) = &self.connection {
             connection
@@ -601,13 +646,6 @@ impl Core {
         }
     }
     fn accept_item(&mut self, item: Item) {
-        if self.all_diagnostics.is_some() {
-            if let Item::Diagnostic(diagnostic) = &item {
-                if diagnostic.kind == DiagnosticKind::Loss {
-                    self.reported_loss = self.reported_loss.saturating_add(diagnostic.lost);
-                }
-            }
-        }
         if let (false, Some(mask), Item::Message(message)) =
             (self.all_diagnostics.is_some(), self.channels, &item)
         {
@@ -620,7 +658,9 @@ impl Core {
                 _ => {}
             }
         }
-        self.record_item(&item);
+        if self.all_diagnostics.is_none() {
+            self.record_item(&item);
+        }
         match self.admit_event(self.pending.len(), decoded_size(&item)) {
             Ok(true) => self.pending.push_back(Ok(item)),
             Ok(false) => {}
@@ -761,7 +801,9 @@ impl Core {
                     Ok(transport::all::AllItem::Decoded(item)) => self.accept_item(item),
                     Ok(_) => return Some(Err(invalid("raw event in decoded input"))),
                     Err(error) => {
-                        let _ = self.close();
+                        if !self.preserve_recording_after_receive_error() {
+                            let _ = self.close();
+                        }
                         return Some(Err(error));
                     }
                 }
@@ -840,6 +882,9 @@ struct AllQueue {
     items: VecDeque<transport::all::AllItem>,
     bytes: usize,
     failure: Option<transport::Error>,
+    receive_overflow: bool,
+    recording: Option<recording::Attachment>,
+    reported_loss: u64,
 }
 fn channel_selected(mask: u32, message: &Payload) -> io::Result<bool> {
     let channel = crate::routing::classify(message)?.channel;
@@ -1085,13 +1130,15 @@ mod tests {
     }
 
     #[test]
-    fn zero_stop_timeout_polls_and_finalizes_memory_recording() {
+    fn invalid_stop_timeout_preserves_admission_and_zero_finalizes_memory_recording() {
         let core = input(transport::Encoding::Midi1Bytes);
-        core.queue.push(packet(0, &[0x90, 60, 90]));
+        let queue = core.queue.clone();
         let mut input = Input::decoded(core);
         let take = input
             .start_recording(None::<&str>, &RecordingOptions::default())
             .unwrap();
+        assert!(input.stop_recording(Duration::MAX).is_err());
+        queue.push(packet(0, &[0x90, 60, 90]));
         let report = input.stop_recording(Duration::ZERO).unwrap();
         assert!(report.complete);
         assert_eq!(report.records, 3);

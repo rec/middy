@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 from . import _core, events, messages, universal
 
 if TYPE_CHECKING:
-    from . import midi
+    from . import midi, testing
 
 _core.populate_universal(sys.modules[__name__])
 
@@ -17,8 +17,8 @@ del sys, messages
 
 
 def identify(
-    receiver: midi.Input,
-    output: midi.Output,
+    receiver: midi.Input | testing.Input,
+    output: midi.Output | testing.Output,
     *,
     device_id: int = 127,
     timeout: float | str = 1.0,

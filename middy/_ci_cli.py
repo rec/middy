@@ -113,7 +113,7 @@ def run_browse(config: CiBrowse) -> int:
                 browser,
                 receiver,
                 output,
-                message_limit=config.max_sysex,
+                payload_limit=config.max_sysex,
                 byte_limit=config.byte_limit,
             )
             if receiver.dropped_packets:

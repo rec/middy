@@ -206,7 +206,7 @@ def test_empty_capture_times_out_and_uncertain_send_never_retries(
     output.fail_next_send(accepted=True)
     report = sysex.dump_sysex(
         cast(midi.Input, receiver),
-        cast(midi.Output, output),
+        output,
         model="yamaha/vl70-m",
         scope="system",
     )
@@ -435,7 +435,7 @@ def test_failed_detection_never_sends_a_dump_request(
         messages.SysEx(bytes.fromhex(r)).replace(stream="s") for r in replies
     ]
     output = testing.Output(encoding=midi.Encoding.Midi1Bytes)
-    report = sysex.dump_sysex(cast(midi.Input, receiver), cast(midi.Output, output))
+    report = sysex.dump_sysex(cast(midi.Input, receiver), output)
     assert report.status == "failed" and reason in (report.reason or "")
     assert report.model is None and report.requests_sent == 0 and not report.messages
     assert output.snapshot().accepted == 1
@@ -474,7 +474,7 @@ def test_identity_from_another_stream_is_ignored(
         )
     ]
     output = testing.Output(encoding=midi.Encoding.Midi1Bytes)
-    report = sysex.dump_sysex(cast(midi.Input, receiver), cast(midi.Output, output))
+    report = sysex.dump_sysex(cast(midi.Input, receiver), output)
     assert report.status == "failed" and report.model is None
     assert report.ignored_events == 1 and report.requests_sent == 0
     output.close()
@@ -528,7 +528,7 @@ def test_discovery_failures_prevent_dump_requests(
         output.fail_next_send(accepted=True)
     report = sysex.dump_sysex(
         cast(midi.Input, receiver),
-        cast(midi.Output, output),
+        output,
         cancel=cancel,
         payload_limit=1 if failure == "limit" else 1_048_576,
         device_id=1 if failure == "address" else None,
@@ -610,7 +610,7 @@ def test_universal_inquiry_reports_failures_and_retains_admitted_replies(
         output.fail_next_send(accepted=True)
     report = universal.identify(
         cast(midi.Input, receiver),
-        cast(midi.Output, output),
+        output,
         cancel=cancel,
         message_limit=1 if failure == "limit" else 4096,
     )

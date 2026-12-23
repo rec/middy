@@ -1,6 +1,6 @@
 """Universal MIDI values, codecs and bounded identity inquiry."""
 
-from . import events, messages, midi
+from . import events, messages, midi, testing
 from .messages import SysEx
 
 class IdentityReport:
@@ -16,8 +16,8 @@ class IdentityReport:
     def reason(self) -> str | None: ...
 
 def identify(
-    receiver: midi.Input,
-    output: midi.Output,
+    receiver: midi.Input | testing.Input,
+    output: midi.Output | testing.Output,
     *,
     device_id: int = 127,
     timeout: float | str = 1.0,

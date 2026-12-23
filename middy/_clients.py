@@ -287,12 +287,11 @@ class Input[T = events.InputItem](_Client, frozen=True):
                 backend_id=port.backend_id,
                 identity=connection.stream,
             )
-        transport = _InputTransport[T]._create(self)
         with self._initialization:
             client = self._client_locked()
             self._opening = connection
         try:
-            transport._native = (
+            native = (
                 client.listen_all(
                     connection._deliver,
                     connection.stream,
@@ -307,8 +306,7 @@ class Input[T = events.InputItem](_Client, frozen=True):
                 if name is None
                 else client.create_virtual(name, connection._deliver, identity)
             )
-            transport._closed = False
-            connection._raw = transport
+            connection._raw = _InputTransport(native)
             with self._initialization:
                 if not self._closed:
                     self._connection = connection
@@ -456,6 +454,9 @@ class Input[T = events.InputItem](_Client, frozen=True):
         if self._connection is None:
             raise midi.StateError("no recording is attached")
         return self._connection.stop_recording(timeout=timeout)
+
+    def _follows_ports(self) -> bool:
+        return self._connection is None or self._connection._all
 
     @property
     def stream(self) -> str:
@@ -766,23 +767,18 @@ class Output(_Client, _PlaybackOutput, frozen=True):
                 self._native_client = None
 
 
-class _InputTransport[T]:
+class _InputTransport:
     _snapshot: tuple[Clock, int, float | None, BaseException | None] | None
 
-    __slots__ = ("_native", "_closed", "_snapshot", "__weakref__")
+    __slots__ = ("_native", "_snapshot", "__weakref__")
 
-    def __init__(self) -> None:
-        raise TypeError("MIDI connection handles cannot be constructed directly")
-
-    @classmethod
-    def _create(cls, client: Input[T]) -> _InputTransport[T]:
-        connection = object.__new__(cls)
-        connection._native = cast(
-            _native.InputConnection | _native.AllInputConnection | None, None
+    def __init__(
+        self, native: _native.InputConnection | _native.AllInputConnection
+    ) -> None:
+        self._native: _native.InputConnection | _native.AllInputConnection | None = (
+            native
         )
-        connection._snapshot = None
-        connection._closed = True
-        return connection
+        self._snapshot = None
 
     @property
     def pending(self) -> bool:
@@ -793,7 +789,7 @@ class _InputTransport[T]:
 
     @property
     def closed(self) -> bool:
-        return self._closed if self._native is None else self._native.closed
+        return self._native is None or self._native.closed
 
     @property
     def clock(self) -> Clock:
@@ -833,7 +829,6 @@ class _InputTransport[T]:
                     self._native.last_packet_time,
                     self._native.worker_failure,
                 )
-                self._closed = True
                 self._native = None
 
 
@@ -868,23 +863,32 @@ class _OutputState:
 
     def _send(self, value: object) -> None:
         _native.check_thread()
-        assert self._native is not None
-        if isinstance(value, _playback.MpeStep):
-            self._mpe_pending = True
-            self._native.send_mpe(*value)
+        native = self._native
+        assert native is not None
+        mpe = value if isinstance(value, _playback.MpeStep) else None
+        if mpe is not None:
+            prepared = mpe.prepared
+        elif isinstance(value, (bytes, midi.UmpPacket, tuple)):
+            prepared = value
+        else:
+            prepared = _native.prepare_output(self._encoding, value)
+
+        def transmit() -> None:
+            if mpe is not None:
+                self._mpe_pending = True
+                native.send_mpe(*mpe)
+            elif isinstance(prepared, tuple):
+                native.send_byte_batch(prepared)
+            else:
+                native.send(prepared)
+
+        if self._state is None:
+            transmit()
             return
-        prepared = (
-            value
-            if isinstance(value, (bytes, midi.UmpPacket, tuple))
-            else _native.prepare_output(self._encoding, value)
-        )
         if isinstance(prepared, tuple):
-            if self._state is None:
-                self._native.send_byte_batch(prepared)
-                return
             self._state.check_packets(prepared)
             try:
-                self._native.send_byte_batch(prepared)
+                transmit()
             except CompoundSendError as error:
                 for p in prepared[: error.completed_messages or 0]:
                     self._state.feed(p)
@@ -898,17 +902,14 @@ class _OutputState:
             for p in prepared:
                 self._state.feed(p)
         else:
-            if self._state is not None:
-                if isinstance(prepared, bytes):
-                    self._state.check_packets((prepared,))
-                else:
-                    self._state.check_ump(prepared)
-            self._native.send(prepared)
-            if self._state is not None:
-                if isinstance(prepared, bytes):
-                    self._state.feed(prepared)
-                else:
-                    self._state.feed_ump(prepared)
+            if isinstance(prepared, bytes):
+                self._state.check_packets((prepared,))
+                transmit()
+                self._state.feed(prepared)
+            else:
+                self._state.check_ump(prepared)
+                transmit()
+                self._state.feed_ump(prepared)
 
     @property
     def closed(self) -> bool:
@@ -917,7 +918,7 @@ class _OutputState:
     def finish_mpe(self) -> None:
         if self._mpe_pending and self._native is not None:
             self._mpe_pending = False
-            self._native.finish_mpe()
+            self._native.finish_mpe(self._state)
 
     @property
     def worker_failure(self) -> BaseException | None:
@@ -935,6 +936,10 @@ class _OutputState:
             return
         try:
             failure = None
+            try:
+                self.finish_mpe()
+            except INPUT_ERRORS as error:
+                failure = error
             for packet in self._state.cleanup():
                 assert self._native is not None
                 try:
@@ -988,7 +993,7 @@ class _InputState[T = events.InputItem]:
     _port: events.PortInfo | None
     _port_name: str
     _port_id: int
-    _raw: _InputTransport[T] | None
+    _raw: _InputTransport | None
     _channels: frozenset[int | None] | None
     _stream: str
     _decoder: events.PacketDecoder | None
@@ -1232,15 +1237,17 @@ class _InputState[T = events.InputItem]:
             if item is not None:
                 yield item
 
-    def _raw_trailing_loss(self) -> events.StreamDiagnostic | None:
-        if self._all or self._decoder is not None:
+    def _trailing_loss(self) -> events.StreamDiagnostic | None:
+        if self._all:
             return None
         lost = max(0, self.dropped_packets - self._known_lost) + self._ignored_on_close
         if lost == 0:
             return None
+        self._ignored_on_close = 0
+        if self._decoder is not None:
+            return self._decoder._skip_lost_packets(lost, "input dropped packets")
         diagnostic = _native.input_loss(self._stream, self._next_raw_packet, lost)
         self._next_raw_packet = min(self._next_raw_packet + lost, (1 << 64) - 1)
-        self._ignored_on_close = 0
         return diagnostic
 
     def receive(
@@ -1270,20 +1277,17 @@ class _InputState[T = events.InputItem]:
                     return self._queue.get_nowait()
                 except Empty:
                     pass
-                if (loss := self._raw_trailing_loss()) is not None:
-                    self._known_lost += loss.lost
-                    return cast(T, loss)
-            if (failure := self.failure) is not None:
-                raise failure
+                if (failure := self.failure) is not None:
+                    raise failure
+                if (loss := self._trailing_loss()) is not None:
+                    self._accept([loss])
+                    return self._queue.get_nowait()
             if self._closing or self.closed:
                 raise midi.StateError("input is closed")
             remaining = 0.05 if deadline is None else min(0.05, deadline - monotonic())
             if remaining <= 0:
                 return None
-            try:
-                return self._queue.get(timeout=remaining)
-            except Empty:
-                continue
+            self._queue.wait_for_item(remaining)
 
     def attach_recorder(
         self,
@@ -1348,21 +1352,14 @@ class _InputState[T = events.InputItem]:
 
     def _final_loss(self) -> events.StreamDiagnostic | None:
         assert self._raw is not None
-        if self._decoder is None:
-            return None
-        diagnostic = None
-        lost = (
-            max(0, self._raw.dropped_packets - self._known_lost)
-            + self._ignored_on_close
-        )
-        if lost and self._all:
+        diagnostic = self._trailing_loss()
+        if diagnostic is not None:
+            self._accept([diagnostic])
+        if self._all and (
+            self._raw.dropped_packets > self._known_lost or self._ignored_on_close
+        ):
             if self._recorder is not None:
                 self._recorder.fail("known input loss at recording/close boundary")
-        elif lost:
-            diagnostic = self._decoder.loss(
-                lost=lost, reason="known input loss at recording/close boundary"
-            )
-            self._accept([diagnostic])
         if (
             failure := self._raw.worker_failure
         ) is not None and self._recorder is not None:
@@ -1373,8 +1370,7 @@ class _InputState[T = events.InputItem]:
     def stop_recording(self, *, timeout: float | str = 5.0) -> archive.RecordingReport:
         _native.check_thread()
         timeout = _units.real(timeout, "second")
-        if not math.isfinite(timeout) or timeout < 0:
-            raise ValueError("timeout must be finite and nonnegative")
+        _native.check_recording_timeout(timeout)
         with self._lock:
             recorder = self._recorder
             if recorder is None:
@@ -1404,8 +1400,6 @@ class _InputState[T = events.InputItem]:
         with self._close_lock:
             if self._raw is None or self._closing and self._raw.closed:
                 return
-            with self._lock:
-                self._closing = not self._all
             self._failure = self.failure
             failure: BaseException | None = None
             try:
@@ -1425,9 +1419,6 @@ class _InputState[T = events.InputItem]:
                         truncated = list(self._decoder.finish())
                         self._accept(truncated)
                         final_items.extend(truncated)
-                    elif (loss := self._raw_trailing_loss()) is not None:
-                        self._accept([loss])
-                        final_items.append(loss)
                     recorder = self._recorder
                     if recorder is not None:
                         if failure is not None:

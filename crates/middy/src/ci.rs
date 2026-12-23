@@ -1680,14 +1680,14 @@ impl Browser {
 #[derive(Clone)]
 pub struct Options {
     pub cancel: Cancellation,
-    pub message_limit: usize,
+    pub payload_limit: usize,
     pub byte_limit: usize,
 }
 impl Default for Options {
     fn default() -> Self {
         Self {
             cancel: Cancellation::default(),
-            message_limit: 1_048_576,
+            payload_limit: 1_048_576,
             byte_limit: 8_388_608,
         }
     }
@@ -1695,14 +1695,14 @@ impl Default for Options {
 
 pub fn browse(
     browser: &mut Browser,
-    receiver: &mut midi::Input,
-    output: &mut midi::Output,
+    receiver: &mut impl crate::drivers::StreamReceiver,
+    output: &mut impl Sender,
     options: &Options,
 ) -> midi::Result<BrowseReport> {
     if browser.snapshot().status != "ready" {
         return Err(drivers::invalid("browser must be fresh"));
     }
-    if browser.route().input() != receiver.stream()? {
+    if browser.route().input() != receiver.input_stream()? {
         return Err(drivers::invalid(
             "browser route must match the receiver stream",
         ));
@@ -1725,7 +1725,7 @@ pub fn browse_with(
 ) -> midi::Result<BrowseReport> {
     let route = browser.route().clone();
     let cancel = &options.cancel;
-    let mut assembler = ump::Assembler::new(options.message_limit, options.byte_limit, 1)?;
+    let mut assembler = ump::Assembler::new(options.payload_limit, options.byte_limit, 1)?;
     let mut queue = VecDeque::from(browser.start(clock.now_ns())?);
     let mut sending = None;
     let result = (|| -> midi::Result<()> {
@@ -1879,7 +1879,7 @@ mod tests {
             fail_at: None,
         };
         let options = Options {
-            message_limit: 0,
+            payload_limit: 0,
             ..Default::default()
         };
         assert!(browse_with(

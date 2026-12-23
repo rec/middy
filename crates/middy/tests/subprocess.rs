@@ -355,6 +355,19 @@ fn shared_scan_failure_reaches_each_input_subscriber() {
     }
     write_ports(&topology, "!fatal!\n");
     for input in &mut inputs {
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while !input.closed() {
+            assert!(
+                Instant::now() < deadline,
+                "idle input did not report worker failure"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(input
+            .failure()
+            .unwrap()
+            .to_string()
+            .contains("device enumeration failed"));
         let error = input
             .receive(Some(Duration::from_secs(3)), None)
             .unwrap_err();
@@ -663,6 +676,97 @@ fn input_close_waits_for_serial_callbacks_from_two_sources() {
     });
     let second = observed.recv_timeout(Duration::from_secs(2)).unwrap();
     assert_ne!(first, second);
+}
+
+#[test]
+fn following_callback_delivers_every_message_in_an_admitted_packet() {
+    use std::sync::mpsc;
+    let _serial = SERIAL.lock().unwrap();
+    let (send, receive) = mpsc::channel();
+    let (release, gate) = mpsc::channel();
+    let mut gate = Some(gate);
+    let mut input = Input::new()
+        .with_subprocess(true)
+        .unwrap()
+        .with_subprocess_options(options("combined"))
+        .unwrap()
+        .with_receive_limits(8, 1, 8192, 1024)
+        .unwrap()
+        .with_callback(move |item| {
+            if let middy::events::InputItem::Message(message) = item {
+                send.send(message).unwrap();
+                if let Some(gate) = gate.take() {
+                    gate.recv_timeout(Duration::from_secs(3)).unwrap();
+                }
+            }
+        })
+        .unwrap()
+        .open()
+        .unwrap();
+    receive.recv_timeout(Duration::from_secs(3)).unwrap();
+    release.send(()).unwrap();
+    receive.recv_timeout(Duration::from_secs(3)).unwrap();
+    receive.recv_timeout(Duration::from_secs(3)).unwrap();
+    assert!(input.failure().is_none());
+    input.close().unwrap();
+}
+
+#[test]
+fn following_recording_preserves_events_after_receive_overflow() {
+    use middy::{archive::Record, RecordingOptions};
+    let _serial = SERIAL.lock().unwrap();
+    let path = fixture().with_extension("recording-overflow-ports");
+    write_ports(&path, "");
+    let mut worker = options("hotplug");
+    worker.args.push(path.clone().into_os_string());
+    let mut input = Input::new()
+        .with_subprocess(true)
+        .unwrap()
+        .with_subprocess_options(worker)
+        .unwrap()
+        .with_receive_limits(8, 1, 8192, 1024)
+        .unwrap();
+    let recorder = input
+        .start_recording(None::<&std::path::Path>, &RecordingOptions::default())
+        .unwrap();
+    write_ports(&path, "Keys\nPad\n");
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while input.failure().is_none() {
+        assert!(Instant::now() < deadline, "receive queue did not overflow");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(
+        input
+            .stop_recording(Duration::from_secs(1))
+            .unwrap()
+            .complete
+    );
+    assert_eq!(
+        recorder
+            .records()
+            .unwrap()
+            .into_iter()
+            .filter(|item| matches!(item, Record::Event(_)))
+            .count(),
+        2
+    );
+    assert!(input.receive(Some(Duration::ZERO), None).unwrap().is_some());
+    assert!(input.receive(Some(Duration::ZERO), None).is_err());
+}
+
+#[test]
+fn single_port_receive_reports_native_loss_during_silence() {
+    let _serial = SERIAL.lock().unwrap();
+    let mut input = Input::new()
+        .with_subprocess(true)
+        .unwrap()
+        .with_subprocess_options(options("native_drop_idle"))
+        .unwrap();
+    let ports = input.ports().unwrap();
+    let mut input = input.connect(&ports[0]).unwrap();
+    let item = input.receive(Some(Duration::from_secs(2)), None).unwrap();
+    assert!(matches!(item, Some(middy::events::InputItem::Diagnostic(d)) if d.lost == 7));
+    assert!(input.receive(Some(Duration::ZERO), None).unwrap().is_none());
 }
 
 #[test]
@@ -1011,6 +1115,39 @@ fn high_level_input_and_output_use_the_shared_worker_without_python() {
     input.close().unwrap();
     assert!(input.closed());
 }
+#[test]
+fn implicit_open_retains_the_terminal_worker_failure() {
+    let _serial = SERIAL.lock().unwrap();
+    let mut output = Output::new()
+        .with_subprocess(true)
+        .unwrap()
+        .with_subprocess_options(options("failed_open"))
+        .unwrap();
+    let message = middy::TimingClock::new().unwrap();
+    let failure = output.send(message.clone()).unwrap_err();
+    assert_eq!(failure.report.sent_events, 0);
+    assert!(matches!(
+        failure.cause,
+        middy::events::PlaybackCause::Send(midi::Error::Connect(transport::Error::Native(_)))
+    ));
+    assert!(output.closed());
+    assert!(matches!(
+        output.worker_failure().as_deref(),
+        Some(midi::Error::Transport(transport::Error::Native(reason)))
+            if reason == "device vanished during connect"
+    ));
+    let next = output.send(message).unwrap_err();
+    assert!(matches!(
+        next.cause,
+        middy::events::PlaybackCause::Send(midi::Error::Closed)
+    ));
+    output.close().unwrap();
+    assert_eq!(
+        output.worker_failure().unwrap().to_string(),
+        "device vanished during connect"
+    );
+}
+
 #[test]
 fn initialization_send_close_and_child_crash_have_bounded_failure() {
     let _serial = SERIAL.lock().unwrap();

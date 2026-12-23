@@ -199,6 +199,15 @@ def test_timing_segments_preserve_exact_ranges_and_reset_after_loss() -> None:
     assert report.timing_diagnostics[0].kind == "timestamp_regression"
 
 
+def test_monitor_rejects_unopened_following_input_before_consuming() -> None:
+    source = midi.Input()
+    monitor = inspection.Monitor(stream="s", clock=events.Clock(identity="c"))
+    with pytest.raises(ValueError, match="single input"):
+        inspection.run(monitor, source, duration=0)
+    assert monitor.snapshot().inspection.records == 0
+    source.close()
+
+
 def test_live_monitor_reports_loss_and_typed_entries_without_owning_connection() -> (
     None
 ):
@@ -217,7 +226,7 @@ def test_live_monitor_reports_loss_and_typed_entries_without_owning_connection()
 
     report = inspection.run(
         monitor,
-        source,  # ty: ignore[invalid-argument-type]
+        source,
         callback=accept,
         cancel=cancel,
         metrics=True,
@@ -229,7 +238,7 @@ def test_live_monitor_reports_loss_and_typed_entries_without_owning_connection()
     assert report.delivery is not None and report.delivery.events == 1
     assert not source.closed
     with pytest.raises(ValueError, match="fresh monitor"):
-        inspection.run(monitor, source, cancel=cancel)  # ty: ignore[invalid-argument-type]
+        inspection.run(monitor, source, cancel=cancel)
 
 
 def test_live_monitor_propagates_terminal_failure_and_preserves_snapshot() -> None:
@@ -242,6 +251,6 @@ def test_live_monitor_propagates_terminal_failure_and_preserves_snapshot() -> No
         source.fail("receiver stopped")
 
     with pytest.raises(midi.WorkerError, match="receiver stopped"):
-        inspection.run(monitor, source, callback=fail_after_message)  # ty: ignore[invalid-argument-type]
+        inspection.run(monitor, source, callback=fail_after_message)
     assert monitor.snapshot().inspection.records == 1
     assert not source.closed

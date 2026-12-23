@@ -183,7 +183,12 @@ impl From<crate::archive::Record> for OutputValue {
     }
 }
 macro_rules! tuple_sources {
-    ($($value:ident: $kind:ident),+) => {
+    ($value:ident: $kind:ident) => {};
+    ($head:ident: $key:ident, $($value:ident: $kind:ident),+) => {
+        tuple_sources!(@impl $head: $key, $($value: $kind),+);
+        tuple_sources!($($value: $kind),+);
+    };
+    (@impl $($value:ident: $kind:ident),+) => {
         impl<$($value: OutputSource<$kind>, $kind),+> OutputSource<Sources<($($kind,)+)>> for ($($value,)+) {
             #[allow(non_snake_case)]
             fn into_output<'a>(self) -> impl Iterator<Item = OutputSegment<'a>> where Self: 'a {
@@ -193,9 +198,10 @@ macro_rules! tuple_sources {
         }
     };
 }
-tuple_sources!(A: KA, B: KB);
-tuple_sources!(A: KA, B: KB, C: KC);
-tuple_sources!(A: KA, B: KB, C: KC, D: KD);
+tuple_sources!(
+    A: KA, B: KB, C: KC, D: KD, E: KE, F: KF,
+    G: KG, H: KH, I: KI, J: KJ, K: KK, L: KL
+);
 
 /// Options for one call to Output::send_with.
 #[derive(Clone, Default)]
@@ -372,8 +378,8 @@ impl Output {
     /// Send a value or source, preserving relative timestamps within each source.
     /// Ordinary sequences use note/rest durations and delays. Mixing timestamped
     /// and untimestamped values inside one iterable is rejected. Tuples group
-    /// consecutive scalar values into one preflighted sequence and preserve
-    /// iterable boundaries. Empty sends open no ports. Always returns a report.
+    /// up to twelve sources, preserving iterable boundaries and preflighting
+    /// consecutive scalar values together. Empty sends open no ports.
     /// If cancellation arrives while pulling the source, a source error still
     /// propagates and normal exhaustion reports cancellation.
     pub fn send<K>(
@@ -632,6 +638,9 @@ impl Output {
         if self.closed || self.connection.is_some() {
             return Err(invalid("output is connected or closed"));
         }
+        if self.worker_failure.is_some() {
+            return Err(crate::midi::Error::Closed.into());
+        }
         if self.client.is_none() {
             self.client = Some(
                 if self.run_in_subprocess {
@@ -656,23 +665,34 @@ impl Output {
                 let patterns = patterns.clone();
                 self.client()?;
                 let client = self.client.take().expect("initialized output client");
-                self.connection = Some(Connection::Group(Box::new(OutputGroup::new(
+                let diagnostics = client.worker_diagnostics();
+                let group = OutputGroup::new(
                     client,
                     patterns,
                     self.run_in_subprocess
                         .then(|| self.subprocess_options.clone()),
-                )?)));
+                )
+                .inspect_err(|_| self.retain_open_failure(&diagnostics))?;
+                self.connection = Some(Connection::Group(Box::new(group)));
                 return Ok(());
             }
             let ports = self.ports()?;
             let selected = transport::selection::select_port(&ports, None)?;
             let client = self.client.take().expect("discovery initialized client");
-            self.connection =
-                Some(Connection::Native(client.connect(selected).map_err(
-                    |e| io::Error::from(crate::midi::Error::Connect(e)),
-                )?));
+            let diagnostics = client.worker_diagnostics();
+            self.connection = Some(Connection::Native(client.connect(selected).map_err(
+                |e| {
+                    self.retain_open_failure(&diagnostics);
+                    io::Error::from(crate::midi::Error::Connect(e))
+                },
+            )?));
         }
         Ok(())
+    }
+    fn retain_open_failure(&mut self, diagnostics: &transport::WorkerDiagnostics) {
+        self.worker_failure = diagnostics
+            .failure()
+            .map(|error| Arc::new(crate::midi::Error::Transport(error)));
     }
     fn prepare(
         &self,
@@ -856,7 +876,7 @@ impl Output {
         Ok(true)
     }
     fn transmit(&mut self, prepared: Prepared) -> io::Result<()> {
-        let prepared = match prepared {
+        let (prepared, mpe_step) = match prepared {
             Prepared::Mpe {
                 packet,
                 message,
@@ -872,37 +892,32 @@ impl Output {
                         self.options.encoding,
                     ));
                 }
-                if let Some(mpe) = &mut self.mpe {
-                    mpe.attempt(&message);
-                }
-                self.transmit(*packet)?;
-                if end {
-                    self.mpe = None;
-                } else if let Some(mpe) = &mut self.mpe {
-                    mpe.confirm(&message);
-                }
-                return Ok(());
+                (*packet, Some((message, end)))
             }
-            other => other,
+            other => (other, None),
         };
         let connection = self.connection.as_mut().expect("connected output");
         let tracked = !matches!(connection, Connection::Group(_));
+        if tracked {
+            match &prepared {
+                Prepared::Packet(packet) => self.state.check_packet(packet)?,
+                Prepared::Command(packets) => self
+                    .state
+                    .check_packets(packets.iter().map(Vec::as_slice))?,
+                Prepared::Mpe { .. } => unreachable!("MPE steps are handled before transport"),
+            }
+        }
+        if let (Some((message, _)), Some(mpe)) = (&mpe_step, &mut self.mpe) {
+            mpe.attempt(message);
+        }
         match prepared {
             Prepared::Packet(packet) => {
-                if tracked {
-                    self.state.check_packet(&packet)?;
-                }
                 connection.send(&packet).map_err(io::Error::from)?;
                 if tracked {
                     self.state.feed_packet(&packet)?;
                 }
-                Ok(())
             }
             Prepared::Command(packets) => {
-                if tracked {
-                    self.state
-                        .check_packets(packets.iter().map(Vec::as_slice))?;
-                }
                 let result = connection.send_byte_batch(&packets);
                 let completed = match &result {
                     Ok(()) => packets.len(),
@@ -915,10 +930,18 @@ impl Output {
                 for bytes in packets.iter().take(if tracked { completed } else { 0 }) {
                     self.state.feed(bytes)?;
                 }
-                result.map_err(io::Error::from)
+                result.map_err(io::Error::from)?;
             }
             Prepared::Mpe { .. } => unreachable!("MPE steps are handled before transport"),
         }
+        if let Some((message, end)) = mpe_step {
+            if end {
+                self.mpe = None;
+            } else if let Some(mpe) = &mut self.mpe {
+                mpe.confirm(&message);
+            }
+        }
+        Ok(())
     }
 
     fn finish_mpe(&mut self) -> crate::midi::Result<()> {
@@ -2231,13 +2254,9 @@ macro_rules! system_values {
     ($module:ident: $($name:ident),* $(,)?) => {
         $(impl From<crate::$module::$name> for OutputValue {
             fn from(value: crate::$module::$name) -> Self {
-                Self::Packet(Packet::Bytes(value.encode().expect("validated system message")))
+                Payload::from(value).into()
             }
         })*
     };
 }
-system_values!(gm: GmMode);
-system_values!(universal: IdentityRequest, IdentityReply, MasterVolume, MasterFineTuning, MasterCoarseTuning);
-system_values!(timecode: FullFrame);
-system_values!(ci: Management);
-system_values!(tuning: TuningMessage, BulkDumpRequest, BulkDump, ScaleOctaveDump, NoteChange, ScaleOctaveChange);
+crate::events::structured_sysex_types!(system_values);

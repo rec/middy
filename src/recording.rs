@@ -184,13 +184,7 @@ impl Recorder {
         #[pyo3(from_py_with=crate::units::seconds)] timeout: f64,
     ) -> PyResult<RecordingReport> {
         crate::callback::check_thread()?;
-        if !timeout.is_finite() || timeout < 0.0 {
-            return Err(PyValueError::new_err(
-                "timeout must be finite and nonnegative",
-            ));
-        }
-        let timeout = Duration::try_from_secs_f64(timeout)
-            .map_err(|_| PyValueError::new_err("timeout too large"))?;
+        let timeout = checked_timeout(timeout)?;
         let result = py.detach(|| self.value.stop(timeout)).map_err(|e| {
             if e.kind() == std::io::ErrorKind::TimedOut {
                 PyTimeoutError::new_err(e.to_string())
@@ -200,6 +194,23 @@ impl Recorder {
         })?;
         Ok(RecordingReport { value: result })
     }
+}
+#[pyfunction]
+pub fn check_recording_timeout(timeout: f64) -> PyResult<()> {
+    checked_timeout(timeout).map(drop)
+}
+fn checked_timeout(timeout: f64) -> PyResult<Duration> {
+    if !timeout.is_finite() || timeout < 0.0 {
+        return Err(PyValueError::new_err(
+            "timeout must be finite and nonnegative",
+        ));
+    }
+    let duration = Duration::try_from_secs_f64(timeout)
+        .map_err(|_| PyValueError::new_err("timeout too large"))?;
+    std::time::Instant::now()
+        .checked_add(duration)
+        .ok_or_else(|| PyValueError::new_err("timeout exceeds clock range"))?;
+    Ok(duration)
 }
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<Recorder>()?;

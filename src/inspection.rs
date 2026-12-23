@@ -196,18 +196,13 @@ impl Observer {
         })
     }
     fn feed(&mut self, item: &Bound<'_, PyAny>) -> PyResult<()> {
-        let item = if let Ok(e) = crate::event_values::extract(item) {
-            middy::events::InputItem::Message(Box::new(e))
-        } else if let Ok(d) = item.extract::<PyRef<'_, crate::live::StreamDiagnostic>>() {
-            middy::events::InputItem::Diagnostic(d.value.clone())
+        if let Ok(d) = item.extract::<PyRef<'_, crate::live::StreamDiagnostic>>() {
+            self.value.feed(&d.value)
         } else {
-            return Err(pyo3::exceptions::PyTypeError::new_err(
-                "expected Message or StreamDiagnostic",
-            ));
-        };
-        self.value
-            .feed(&item)
-            .map_err(|e| PyValueError::new_err(e.to_string()))
+            self.value
+                .feed(&crate::event_values::extract_with_profiles(item)?)
+        }
+        .map_err(|e| PyValueError::new_err(e.to_string()))
     }
     fn loss_counter_changed(&mut self) {
         self.value.loss_counter_changed();
@@ -329,15 +324,14 @@ impl Monitor {
         })
     }
     fn feed(&mut self, item: &Bound<'_, PyAny>) -> PyResult<Option<MonitorEntry>> {
-        let item = if let Ok(d) = item.extract::<PyRef<'_, crate::live::StreamDiagnostic>>() {
-            middy::events::InputItem::Diagnostic(d.value.clone())
+        if let Ok(d) = item.extract::<PyRef<'_, crate::live::StreamDiagnostic>>() {
+            self.value.feed(&d.value)
         } else {
-            middy::events::InputItem::Message(Box::new(crate::event_values::extract(item)?))
-        };
-        self.value
-            .feed(&item)
-            .map(|v| v.map(|value| MonitorEntry { value }))
-            .map_err(|e| PyValueError::new_err(e.to_string()))
+            self.value
+                .feed(&crate::event_values::extract_with_profiles(item)?)
+        }
+        .map(|v| v.map(|value| MonitorEntry { value }))
+        .map_err(|e| PyValueError::new_err(e.to_string()))
     }
     fn observe_drops(&mut self, total: u64) -> Option<MonitorEntry> {
         self.value

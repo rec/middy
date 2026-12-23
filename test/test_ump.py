@@ -189,8 +189,11 @@ def test_sysex_assembly_is_scoped_bounded_and_discards_incomplete_payloads() -> 
             messages.NoteOn(channel=1, note=60, velocity=100).replace(group=1)
         )
     ] == [ump.AssemblyDiagnostic.Interrupted]
-    small = ump.Assembler(message_limit=4, total_limit=4, max_streams=1)
-    [v.value for v in small.feed(ump.SysEx7Packet(group=1, format=1, data=b"abcd"))]
+    small = ump.Assembler(payload_limit="4 B", byte_limit="4 B", stream_limit=1)
+    [
+        v.value
+        for v in small.feed(item=ump.SysEx7Packet(group=1, format=1, data=b"abcd"))
+    ]
     assert [
         v.value
         for v in small.feed(ump.SysEx8Packet(group=2, format=1, stream_id=0, data=b"x"))
@@ -208,9 +211,9 @@ def test_sysex_assembly_is_scoped_bounded_and_discards_incomplete_payloads() -> 
     with pytest.raises(ValueError):
         ump.packetize_sysex7(messages.SysEx(b"\x80", group=1))
     with pytest.raises(ValueError):
-        ump.packetize_sysex8(group=1, stream_id=0, data=b"xx", message_limit=1)
+        ump.packetize_sysex8(group=1, stream_id=0, data=b"xx", payload_limit=1)
     with pytest.raises(ValueError):
-        ump.packetize_sysex8(group=1, stream_id=0, data=b"", message_limit=0)
+        ump.packetize_sysex8(group=1, stream_id=0, data=b"", payload_limit=0)
     mutable = bytearray(b"abc")
     packet = ump.SysEx8Packet(group=1, format=0, stream_id=0, data=mutable)
     mutable.clear()

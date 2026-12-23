@@ -28,14 +28,23 @@ Packet overflow drops incoming packets and reports their loss. The receiver
 can continue. The event queue fills only with selected messages, raw packets
 or diagnostics. Event overflow preserves the queued items and then reports a
 terminal receive error. An attached recorder has its own admission limits.
+Callback delivery uses packet admission. A recording accepts selected items
+independently of the queue used by `receive()` and iteration.
 
 Set `packet_limit`, `event_limit`, and `receive_byte_limit` on Python `Input`.
 In Rust use `with_receive_limits(packet_limit, event_limit, byte_limit, sysex_limit)`
 before discovery or opening. The SysEx limit bounds one assembled message.
 
-Single-port Python raw callbacks report packet loss before the next packet
-or when the connection closes. Poll `dropped_packets` to check for loss while
-that callback input is silent.
+Single-port `receive()` reports known packet loss even while the port is
+silent. Single-port Python callbacks report loss before the next packet or
+when the connection closes. Poll `dropped_packets` to check for loss while
+that callback input is silent. Cancellation leaves queued items available to
+the next receive call.
+
+An inspection monitor tracks one stream and one clock. Connect the input to
+a single port with `connect(port)` before calling `inspection.run`. An
+unopened input would follow multiple ports, so the monitor rejects it
+before receiving any messages.
 
 To count notes and pedal changes across ports, pass each item to a tracker.
 A loss diagnostic tells the tracker when the counts become uncertain.
@@ -54,7 +63,9 @@ For one channel, use `tracker.channel_states(item.stream, channel=1)` when
 handling a message with a stream identity. This returns each MIDI version
 observed on that channel. Supply `group` for UMP.
 
-In Rust, pass the same input item to each observer that needs it.
+Use `feed(item=...)` in Python to pass a message or diagnostic to an observer.
+In Rust, pass a reference to the payload, diagnostic or input item to each
+observer that needs it.
 
 ```rust
 let mut tracker = middy::notes::Tracker::default();

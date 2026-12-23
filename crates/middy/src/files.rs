@@ -1,6 +1,5 @@
 //! Bounded file I/O with byte locations. No native MIDI initialization.
 use crate::archive::{Limits, DEFAULT_DESCRIPTOR_LIMIT};
-use crate::messages::{Message, PrimitiveMessage};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
@@ -716,7 +715,7 @@ impl<W: Write + std::io::Seek> Writer<W> {
     }
     fn write_record(&mut self, record: &Record) -> io::Result<()> {
         match (self.output.as_mut(), record) {
-            (Some(Output::Clip(writer)), Record::Clip(entry)) => writer.write(&entry.message),
+            (Some(Output::Clip(writer)), Record::Clip(entry)) => writer.write_entry(entry),
             (
                 Some(Output::Syx(writer)),
                 Record::Archive(crate::archive::Record::Event(message)),
@@ -725,7 +724,11 @@ impl<W: Write + std::io::Seek> Writer<W> {
                     message,
                 )) = message.as_ref()
                 {
-                    syx::write(writer, message, self.limit)?;
+                    syx::validate(message, self.limit)?;
+                    if let Err(error) = syx::write(writer, message) {
+                        self.output = None;
+                        return Err(error);
+                    }
                     self.sysex_written = true;
                 }
                 Ok(())
@@ -787,7 +790,9 @@ impl<W: Write + std::io::Seek> Writer<W> {
                 if !complete || !reason.is_empty() {
                     return Err(invalid(0, "completion status applies only to archives"));
                 }
-                writer.flush()?;
+                let result = writer.flush();
+                self.output = None;
+                return result;
             }
             Some(Output::AwaitingHeader(_)) => {
                 return Err(invalid(0, "MIDI header must be written first"))
@@ -837,19 +842,3 @@ impl<T: Clone + Into<crate::events::Payload>> WriteRecord for T {
         ))))
     }
 }
-
-macro_rules! profile_records {
-    ($module:ident: $($name:ident),*) => { $(impl WriteRecord for crate::$module::$name {
-        fn write_to<W: Write + std::io::Seek>(&self, writer: &mut Writer<W>) -> io::Result<()> {
-            let wire = self.encode()?;
-            let message = crate::messages::SysEx::new(wire[1..wire.len()-1].to_vec())?;
-            let message = if let Some(metadata) = self.metadata() { message.with_metadata(metadata.clone())? } else { message };
-            message.write_to(writer)
-        }
-    })* };
-}
-profile_records!(gm: GmMode);
-profile_records!(universal: IdentityRequest,IdentityReply,MasterVolume,MasterFineTuning,MasterCoarseTuning);
-profile_records!(timecode: FullFrame);
-profile_records!(ci: Management);
-profile_records!(tuning: TuningMessage,BulkDumpRequest,BulkDump,ScaleOctaveDump,NoteChange,ScaleOctaveChange);

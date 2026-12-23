@@ -193,7 +193,7 @@ class Tracker:
     ) -> None: ...
     def feed(
         self,
-        event: events.InputItem,
+        item: events.InputItem,
         *,
         now_ns: int | str | None = None,
     ) -> list[events.Observation]: ...

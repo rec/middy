@@ -217,32 +217,32 @@ fn words_to_bytes<'py>(
     ))
 }
 #[pyfunction]
-#[pyo3(signature=(message,*,message_limit=model::DEFAULT_SYSEX_MESSAGE_LIMIT))]
+#[pyo3(signature=(message,*,payload_limit=model::DEFAULT_SYSEX_PAYLOAD_LIMIT))]
 fn packetize_sysex7(
     py: Python<'_>,
     message: PyRef<'_, messages::SysEx>,
-    #[pyo3(from_py_with=crate::units::bytes)] message_limit: usize,
+    #[pyo3(from_py_with=crate::units::bytes)] payload_limit: usize,
 ) -> PyResult<Vec<Py<PyAny>>> {
-    model::packetize_sysex7(&message.value, Some(message_limit))
+    model::packetize_sysex7(&message.value, Some(payload_limit))
         .map_err(error)?
         .into_iter()
         .map(|value| object(py, SysEx7Packet { value }))
         .collect()
 }
 #[pyfunction]
-#[pyo3(signature=(*,group,stream_id,data,message_limit=model::DEFAULT_SYSEX_MESSAGE_LIMIT))]
+#[pyo3(signature=(*,group,stream_id,data,payload_limit=model::DEFAULT_SYSEX_PAYLOAD_LIMIT))]
 fn packetize_sysex8(
     py: Python<'_>,
     group: &Bound<'_, PyAny>,
     stream_id: &Bound<'_, PyAny>,
     data: &Bound<'_, PyAny>,
-    #[pyo3(from_py_with=crate::units::bytes)] message_limit: usize,
+    #[pyo3(from_py_with=crate::units::bytes)] payload_limit: usize,
 ) -> PyResult<Vec<Py<PyAny>>> {
     model::packetize_sysex8(
         int(group)?,
         int(stream_id)?,
-        &buffer(py, data, message_limit)?,
-        Some(message_limit),
+        &buffer(py, data, payload_limit)?,
+        Some(payload_limit),
     )
     .map_err(error)?
     .into_iter()

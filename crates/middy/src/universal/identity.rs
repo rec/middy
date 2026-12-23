@@ -40,12 +40,12 @@ impl Default for IdentityOptions {
 /// Send one identity request, then collect all raw replies through the timeout.
 /// Connections remain open. Buffered input is discarded before the request.
 pub fn identify(
-    receiver: &mut midi::Input,
-    output: &mut midi::Output,
+    receiver: &mut impl crate::drivers::StreamReceiver,
+    output: &mut impl Sender,
     options: &IdentityOptions,
 ) -> midi::Result<IdentityReport> {
     validate(options)?;
-    let stream = receiver.stream()?.to_owned();
+    let stream = receiver.input_stream()?.to_owned();
     identify_with(
         receiver,
         output,
@@ -57,7 +57,7 @@ pub fn identify(
 #[doc(hidden)]
 pub fn identify_with(
     receiver: &mut impl Receiver,
-    output: &mut impl Sender,
+    output: &mut (impl Sender + ?Sized),
     stream: &str,
     options: &IdentityOptions,
     clock: &mut impl PlaybackClock,

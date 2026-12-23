@@ -68,7 +68,7 @@ class NativeConnection:
             assert isinstance(prepared, bytes)
             self.send(prepared)
 
-    def finish_mpe(self) -> None:
+    def finish_mpe(self, _state: _native.OutputState | None) -> None:
         pass
 
     def close(self) -> None:

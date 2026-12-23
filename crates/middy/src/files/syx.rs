@@ -53,11 +53,15 @@ impl<R: Read> Iterator for Reader<R> {
         }
     }
 }
-pub(crate) fn write(writer: &mut impl Write, message: &SysEx, limit: usize) -> io::Result<()> {
+pub(crate) fn validate(message: &SysEx, limit: usize) -> io::Result<()> {
     crate::messages::require_ungrouped(message.group())?;
     if limit == 0 || message.data().len() > limit {
         return Err(invalid(0, "payload limit"));
     }
+    Ok(())
+}
+
+pub(crate) fn write(writer: &mut impl Write, message: &SysEx) -> io::Result<()> {
     writer.write_all(&[240])?;
     writer.write_all(message.data())?;
     writer.write_all(&[247])

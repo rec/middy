@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, BinaryIO
 if TYPE_CHECKING:
     from ufor.tuning import Tuning
 
-from . import events, messages, midi
+from . import events, messages, midi, testing
 
 class Pitch:
     def __init__(self, *, semitone: int, fraction: int) -> None: ...
@@ -304,7 +304,7 @@ class ReplyTracker:
 
 class Decoder:
     def __init__(self, *, group: int | None = None) -> None: ...
-    def feed(self, value: events.InputItem) -> list[events.Observation]: ...
+    def feed(self, item: events.InputItem) -> list[events.Observation]: ...
     def feed_assembled(
         self, observation: events.Observation
     ) -> list[events.Observation]: ...
@@ -365,8 +365,8 @@ def note_changes(
 ) -> list[NoteChange]: ...
 def query(
     query: Query,
-    receiver: midi.Input,
-    output: midi.Output,
+    receiver: midi.Input | testing.Input,
+    output: midi.Output | testing.Output,
     *,
     cancel: events.Cancellation | None = None,
 ) -> QueryReport: ...

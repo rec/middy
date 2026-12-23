@@ -196,7 +196,7 @@ fn framing_recovers_by_declared_lengths_and_opaque_preservation_is_explicit() {
 }
 #[test]
 fn sysex_packetization_enforces_default_and_explicit_payload_limits() {
-    let data = vec![0; DEFAULT_SYSEX_MESSAGE_LIMIT + 1];
+    let data = vec![0; DEFAULT_SYSEX_PAYLOAD_LIMIT + 1];
     let sysex = SysEx::new(data.clone()).unwrap().with_group(1).unwrap();
     assert!(packetize_sysex7(&sysex, None).is_err());
     assert!(packetize_sysex8(1, 0, &data, None).is_err());

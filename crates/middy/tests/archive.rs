@@ -242,6 +242,30 @@ fn rational_arithmetic_and_rounding_never_use_floating_seconds() {
 }
 
 #[test]
+fn opaque_records_cannot_replace_known_descriptors() {
+    let mut bytes = vec![];
+    let mut writer = archive::Writer::new(&mut bytes, 4096).unwrap();
+    let record = Record::Opaque {
+        kind: 1,
+        data: vec![],
+    };
+    assert!(writer
+        .write(&record)
+        .unwrap_err()
+        .to_string()
+        .contains("reserved"));
+    assert!(writer.finish(true, "").is_err());
+    writer.finish(false, "rejected reserved record").unwrap();
+    let mut reader = archive::Reader::new(bytes.as_slice(), 4096, true).unwrap();
+    assert!(reader
+        .next()
+        .unwrap()
+        .unwrap_err()
+        .to_string()
+        .contains("incomplete capture"));
+}
+
+#[test]
 fn independent_v2_vectors_validate_future_headers_and_preserve_exact_bytes() {
     for line in include_str!("fixtures/archive-v2.txt").lines() {
         if line.starts_with('#') {
@@ -270,6 +294,10 @@ fn independent_v2_vectors_validate_future_headers_and_preserve_exact_bytes() {
         }
         writer.finish(true, "").unwrap();
         assert_eq!(rewritten, bytes, "{name}");
+        if name.starts_with("future-") {
+            let mut writer = archive::Writer::new(Vec::new(), 4096).unwrap();
+            assert!(writer.write(records.last().unwrap()).is_err(), "{name}");
+        }
         if name == "unknown-backend" {
             let strict = archive::Reader::new(Cursor::new(&bytes), 4096, false)
                 .unwrap()

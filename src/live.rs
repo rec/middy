@@ -104,6 +104,12 @@ impl PacketDecoder {
     ) -> PyResult<Py<PyAny>> {
         item(py, self.value.loss(uint(lost)?, reason))
     }
+    fn _skip_lost_packets(&mut self, lost: u64, reason: String) -> StreamDiagnostic {
+        let model::InputItem::Diagnostic(value) = self.value.skip_lost_packets(lost, reason) else {
+            unreachable!("packet loss always produces a diagnostic");
+        };
+        StreamDiagnostic { value }
+    }
     #[getter]
     fn pending(&self) -> bool {
         self.value.pending()
@@ -135,7 +141,7 @@ pub fn resolve_output_channel(
     if !message.is_instance_of::<crate::messages::Message>() {
         return Ok(message.clone().unbind());
     }
-    match crate::event_values::extract(message) {
+    match crate::event_values::extract_with_profiles(message) {
         Ok(value) => crate::event_values::to_python(
             py,
             value
@@ -265,7 +271,7 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
 
 #[pyfunction]
 pub fn live_size(item: &Bound<'_, PyAny>) -> PyResult<usize> {
-    if let Ok(v) = crate::event_values::extract(item) {
+    if let Ok(v) = crate::event_values::extract_with_profiles(item) {
         return Ok(match &v {
             Payload::Message(v) => v.encoded_len(),
             Payload::Ump(v) => {

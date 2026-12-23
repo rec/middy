@@ -5,6 +5,7 @@ from collections.abc import Iterator
 import pytest
 
 from middy import (
+    archive,
     ci,
     events,
     messages,
@@ -368,6 +369,101 @@ def test_output_schedules_notes_and_rest_then_cleans_up_held_notes() -> None:
     assert output.drain_packets() == [b"\x91\x3e\x5a", b"\x81\x3e\x00"]
 
 
+def test_mpe_packets_keep_output_cleanup_in_sync() -> None:
+    with testing.Output() as output:
+        output.send(messages.PitchBend(value=100, channel=2), messages.NoteOn(60))
+        output.send(messages.Note("10 ms", 65).bend(at="5 ms", semitones=2))
+        output.send(b"\x3d\x5a")
+        output.drain_packets()
+    assert output.drain_packets() == [b"\x80\x3c\x00"]
+
+
+def test_rejected_mpe_attack_does_not_release_a_held_note() -> None:
+    with testing.Output() as output:
+        output.send(b"\x91\x41\x5a" * 4096)
+        output.drain_packets()
+        note = messages.Note("10 ms", 65).bend(at="5 ms", semitones=2)
+        with pytest.raises(events.PlaybackError, match="held note limit"):
+            output.send(note)
+        assert b"\x81\x41\x00" not in output.drain_packets()
+        output.silence([2])
+
+
+def test_twelve_playback_arguments_preserve_independent_timing_origins() -> None:
+    source_clock = clock()
+
+    def timed(start: int) -> list[messages.TimingClock]:
+        return [
+            messages.TimingClock().replace(
+                timestamp=events.Timestamp(ticks=tick, clock=source_clock)
+            )
+            for tick in (start, start + 10)
+        ]
+
+    with testing.Output() as output:
+        rest, message = messages.Rest("5 ns"), messages.TimingClock()
+        report = output.send(
+            timed(100),
+            rest,
+            message,
+            timed(1),
+            rest,
+            message,
+            timed(1000),
+            rest,
+            message,
+            timed(0),
+            rest,
+            message,
+        )
+        assert report.sent_events == 12
+        assert output.clock.deadlines_ns == [
+            0,
+            10,
+            15,
+            15,
+            15,
+            25,
+            30,
+            30,
+            30,
+            40,
+            45,
+            45,
+            45,
+            55,
+            60,
+            60,
+        ]
+
+
+@pytest.mark.parametrize(
+    ("barrier", "reason"),
+    [
+        (archive.Gap(stream="s", lost=2, reason="overflow"), "input loss"),
+        (archive.Discontinuity(stream="s", reason="restart"), "a discontinuity"),
+        (archive.Opaque(kind=99, data=b""), "an unknown archive record"),
+        (
+            events.PacketDecoder(stream="s", encoding=midi.Encoding.Midi1Bytes).loss(
+                lost=2, reason="overflow"
+            ),
+            r"s: loss at packet 0 \(lost 2\): overflow",
+        ),
+    ],
+)
+def test_timed_playback_preserves_the_reason_it_stopped(
+    barrier: object, reason: str
+) -> None:
+    message = messages.TimingClock().replace(
+        timestamp=events.Timestamp(ticks=0, clock=clock())
+    )
+    with testing.Output() as output:
+        with pytest.raises(events.PlaybackError, match=reason) as failure:
+            output.send([message, barrier])
+        assert failure.value.report.sent_events == 1
+        assert output.drain_packets() == [b"\xf8"]
+
+
 def test_untimed_batch_checks_absolute_deadline_before_sending() -> None:
     time = testing.ManualClock(now_ns=2**64 - 2)
     with testing.Output(clock=time) as output:
@@ -387,6 +483,13 @@ def test_with_gap_rejects_timestamped_items_before_sending() -> None:
             output.send(events.with_gap([note], "0 ns"))
         assert caught.value.report.sent_events == 0
         assert output.drain_packets() == []
+
+
+def test_with_gap_schedules_beats_at_the_output_tempo() -> None:
+    with testing.Output(bpm=120) as output:
+        report = output.send(events.with_gap([b"\xf8", b"\xf8"], "1 beat"))
+        assert report.sent_events == 2
+        assert output.clock.deadlines_ns == [0, 500_000_000, 1_000_000_000]
 
 
 @pytest.mark.parametrize("timestamped", [False, True])

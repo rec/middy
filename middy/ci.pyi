@@ -2,7 +2,7 @@
 
 from typing import ClassVar
 
-from . import events, midi
+from . import events, midi, testing
 from .messages import Message, SysEx
 
 BROADCAST_MUID: int
@@ -380,10 +380,10 @@ class BrowseDiagnostic:
 
 def browse(
     browser: Browser,
-    receiver: midi.Input,
-    output: midi.Output,
+    receiver: midi.Input | testing.Input,
+    output: midi.Output | testing.Output,
     *,
     cancel: events.Cancellation | None = None,
-    message_limit: int = 1_048_576,
+    payload_limit: int | str = 1_048_576,
     byte_limit: int | str = 8_388_608,
 ) -> BrowseReport: ...

@@ -7,7 +7,18 @@ from typing import Literal
 
 import pytest
 
-from middy import clip, events, files, messages, smf, translation, ump
+from middy import (
+    clip,
+    events,
+    files,
+    gm,
+    messages,
+    midi1,
+    smf,
+    testing,
+    translation,
+    ump,
+)
 
 
 def song(format: int = 1, division: int = 480) -> bytes:
@@ -111,31 +122,49 @@ def test_incremental_smf_timeline_matches_file_timing_and_finishes_fragments() -
 
 
 def test_incremental_clip_timeline_acquires_clock_and_preserves_leading_time() -> None:
-    data = BytesIO()
-    writer = clip.Writer(data)
-    for m in [
-        ump.DeltaClockstamp(ticks=0),
-        ump.DeltaClockstampTicksPerQuarter(ticks=480),
-        ump.DeltaClockstamp(ticks=0),
-        ump.start_of_clip(),
-        ump.DeltaClockstamp(ticks=480),
-        messages.NoteOn(60, version=2, channel=1),
-        ump.DeltaClockstamp(ticks=0),
-        ump.end_of_clip(),
-    ]:
-        writer.write(m)
-    writer.finish()
+    entries = [
+        clip.Entry(tick=tick, in_sequence=in_sequence, message=message)
+        for tick, in_sequence, message in [
+            (0, False, ump.DeltaClockstamp(ticks=0)),
+            (0, False, ump.DeltaClockstampTicksPerQuarter(ticks=480)),
+            (0, False, ump.DeltaClockstamp(ticks=0)),
+            (0, True, ump.start_of_clip()),
+            (480, True, ump.DeltaClockstamp(ticks=480)),
+            (480, True, messages.NoteOn(60, version=2, group=1, channel=1)),
+            (480, True, ump.DeltaClockstamp(ticks=0)),
+            (480, True, ump.end_of_clip()),
+        ]
+    ]
     timeline = clip.Timeline(stream="incremental")
     assert timeline.clock is None and timeline.origin is None
-    values = [
-        v for e in clip.Reader(BytesIO(data.getvalue())) for v in timeline.feed(e)
-    ]
+    values = [v for e in entries for v in timeline.feed(e)]
     assert timeline.clock is not None and timeline.origin is not None
     assert timeline.origin.clock == timeline.clock
     assert len(values) == 1 and isinstance(values[0], messages.NoteOn)
     assert values[0].timestamp is not None
     assert values[0].timestamp.seconds == events.Rational(numerator=1, denominator=2)
     assert timeline.finish() == []
+    with pytest.raises(ValueError, match="less than the delta"):
+        clip.Entry(tick=1, in_sequence=True, message=ump.DeltaClockstamp(ticks=2))
+
+
+def test_structured_sysex_keeps_timing_in_playback_and_writes_its_wire_bytes() -> None:
+    clock = events.Clock(identity="effect")
+    first = gm.reverb_parameter(device_id=127, parameter=0, value=1).replace(
+        timestamp=events.Timestamp(ticks=100, clock=clock)
+    )
+    last = first.replace(timestamp=events.Timestamp(ticks=140, clock=clock))
+    origin = events.Timestamp(ticks=100, clock=clock)
+    assert events.PlaybackPlan(origin=origin).deadline(last).delay_ns == 40
+    wire = midi1.encode(first)
+    with testing.Output() as output:
+        assert output.send([first, last]).sent_events == 2
+        assert output.clock.deadlines_ns == [0, 40]
+        assert output.drain_packets() == [wire, wire]
+    destination = BytesIO()
+    with files.Writer(destination, format="syx") as writer:
+        writer.write(first)
+    assert destination.getvalue() == wire
 
 
 @pytest.mark.parametrize("mode", ["records", "merged", "timed"])

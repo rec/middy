@@ -64,8 +64,9 @@ pub fn extract(v: &Bound<'_, PyAny>) -> PyResult<model::Record> {
             clock_identity: v.value.2.clone(),
         });
     }
-    if let Ok(v) = crate::event_values::extract(v) {
-        return Ok(model::Record::Event(Box::new(v)));
+    if v.is_instance_of::<crate::messages::Message>() {
+        return crate::event_values::extract_with_profiles(v)
+            .map(|value| model::Record::Event(Box::new(value)));
     }
     if let Ok(v) = v.extract::<PyRef<'_, Gap>>() {
         return Ok(model::Record::Gap {

@@ -419,23 +419,7 @@ fn record_value(record: &Bound<'_, PyAny>) -> PyResult<model::Record> {
     } else if let Ok(entry) = record.extract::<PyRef<'_, crate::files::ClipEntry>>() {
         model::Record::Clip(entry.value.clone())
     } else {
-        match crate::archive::extract(record) {
-            Ok(value) => model::Record::Archive(value),
-            Err(_) if record.is_instance_of::<crate::messages::Message>() => {
-                let wire = crate::messages::encode_message(record)?;
-                if wire.first() != Some(&240) || wire.last() != Some(&247) {
-                    return Err(PyValueError::new_err("expected a structured SysEx message"));
-                }
-                let message = middy::messages::SysEx::new(wire[1..wire.len() - 1].to_vec())
-                    .map_err(|e| PyValueError::new_err(e.to_string()))?;
-                let payload = crate::event_values::with_metadata(
-                    record,
-                    middy::events::Payload::Message(middy::messages::AnyMessage::SysEx(message)),
-                )?;
-                model::Record::Archive(middy::archive::Record::Event(Box::new(payload)))
-            }
-            Err(error) => return Err(error),
-        }
+        model::Record::Archive(crate::archive::extract(record)?)
     };
     Ok(value)
 }

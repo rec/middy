@@ -150,7 +150,7 @@ fn export_event(
     mapping: Option<PyRef<'_, ClockMapping>>,
     #[pyo3(from_py_with=crate::ump::boolean)] allow_loss: bool,
 ) -> PyResult<ExportReport> {
-    let event = crate::event_values::extract(event)?;
+    let event = crate::event_values::extract_with_profiles(event)?;
     let track = track
         .try_into()
         .map_err(|_| pyo3::exceptions::PyValueError::new_err("track exceeds u16"))?;

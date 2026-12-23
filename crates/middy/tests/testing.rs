@@ -27,8 +27,45 @@ fn clock() -> Clock {
     Clock::new("simulation".into(), 1, 1_000_000_000, "manual".into(), None).unwrap()
 }
 #[test]
+fn monitor_rejects_following_input_and_accepts_a_test_stream() {
+    use middy::inspection::{run, Monitor, MonitorOptions};
+    let mut monitor = Monitor::new("s".into(), clock(), MonitorOptions::default()).unwrap();
+    let error = run(
+        &mut monitor,
+        &mut middy::midi::Input::new(),
+        |_| Ok(()),
+        Some(Duration::ZERO),
+        None,
+        false,
+    )
+    .unwrap_err();
+    assert!(error.to_string().contains("single input"));
+
+    let mut source = Input::new("s").unwrap();
+    source
+        .inject(Packet::Bytes(vec![0x90, 60, 100]), clock(), None)
+        .unwrap();
+    let cancel = Cancellation::default();
+    let report = run(
+        &mut monitor,
+        &mut source,
+        |_| {
+            cancel.cancel();
+            Ok(())
+        },
+        Some(Duration::from_secs(1)),
+        Some(&cancel),
+        false,
+    )
+    .unwrap();
+    assert!(report.interrupted);
+    assert_eq!(report.inspection.records(), 1);
+    assert!(!source.snapshot().closed);
+}
+
+#[test]
 fn dropped_new_packets_advance_sequence_and_silence_still_reports_loss() {
-    let mut i = Input::new("s".into(), Encoding::Midi1Bytes, 1, 8, 1024, 64).unwrap();
+    let mut i = Input::with_limits("s".into(), Encoding::Midi1Bytes, 1, 8, 1024, 64).unwrap();
     assert!(i
         .inject(Packet::Bytes(vec![0x90, 60]), clock(), Some(-10))
         .unwrap());
@@ -51,7 +88,7 @@ fn dropped_new_packets_advance_sequence_and_silence_still_reports_loss() {
 }
 #[test]
 fn framing_and_overflow_are_shared_and_each_retained_stage_is_bounded() {
-    let mut i = Input::new("s".into(), Encoding::Midi1Bytes, 8, 1, 128, 64).unwrap();
+    let mut i = Input::with_limits("s".into(), Encoding::Midi1Bytes, 8, 1, 128, 64).unwrap();
     i.inject(
         Packet::Bytes(vec![0x90, 60, 100, 61, 101]),
         clock(),
@@ -77,7 +114,7 @@ fn framing_and_overflow_are_shared_and_each_retained_stage_is_bounded() {
 
 #[test]
 fn polling_preserves_cancelled_input_and_bounds_each_queue_independently() {
-    let mut i = Input::new("s".into(), Encoding::Midi1Bytes, 8, 8, 3, 64).unwrap();
+    let mut i = Input::with_limits("s".into(), Encoding::Midi1Bytes, 8, 8, 3, 64).unwrap();
     assert!(i
         .inject(Packet::Bytes(vec![0xf8; 3]), clock(), None)
         .unwrap());
@@ -126,7 +163,7 @@ fn failure_close_capacity_and_manual_time_are_explicit() {
     c.advance(1).unwrap();
     assert!(c.advance(1).is_err());
     assert_eq!(c.now_ns(), u64::MAX);
-    let mut i = Input::new("s".into(), Encoding::Midi1Bytes, 1, 1, 2, 64).unwrap();
+    let mut i = Input::with_limits("s".into(), Encoding::Midi1Bytes, 1, 1, 2, 64).unwrap();
     assert!(!i
         .inject(Packet::Bytes(vec![0x90, 60, 100]), clock(), None)
         .unwrap());
@@ -191,6 +228,151 @@ fn playback_schedules_notes_and_rest_then_cleans_up_held_notes() {
 }
 
 #[test]
+fn mpe_packets_keep_output_cleanup_in_sync() {
+    let mut output = Output::new();
+    let bend = middy::PitchBend::new()
+        .unwrap()
+        .with_value(100)
+        .unwrap()
+        .with_channel(2)
+        .unwrap();
+    output.send((bend, NoteOn::new(60).unwrap())).unwrap();
+    let note = Note::new(Duration::from_millis(10), 65)
+        .unwrap()
+        .bend(Duration::from_millis(5), 2.0)
+        .unwrap();
+    output.send(note).unwrap();
+    output.send(vec![61u8, 90]).unwrap();
+    output.drain_packets();
+    output.close().unwrap();
+    assert_eq!(output.drain_packets(), [Packet::Bytes(vec![0x80, 60, 0])]);
+}
+
+#[test]
+fn rejected_mpe_attack_does_not_release_a_held_note() {
+    let mut output = Output::new();
+    output.send([0x91u8, 65, 90].repeat(4096)).unwrap();
+    output.drain_packets();
+    let note = Note::new(Duration::from_millis(10), 65)
+        .unwrap()
+        .bend(Duration::from_millis(5), 2.0)
+        .unwrap();
+    let failure = output.send(note).unwrap_err();
+    assert!(failure.to_string().contains("held note limit"));
+    assert!(!output
+        .drain_packets()
+        .contains(&Packet::Bytes(vec![0x81, 65, 0])));
+    output.silence_with([2], 1).unwrap();
+    output.close().unwrap();
+}
+
+#[test]
+fn twelve_playback_arguments_preserve_independent_timing_origins() {
+    let source_clock = clock();
+    let timed = |start| {
+        [start, start + 10].map(|ticks| {
+            middy::TimingClock::new()
+                .unwrap()
+                .with_timestamp(middy::Timestamp {
+                    ticks,
+                    clock: source_clock.clone(),
+                })
+                .unwrap()
+        })
+    };
+    let rest = Rest::new(Duration::from_nanos(5));
+    let message = middy::TimingClock::new().unwrap();
+    let mut output = Output::new();
+    let report = output
+        .send((
+            timed(100),
+            rest,
+            message.clone(),
+            timed(1),
+            rest,
+            message.clone(),
+            timed(1000),
+            rest,
+            message.clone(),
+            timed(0),
+            rest,
+            message,
+        ))
+        .unwrap();
+    assert_eq!(report.sent_events, 12);
+    assert_eq!(
+        output.clock().deadlines_ns(),
+        [0, 10, 15, 15, 15, 25, 30, 30, 30, 40, 45, 45, 45, 55, 60, 60],
+    );
+}
+
+#[test]
+fn timed_playback_preserves_the_reason_it_stopped() {
+    use middy::{archive::Record, events::StreamDiagnostic, events::StreamDiagnosticKind};
+
+    let message: middy::events::Payload = middy::TimingClock::new()
+        .unwrap()
+        .with_timestamp(middy::Timestamp {
+            ticks: 0,
+            clock: clock(),
+        })
+        .unwrap()
+        .into();
+    for (barrier, reason) in [
+        (
+            Record::Gap {
+                stream: "s".into(),
+                lost: 2,
+                reason: "overflow".into(),
+            },
+            "input loss",
+        ),
+        (
+            Record::Discontinuity {
+                stream: "s".into(),
+                reason: "restart".into(),
+            },
+            "a discontinuity",
+        ),
+        (
+            Record::Opaque {
+                kind: 99,
+                data: vec![],
+            },
+            "an unknown archive record",
+        ),
+    ] {
+        let mut output = Output::new();
+        let failure = output
+            .send([Record::Event(Box::new(message.clone())), barrier])
+            .unwrap_err();
+        assert!(failure.to_string().contains(reason));
+        assert_eq!(failure.report.sent_events, 1);
+        assert_eq!(output.drain_packets(), [Packet::Bytes(vec![0xf8])]);
+    }
+
+    let mut output = Output::new();
+    let diagnostic = StreamDiagnostic {
+        stream: "s".into(),
+        packet: 0,
+        kind: StreamDiagnosticKind::Loss,
+        lost: 2,
+        reason: "overflow".into(),
+    };
+    let failure = output
+        .send([
+            Ok(Item::Message(Box::new(message))),
+            Ok(Item::Diagnostic(diagnostic)),
+        ])
+        .unwrap_err();
+    assert!(failure
+        .to_string()
+        .contains("s: Loss at packet 0 (lost 2): overflow"));
+    assert_eq!(failure.report.sent_events, 1);
+    assert_eq!(output.drain_packets(), [Packet::Bytes(vec![0xf8])]);
+}
+
+#[test]
 fn untimed_batch_checks_absolute_deadline_before_sending() {
     let time = ManualClock::new(u64::MAX - 1);
     let mut output = Output::new().with_clock(time.clone());
@@ -224,6 +406,26 @@ fn with_gap_rejects_timestamped_items_before_sending() {
         .to_string()
         .contains("with_gap requires untimestamped items"));
     assert!(output.drain_packets().is_empty());
+}
+
+#[test]
+fn with_gap_schedules_beats_at_the_output_tempo() {
+    let mut output = Output::new().with_bpm(120).unwrap();
+    let messages = [
+        middy::TimingClock::new().unwrap(),
+        middy::TimingClock::new().unwrap(),
+    ];
+    let report = output
+        .send(middy::events::with_gap(
+            messages,
+            middy::messages::Beats::from(1),
+        ))
+        .unwrap();
+    assert_eq!(report.sent_events, 2);
+    assert_eq!(
+        output.clock().deadlines_ns(),
+        [0, 500_000_000, 1_000_000_000]
+    );
 }
 
 #[test]
@@ -381,7 +583,7 @@ fn silence_addresses_explicit_ump_group_and_channels() {
 
 #[test]
 fn loss_diagnostics_precede_later_messages_even_with_a_tiny_byte_limit() {
-    let mut i = Input::new("s".into(), Encoding::Midi1Bytes, 4, 8, 4, 64).unwrap();
+    let mut i = Input::with_limits("s".into(), Encoding::Midi1Bytes, 4, 8, 4, 64).unwrap();
     i.inject(Packet::Bytes(vec![0xf8]), clock(), None).unwrap();
     i.lose(1).unwrap();
     assert!(matches!(i.receive(None).unwrap(), Some(Item::Message(_))));
@@ -398,7 +600,7 @@ fn loss_diagnostics_precede_later_messages_even_with_a_tiny_byte_limit() {
 
 #[test]
 fn running_status_can_exceed_the_decoded_byte_limit() {
-    let mut i = Input::new("s".into(), Encoding::Midi1Bytes, 4, 8, 5, 64).unwrap();
+    let mut i = Input::with_limits("s".into(), Encoding::Midi1Bytes, 4, 8, 5, 64).unwrap();
     assert!(i
         .inject(Packet::Bytes(vec![0x90, 60, 100, 61, 101]), clock(), None)
         .unwrap());

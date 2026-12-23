@@ -37,3 +37,8 @@ class ReceiveQueue(Queue[T]):
         item = super()._get()
         self.payload_bytes -= self.size_of(item)
         return item
+
+    def wait_for_item(self, timeout: float) -> None:
+        with self.not_empty:
+            if not self._qsize():
+                self.not_empty.wait(timeout)

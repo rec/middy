@@ -52,7 +52,7 @@ impl Input {
         #[pyo3(from_py_with=crate::units::bytes)] sysex_limit: usize,
     ) -> PyResult<Self> {
         Ok(Self {
-            value: testing::Input::new(
+            value: testing::Input::with_limits(
                 stream,
                 encoding.native(),
                 packet_limit,
@@ -241,9 +241,13 @@ impl PacketOutput {
             .send_mpe(&payload, &wire, start, end, self.encoding.native())
             .map_err(|e| crate::errors::midi_error(&e))
     }
-    fn finish_mpe(&mut self) -> PyResult<()> {
+    #[pyo3(signature=(state))]
+    fn finish_mpe(
+        &mut self,
+        mut state: Option<PyRefMut<'_, crate::output::OutputState>>,
+    ) -> PyResult<()> {
         self.sender
-            .finish_mpe()
+            .finish_mpe(state.as_deref_mut().map(|state| &mut state.value))
             .map_err(|e| crate::errors::midi_error(&e))
     }
     #[pyo3(signature=(*,accepted=false,reason="simulated send failure"))]
@@ -274,7 +278,7 @@ impl PacketOutput {
             .collect()
     }
     fn close(&mut self) -> PyResult<()> {
-        let result = self.finish_mpe();
+        let result = self.finish_mpe(None);
         self.sender.test_sink().close();
         result
     }

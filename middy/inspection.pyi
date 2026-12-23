@@ -4,11 +4,11 @@ from collections.abc import Callable
 from os import PathLike
 from typing import BinaryIO, Literal
 
-from . import archive, events, messages, metrics, midi, notes, smf
+from . import archive, events, messages, metrics, midi, notes, smf, testing
 
 def run(
     monitor: Monitor,
-    receiver: midi.Input,
+    receiver: midi.Input | testing.Input,
     *,
     callback: Callable[[MonitorEntry], None] | None = None,
     duration: float | str | None = None,

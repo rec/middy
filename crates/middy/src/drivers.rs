@@ -4,12 +4,28 @@ use std::time::Duration;
 
 pub trait Receiver {
     fn receive(&mut self, timeout: Duration) -> midi::Result<Option<Item>>;
-    fn check(&self) -> midi::Result<()>;
+    fn check_monitor(&self) -> midi::Result<()>;
+    fn check(&self) -> midi::Result<()> {
+        self.check_monitor()?;
+        if self.dropped_packets()? != 0 {
+            return Err(std::io::Error::other(InputLoss).into());
+        }
+        Ok(())
+    }
     fn dropped_packets(&self) -> midi::Result<u64> {
         Ok(0)
     }
-    fn check_monitor(&self) -> midi::Result<()> {
-        self.check()
+    fn follows_ports(&self) -> bool {
+        false
+    }
+}
+
+pub trait StreamReceiver: Receiver {
+    fn input_stream(&mut self) -> midi::Result<&str>;
+}
+impl StreamReceiver for midi::Input {
+    fn input_stream(&mut self) -> midi::Result<&str> {
+        self.stream()
     }
 }
 impl Receiver for midi::Input {
@@ -22,14 +38,8 @@ impl Receiver for midi::Input {
     fn receive(&mut self, timeout: Duration) -> midi::Result<Option<Item>> {
         self.receive(Some(timeout), None)
     }
-    fn check(&self) -> midi::Result<()> {
-        self.check_health()?;
-        if self.dropped_packets() != 0 {
-            return Err(midi::Error::Transport(crate::transport::Error::Resource(
-                "input packet loss reported by transport counter".into(),
-            )));
-        }
-        Ok(())
+    fn follows_ports(&self) -> bool {
+        self.follows_ports()
     }
 }
 pub trait Sender {
@@ -42,15 +52,25 @@ pub trait Sender {
 }
 impl Sender for midi::Output {
     fn send(&mut self, message: Payload) -> midi::Result<()> {
-        let report = self.send(message).map_err(|e| match e.cause {
-            crate::playback::Cause::Send(e) | crate::playback::Cause::Cleanup { error: e, .. } => e,
-            crate::playback::Cause::Source(e) => e.into(),
-        })?;
-        if report.cancelled {
-            Err(midi::Error::Cancelled)
-        } else {
-            Ok(())
-        }
+        sent(self.send(message))
+    }
+}
+impl Sender for crate::testing::Output {
+    fn send(&mut self, message: Payload) -> midi::Result<()> {
+        sent(self.send(message))
+    }
+}
+fn sent(
+    result: Result<crate::events::PlaybackReport, crate::events::PlaybackError<midi::Error>>,
+) -> midi::Result<()> {
+    let report = result.map_err(|e| match e.cause {
+        crate::playback::Cause::Send(e) | crate::playback::Cause::Cleanup { error: e, .. } => e,
+        crate::playback::Cause::Source(e) => e.into(),
+    })?;
+    if report.cancelled {
+        Err(midi::Error::Cancelled)
+    } else {
+        Ok(())
     }
 }
 pub(crate) fn remaining(clock: &mut impl PlaybackClock, deadline: u64) -> Duration {
@@ -63,12 +83,16 @@ pub(crate) fn interrupted(error: &midi::Error) -> bool {
     matches!(error, midi::Error::Cancelled)
         || matches!(error, midi::Error::Io(e) if e.kind() == std::io::ErrorKind::Interrupted)
 }
+#[derive(Debug)]
+struct InputLoss;
+impl std::fmt::Display for InputLoss {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("input packet loss reported by transport counter")
+    }
+}
+impl std::error::Error for InputLoss {}
 pub(crate) fn input_loss(error: &midi::Error) -> bool {
-    matches!(
-        error,
-        midi::Error::Transport(crate::transport::Error::Resource(reason))
-            if reason == "input packet loss reported by transport counter"
-    )
+    matches!(error, midi::Error::Io(e) if e.get_ref().is_some_and(|cause| cause.is::<InputLoss>()))
 }
 
 #[cfg(test)]
@@ -108,7 +132,7 @@ pub(crate) mod tests {
                 .set(self.clock.0.get() + timeout.as_nanos() as u64);
             Ok(None)
         }
-        fn check(&self) -> midi::Result<()> {
+        fn check_monitor(&self) -> midi::Result<()> {
             if self.lost {
                 Err(midi::Error::Transport(crate::transport::Error::Resource(
                     "known loss".into(),

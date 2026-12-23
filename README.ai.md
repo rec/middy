@@ -93,6 +93,9 @@ the new file has finished successfully.
 ## Playback failures
 
 Use `Rest` for a delay in a sequence. Bare numbers and strings are rejected.
+Use `with_gap` to wait after each item in an untimestamped iterable. A gap
+in beats uses the output's tempo, for example `with_gap(values, "1 beat")`
+in Python or `with_gap(values, Beats::from(1))` in Rust.
 Both languages report the number of successfully sent events even when a
 later send fails. A device may have received the event that caused the error.
 
@@ -122,6 +125,9 @@ mappings=mappings)` or pass Rust's `PlaybackOptions` with
 `output.send_with(records, &options)`. Without a known relationship, replay each source separately.
 Playback checks records as it goes. Verify the whole capture first if a late
 clock mismatch or damaged trailer must prevent any output.
+Archive gaps, discontinuities, unknown records and live stream diagnostics stop
+playback and report the reason. Pass each source as a separate argument in
+Python or group up to twelve sources in a Rust tuple to preserve its timing.
 
 ## Ownership, isolation and failures
 

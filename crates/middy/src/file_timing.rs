@@ -219,12 +219,14 @@ impl ClipTimeline {
         })
     }
     pub fn feed(&mut self, entry: &clip::Entry) -> io::Result<Vec<live::Item>> {
+        let message = entry.message();
+        let in_sequence = entry.in_sequence();
         let index = self.index;
         self.index = self
             .index
             .checked_add(1)
             .ok_or_else(|| invalid(0, "file index exhausted"))?;
-        if let Payload::Ump(PacketValue::DeltaClockstampTicksPerQuarter(v)) = &entry.message {
+        if let Payload::Ump(PacketValue::DeltaClockstampTicksPerQuarter(v)) = message {
             if self.clock.is_some() {
                 return Err(invalid(0, "duplicate file clock"));
             }
@@ -241,13 +243,13 @@ impl ClipTimeline {
             self.decoder = Some(decoder);
         }
         let Some(clock) = self.clock.as_ref() else {
-            if matches!(entry.message, Payload::Ump(PacketValue::DeltaClockstamp(_))) {
+            if matches!(message, Payload::Ump(PacketValue::DeltaClockstamp(_))) {
                 return Ok(vec![]);
             }
             return Err(invalid(0,"profile-tag configuration needs explicit MIDI-CI handling before timeline conversion"));
         };
         let tick = entry
-            .tick
+            .tick()
             .ok_or_else(|| invalid(0, "clip entry has no clockstamp"))?;
         if tick < self.tick {
             return Err(invalid(0, "clip time regressed"));
@@ -258,11 +260,11 @@ impl ClipTimeline {
             .ok_or_else(|| invalid(0, "clip time overflow"))?;
         self.tick = tick;
         let file_only = matches!(
-            entry.message,
+            message,
             Payload::Ump(PacketValue::DeltaClockstamp(_))
                 | Payload::Ump(PacketValue::DeltaClockstampTicksPerQuarter(_))
-        ) || matches!(&entry.message,Payload::Ump(PacketValue::Stream(v))if matches!(v.status(),32|33));
-        let tempo = if let Payload::Ump(PacketValue::FlexData(f)) = &entry.message {
+        ) || matches!(message,Payload::Ump(PacketValue::Stream(v))if matches!(v.status(),32|33));
+        let tempo = if let Payload::Ump(PacketValue::FlexData(f)) = message {
             if f.status_bank() == 0 && f.status() == 0 {
                 Some(f.data()[0])
             } else {
@@ -271,8 +273,8 @@ impl ClipTimeline {
         } else {
             None
         };
-        let signature = matches!(&entry.message,Payload::Ump(PacketValue::FlexData(f))if f.status_bank()==0&&f.status()==1);
-        if !entry.in_sequence
+        let signature = matches!(message,Payload::Ump(PacketValue::FlexData(f))if f.status_bank()==0&&f.status()==1);
+        if !in_sequence
             && !file_only
             && !self.include_configuration
             && tempo.is_none()
@@ -283,13 +285,13 @@ impl ClipTimeline {
                 "clip configuration needs include_configuration=True or explicit handling",
             ));
         }
-        let suppress = file_only || !entry.in_sequence && !self.include_configuration;
+        let suppress = file_only || !in_sequence && !self.include_configuration;
         let timestamp = self
             .elapsed
             .try_into()
             .map_err(|_| invalid(0, "exact clip time exceeds signed 64-bit clock range"))?;
         if !self.include_configuration
-            && matches!(&entry.message,Payload::Ump(PacketValue::Stream(v))if v.status()==32)
+            && matches!(message,Payload::Ump(PacketValue::Stream(v))if v.status()==32)
         {
             self.origin_ticks = Some(timestamp);
         }
@@ -301,7 +303,7 @@ impl ClipTimeline {
                 &Packet::Ump(if suppress {
                     vec![]
                 } else {
-                    entry.message.encode_words()?
+                    message.encode_words()?
                 }),
                 clock,
                 Some(timestamp),

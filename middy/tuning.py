@@ -12,7 +12,7 @@ from . import _core, events, tuning
 if TYPE_CHECKING:
     from ufor.tuning import Tuning
 
-    from . import midi
+    from . import midi, testing
 
 _core.populate_tuning(sys.modules[__name__])
 
@@ -73,8 +73,8 @@ def convert(source: Tuning, note: int) -> tuning.NoteTuning:
 
 def query(
     query: tuning.Query,
-    receiver: midi.Input,
-    output: midi.Output,
+    receiver: midi.Input | testing.Input,
+    output: midi.Output | testing.Output,
     *,
     cancel: events.Cancellation | None = None,
 ) -> tuning.QueryReport:

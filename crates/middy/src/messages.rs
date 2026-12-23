@@ -1120,6 +1120,14 @@ impl SysEx {
         Self::from_slice(&data)
     }
 
+    #[doc(hidden)]
+    pub fn from_wire(wire: &[u8]) -> Result<Self, ValueError> {
+        match wire {
+            [0xf0, data @ .., 0xf7] => Self::from_slice(data),
+            _ => Err(ValueError("expected a complete SysEx message".into())),
+        }
+    }
+
     pub(crate) fn from_slice(data: &[u8]) -> Result<Self, ValueError> {
         if !data.is_ascii() {
             return Err(ValueError("SysEx payload bytes must be in 0..=127".into()));

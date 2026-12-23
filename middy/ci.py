@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 from . import _core, ci, events, messages
 
 if TYPE_CHECKING:
-    from . import midi
+    from . import midi, testing
 
 _core.populate_ci(sys.modules[__name__])
 
@@ -18,11 +18,11 @@ del sys, messages
 
 def browse(
     browser: ci.Browser,
-    receiver: midi.Input,
-    output: midi.Output,
+    receiver: midi.Input | testing.Input,
+    output: midi.Output | testing.Output,
     *,
     cancel: events.Cancellation | None = None,
-    message_limit: int = 1_048_576,
+    payload_limit: int | str = 1_048_576,
     byte_limit: int | str = 8_388_608,
 ) -> ci.BrowseReport:
     """Run a fresh browser; callers own connections and serialize all access.
@@ -36,6 +36,6 @@ def browse(
         output,
         events.Cancellation() if cancel is None else cancel,
         monotonic_ns,
-        message_limit,
+        payload_limit,
         byte_limit,
     )
