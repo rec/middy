@@ -294,11 +294,11 @@ hosts, with no separate project milestone or required model. The
 inventory, device-free builds, authorized software loopback and physical tests.
 
 ```sh
-uv run --frozen pytest --ignore=test/test_public_symbols.py
+uv run --frozen --all-extras pytest --ignore=test/test_public_symbols.py
 uv run --frozen python -m pytest -n 0 test/test_public_symbols.py
 uv run --frozen ruff check --select B,E,F,I middy test
 uv run --frozen ruff format --check middy test
-uv run --frozen ty check middy test
+uv run --frozen --all-extras ty check middy test
 cargo fmt --all --check
 cargo test --locked --workspace --exclude middy-python
 PYO3_PYTHON="$PWD/.venv/bin/python" PYTHONPATH="$PWD/.venv/lib/python3.13/site-packages" \

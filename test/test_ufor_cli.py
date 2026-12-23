@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 pytest.importorskip("tyro", reason="install middy[cli]")
+pytest.importorskip("ufor", reason="install middy[ufor]")
 
 from ufor.tuning import Computed, FrequencyTable, Tuning
 

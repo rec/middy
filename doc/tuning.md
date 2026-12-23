@@ -3,8 +3,12 @@
 Use a synth that accepts MIDI Tuning Standard bulk dumps and supports
 leaving keys unchanged. Set its device ID to 0.
 
-This file tunes keys 69, 70 and 71 to 440, 660 and 880 Hz. The ratios are
-relative to key 69. All other keys keep their pitches.
+Install the uFor extra with `python -m pip install "middy[ufor]"` to run the
+example or use `middy ufor-export`. Middy's MIDI Tuning Standard types and
+SysEx operations also work with the base installation.
+
+This example creates a file that tunes keys 69, 70 and 71 to 440, 660 and 880 Hz.
+The ratios are relative to key 69. All other keys keep their pitches.
 
 ```python
 import middy as md

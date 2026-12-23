@@ -106,32 +106,25 @@ def test_wheels_include_typed_api_and_matching_version_metadata() -> None:
                 "tyro",
                 "reccy",
             }
-            assert set(metadata.get_all("Provides-Extra", [])) == {"cli"}
+            assert set(metadata.get_all("Provides-Extra", [])) == {"cli", "ufor"}
             ufor = next(r for r in requirements if r.name == "ufor")
-            assert ufor.marker is None
             assert str(ufor.specifier) == ">=0.4.0"
             for python in ["3.11", "3.13", "3.15"]:
-                environment = {
-                    "extra": "",
-                    "python_version": python,
-                    "python_full_version": f"{python}.0",
-                }
-                assert {
-                    r.name
-                    for r in requirements
-                    if r.marker is None or r.marker.evaluate(environment)
-                } == {"pydantic", "reccy", "ufor"}
-                for r in requirements:
-                    assert (
-                        r.marker is None
-                        or r.marker.evaluate(
-                            {
-                                "extra": "cli",
-                                "python_version": python,
-                                "python_full_version": f"{python}.0",
-                            }
-                        )
-                    ) == (r.name in {"tyro", "pydantic", "reccy", "ufor"})
+                for extra, optional in [
+                    ("", set()),
+                    ("cli", {"tyro"}),
+                    ("ufor", {"ufor"}),
+                ]:
+                    environment = {
+                        "extra": extra,
+                        "python_version": python,
+                        "python_full_version": f"{python}.0",
+                    }
+                    assert {
+                        r.name
+                        for r in requirements
+                        if r.marker is None or r.marker.evaluate(environment)
+                    } == {"pydantic", "reccy"} | optional
             assert metadata["License-Expression"] == "MIT"
             notices = (
                 "LICENSE",
