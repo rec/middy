@@ -44,23 +44,28 @@ with md.Reader("original.middy") as reader:
 ```
 
 In Rust use `middy::write(middy::Reader::open("original.middy")?, "copy.middy", false)?`.
-A recovery reader stops at the last verified record. Python checks a reader
-passed directly to `md.write`, but a generic iterator or list loses the
-reader's failure status. Never pass a recovering Rust iterator straight to
-`write`. To salvage a prefix, inspect the reader after iteration and mark the
-new archive incomplete.
+A reader yields verified records up to the first error. `write` propagates
+that error and abandons the copy. To salvage the verified prefix, write the
+records as you read them and mark the new archive incomplete if reading fails.
 
 ```python
-with md.Reader("damaged.middy", recover=True) as reader, md.Writer("salvage.middy") as writer:
-    for record in reader:
+with md.Reader("damaged.middy") as reader, md.Writer("salvage.middy") as writer:
+    while True:
+        try:
+            record = next(reader)
+        except StopIteration:
+            break
+        except OSError:
+            if reader.problem is None:
+                raise
+            writer.finish(complete=False, reason=reader.problem)
+            break
         writer.write(record)
-    if reader.problem:
-        writer.finish(complete=False, reason=reader.problem)
 ```
 
-In Rust iterate with `reader.by_ref()` and use
-`writer.finish_with_status(false, reason)?` when `reader.problem()` returns
-`Some(reason)`. The [archive format](crates/middy/tests/fixtures/archive-format.md) distinguishes
+In Rust, match on each result from the reader. Write each `Ok(record)` and
+call `writer.finish_with_status(false, &error.to_string())?` on the first
+`Err(error)`. The [archive format](crates/middy/tests/fixtures/archive-format.md) distinguishes
 structural completion from recorded gaps.
 
 Python readers let you correct invalid merge or timing options before reading.
@@ -71,8 +76,8 @@ Once a view takes the cursor, reopen the file if seeking or decoding fails.
 Each followed port can have its own clock. Choose a common playback origin
 and map each other clock to that origin's clock using known rates and offsets.
 Pass [ClockMapping](middy/events.pyi) values in `output.send(records, origin=origin,
-mappings=mappings)` or set Rust's `PlaybackOptions.mappings` through
-`with_playback`. Without a known relationship, replay each source separately.
+mappings=mappings)` or pass Rust's `PlaybackOptions` with
+`output.send_with(records, &options)`. Without a known relationship, replay each source separately.
 Playback checks records as it goes. Verify the whole capture first if a late
 clock mismatch or damaged trailer must prevent any output.
 

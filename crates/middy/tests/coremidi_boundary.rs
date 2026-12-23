@@ -121,7 +121,7 @@ fn high_level_callbacks_are_serial_guard_blocking_io_and_drain_on_close() {
     let mut count = 0;
     let mut input = midi::Input::new()
         .with_callback(move |item| {
-            let InputItem::Message(_) = item.unwrap() else {
+            let InputItem::Message(_) = item else {
                 return;
             };
             count += 1;
@@ -176,7 +176,6 @@ fn attached_recording_with_callbacks_retains_activity_and_marks_panics_incomplet
         let (sent, received) = mpsc::channel();
         let mut input = midi::Input::new()
             .with_callback(move |item| {
-                let item = item.unwrap();
                 let message = matches!(item, InputItem::Message(_));
                 sent.send(item).unwrap();
                 assert!(!(panic && message), "intentional recording callback panic");
@@ -212,11 +211,10 @@ fn attached_recording_with_callbacks_retains_activity_and_marks_panics_incomplet
         let activity = input.last_message_time().unwrap();
         assert!(activity >= start);
         assert_eq!(input.last_message_time(), Some(activity));
-        let records =
-            archive::Reader::new(std::fs::File::open(&path).unwrap(), 1_048_576, true, false)
-                .unwrap()
-                .collect::<std::io::Result<Vec<_>>>()
-                .unwrap();
+        let mut reader =
+            archive::Reader::new(std::fs::File::open(&path).unwrap(), 1_048_576, false).unwrap();
+        let records: Vec<_> = reader.by_ref().map_while(Result::ok).collect();
+        assert_eq!(reader.complete, !panic);
         assert_eq!(
             records
                 .iter()
@@ -239,7 +237,7 @@ fn high_level_raw_callback_panics_stop_delivery_and_remain_observable() {
         .raw()
         .unwrap()
         .with_callback(move |item| {
-            let InputItem::Message(packet) = item.unwrap() else {
+            let InputItem::Message(packet) = item else {
                 panic!("packet expected")
             };
             sender.send(packet.packet).unwrap();
@@ -308,33 +306,25 @@ fn high_level_callbacks_report_native_loss_during_silence_and_close_failure() {
     let endpoint = u32::try_from(port.backend_id()).unwrap();
     let output = output.connect(&port).unwrap();
     output.send(&Packet::Bytes(vec![0x90, 60, 90])).unwrap();
-    let InputItem::Diagnostic(loss) = receiver
-        .recv_timeout(Duration::from_secs(2))
-        .unwrap()
-        .unwrap()
-    else {
+    let InputItem::Diagnostic(loss) = receiver.recv_timeout(Duration::from_secs(2)).unwrap() else {
         panic!("loss expected")
     };
     assert_eq!(loss.lost, 1);
     fail_disposal(endpoint);
     let close_error = input.close().unwrap_err();
     assert!(input.closed());
-    let delivered = receiver
-        .recv_timeout(Duration::from_secs(1))
-        .unwrap()
-        .unwrap_err();
+    assert!(matches!(
+        receiver.try_recv(),
+        Err(mpsc::TryRecvError::Disconnected)
+    ));
     let failure = input.failure().unwrap();
     assert!(matches!(
         failure.as_ref(),
         midi::Error::Transport(Error::Native(_))
     ));
-    let midi::Error::Shared(delivered) = delivered else {
-        panic!("shared error expected")
-    };
     let midi::Error::Shared(closed) = close_error else {
         panic!("shared error expected")
     };
-    assert!(Arc::ptr_eq(&failure, &delivered));
     assert!(Arc::ptr_eq(&failure, &closed));
     assert!(input.check_health().is_err());
     assert_eq!(input.dropped_packets(), 1);

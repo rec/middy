@@ -4,15 +4,20 @@ use crate::{midi, topology, transport};
 pub struct Poller {
     encoding: transport::Encoding,
     backend: Option<transport::Backend>,
+    run_in_subprocess: bool,
+    subprocess_options: midi::SubprocessOptions,
     state: PollState,
     input: Option<transport::Input>,
     output: Option<transport::Output>,
 }
 impl Poller {
+    /// Create a lazy poller that scans in subprocesses by default.
     pub fn new(encoding: transport::Encoding) -> midi::Result<Self> {
         Ok(Self {
             encoding,
             backend: None,
+            run_in_subprocess: true,
+            subprocess_options: Default::default(),
             state: PollState::new(256, 128, 128)?,
             input: None,
             output: None,
@@ -21,6 +26,19 @@ impl Poller {
     pub fn with_backend(mut self, backend: transport::Backend) -> midi::Result<Self> {
         self.configure()?;
         self.backend = Some(backend);
+        Ok(self)
+    }
+    pub fn with_run_in_subprocess(mut self, enabled: bool) -> midi::Result<Self> {
+        self.configure()?;
+        self.run_in_subprocess = enabled;
+        Ok(self)
+    }
+    pub fn with_subprocess_options(
+        mut self,
+        options: midi::SubprocessOptions,
+    ) -> midi::Result<Self> {
+        self.configure()?;
+        self.subprocess_options = options;
         Ok(self)
     }
     pub fn with_limits(
@@ -39,26 +57,39 @@ impl Poller {
         }
         let encoding = self.encoding;
         let backend = self.backend;
+        let worker = self.run_in_subprocess.then_some(&self.subprocess_options);
         let input = &mut self.input;
         let output = &mut self.output;
         let result = self.state.scan(|direction| {
             let ports = if direction == "input" {
                 if input.is_none() {
+                    let options = transport::InputOptions {
+                        encoding,
+                        backend,
+                        ..Default::default()
+                    };
                     *input = Some(
-                        transport::Input::new(transport::InputOptions {
-                            encoding,
-                            backend,
-                            ..Default::default()
-                        })
+                        match worker {
+                            Some(worker) => {
+                                transport::Input::new_subprocess(options, worker.clone())
+                            }
+                            None => transport::Input::new(options),
+                        }
                         .map_err(midi::Error::Init)?,
                     );
                 }
                 input.as_ref().expect("initialized input").ports()
             } else {
                 if output.is_none() {
+                    let options = transport::OutputOptions { encoding, backend };
                     *output = Some(
-                        transport::Output::new(transport::OutputOptions { encoding, backend })
-                            .map_err(midi::Error::Init)?,
+                        match worker {
+                            Some(worker) => {
+                                transport::Output::new_subprocess(options, worker.clone())
+                            }
+                            None => transport::Output::new(options),
+                        }
+                        .map_err(midi::Error::Init)?,
                     );
                 }
                 output.as_ref().expect("initialized output").ports()

@@ -155,7 +155,6 @@ impl<R: Read> Records<R> {
             Format::Archive => Self::Archive(archive::Reader::new(
                 source,
                 o.payload_limit,
-                false,
                 o.preserve_unknown,
             )?),
             Format::Smf => Self::Smf(smf::Reader::new(source, o.payload_limit)?),

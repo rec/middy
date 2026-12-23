@@ -185,7 +185,7 @@ fn notes_tuning_and_timecode_use_existing_decoders() {
         .unwrap()
         .with_group(2)
         .unwrap();
-    for packet in middy::ump::packetize_sysex7(&sysex).unwrap() {
+    for packet in middy::ump::packetize_sysex7(&sysex, None).unwrap() {
         cache
             .feed(
                 &Payload::Ump(middy::ump::PacketValue::SysEx7(packet)),

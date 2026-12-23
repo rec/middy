@@ -1751,7 +1751,7 @@ pub fn browse_with(
                 let wire = action.message.encode()?;
                 let raw = SysEx::new(wire[1..wire.len() - 1].to_vec())?;
                 let packets = if let Some(group) = route.group() {
-                    ump::packetize_sysex7(&raw.clone().with_group(group.into())?)?
+                    ump::packetize_sysex7(&raw.clone().with_group(group.into())?, Some(usize::MAX))?
                         .into_iter()
                         .map(|p| Payload::Ump(PacketValue::SysEx7(p)))
                         .collect::<Vec<_>>()

@@ -98,7 +98,7 @@ fn decoded_messages_share_declared_source_and_clock_descriptions() {
         writer.write(record).unwrap();
     }
     writer.finish(true, "").unwrap();
-    let decoded = archive::Reader::new(bytes.as_slice(), 1024, false, false)
+    let decoded = archive::Reader::new(bytes.as_slice(), 1024, false)
         .unwrap()
         .collect::<io::Result<Vec<_>>>()
         .unwrap();
@@ -121,7 +121,7 @@ fn decoded_messages_share_declared_source_and_clock_descriptions() {
 fn archive_integrity_order_exact_time_and_verified_recovery() {
     assert_eq!(archive::crc32(b"123456789"), 0xcbf43926);
     let b = saved();
-    let mut r = archive::Reader::new(Cursor::new(&b), 1024, false, true).unwrap();
+    let mut r = archive::Reader::new(Cursor::new(&b), 1024, true).unwrap();
     assert_eq!(
         r.by_ref().collect::<io::Result<Vec<_>>>().unwrap(),
         records()
@@ -129,36 +129,33 @@ fn archive_integrity_order_exact_time_and_verified_recovery() {
     assert!(r.complete);
     assert!(r.problem.is_none());
     for cut in 12..b.len() {
-        let mut r = archive::Reader::new(Cursor::new(&b[..cut]), 1024, true, true).unwrap();
-        let prefix = r.by_ref().collect::<io::Result<Vec<_>>>().unwrap();
+        let mut r = archive::Reader::new(Cursor::new(&b[..cut]), 1024, true).unwrap();
+        let prefix: Vec<_> = r.by_ref().map_while(Result::ok).collect();
         assert!(prefix.len() <= records().len());
         assert!(!r.complete && r.problem.is_some());
-        assert!(
-            archive::Reader::new(Cursor::new(&b[..cut]), 1024, false, true)
-                .unwrap()
-                .collect::<io::Result<Vec<_>>>()
-                .is_err()
-        );
+        assert!(archive::Reader::new(Cursor::new(&b[..cut]), 1024, true)
+            .unwrap()
+            .collect::<io::Result<Vec<_>>>()
+            .is_err());
     }
     let mut corrupt = b.clone();
     corrupt[20] ^= 1;
-    let mut r = archive::Reader::new(Cursor::new(corrupt), 1024, true, true).unwrap();
+    let mut r = archive::Reader::new(Cursor::new(corrupt), 1024, true).unwrap();
+    assert!(r.next().unwrap().is_err());
     assert!(r.next().is_none());
     assert!(r.problem.as_ref().unwrap().contains("CRC"));
-    assert!(archive::Reader::new(Cursor::new(&b), 2, false, true)
+    assert!(archive::Reader::new(Cursor::new(&b), 2, true)
         .unwrap()
         .next()
         .unwrap()
         .is_err());
     let mut oversized = archive::MAGIC.to_vec();
     oversized.extend(u32::MAX.to_be_bytes());
-    assert!(
-        archive::Reader::new(Cursor::new(oversized), 1024, false, true)
-            .unwrap()
-            .next()
-            .unwrap()
-            .is_err()
-    );
+    assert!(archive::Reader::new(Cursor::new(oversized), 1024, true)
+        .unwrap()
+        .next()
+        .unwrap()
+        .is_err());
 }
 #[test]
 fn archive_declared_identity_completion_and_future_records_are_explicit() {
@@ -170,15 +167,15 @@ fn archive_declared_identity_completion_and_future_records_are_explicit() {
         }
         w.finish(false, "lost input").unwrap();
     }
-    let mut r = archive::Reader::new(Cursor::new(&b), 1024, true, false).unwrap();
-    assert_eq!(r.by_ref().count(), 3);
+    let mut r = archive::Reader::new(Cursor::new(&b), 1024, false).unwrap();
+    assert_eq!(r.by_ref().map_while(Result::ok).count(), 3);
     assert!(!r.complete);
     assert!(r.problem.as_ref().unwrap().contains("lost input"));
     let mut w = archive::Writer::new(vec![], 1024).unwrap();
     assert!(w.write(&records().remove(2)).is_err());
     assert!(w.finish(true, "").is_err());
     let b = saved();
-    assert!(archive::Reader::new(Cursor::new(b), 1024, false, false)
+    assert!(archive::Reader::new(Cursor::new(b), 1024, false)
         .unwrap()
         .collect::<io::Result<Vec<_>>>()
         .is_err());
@@ -231,15 +228,12 @@ fn independent_v2_vectors_validate_future_headers_and_preserve_exact_bytes() {
             .step_by(2)
             .map(|i| u8::from_str_radix(&encoded[i..i + 2], 16).unwrap())
             .collect();
-        let mut reader = archive::Reader::new(Cursor::new(&bytes), 4096, false, true).unwrap();
+        let mut reader = archive::Reader::new(Cursor::new(&bytes), 4096, true).unwrap();
         let result = reader.by_ref().collect::<io::Result<Vec<_>>>();
         if expected != "valid" {
             assert!(result.unwrap_err().to_string().contains(expected), "{name}");
             assert!(!reader.complete);
-            let mut recovery = archive::Reader::new(Cursor::new(&bytes), 4096, true, true).unwrap();
-            assert!(recovery.by_ref().collect::<io::Result<Vec<_>>>().is_ok());
-            assert!(!recovery.complete);
-            assert!(recovery.problem.unwrap().contains(expected), "{name}");
+            assert!(reader.problem.unwrap().contains(expected), "{name}");
             continue;
         }
         let records = result.unwrap();
@@ -256,12 +250,10 @@ fn independent_v2_vectors_validate_future_headers_and_preserve_exact_bytes() {
                 records.last(),
                 Some(Record::Opaque { kind: 3, .. })
             ));
-            assert!(
-                archive::Reader::new(Cursor::new(&bytes), 4096, false, false)
-                    .unwrap()
-                    .collect::<io::Result<Vec<_>>>()
-                    .is_err()
-            );
+            assert!(archive::Reader::new(Cursor::new(&bytes), 4096, false)
+                .unwrap()
+                .collect::<io::Result<Vec<_>>>()
+                .is_err());
         }
     }
 }
@@ -318,7 +310,7 @@ fn archive_descriptor_limit_can_be_raised_on_both_sides() {
     }
     writer.finish().unwrap();
     let bytes = bytes.into_inner();
-    let mut reader = middy::Reader::new(&bytes[..], limits, false, false).unwrap();
+    let mut reader = middy::Reader::new(&bytes[..], limits, false).unwrap();
     assert_eq!(
         reader
             .by_ref()
@@ -328,7 +320,7 @@ fn archive_descriptor_limit_can_be_raised_on_both_sides() {
         descriptor_limit
     );
     assert!(reader.complete());
-    let error = archive::Reader::new(&bytes[..], archive::Limits::default(), false, false)
+    let error = archive::Reader::new(&bytes[..], archive::Limits::default(), false)
         .unwrap()
         .collect::<io::Result<Vec<_>>>()
         .unwrap_err();
@@ -351,7 +343,7 @@ fn grouped_dump_and_short_events_round_trip_through_one_writer() {
         writer.write(record).unwrap();
     }
     writer.finish(true, "").unwrap();
-    let decoded = archive::Reader::new(&bytes[..], 131072, false, true)
+    let decoded = archive::Reader::new(&bytes[..], 131072, true)
         .unwrap()
         .collect::<io::Result<Vec<_>>>()
         .unwrap();

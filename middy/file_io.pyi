@@ -48,7 +48,6 @@ class Reader:
         *,
         payload_limit: int | str = 1_048_576,
         descriptor_limit: int = 4_096,
-        recover: bool = False,
         preserve_unknown: bool = False,
     ) -> None: ...
     def __iter__(

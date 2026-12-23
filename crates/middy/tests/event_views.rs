@@ -197,6 +197,7 @@ fn ump_finish_retains_group_and_last_contributing_timestamp() {
             .unwrap()
             .with_group(3)
             .unwrap(),
+        None,
     )
     .unwrap();
     let packet = |index: usize, ticks| {
@@ -339,6 +340,7 @@ fn velocity_and_ump_assembly_keep_exact_event_ranges() {
             .unwrap()
             .with_group(2)
             .unwrap(),
+        None,
     )
     .unwrap();
     let mut a = event(

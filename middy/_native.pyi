@@ -152,7 +152,7 @@ def schedule_notes(
 def live_size(item: messages.Message | events.StreamDiagnostic) -> int: ...
 def output_sequence(
     send: Callable[[object], None],
-    timeline: Iterable[tuple[int, object, bool]],
+    prepare: Callable[[], Iterable[tuple[int, object, bool]]],
     *,
     cancel: events.Cancellation | None = None,
     metrics: bool = False,

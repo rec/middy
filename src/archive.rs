@@ -161,12 +161,11 @@ pub(crate) struct Reader {
 #[pymethods]
 impl Reader {
     #[new]
-    #[pyo3(signature=(source,*,payload_limit=1_048_576,descriptor_limit=model::DEFAULT_DESCRIPTOR_LIMIT,recover=false,preserve_unknown=false))]
+    #[pyo3(signature=(source,*,payload_limit=1_048_576,descriptor_limit=model::DEFAULT_DESCRIPTOR_LIMIT,preserve_unknown=false))]
     fn new(
         source: &Bound<'_, PyAny>,
         #[pyo3(from_py_with=crate::units::bytes)] payload_limit: usize,
         #[pyo3(from_py_with=crate::files::limit)] descriptor_limit: usize,
-        #[pyo3(from_py_with=crate::ump::boolean)] recover: bool,
         #[pyo3(from_py_with=crate::ump::boolean)] preserve_unknown: bool,
     ) -> PyResult<Self> {
         Ok(Self {
@@ -179,7 +178,6 @@ impl Reader {
                         payload_limit,
                         descriptor_limit,
                     },
-                    recover,
                     preserve_unknown,
                 )
                 .map_err(os_error)?,

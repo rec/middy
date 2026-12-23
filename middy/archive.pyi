@@ -1,4 +1,4 @@
-"""middy archive v1. Normal reading verifies completion; recovery is explicit."""
+"""Middy archive records and readers that verify completion."""
 
 from collections.abc import Iterator
 from os import PathLike
@@ -70,7 +70,6 @@ class Reader:
         *,
         payload_limit: int | str = 1_048_576,
         descriptor_limit: int = 4_096,
-        recover: bool = False,
         preserve_unknown: bool = False,
     ) -> None: ...
     def close(self) -> None: ...

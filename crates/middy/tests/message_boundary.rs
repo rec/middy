@@ -54,7 +54,7 @@ fn grouped_complete_sysex_commands_and_native_values_keep_archive_categories() {
         .unwrap()
         .with_group(3)
         .unwrap();
-    let packets = ump::packetize_sysex7(&sysex).unwrap();
+    let packets = ump::packetize_sysex7(&sysex, None).unwrap();
     assert_eq!(packets.len(), 4);
     assert_eq!(ump::encode(&sysex).unwrap().len(), 8);
     let command = ControlChange::new_with_resolution(7, 10000, 14)
@@ -99,7 +99,7 @@ fn grouped_complete_sysex_commands_and_native_values_keep_archive_categories() {
     }
     writer.finish(true, "").unwrap();
     drop(writer);
-    let mut reader = archive::Reader::new(Cursor::new(bytes), 4096, false, false).unwrap();
+    let mut reader = archive::Reader::new(Cursor::new(bytes), 4096, false).unwrap();
     let restored = reader.by_ref().collect::<Result<Vec<_>, _>>().unwrap();
     assert_eq!(&restored[1..], records.as_slice());
     assert!(reader.complete);
@@ -272,7 +272,7 @@ fn round_trip(records: &[archive::Record], preserve: bool) -> Vec<archive::Recor
     }
     writer.finish(true, "").unwrap();
     drop(writer);
-    let mut reader = archive::Reader::new(Cursor::new(bytes), 4096, false, preserve).unwrap();
+    let mut reader = archive::Reader::new(Cursor::new(bytes), 4096, preserve).unwrap();
     let restored = reader.by_ref().collect::<Result<Vec<_>, _>>().unwrap();
     assert!(reader.complete);
     restored

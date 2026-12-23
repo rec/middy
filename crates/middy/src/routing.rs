@@ -474,7 +474,7 @@ pub fn preview<R: Read>(
     let mut seen = BTreeSet::new();
     let mut example_bytes = 0usize;
     let pass = (|| -> io::Result<()> {
-        for record in archive::Reader::new(source, payload_limit, false, false)? {
+        for record in archive::Reader::new(source, payload_limit, false)? {
             let record = record?;
             result.records += 1;
             if let archive::Record::Stream { id, .. } = &record {

@@ -175,8 +175,10 @@ impl Recorder {
         #[pyo3(from_py_with=crate::units::seconds)] timeout: f64,
     ) -> PyResult<RecordingReport> {
         crate::callback::check_thread()?;
-        if !timeout.is_finite() || timeout <= 0.0 {
-            return Err(PyValueError::new_err("timeout must be positive and finite"));
+        if !timeout.is_finite() || timeout < 0.0 {
+            return Err(PyValueError::new_err(
+                "timeout must be finite and nonnegative",
+            ));
         }
         let timeout = Duration::try_from_secs_f64(timeout)
             .map_err(|_| PyValueError::new_err("timeout too large"))?;

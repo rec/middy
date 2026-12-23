@@ -21,7 +21,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-type Callback<T> = Box<dyn FnMut(midi::Result<Item<T>>) + Send>;
+type Callback<T> = Box<dyn FnMut(Item<T>) + Send>;
 type Receive<T> = fn(&mut Core, Option<Instant>) -> Option<io::Result<Item<T>>>;
 
 /// Port selectors accepted by Input::with_port and Output::with_port:
@@ -343,12 +343,13 @@ impl<T: Send + 'static> Input<T> {
         self.core = Arc::new(Mutex::new(core));
         Ok(self)
     }
-    /// Configure a serial callback before opening. Panic stops input permanently.
+    /// Configure a serial callback before opening. Terminal errors are retained
+    /// by the input. Panic stops input permanently.
     /// Return promptly: a slow handler delays other sources on this input.
     /// Close drains outstanding callback work and waits for the handler to return.
     pub fn with_callback(
         mut self,
-        callback: impl FnMut(midi::Result<Item<T>>) + Send + 'static,
+        callback: impl FnMut(Item<T>) + Send + 'static,
     ) -> midi::Result<Self> {
         {
             let core = self.core.lock().unwrap_or_else(|p| p.into_inner());
@@ -682,7 +683,6 @@ impl<T: Send + 'static> Input<T> {
         let mut callback = self.callback.take();
         let run = move || {
             let mut close_error = None;
-            let mut callback_failed = false;
             let mut terminal_failure = None;
             loop {
                 let item = {
@@ -695,20 +695,19 @@ impl<T: Send + 'static> Input<T> {
                     next(&mut core, Some(Instant::now()))
                 };
                 if let Some(item) = item {
-                    let item = item.map_err(|e| midi::Error::Shared(retained(e.into())));
-                    let terminal = item.as_ref().err().and_then(|e| {
-                        if let midi::Error::Shared(e) = e {
-                            Some(e.clone())
-                        } else {
-                            None
+                    let item = match item {
+                        Ok(item) => item,
+                        Err(error) => {
+                            let error = retained(error.into());
+                            let mut state =
+                                delivery.state.lock().unwrap_or_else(|p| p.into_inner());
+                            state.failure.get_or_insert_with(|| error.clone());
+                            state.closed = true;
+                            terminal_failure = Some(error);
+                            delivery.changed.notify_all();
+                            break;
                         }
-                    });
-                    if let Some(error) = &terminal {
-                        terminal_failure = Some(error.clone());
-                        let mut state = delivery.state.lock().unwrap_or_else(|p| p.into_inner());
-                        state.failure.get_or_insert_with(|| error.clone());
-                        state.closed = true;
-                    }
+                    };
                     if let Some(callback) = &mut callback {
                         let delivered =
                             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -725,10 +724,9 @@ impl<T: Send + 'static> Input<T> {
                             state.closed = true;
                             state.failure.get_or_insert(error.clone());
                             terminal_failure = Some(error);
-                            callback_failed = true;
                             break;
                         }
-                    } else if let Ok(item) = item {
+                    } else {
                         let size = size_of(&item);
                         let mut state = delivery.state.lock().unwrap_or_else(|p| p.into_inner());
                         if state.failure.is_none() {
@@ -745,9 +743,6 @@ impl<T: Send + 'static> Input<T> {
                         }
                     }
                     delivery.changed.notify_all();
-                    if terminal.is_some() {
-                        break;
-                    }
                 } else {
                     let queue = {
                         let core = core.lock().unwrap_or_else(|p| p.into_inner());
@@ -776,14 +771,6 @@ impl<T: Send + 'static> Input<T> {
                 }
                 if let Err(error) = core.close() {
                     close_error.get_or_insert_with(|| retained(error));
-                }
-            }
-            if let Some(error) = &close_error {
-                if let Some(callback) = callback.as_mut().filter(|_| !callback_failed) {
-                    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        let _scope = transport::CallbackScope::enter();
-                        callback(Err(midi::Error::Shared(error.clone())));
-                    }));
                 }
             }
             let memory_recording = core

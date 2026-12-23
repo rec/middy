@@ -300,7 +300,7 @@ def test_memory_recording_stops_without_closing_input(
     with midi.Input() as receiver:
         recorder = receiver.start()
         iterable_input[0](packet(b"\x90\x3e\x64", 1, 2))
-        report = receiver.stop()
+        report = receiver.stop(timeout=0)
         assert report.complete and receiver.recording_report is report
         assert not receiver.closed
         records = recorder.records
@@ -436,8 +436,13 @@ def test_typed_capture_reports_a_final_loss_even_without_a_following_packet(
     assert receiver.stream
     assert receiver.dropped_packets == int(lost)
     assert receiver.recording_report == report
-    reader = archive.Reader(path, recover=lost)
-    values = list(reader)
+    reader = archive.Reader(path)
+    values = []
+    if lost:
+        with pytest.raises(OSError, match="incomplete capture"):
+            values.extend(reader)
+    else:
+        values.extend(reader)
     assert len([v for v in values if isinstance(v, messages.Message)]) == 1
     assert reader.complete is not lost
     reader.close()
@@ -629,13 +634,15 @@ def iterable_input(
     return callbacks
 
 
-def test_direct_input_iteration_opens_all_ports_and_closes_on_generator_close(
+def test_direct_input_iteration_opens_all_ports_and_leaves_input_open(
     iterable_input: list[Callable[[events.ReceivedPacket], object]],
 ) -> None:
     client = midi.Input(run_in_subprocess=False)
     iterator = client.with_errors()
     assert next(iterator) == messages.NoteOn(60, 100, 1)
     iterator.close()
+    assert not client.closed
+    client.close()
     assert client.closed
     with pytest.raises(midi.StateError, match="closed"):
         client.__enter__()
@@ -841,8 +848,11 @@ def test_input_start_sets_the_archive_descriptor_limit(
         recorder = receiver.start(path, descriptor_limit=2)
         assert recorder.record(archive.Stream(id="another", label="Keyboard"))
         assert not receiver.stop().complete
-    reader = archive.Reader(path, recover=True)
-    assert len(list(reader)) == 2
+    reader = archive.Reader(path)
+    assert isinstance(next(reader), events.Clock)
+    assert isinstance(next(reader), archive.Stream)
+    with pytest.raises(OSError, match="incomplete capture"):
+        next(reader)
     assert "descriptor count limit (2)" in str(reader.problem)
 
 

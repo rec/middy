@@ -44,7 +44,6 @@ pub struct Output {
     bpm: Option<Rational>,
     sequence_limit: usize,
     sequence_byte_limit: usize,
-    playback: PlaybackOptions,
     client: Option<transport::Output>,
     connection: Option<Connection>,
     clock: Box<dyn PlaybackClock>,
@@ -72,7 +71,7 @@ pub enum OutputValue {
 type OutputSegment<'a> = (bool, Box<dyn Iterator<Item = io::Result<OutputValue>> + 'a>);
 
 /// Material accepted by Output::send: one value, an iterable of values/records,
-/// or a tuple of independent sources sent successively.
+/// or a tuple containing values and iterables.
 pub trait OutputSource<Kind> {
     #[doc(hidden)]
     fn into_output<'a>(self) -> impl Iterator<Item = OutputSegment<'a>>
@@ -182,7 +181,7 @@ tuple_sources!(A: KA, B: KB);
 tuple_sources!(A: KA, B: KB, C: KC);
 tuple_sources!(A: KA, B: KB, C: KC, D: KD);
 
-/// Persistent options for subsequent Output::send calls.
+/// Options for one call to Output::send_with.
 #[derive(Clone, Default)]
 pub struct PlaybackOptions {
     pub origin: Option<crate::events::Timestamp>,
@@ -209,7 +208,6 @@ impl Output {
             bpm: None,
             sequence_limit: DEFAULT_SEQUENCE_LIMIT,
             sequence_byte_limit: DEFAULT_SEQUENCE_BYTE_LIMIT,
-            playback: PlaybackOptions::default(),
             client: None,
             connection: None,
             clock: Box::new(MonotonicClock::default()),
@@ -217,10 +215,6 @@ impl Output {
             mpe: None,
             closed: false,
         }
-    }
-    pub fn with_playback(mut self, options: PlaybackOptions) -> Self {
-        self.playback = options;
-        self
     }
     /// Limit input items and scheduled events per untimed batch.
     pub fn with_sequence_limit(mut self, limit: usize) -> crate::midi::Result<Self> {
@@ -338,17 +332,24 @@ impl Output {
     }
     /// Send a value or source, preserving relative timestamps within each source.
     /// Ordinary sequences use note/rest durations and delays. Mixing timestamped
-    /// and untimestamped values inside one source is rejected. Tuples concatenate
-    /// independent sources. Empty sends open no ports. Always returns a report.
+    /// and untimestamped values inside one iterable is rejected. Tuples group
+    /// consecutive scalar values into one preflighted sequence and preserve
+    /// iterable boundaries. Empty sends open no ports. Always returns a report.
     pub fn send<K>(
         &mut self,
         source: impl OutputSource<K>,
     ) -> Result<crate::playback::Report, crate::playback::Failure<crate::midi::Error>> {
+        self.send_with(source, &PlaybackOptions::default())
+    }
+
+    /// Send with playback options scoped to this call.
+    pub fn send_with<K>(
+        &mut self,
+        source: impl OutputSource<K>,
+        options: &PlaybackOptions,
+    ) -> Result<crate::playback::Report, crate::playback::Failure<crate::midi::Error>> {
         use crate::playback::{Cause, Failure, Planner, Report};
-        let mut histogram = self
-            .playback
-            .metrics
-            .then(crate::metrics::Histogram::default);
+        let mut histogram = options.metrics.then(crate::metrics::Histogram::default);
         let mut report = Report {
             lateness: histogram.as_ref().map(|h| Box::new(h.snapshot())),
             ..Report::default()
@@ -361,16 +362,30 @@ impl Output {
             if self.closed {
                 return Err(Cause::Input(invalid("output is closed")));
             }
-            for (timestamps, mut segment) in source.into_output() {
-                if self.playback.cancel.cancelled() {
+            let cancel = &options.cancel;
+            if cancel.cancelled() {
+                report.cancelled = true;
+                return Ok(());
+            }
+            let mut segments = source.into_output().peekable();
+            while let Some((timestamps, mut segment)) = segments.next() {
+                if cancel.cancelled() {
                     report.cancelled = true;
                     break;
                 }
-                let cancel = self.playback.cancel.clone();
                 let mut timing = crate::playback::SourceTiming::new(self.sequence_limit);
                 let mut values = std::iter::from_fn(|| {
                     while !cancel.cancelled() {
-                        let next = segment.next()?;
+                        let next = match segment.next() {
+                            Some(value) => value,
+                            None if !timestamps
+                                && segments.peek().is_some_and(|(timed, _)| !timed) =>
+                            {
+                                segment = segments.next().expect("peeked scalar segment").1;
+                                continue;
+                            }
+                            None => return None,
+                        };
                         if cancel.cancelled() {
                             return None;
                         }
@@ -406,24 +421,20 @@ impl Output {
                     let OutputValue::Message(first) = first else {
                         unreachable!()
                     };
-                    let origin = self
-                        .playback
+                    let origin = options
                         .origin
                         .clone()
                         .or_else(|| first.timestamp().cloned())
                         .expect("timestamped message");
-                    let mut planner = Planner::new(
-                        origin,
-                        self.playback.mappings.clone(),
-                        self.playback.allow_rounding,
-                    )
-                    .map_err(Cause::Input)?;
+                    let mut planner =
+                        Planner::new(origin, options.mappings.clone(), options.allow_rounding)
+                            .map_err(Cause::Input)?;
                     self.prepare_message(first.clone()).map_err(Cause::Input)?;
                     self.open().map_err(|e| Cause::Send(e.into()))?;
                     let start = *origin_ns.get_or_insert_with(|| self.clock.now_ns());
                     let mut duration = Rational::from(0);
                     for value in std::iter::once(Ok(OutputValue::Message(first))).chain(values) {
-                        if self.playback.cancel.cancelled() {
+                        if cancel.cancelled() {
                             report.cancelled = true;
                             break;
                         }
@@ -440,9 +451,12 @@ impl Output {
                         let prepared = self.prepare_message(message).map_err(Cause::Input)?;
                         if !self.emit(
                             start,
-                            offset,
-                            Some(prepared),
-                            planned.rounding_error_ns.numerator() != 0,
+                            (
+                                offset,
+                                Some(prepared),
+                                planned.rounding_error_ns.numerator() != 0,
+                            ),
+                            cancel,
                             &mut report,
                             &mut histogram,
                         )? {
@@ -467,15 +481,8 @@ impl Output {
                     start
                         .checked_add(end)
                         .ok_or_else(|| Cause::Input(invalid("sequence deadline overflow")))?;
-                    for (offset, packet, rounded) in plan {
-                        if !self.emit(
-                            start,
-                            offset,
-                            packet,
-                            rounded,
-                            &mut report,
-                            &mut histogram,
-                        )? {
+                    for event in plan {
+                        if !self.emit(start, event, cancel, &mut report, &mut histogram)? {
                             break;
                         }
                     }
@@ -745,9 +752,8 @@ impl Output {
     fn emit(
         &mut self,
         start: u64,
-        offset: u64,
-        packet: Option<Prepared>,
-        rounded: bool,
+        (offset, packet, rounded): (u64, Option<Prepared>, bool),
+        cancel: &Cancellation,
         report: &mut crate::playback::Report,
         histogram: &mut Option<crate::metrics::Histogram>,
     ) -> Result<bool, crate::playback::Cause<crate::midi::Error>> {
@@ -759,7 +765,7 @@ impl Output {
             .wait(
                 &mut *self.clock,
                 deadline,
-                &self.playback.cancel,
+                cancel,
                 |clock, deadline, cancel| clock.wait_until(deadline, cancel),
             )
             .map_err(Cause::Input)?
@@ -1340,7 +1346,7 @@ mod tests {
     #[test]
     fn timed_reader_schedules_messages_directly() {
         let data = b"MThd\0\0\0\x06\0\0\0\x01\x01\xe0MTrk\0\0\0\x13\0\xff\x51\x03\x07\xa1\x20\0\x90\x3c\x64\x83\x60\x3c\0\0\xff\x2f\0";
-        let timed = crate::file_io::Reader::new(std::io::Cursor::new(data), 1024, false, false)
+        let timed = crate::file_io::Reader::new(std::io::Cursor::new(data), 1024, false)
             .unwrap()
             .timed("song".into(), None, 128, 8192, false)
             .unwrap();
@@ -1354,7 +1360,7 @@ mod tests {
     #[test]
     fn timed_reader_diagnostic_stops_playback() {
         let data = b"MThd\0\0\0\x06\0\0\0\x01\x01\xe0MTrk\0\0\0\x08\0\xf0\x01\x7d\0\xff\x2f\0";
-        let timed = crate::file_io::Reader::new(std::io::Cursor::new(data), 1024, false, false)
+        let timed = crate::file_io::Reader::new(std::io::Cursor::new(data), 1024, false)
             .unwrap()
             .timed("song".into(), None, 128, 8192, false)
             .unwrap();
@@ -1369,8 +1375,7 @@ mod tests {
     fn with_gap_schedules_fallible_sysex_and_a_trailing_wait() {
         let mut fixture = Fixture::new();
         let source =
-            crate::file_io::Reader::new(&b"\xf0\x7d\xf7\xf0\x7d\xf7"[..], 1024, false, false)
-                .unwrap();
+            crate::file_io::Reader::new(&b"\xf0\x7d\xf7\xf0\x7d\xf7"[..], 1024, false).unwrap();
         let report = fixture
             .output
             .send(crate::events::with_gap(source, Duration::from_millis(100)))
@@ -1387,7 +1392,7 @@ mod tests {
     fn with_gap_preserves_source_errors_before_sending() {
         let mut fixture = Fixture::new();
         let source =
-            crate::file_io::Reader::new(&b"\xf0\x7d\xf7\xf0\x7d"[..], 1024, false, false).unwrap();
+            crate::file_io::Reader::new(&b"\xf0\x7d\xf7\xf0\x7d"[..], 1024, false).unwrap();
         let failure = fixture
             .output
             .send(crate::events::with_gap(source, Duration::ZERO))
@@ -1435,28 +1440,34 @@ mod tests {
     }
 
     #[test]
-    fn replay_options_persist_and_control_origin_metrics_and_cancellation() {
+    fn replay_options_scope_origin_metrics_and_cancellation_to_one_send() {
         let mut f = Fixture::new();
         let origin = recorded(100, 60);
         let crate::archive::Record::Event(message) = origin else {
             unreachable!()
         };
         let cancel = Cancellation::default();
-        f.output = f.output.with_playback(PlaybackOptions {
+        let options = PlaybackOptions {
             origin: message.timestamp().cloned(),
             metrics: true,
             cancel: cancel.clone(),
             ..Default::default()
-        });
-        for _ in 0..2 {
-            let report = f.output.send([Ok(recorded(200, 60))]).unwrap();
-            assert_eq!(report.lateness.unwrap().count(), 1);
-        }
-        assert_eq!(*f.deadlines.borrow(), [100, 200]);
+        };
+        let report = f
+            .output
+            .send_with([Ok(recorded(200, 60))], &options)
+            .unwrap();
+        assert_eq!(report.lateness.unwrap().count(), 1);
+        assert_eq!(*f.deadlines.borrow(), [100]);
         cancel.cancel();
-        let report = f.output.send([Ok(recorded(300, 60))]).unwrap();
+        let report = f
+            .output
+            .send_with([Ok(recorded(300, 60))], &options)
+            .unwrap();
         assert!(report.cancelled);
         assert_eq!(report.sent_events, 0);
+        let report = f.output.send([Ok(recorded(300, 60))]).unwrap();
+        assert!(!report.cancelled && report.lateness.is_none());
         assert_eq!(f.packets().len(), 2);
     }
 
@@ -1511,7 +1522,7 @@ mod tests {
         let mut f = Fixture::new();
         assert_eq!(
             f.output
-                .send(Reader::new(data.as_slice(), 1024, false, false).unwrap())
+                .send(Reader::new(data.as_slice(), 1024, false).unwrap())
                 .unwrap()
                 .sent_events,
             1
@@ -1519,7 +1530,7 @@ mod tests {
         data.pop();
         let failure = f
             .output
-            .send(Reader::new(data.as_slice(), 1024, false, false).unwrap())
+            .send(Reader::new(data.as_slice(), 1024, false).unwrap())
             .unwrap_err();
         assert_eq!(failure.report.sent_events, 1);
         assert!(matches!(failure.cause, crate::playback::Cause::Input(_)));
@@ -1617,16 +1628,7 @@ mod tests {
             .output
             .send((third, third, third, messages::NoteOn::new(60).unwrap()))
             .unwrap();
-        assert_eq!(
-            *fixture.deadlines.borrow(),
-            [
-                166_666_667,
-                333_333_333,
-                500_000_000,
-                500_000_000,
-                500_000_000
-            ]
-        );
+        assert_eq!(*fixture.deadlines.borrow(), [500_000_000, 500_000_000]);
         assert_eq!(fixture.packets(), bytes(&[b"\x90\x3c\x5a"]));
     }
 
@@ -1651,10 +1653,11 @@ mod tests {
         assert!(
             matches!(failure.cause, Cause::Input(e) if e.to_string().contains("sequence limit"))
         );
-        let cancel = fixture.output.playback.cancel.clone();
+        let playback = PlaybackOptions::default();
+        let cancel = playback.cancel.clone();
         let report = fixture
             .output
-            .send(
+            .send_with(
                 [note.clone(), note]
                     .into_iter()
                     .enumerate()
@@ -1664,6 +1667,7 @@ mod tests {
                         }
                         note
                     }),
+                &playback,
             )
             .unwrap();
         assert!(report.cancelled && report.sent_events == 0);
@@ -1931,19 +1935,22 @@ mod tests {
     #[test]
     fn unified_send_concatenates_sources_and_reports_every_handoff() {
         let mut f = Fixture::new();
-        f.output = f.output.with_playback(PlaybackOptions {
+        let options = PlaybackOptions {
             metrics: true,
             ..Default::default()
-        });
+        };
         let report = f
             .output
-            .send((
-                Note::new(Duration::from_millis(1), 60).unwrap(),
-                [Ok(recorded(10_000_000, 62)), Ok(recorded(11_000_000, 64))]
-                    .into_iter()
-                    .take(2),
-                messages::NoteOff::new(62).unwrap(),
-            ))
+            .send_with(
+                (
+                    Note::new(Duration::from_millis(1), 60).unwrap(),
+                    [Ok(recorded(10_000_000, 62)), Ok(recorded(11_000_000, 64))]
+                        .into_iter()
+                        .take(2),
+                    messages::NoteOff::new(62).unwrap(),
+                ),
+                &options,
+            )
             .unwrap();
         assert_eq!(report.sent_events, 5);
         assert_eq!(report.lateness.unwrap().count(), 5);
@@ -1988,17 +1995,29 @@ mod tests {
         assert_eq!(*f.deadlines.borrow(), [0, 0]);
         let cancel = Cancellation::default();
         cancel.cancel();
-        let mut output = Output::new().with_playback(PlaybackOptions {
+        let mut output = Output::new();
+        let options = PlaybackOptions {
             cancel,
             ..Default::default()
-        });
+        };
         let source = std::iter::from_fn(|| -> Option<io::Result<crate::archive::Record>> {
             panic!("consumed cancelled source")
         });
-        let report = output.send(source).unwrap();
+        let report = output.send_with(source, &options).unwrap();
         assert!(report.cancelled);
         assert_eq!(report.sent_events, 0);
         assert!(output.client.is_none());
+    }
+    #[test]
+    fn invalid_scalar_delay_prevents_the_entire_tuple_run_from_sending() {
+        let mut f = Fixture::new();
+        let result = f
+            .output
+            .send((messages::NoteOn::new(60).unwrap(), Beats::from(1)));
+        let failure = result.unwrap_err();
+        assert_eq!(failure.report.sent_events, 0);
+        assert!(failure.to_string().contains("tempo"));
+        assert!(f.packets().is_empty());
     }
     #[test]
     fn scalar_note_report_counts_rounded_deadlines() {
