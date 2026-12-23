@@ -33,9 +33,8 @@ impl From<bool> for WriteOptions {
 }
 
 /// Write a fallible record stream, choosing the format from the filename.
-/// Copy archives with `Reader::open` (strict). A recovering iterator hides
-/// errors at EOF. To salvage data, check `Reader::problem` after iteration
-/// and preserve any failure with `Writer::finish_with_status`.
+/// To salvage data, write the verified prefix and preserve the reader's
+/// terminal error with `Writer::finish_with_status`.
 /// With overwrite enabled, replace the destination only after successful completion.
 /// Both creation modes publish the file only after successful finalization.
 /// SYX output selects SysEx messages, discards timing and other MIDI traffic,
@@ -305,7 +304,6 @@ impl Reader {
             std::io::BufReader::new(std::fs::File::open(path)?),
             DEFAULT_LIMIT,
             false,
-            false,
         )
     }
 }
@@ -313,7 +311,6 @@ impl<R: Read> Reader<R> {
     pub fn new(
         mut inner: R,
         limits: impl Into<Limits>,
-        recover: bool,
         preserve_unknown: bool,
     ) -> io::Result<Self> {
         let limits = limits.into().validate()?;
@@ -328,27 +325,21 @@ impl<R: Read> Reader<R> {
         let clip = prefix == b"SMF2";
         let inner = std::io::Cursor::new(prefix).chain(inner);
         let (input, header) = if syx {
-            if recover || preserve_unknown {
-                return Err(invalid(
-                    0,
-                    "archive recovery options do not apply to SysEx files",
-                ));
+            if preserve_unknown {
+                return Err(invalid(0, "preserve_unknown does not apply to SysEx files"));
             }
             (Input::Syx(syx::Reader::new(inner, limit)?), None)
         } else if smf {
-            if recover || preserve_unknown {
+            if preserve_unknown {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidInput,
-                    "archive recovery options do not apply to MIDI files",
+                    "preserve_unknown does not apply to MIDI files",
                 ));
             }
             let reader = crate::smf::Reader::new(inner, limit)?;
             let header = Some(reader.header.clone());
             (Input::Smf(reader), header)
         } else if clip {
-            if recover {
-                return Err(invalid(0, "archive recovery does not apply to Clip files"));
-            }
             (
                 Input::Clip(crate::clip::Reader::new(inner, preserve_unknown)?),
                 None,
@@ -358,7 +349,6 @@ impl<R: Read> Reader<R> {
                 Input::Archive(crate::archive::Reader::new(
                     inner,
                     limits,
-                    recover,
                     preserve_unknown,
                 )?),
                 None,

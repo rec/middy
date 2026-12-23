@@ -66,20 +66,10 @@ pub fn dump_sysex(
     model: Option<&str>,
     options: &DumpOptions,
 ) -> midi::Result<DumpReport> {
-    // Validate before opening a connection.
-    if let Some(model) = model {
-        recipe(model, &options.scope, options.device_id, output.is_some())?;
-    } else if output.is_none() {
-        return Err(drivers::invalid(
-            "manual capture requires an explicit model",
-        ));
-    }
-    validate(options)?;
-    let stream = receiver.stream()?.to_owned();
     dump_with(
         receiver,
         output,
-        &stream,
+        |receiver| receiver.stream().map(str::to_owned),
         model,
         options,
         &mut MonotonicClock::default(),
@@ -87,10 +77,10 @@ pub fn dump_sysex(
 }
 
 #[doc(hidden)]
-pub fn dump_with(
-    receiver: &mut impl Receiver,
+pub fn dump_with<R: Receiver>(
+    receiver: &mut R,
     mut output: Option<&mut impl Sender>,
-    stream: &str,
+    stream: impl FnOnce(&mut R) -> midi::Result<String>,
     model: Option<&str>,
     options: &DumpOptions,
     clock: &mut impl PlaybackClock,
@@ -111,6 +101,7 @@ pub fn dump_with(
         None
     };
     validate(options)?;
+    let stream = stream(receiver)?;
     if stream.is_empty() {
         return Err(drivers::invalid("dump input stream must not be empty"));
     }
@@ -165,7 +156,7 @@ pub fn dump_with(
             let Some((model, device)) = capture.detect(
                 receiver,
                 output.as_deref_mut().expect("remote discovery"),
-                stream,
+                &stream,
                 options,
                 baseline,
                 clock,
@@ -215,7 +206,7 @@ pub fn dump_with(
                 // this receive; the next health check prevents false success.
                 if !capture.feed(
                     item,
-                    stream,
+                    &stream,
                     &recipe,
                     options,
                     clock.now_ns(),

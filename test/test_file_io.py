@@ -14,23 +14,27 @@ def test_copy_refuses_recovered_prefix_and_preserves_previous_file(
     tmp_path: Path,
 ) -> None:
     path = tmp_path / "take.middy"
-    md.write([archive.Metadata(key="title", data=b"take")], path)
+    record = archive.Metadata(key="title", data=b"take")
+    md.write([record], path)
     damaged = bytearray(path.read_bytes())
     damaged[-1] ^= 1
     path.write_bytes(damaged)
-    with md.Reader(path, recover=True) as reader:
+    with md.Reader(path) as reader:
         with pytest.raises(OSError):
-            md.write(reader, path, overwrite=True)
+            md.write((record for record in reader), path, overwrite=True)
         assert reader.problem and not reader.complete
     assert path.read_bytes() == damaged
     salvage = tmp_path / "salvage.middy"
-    with md.Reader(path, recover=True) as reader, md.Writer(salvage) as writer:
-        for record in reader:
-            writer.write(record)
+    with md.Reader(path) as reader, md.Writer(salvage) as writer:
+        with pytest.raises(OSError, match="CRC"):
+            for entry in reader:
+                writer.write(entry)
         assert reader.problem
         writer.finish(complete=False, reason=reader.problem)
-    with md.Reader(salvage, recover=True) as reader:
-        assert len(list(reader)) == 1
+    with md.Reader(salvage) as reader:
+        assert next(reader) == record
+        with pytest.raises(OSError, match="incomplete capture"):
+            next(reader)
         assert reader.problem and not reader.complete
 
 

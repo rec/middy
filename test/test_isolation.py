@@ -1047,7 +1047,7 @@ def test_mpe_excludes_hotplug_and_releases_the_original_outputs(
 
     def play_and_change_topology(
         send: Callable[[object], None],
-        timeline: Iterable[tuple[int, object, bool]],
+        prepare: Callable[[], Iterable[tuple[int, object, bool]]],
         *,
         cancel: events.Cancellation | None = None,
         metrics: bool = False,
@@ -1061,7 +1061,7 @@ def test_mpe_excludes_hotplug_and_releases_the_original_outputs(
                     cancellation.cancel()
 
         return play(
-            send_and_cancel, timeline, cancel=cancel, metrics=metrics, finish=finish
+            send_and_cancel, prepare, cancel=cancel, metrics=metrics, finish=finish
         )
 
     monkeypatch.setattr(_native, "output_sequence", play_and_change_topology)

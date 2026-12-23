@@ -86,6 +86,23 @@ fn sent_to(log: &std::path::Path, name: &str) -> Vec<String> {
         .collect()
 }
 #[test]
+fn discovery_poller_defaults_to_the_configured_worker() {
+    let _serial = SERIAL.lock().unwrap();
+    let (_, _, worker) = output_fixture("Synth\n");
+    let mut poller = middy::discovery::Poller::new(transport::Encoding::Bytes)
+        .unwrap()
+        .with_subprocess_options(worker)
+        .unwrap();
+    let report = poller.poll().unwrap();
+    assert!(!report.stopped, "{:?}", report.reason);
+    for direction in ["input", "output"] {
+        assert!(report.ports.iter().any(|port| {
+            port.endpoint.name() == "Synth" && port.endpoint.direction() == direction
+        }));
+    }
+}
+
+#[test]
 fn inputs_and_outputs_share_polling_and_sending_does_not_trigger_scans() {
     use std::collections::BTreeMap;
     let _serial = SERIAL.lock().unwrap();
@@ -488,11 +505,11 @@ fn cancelled_mpe_cleans_only_the_pinned_destinations() {
         .with_subprocess_options(worker)
         .unwrap()
         .with_port("Synth *")
-        .unwrap()
-        .with_playback(middy::PlaybackOptions {
-            cancel: cancel.clone(),
-            ..Default::default()
-        });
+        .unwrap();
+    let playback = middy::PlaybackOptions {
+        cancel: cancel.clone(),
+        ..Default::default()
+    };
     let note = middy::Note::new(Duration::from_secs(10), 60)
         .unwrap()
         .bend(Duration::from_secs(5), 2.0)
@@ -510,13 +527,12 @@ fn cancelled_mpe_cleans_only_the_pinned_destinations() {
             change_outputs(&topology, &log, "Synth A\nSynth New\n");
             cancel.cancel();
         });
-        assert!(output.send(note).unwrap().cancelled);
+        assert!(output.send_with(note, &playback).unwrap().cancelled);
     });
     let packets = sent_to(&log, "Synth A");
     assert!(packets.iter().any(|value| value == "b:813c00"));
     assert!(packets.iter().any(|value| value == "b:b00600"));
     assert!(sent_to(&log, "Synth New").is_empty());
-    output = output.with_playback(Default::default());
     output.send(middy::TimingClock::new().unwrap()).unwrap();
     output.close().unwrap();
     assert_eq!(sent_to(&log, "Synth New"), ["b:f8"]);
@@ -599,7 +615,7 @@ fn input_close_waits_for_serial_callbacks_from_two_sources() {
         .with_subprocess_options(worker)
         .unwrap()
         .with_callback(move |item| {
-            if let middy::events::InputItem::Message(message) = item.unwrap() {
+            if let middy::events::InputItem::Message(message) = item {
                 use middy::messages::Message;
                 delivered
                     .send(message.port().unwrap().name.clone())
@@ -912,7 +928,7 @@ fn default_input_follows_hotplug_and_preserves_port_descriptions_in_recordings()
     }
     writer.finish(true, "").unwrap();
     drop(writer);
-    let saved: Vec<_> = archive::Reader::new(std::io::Cursor::new(bytes), 1_048_576, false, true)
+    let saved: Vec<_> = archive::Reader::new(std::io::Cursor::new(bytes), 1_048_576, true)
         .unwrap()
         .filter_map(|r| match r.unwrap() {
             archive::Record::Event(m) => m.port().cloned(),

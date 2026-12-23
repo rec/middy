@@ -253,7 +253,6 @@ pub(crate) fn run_sysex_dump(
     cancel: Bound<'_, PyAny>,
     now: Bound<'_, PyAny>,
 ) -> PyResult<crate::sysex::DumpReport> {
-    let stream = receiver.getattr("stream")?.extract::<String>()?;
     let token = cancel
         .extract::<PyRef<'_, crate::playback::Cancellation>>()?
         .value
@@ -288,14 +287,25 @@ pub(crate) fn run_sysex_dump(
         payload_limit,
         cancel: token,
     };
+    let mut stream_failed = false;
     let result = middy::sysex::dump_with(
         &mut receiver,
         output.as_mut(),
-        &stream,
+        |receiver| {
+            let result = receiver.object.getattr("stream").and_then(|v| v.extract());
+            stream_failed = result.is_err();
+            calls.convert(result)
+        },
         model.as_deref(),
         &options,
         &mut clock,
     );
+    if stream_failed {
+        return Err(calls
+            .failure
+            .into_inner()
+            .expect("stream error was retained"));
+    }
     calls.finish(
         result.map(|value| crate::sysex::DumpReport { value }),
         false,

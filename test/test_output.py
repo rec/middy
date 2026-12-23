@@ -324,10 +324,10 @@ def test_call_schedules_cumulative_delays_including_trailing_time(
 
     def sequence(
         send: Callable[[object], None],
-        scheduled: Iterable[tuple[int, object, bool]],
+        prepare: Callable[[], Iterable[tuple[int, object, bool]]],
         **options: object,
     ) -> None:
-        timeline = [(t, m) for t, m, _ in scheduled]
+        timeline = [(t, m) for t, m, _ in prepare()]
         for t, m in timeline:
             deadlines.append(t)
             if m is not None:
@@ -362,10 +362,10 @@ def test_staggered_chord_bends_only_one_note_and_advances_to_last_release(
 
     def sequence(
         send: Callable[[object], None],
-        scheduled: Iterable[tuple[int, object, bool]],
+        prepare: Callable[[], Iterable[tuple[int, object, bool]]],
         **options: object,
     ) -> None:
-        for at, message, _ in scheduled:
+        for at, message, _ in prepare():
             if message is not None:
                 send(message)
                 wire.extend((at, p) for p in transport.packets())
@@ -432,10 +432,10 @@ def test_with_gap_schedules_sysex_and_trailing_wait(
 
     def sequence(
         send: Callable[[object], None],
-        scheduled: Iterable[tuple[int, object, bool]],
+        prepare: Callable[[], Iterable[tuple[int, object, bool]]],
         **options: object,
     ) -> None:
-        for t, m, _ in scheduled:
+        for t, m, _ in prepare():
             deadlines.append(t)
             if m is not None:
                 send(m)
@@ -456,8 +456,11 @@ def test_invalid_delay_rejects_the_whole_call_before_sending(
     delay: float | str,
 ) -> None:
     with midi.Output() as out:
-        with pytest.raises((TypeError, ValueError, OverflowError)):
-            out.send(messages.NoteOn(60), delay)
+        with pytest.raises((TypeError, ValueError, OverflowError)) as caught:
+            out.send(messages.NoteOn(60), delay, metrics=True)
+        report = vars(caught.value)["report"]
+        assert report.sent_events == vars(caught.value)["completed_events"] == 0
+        assert report.lateness is not None and report.lateness.count == 0
     assert transport.packets() == []
 
 
@@ -562,10 +565,10 @@ def test_full_notes_and_rests_schedule_beats_and_release_before_next_attack(
 
     def sequence(
         send: Callable[[object], None],
-        scheduled: Iterable[tuple[int, object, bool]],
+        prepare: Callable[[], Iterable[tuple[int, object, bool]]],
         **options: object,
     ) -> None:
-        timeline = [(t, m) for t, m, _ in scheduled]
+        timeline = [(t, m) for t, m, _ in prepare()]
         for t, m in timeline:
             deadlines.append(t)
             if m is not None:
@@ -608,10 +611,10 @@ def test_full_note_defaults_to_seconds_and_interrupt_cleanup_releases_it(
 
     def sequence(
         send: Callable[[object], None],
-        scheduled: Iterable[tuple[int, object, bool]],
+        prepare: Callable[[], Iterable[tuple[int, object, bool]]],
         **options: object,
     ) -> None:
-        timeline = [(t, m) for t, m, _ in scheduled]
+        timeline = [(t, m) for t, m, _ in prepare()]
         assert [t for t, _ in timeline] == [0, 500_000_000, 500_000_000]
         send(timeline[0][1])
         raise KeyboardInterrupt
@@ -634,10 +637,10 @@ def test_fractional_beat_deadlines_round_totals_without_drift(
 
     def sequence(
         send: Callable[[object], None],
-        scheduled: Iterable[tuple[int, object, bool]],
+        prepare: Callable[[], Iterable[tuple[int, object, bool]]],
         **options: object,
     ) -> None:
-        timeline = [(t, m) for t, m, _ in scheduled]
+        timeline = [(t, m) for t, m, _ in prepare()]
         deadlines.extend(t for t, _ in timeline)
 
     monkeypatch.setattr(_native, "output_sequence", sequence)
@@ -675,10 +678,10 @@ def test_bare_delays_follow_tempo_but_explicit_seconds_do_not(
 
     def sequence(
         send: Callable[[object], None],
-        scheduled: Iterable[tuple[int, object, bool]],
+        prepare: Callable[[], Iterable[tuple[int, object, bool]]],
         **options: object,
     ) -> None:
-        timeline = [(t, m) for t, m, _ in scheduled]
+        timeline = [(t, m) for t, m, _ in prepare()]
         deadlines.extend(t for t, _ in timeline)
 
     monkeypatch.setattr(_native, "output_sequence", sequence)

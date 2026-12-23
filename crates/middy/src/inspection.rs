@@ -260,7 +260,7 @@ impl Report {
     ) -> io::Result<()> {
         match format {
             Format::Archive => {
-                let reader = archive::Reader::new(source, limit, false, preserve)?;
+                let reader = archive::Reader::new(source, limit, preserve)?;
                 for record in reader {
                     let record = record?;
                     self.records += 1;

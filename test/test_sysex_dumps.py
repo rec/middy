@@ -498,10 +498,15 @@ def test_identity_after_discovery_aborts_remaining_requests(
     assert report.requests_sent == 1 and not report.messages and not report.complete
 
 
-def test_manual_capture_requires_explicit_model() -> None:
-    receiver = Input(testing.ManualClock())
+def test_manual_capture_requires_explicit_model_before_opening(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def no_connection(*args: object, **kwargs: object) -> None:
+        raise AssertionError("invalid request opened the receiver")
+
+    monkeypatch.setattr(midi.Input, "connect", no_connection)
     with pytest.raises(ValueError, match="explicit model"):
-        sysex.dump_sysex(cast(midi.Input, receiver))
+        sysex.dump_sysex(midi.Input())
 
 
 @pytest.mark.parametrize("failure", ["loss", "cancel", "send", "limit", "address"])

@@ -20,7 +20,7 @@ fn unified_writer_accepts_structured_tuning_and_short_syx_streams() {
     drop(writer);
     assert_eq!(bytes.into_inner(), dump.encode().unwrap());
     for (wire, count) in [(&b""[..], 0), (&b"\xf0\xf7"[..], 1)] {
-        let mut reader = file_io::Reader::new(wire, 1024, false, false).unwrap();
+        let mut reader = file_io::Reader::new(wire, 1024, false).unwrap();
         assert_eq!(
             reader
                 .by_ref()
@@ -141,7 +141,7 @@ fn smf_fragments_meta_and_independent_tracks_roundtrip() {
 }
 #[test]
 fn syx_limits_and_interruption_never_return_partial_dump() {
-    let v = file_io::Reader::new(Cursor::new(b"\xf0\x7d\x01\xf7\xf0\xf7"), 10, false, false)
+    let v = file_io::Reader::new(Cursor::new(b"\xf0\x7d\x01\xf7\xf0\xf7"), 10, false)
         .unwrap()
         .collect::<io::Result<Vec<_>>>()
         .unwrap();
@@ -154,12 +154,12 @@ fn syx_limits_and_interruption_never_return_partial_dump() {
     };
     assert_eq!(message.data(), [125, 1]);
     for b in [&b"\xf0\x7d"[..], &b"\xf0\x90\xf7"[..], &b"\x90"[..]] {
-        assert!(file_io::Reader::new(Cursor::new(b), 10, false, false)
+        assert!(file_io::Reader::new(Cursor::new(b), 10, false)
             .and_then(|r| r.collect::<io::Result<Vec<_>>>())
             .is_err());
     }
     assert!(
-        file_io::Reader::new(Cursor::new(b"\xf0\x01\x02\xf7"), 1, false, false)
+        file_io::Reader::new(Cursor::new(b"\xf0\x01\x02\xf7"), 1, false)
             .unwrap()
             .collect::<io::Result<Vec<_>>>()
             .is_err()
@@ -174,7 +174,7 @@ fn clip_requires_timing_start_end_and_exact_big_endian_packets() {
         .unwrap();
     assert_eq!(e.len(), 8);
     assert_eq!(e[5].tick, Some(1));
-    let records = file_io::Reader::new(Cursor::new(b), 1024, false, false)
+    let records = file_io::Reader::new(Cursor::new(b), 1024, false)
         .unwrap()
         .collect::<io::Result<Vec<_>>>()
         .unwrap();
@@ -192,18 +192,18 @@ fn clip_requires_timing_start_end_and_exact_big_endian_packets() {
     }
     writer.finish().unwrap();
     assert_eq!(copy.into_inner(), b);
-    let timed = file_io::Reader::new(Cursor::new(b), 1024, false, false)
+    let timed = file_io::Reader::new(Cursor::new(b), 1024, false)
         .unwrap()
         .timed("clip".into(), None, 128, 8_388_608, false)
         .unwrap();
     assert!(timed.header().is_none());
     assert_eq!(timed.origin().clock, *timed.clock());
     assert_eq!(timed.collect::<io::Result<Vec<_>>>().unwrap().len(), 1);
-    assert!(file_io::Reader::new(Cursor::new(b), 1024, false, false)
+    assert!(file_io::Reader::new(Cursor::new(b), 1024, false)
         .unwrap()
         .merged(None, 128, 8192)
         .is_err());
-    assert!(file_io::Reader::new(Cursor::new(b), 1024, false, false)
+    assert!(file_io::Reader::new(Cursor::new(b), 1024, false)
         .unwrap()
         .timed("clip".into(), Some(0), 128, 8_388_608, false)
         .is_err());

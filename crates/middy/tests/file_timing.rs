@@ -75,7 +75,7 @@ fn file() -> Vec<u8> {
 #[test]
 fn merged_tracks_apply_tempo_in_stable_order_and_preserve_leading_silence() {
     let bytes = file();
-    let merge = middy::Reader::new(Cursor::new(&bytes), 1024, false, false)
+    let merge = middy::Reader::new(Cursor::new(&bytes), 1024, false)
         .unwrap()
         .merged(None, 128, 8192)
         .unwrap();
@@ -84,7 +84,7 @@ fn merged_tracks_apply_tempo_in_stable_order_and_preserve_leading_silence() {
         merged.iter().map(|e| (e.tick, e.track)).collect::<Vec<_>>(),
         [(0, 0), (240, 0), (240, 1), (480, 0), (480, 1), (480, 1)]
     );
-    let mut timed = middy::Reader::new(Cursor::new(&bytes), 1024, false, false)
+    let mut timed = middy::Reader::new(Cursor::new(&bytes), 1024, false)
         .unwrap()
         .timed("song".into(), None, 128, 8192, false)
         .unwrap();
@@ -117,7 +117,7 @@ fn merged_tracks_apply_tempo_in_stable_order_and_preserve_leading_silence() {
     );
     let mut plan = middy::events::PlaybackPlan::new(origin, vec![], false).unwrap();
     assert_eq!(plan.deadline(&events[0]).unwrap().delay_ns, 250_000_000);
-    assert!(middy::Reader::new(Cursor::new(&bytes), 1024, false, false)
+    assert!(middy::Reader::new(Cursor::new(&bytes), 1024, false)
         .unwrap()
         .merged(None, 1, 8192)
         .is_err());
@@ -176,21 +176,21 @@ fn independent_sequences_smpte_and_export_rounding_are_explicit() {
 #[test]
 fn performance_selection_rejects_consumed_or_unsupported_sources() {
     let bytes = file();
-    let mut reader = middy::Reader::new(Cursor::new(&bytes), 1024, false, false).unwrap();
+    let mut reader = middy::Reader::new(Cursor::new(&bytes), 1024, false).unwrap();
     reader.next().unwrap().unwrap();
     assert!(reader.merged(None, 128, 8192).is_err());
-    let mut reader = middy::Reader::new(Cursor::new(&bytes), 1024, false, false).unwrap();
+    let mut reader = middy::Reader::new(Cursor::new(&bytes), 1024, false).unwrap();
     reader.next().unwrap().unwrap();
     assert!(reader.timed("s".into(), None, 128, 8192, false).is_err());
     assert!(
-        middy::Reader::new(Cursor::new(b"\xf0\x7d\xf7"), 1024, false, false)
+        middy::Reader::new(Cursor::new(b"\xf0\x7d\xf7"), 1024, false)
             .unwrap()
             .merged(None, 128, 8192)
             .is_err()
     );
     let mut offset = Cursor::new([b"prefix".as_slice(), bytes.as_slice()].concat());
     std::io::Seek::seek(&mut offset, std::io::SeekFrom::Start(6)).unwrap();
-    let merged = middy::Reader::new(offset, 1024, false, false)
+    let merged = middy::Reader::new(offset, 1024, false)
         .unwrap()
         .merged(None, 128, 8192)
         .unwrap();
@@ -222,7 +222,7 @@ fn large_escape_records_stream_and_group_routing_is_not_silently_discarded() {
         .unwrap();
         w.finish().unwrap();
     }
-    let mut reader = middy::Reader::new(Cursor::new(b.into_inner()), 1_048_576, false, false)
+    let mut reader = middy::Reader::new(Cursor::new(b.into_inner()), 1_048_576, false)
         .unwrap()
         .timed("s".into(), None, 128, 8192, false)
         .unwrap();

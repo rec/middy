@@ -60,7 +60,7 @@ fn syx_write_rejects_recording_loss() {
 fn write_streams_reader_results_and_selects_the_filename_format() {
     let (_, _, bytes) = fixture();
     let path = output_path("mid");
-    let reader = Reader::new(bytes.as_slice(), 1024, false, false).unwrap();
+    let reader = Reader::new(bytes.as_slice(), 1024, false).unwrap();
     middy::write(reader, &path, false).unwrap();
     assert_eq!(std::fs::read(&path).unwrap(), bytes);
     std::fs::remove_file(path).unwrap();
@@ -125,14 +125,14 @@ fn bad_trailer_prevents_copy_and_salvage_stays_incomplete() {
     let mut damaged = std::fs::read(&source).unwrap();
     *damaged.last_mut().unwrap() ^= 1;
     std::fs::write(&source, &damaged).unwrap();
-    assert!(middy::write(Reader::open(&source).unwrap(), &destination, false).is_err());
+    let reader = Reader::open(&source).unwrap();
+    assert!(middy::write(reader.inspect(|_| {}), &destination, false).is_err());
     assert!(!destination.exists());
 
-    let mut reader =
-        Reader::new(Cursor::new(damaged), file_io::DEFAULT_LIMIT, true, false).unwrap();
+    let mut reader = Reader::new(Cursor::new(damaged), file_io::DEFAULT_LIMIT, false).unwrap();
     let mut writer = Writer::create(&destination).unwrap();
-    for record in reader.by_ref() {
-        writer.write(&record.unwrap()).unwrap();
+    for record in reader.by_ref().map_while(Result::ok) {
+        writer.write(&record).unwrap();
     }
     writer
         .finish_with_status(false, reader.problem().unwrap())
@@ -272,7 +272,7 @@ fn fixture() -> (smf::Header, Vec<smf::Event>, Vec<u8>) {
 #[test]
 fn unified_loop_preserves_file_structure_and_transposes_only_selected_channels() {
     let (header, mut expected, bytes) = fixture();
-    let mut source = Reader::new(bytes.as_slice(), 1024, false, false).unwrap();
+    let mut source = Reader::new(bytes.as_slice(), 1024, false).unwrap();
     let mut output = Cursor::new(Vec::new());
     {
         let mut writer = Writer::new(&mut output, "mid", 1024).unwrap();
@@ -308,13 +308,13 @@ fn unified_archive_records_keep_completion_and_support_output_sequences() {
     let mut writer = Writer::new(&mut bytes, "middy", 1024).unwrap();
     writer.write(&records[0]).unwrap();
     writer.finish().unwrap();
-    let mut reader = Reader::new(bytes.get_ref().as_slice(), 1024, false, false).unwrap();
+    let mut reader = Reader::new(bytes.get_ref().as_slice(), 1024, false).unwrap();
     assert_eq!(
         reader.by_ref().collect::<io::Result<Vec<_>>>().unwrap(),
         records
     );
     assert!(reader.complete());
-    let reader = Reader::new(bytes.get_ref().as_slice(), 1024, false, false).unwrap();
+    let reader = Reader::new(bytes.get_ref().as_slice(), 1024, false).unwrap();
     let mut output = middy::Output::new();
     assert_eq!(output.send(reader).unwrap().sent_events, 0);
 }
@@ -330,7 +330,7 @@ fn unified_writer_requires_header_order_and_complete_tracks() {
     assert!(writer.finish().is_err());
     assert!(Writer::new(Cursor::new(Vec::new()), "txt", 1024).is_err());
     let (_, _, bytes) = fixture();
-    let mut reader = Reader::new(&bytes[..bytes.len() - 1], 1024, false, false).unwrap();
+    let mut reader = Reader::new(&bytes[..bytes.len() - 1], 1024, false).unwrap();
     assert!(reader.by_ref().collect::<io::Result<Vec<_>>>().is_err());
     assert!(!reader.complete());
     assert!(reader.problem().is_some());

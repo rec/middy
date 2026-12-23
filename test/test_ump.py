@@ -213,6 +213,14 @@ def test_sysex_assembly_is_scoped_bounded_and_discards_incomplete_payloads() -> 
     assert packet.data == b"abc"
 
 
+def test_packetization_rejects_payloads_above_the_default_limit() -> None:
+    data = bytes(1_048_577)
+    with pytest.raises(ValueError):
+        ump.packetize_sysex7(messages.SysEx(data, group=1))
+    with pytest.raises(ValueError):
+        ump.packetize_sysex8(group=1, stream_id=0, data=data)
+
+
 def test_flex_and_stream_text_validate_complete_utf8_and_protocol_lengths() -> None:
     text = "A split UTF-8 sequence: 🎹🎹🎹"
     assembler = ump.Assembler()

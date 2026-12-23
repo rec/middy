@@ -1120,31 +1120,24 @@ impl<W: Write> Writer<W> {
 pub struct Reader<R> {
     source: Source<R>,
     registry: Registry,
-    recover: bool,
     preserve: bool,
     stopped: bool,
     pub complete: bool,
     pub problem: Option<String>,
 }
 impl Reader<std::io::BufReader<std::fs::File>> {
-    /// Open a strict archive reader with the default 1 MiB record payload limit.
+    /// Open an archive reader with the default 1 MiB record payload limit.
     /// Dropping the reader closes the file. Use `new` for custom limits/streams.
     pub fn open(path: impl AsRef<std::path::Path>) -> io::Result<Self> {
         Self::new(
             std::io::BufReader::new(std::fs::File::open(path)?),
             1_048_576,
             false,
-            false,
         )
     }
 }
 impl<R: Read> Reader<R> {
-    pub fn new(
-        inner: R,
-        limits: impl Into<Limits>,
-        recover: bool,
-        preserve: bool,
-    ) -> io::Result<Self> {
+    pub fn new(inner: R, limits: impl Into<Limits>, preserve: bool) -> io::Result<Self> {
         let limits = limits.into().validate()?;
         let mut source = Source::new(inner, limits.payload_limit)?;
         if source.array::<12>()? != *MAGIC {
@@ -1156,7 +1149,6 @@ impl<R: Read> Reader<R> {
                 descriptor_limit: limits.descriptor_limit,
                 ..Registry::default()
             },
-            recover,
             preserve,
             stopped: false,
             complete: false,
@@ -1217,11 +1209,7 @@ impl<R: Read> Iterator for Reader<R> {
                 );
                 let error = crate::file_io::at_location(location, e);
                 self.problem = Some(error.to_string());
-                if self.recover {
-                    None
-                } else {
-                    Some(Err(error))
-                }
+                Some(Err(error))
             }
         }
     }

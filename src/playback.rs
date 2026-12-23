@@ -180,25 +180,28 @@ impl SourceTiming {
 }
 /// Execute scalar and recorded segments on one caller-thread clock.
 #[pyfunction]
-#[pyo3(signature=(send,timeline,*,cancel=None,metrics=false,finish=None))]
+#[pyo3(signature=(send,prepare,*,cancel=None,metrics=false,finish=None))]
 fn output_sequence(
     py: Python<'_>,
     send: &Bound<'_, PyAny>,
-    timeline: &Bound<'_, PyAny>,
+    prepare: &Bound<'_, PyAny>,
     cancel: Option<PyRef<'_, Cancellation>>,
     #[pyo3(from_py_with=crate::ump::boolean)] metrics: bool,
     finish: Option<&Bound<'_, PyAny>>,
 ) -> PyResult<PlaybackReport> {
     use model::PlaybackClock;
-    crate::callback::check_thread()?;
     let cancel = cancel.map_or_else(model::Cancellation::default, |v| v.value.clone());
-    let mut clock = model::MonotonicClock::default();
     let mut histogram = metrics.then(middy::metrics::Histogram::default);
     let mut report = model::PlaybackReport {
         lateness: histogram.as_ref().map(|h| Box::new(h.snapshot())),
         ..model::PlaybackReport::default()
     };
+    let mut prepared = false;
     let result: PyResult<()> = (|| {
+        crate::callback::check_thread()?;
+        let timeline = prepare.call0()?;
+        prepared = true;
+        let mut clock = model::MonotonicClock::default();
         let mut iterator = timeline.try_iter()?;
         loop {
             if cancel.cancelled() {
@@ -238,7 +241,9 @@ fn output_sequence(
             }
         }
     })();
-    let cleanup = finish.map_or(Ok(()), |finish| finish.call0().map(drop));
+    let cleanup = finish
+        .filter(|_| prepared)
+        .map_or(Ok(()), |finish| finish.call0().map(drop));
     let result = match (result, cleanup) {
         (result, Ok(())) => result,
         (Ok(()), Err(cleanup)) => Err(cleanup),

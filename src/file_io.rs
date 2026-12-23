@@ -176,12 +176,11 @@ fn sequence_index(value: Option<&Bound<'_, PyAny>>) -> PyResult<Option<u16>> {
 #[pymethods]
 impl Reader {
     #[new]
-    #[pyo3(signature=(source,*,payload_limit=1_048_576,descriptor_limit=DEFAULT_DESCRIPTOR_LIMIT,recover=false,preserve_unknown=false))]
+    #[pyo3(signature=(source,*,payload_limit=1_048_576,descriptor_limit=DEFAULT_DESCRIPTOR_LIMIT,preserve_unknown=false))]
     fn new(
         source: &Bound<'_, PyAny>,
         #[pyo3(from_py_with=crate::units::bytes)] payload_limit: usize,
         #[pyo3(from_py_with=crate::files::limit)] descriptor_limit: usize,
-        #[pyo3(from_py_with=crate::ump::boolean)] recover: bool,
         #[pyo3(from_py_with=crate::ump::boolean)] preserve_unknown: bool,
     ) -> PyResult<Self> {
         Ok(Self {
@@ -192,7 +191,6 @@ impl Reader {
                         payload_limit,
                         descriptor_limit,
                     },
-                    recover,
                     preserve_unknown,
                 )
                 .map_err(os_error)?,
@@ -464,13 +462,6 @@ fn write(
             for record in records {
                 let record = record_value(&record?)?;
                 py.detach(|| writer.write(&record)).map_err(os_error)?;
-            }
-            if source.is_instance_of::<Reader>()
-                || source.is_instance_of::<crate::archive::Reader>()
-            {
-                if let Some(problem) = source.getattr("problem")?.extract::<Option<String>>()? {
-                    return Err(pyo3::exceptions::PyOSError::new_err(problem));
-                }
             }
             Ok(())
         },

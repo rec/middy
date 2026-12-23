@@ -330,17 +330,13 @@ class Input[T = messages.Message | events.StreamDiagnostic](_Client, frozen=True
     ) -> Generator[
         messages.Message | events.ReceivedPacket | events.StreamDiagnostic | Exception,
     ]:
-        owned = self._connection is None
         try:
-            if owned:
+            if self._connection is None:
                 self.__enter__()
             assert self._connection is not None
             yield from self._connection.with_errors()
         except INPUT_ERRORS as error:
             yield error
-        finally:
-            if owned:
-                self.close()
 
     @property
     def closed(self) -> bool:
@@ -574,12 +570,15 @@ class Output(_Client, frozen=True):
         metrics: bool = False,
     ) -> events.PlaybackReport:
         """Send values in sequence. Another send on this output raises StateError."""
-        _native.check_thread()
-        if self._closed:
-            raise midi.StateError("output is closed")
-        if not self._send_lock.acquire(blocking=False):
-            raise midi.StateError("output is already sending")
-        try:
+        sending = False
+
+        def prepare() -> Iterator[tuple[int, object, bool]]:
+            nonlocal sending
+            if self._closed:
+                raise midi.StateError("output is closed")
+            if not self._send_lock.acquire(blocking=False):
+                raise midi.StateError("output is already sending")
+            sending = True
             timeline = _playback.timeline(
                 self, values, origin, mappings, allow_rounding, cancel
             )
@@ -588,21 +587,25 @@ class Output(_Client, frozen=True):
                 if first is not None:
                     if first[1] is not None:
                         self.__enter__()
-                    timeline = chain([first], timeline)
+                    return chain([first], timeline)
+            return timeline
+
+        try:
             return _native.output_sequence(
                 self._send,
-                timeline,
+                prepare,
                 cancel=cancel,
                 metrics=metrics,
                 finish=self._finish_mpe,
             )
         finally:
-            try:
-                for v in values:
-                    if isinstance(v, archive.Reader):
-                        v.close()
-            finally:
-                self._send_lock.release()
+            if sending:
+                try:
+                    for v in values:
+                        if isinstance(v, archive.Reader):
+                            v.close()
+                finally:
+                    self._send_lock.release()
 
     def _send(self, value: object) -> None:
         with self._initialization:
@@ -1248,8 +1251,8 @@ class _InputState[T = messages.Message | events.StreamDiagnostic]:
     def stop(self, *, timeout: float | str = 5.0) -> archive.RecordingReport:
         _native.check_thread()
         timeout = _units.real(timeout, "second")
-        if not math.isfinite(timeout) or timeout <= 0:
-            raise ValueError("timeout must be positive and finite")
+        if not math.isfinite(timeout) or timeout < 0:
+            raise ValueError("timeout must be finite and nonnegative")
         with self._lock:
             recorder = self._recorder
             if recorder is None:

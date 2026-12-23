@@ -382,8 +382,8 @@ fn recording_reports_descriptor_exhaustion_in_its_incomplete_trailer() {
     assert!(!report.complete);
     assert_eq!(report.records, 129);
     let data = saved.lock().unwrap();
-    let mut reader = archive::Reader::new(data.as_slice(), 1024, true, false).unwrap();
-    let prefix = reader.by_ref().collect::<io::Result<Vec<_>>>().unwrap();
+    let mut reader = archive::Reader::new(data.as_slice(), 1024, false).unwrap();
+    let prefix: Vec<_> = reader.by_ref().map_while(Result::ok).collect();
     assert_eq!(prefix.len(), 129);
     assert_eq!(prefix[2], played);
     let problem = reader.problem.unwrap();
@@ -419,7 +419,7 @@ fn recording_finishes_verified_data_and_marks_loss_without_blocking_admission() 
     assert!(r.records().is_none());
     assert!(report.pressure.is_none());
     let data = saved.lock().unwrap().clone();
-    let mut reader = archive::Reader::new(&data[..], 1024, false, false).unwrap();
+    let mut reader = archive::Reader::new(&data[..], 1024, false).unwrap();
     assert_eq!(reader.by_ref().count(), 3);
     assert!(reader.complete);
     let saved = Arc::new(Mutex::new(vec![]));
@@ -447,7 +447,7 @@ fn recording_finishes_verified_data_and_marks_loss_without_blocking_admission() 
     }));
     assert!(!r.stop(Duration::from_secs(2)).unwrap().complete);
     assert!(
-        archive::Reader::new(&saved.lock().unwrap()[..], 1024, false, false)
+        archive::Reader::new(&saved.lock().unwrap()[..], 1024, false)
             .unwrap()
             .collect::<io::Result<Vec<_>>>()
             .is_err()
@@ -585,8 +585,8 @@ fn a_blocked_file_cannot_block_record_admission_or_exceed_stop_deadline() {
     assert_eq!(report.pressure, Some(pressure));
     assert_eq!(report.records, 4);
     let bytes = bytes.lock().unwrap();
-    let mut reader = archive::Reader::new(&bytes[..], 1024, true, false).unwrap();
-    let saved = reader.by_ref().collect::<io::Result<Vec<_>>>().unwrap();
+    let mut reader = archive::Reader::new(&bytes[..], 1024, false).unwrap();
+    let saved: Vec<_> = reader.by_ref().map_while(Result::ok).collect();
     assert_eq!(saved[3], Record::Event(Box::new(event(1))));
     assert!(!reader.complete);
 }

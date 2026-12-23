@@ -74,10 +74,10 @@ def test_archive_roundtrip_preserves_all_commands_exact_ticks_and_absence() -> N
     assert restored[2].timestamp.ticks == -(2**63)
     assert save(restored) == data
     for cut in range(12, len(data)):
-        recovery = archive.Reader(
-            BytesIO(data[:cut]), recover=True, preserve_unknown=True
-        )
-        prefix = list(recovery)
+        recovery = archive.Reader(BytesIO(data[:cut]), preserve_unknown=True)
+        prefix = []
+        with pytest.raises(OSError):
+            prefix.extend(recovery)
         assert prefix == records[: len(prefix)]
         assert not recovery.complete and recovery.problem
     with pytest.raises(OSError, match="unknown record"):
@@ -96,8 +96,10 @@ def test_rejected_record_allows_only_an_incomplete_trailer() -> None:
     with pytest.raises(OSError, match="writer closed or failed"):
         writer.finish()
     writer.finish(complete=False, reason="duplicate stream")
-    reader = archive.Reader(BytesIO(destination.getvalue()), recover=True)
-    assert list(reader) == [stream]
+    reader = archive.Reader(BytesIO(destination.getvalue()))
+    assert next(reader) == stream
+    with pytest.raises(OSError, match="incomplete capture"):
+        next(reader)
     assert not reader.complete
     assert "incomplete capture: duplicate stream" in str(reader.problem)
 
@@ -142,10 +144,11 @@ def test_crc_completion_and_limits_cannot_be_mistaken_for_success() -> None:
     corrupt[20] ^= 1
     with pytest.raises(OSError, match="CRC"):
         list(archive.Reader(BytesIO(corrupt)))
+    recovery = archive.Reader(BytesIO(save(values()[:3], complete=False)))
+    prefix = []
     with pytest.raises(OSError, match="incomplete capture"):
-        list(archive.Reader(BytesIO(save(values()[:3], complete=False))))
-    recovery = archive.Reader(BytesIO(save(values()[:3], complete=False)), recover=True)
-    assert len(list(recovery)) == 3 and "lost input" in str(recovery.problem)
+        prefix.extend(recovery)
+    assert len(prefix) == 3 and "lost input" in str(recovery.problem)
     with pytest.raises(OSError, match="limit"):
         list(archive.Reader(BytesIO(data[:12] + struct.pack(">I", 2**32 - 1))))
     body = struct.pack(">H", 65535) + struct.pack(">Q", 0) + b"\x01\x00\x00\x00\x00"
@@ -207,11 +210,7 @@ def test_v2_independent_vectors_check_future_headers_and_preserve_exact_bytes() 
             with pytest.raises(OSError, match=expected):
                 list(reader)
             assert not reader.complete
-            recovery = archive.Reader(
-                BytesIO(data), preserve_unknown=True, recover=True
-            )
-            list(recovery)
-            assert not recovery.complete and expected in str(recovery.problem)
+            assert expected in str(reader.problem)
             continue
         restored = list(reader)
         assert reader.complete and reader.problem is None, name

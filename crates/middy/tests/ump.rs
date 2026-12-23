@@ -195,10 +195,23 @@ fn framing_recovers_by_declared_lengths_and_opaque_preservation_is_explicit() {
     assert!(bytes_to_words(&[0, 0, 0], false).is_err());
 }
 #[test]
+fn sysex_packetization_enforces_default_and_explicit_payload_limits() {
+    let data = vec![0; DEFAULT_SYSEX_MESSAGE_LIMIT + 1];
+    let sysex = SysEx::new(data.clone()).unwrap().with_group(1).unwrap();
+    assert!(packetize_sysex7(&sysex, None).is_err());
+    assert!(packetize_sysex8(1, 0, &data, None).is_err());
+    assert!(packetize_sysex7(&sysex, Some(data.len())).is_ok());
+    assert!(packetize_sysex8(1, 0, &data, Some(data.len())).is_ok());
+}
+
+#[test]
 fn sysex_reassembly_handles_groups_streams_interruptions_abort_and_resource_limits() {
     let data = (0..127).collect::<Vec<u8>>();
-    let packets =
-        packetize_sysex7(&SysEx::new(data.clone()).unwrap().with_group(1).unwrap()).unwrap();
+    let packets = packetize_sysex7(
+        &SysEx::new(data.clone()).unwrap().with_group(1).unwrap(),
+        None,
+    )
+    .unwrap();
     let mut a = Assembler::new(1024, 2048, 4).unwrap();
     let mut out = vec![];
     for p in packets {
@@ -214,8 +227,8 @@ fn sysex_reassembly_handles_groups_streams_interruptions_abort_and_resource_limi
     };
     assert_eq!(v.data, data);
     assert_eq!(a.retained_bytes(), 0);
-    let s1 = packetize_sysex8(1, 1, &[255; 20]).unwrap();
-    let s2 = packetize_sysex8(1, 2, &[128; 14]).unwrap();
+    let s1 = packetize_sysex8(1, 1, &[255; 20], None).unwrap();
+    let s2 = packetize_sysex8(1, 2, &[128; 14], None).unwrap();
     assert!(assembly_values(
         a.feed(&middy::events::Payload::Ump(
             (PacketValue::SysEx8(s1[0].clone())).clone()

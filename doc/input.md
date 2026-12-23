@@ -5,8 +5,9 @@ Play a few notes to find your keyboard's port name. Stop with Ctrl+C.
 ```python
 import middy as md
 
-for message in md.Input():
-    print(message.port, message)
+with md.Input() as receiver:
+    for message in receiver:
+        print(message.port, message)
 ```
 
 To listen to one channel, use `md.Input(channel=1)`. That excludes messages
@@ -20,8 +21,8 @@ and lead on channel 3. Replace `Keyboard` with part of your input port's name.
 ```python
 import middy as md
 
-with md.Output() as out:
-    for m in md.Input(port='Keyboard', channel=1):
+with md.Output() as out, md.Input(port='Keyboard', channel=1) as receiver:
+    for m in receiver:
         if hasattr(m, 'note'):
             if m.note < 60:
                 # Below middle C goes to channel 2

@@ -125,13 +125,11 @@ Event envelope is still checked: the stream and timestamp clocks must be declare
 stream clock associations must match, disabled clocks cannot carry timestamps,
 and packet spans must be ordered and remain within one clock generation.
 
-`recover=True` stops at the first failure and exposes verified complete prefix
-records, `complete=False` and a problem string with record/byte location. It
-never skips corruption to invent a later valid sequence. Header failure still
-raises: there is no established archive to recover. Records yielded before a
-normal reader reaches the trailer are provisional; merely iterating a prefix
-does not establish complete capture. To preserve forward records verbatim,
-write their Opaque values without interpreting them.
+The reader yields verified prefix records and reports the first failure with
+its record and byte location. After the error, iteration ends, `complete` is
+false, and `problem` holds the error detail. A bad header fails at construction.
+Check the trailer before treating a capture as complete. To preserve forward
+records verbatim, write their Opaque values without interpreting them.
 
 Explicit writer finish emits the trailer and flushes. Abandoning a writer leaves
 an incomplete file. If validation rejects a record before its frame is written,

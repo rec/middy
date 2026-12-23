@@ -258,9 +258,15 @@ def test_recording_admission(tmp_path: Path) -> None:
             failures=[r.failure for r in reports],
         )
         for i, report in enumerate(reports):
-            reader = archive.Reader(tmp_path / f"{paced}-{i}.middy", recover=True)
+            reader = archive.Reader(tmp_path / f"{paced}-{i}.middy")
             try:
-                count = sum(isinstance(e, messages.Message) for e in reader)
+                count = 0
+                try:
+                    for event in reader:
+                        count += isinstance(event, messages.Message)
+                except OSError:
+                    if report.complete or reader.problem is None:
+                        raise
                 assert reader.complete == report.complete
                 assert count + 2 == report.records
                 if report.complete:

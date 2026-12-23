@@ -79,7 +79,7 @@ fn archive_comparison_retains_occurrence_metadata_while_message_equality_ignores
         bytes
     }
     let bytes = capture(&first);
-    let decoded: Vec<_> = Reader::new(bytes.as_slice(), 1024, false, false)
+    let decoded: Vec<_> = Reader::new(bytes.as_slice(), 1024, false)
         .unwrap()
         .collect::<std::io::Result<_>>()
         .unwrap();

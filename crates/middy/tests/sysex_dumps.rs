@@ -120,7 +120,7 @@ fn documented_requests_retain_exact_opaque_replies() {
         let report = sysex::dump_with(
             &mut receiver,
             Some(&mut output),
-            "s",
+            |_| Ok("s".into()),
             Some(model),
             &sysex::DumpOptions {
                 scope: scope.into(),
@@ -152,7 +152,7 @@ fn documented_requests_retain_exact_opaque_replies() {
         drop(writer);
         saved.set_position(0);
         assert_eq!(
-            file_io::Reader::new(saved, 1_048_576, false, false)
+            file_io::Reader::new(saved, 1_048_576, false)
                 .unwrap()
                 .map(|m| {
                     let file_io::Record::Archive(middy::archive::Record::Event(message)) =
@@ -189,7 +189,7 @@ fn manual_capture_preserves_repetitions_and_never_claims_completion() {
         let report = sysex::dump_with(
             &mut receiver,
             None::<&mut Output>,
-            "s",
+            |_| Ok("s".into()),
             Some(model),
             &sysex::DumpOptions {
                 silence: Duration::from_millis(10),
@@ -233,7 +233,7 @@ fn corrupt_matching_reply_is_retained_and_limits_stop_admission() {
     let report = sysex::dump_with(
         &mut receiver,
         Some(&mut output),
-        "s",
+        |_| Ok("s".into()),
         Some("yamaha/vl70-m"),
         &sysex::DumpOptions {
             scope: "system".into(),
@@ -249,7 +249,7 @@ fn corrupt_matching_reply_is_retained_and_limits_stop_admission() {
     let report = sysex::dump_with(
         &mut receiver,
         None::<&mut Output>,
-        "s",
+        |_| Ok("s".into()),
         Some("moog/subsequent-37"),
         &sysex::DumpOptions {
             message_limit: 1,
@@ -288,7 +288,7 @@ fn identity_selects_documented_model_and_address_without_retaining_inquiry() {
         let report = sysex::dump_with(
             &mut receiver,
             Some(&mut output),
-            "s",
+            |_| Ok("s".into()),
             None,
             &sysex::DumpOptions {
                 scope: "system".into(),
@@ -354,7 +354,7 @@ fn failed_detection_never_sends_dump_requests() {
         let report = sysex::dump_with(
             &mut receiver,
             Some(&mut output),
-            "s",
+            |_| Ok("s".into()),
             None,
             &Default::default(),
             &mut clock.clone(),
@@ -380,7 +380,7 @@ fn manual_capture_requires_an_explicit_model() {
     assert!(sysex::dump_with(
         &mut receiver,
         None::<&mut Output>,
-        "s",
+        |_| panic!("invalid request opened the receiver"),
         None,
         &Default::default(),
         &mut clock.clone(),
@@ -409,7 +409,7 @@ fn identity_after_discovery_aborts_remaining_requests() {
     let report = sysex::dump_with(
         &mut receiver,
         Some(&mut output),
-        "s",
+        |_| Ok("s".into()),
         None,
         &Default::default(),
         &mut clock.clone(),
