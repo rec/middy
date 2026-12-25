@@ -5,7 +5,7 @@ import sys
 import pytest
 
 from middy import midi
-from middy.events import ReceivedPacket
+from middy.events import ReceivedPacket, StreamDiagnostic
 
 
 @pytest.mark.parametrize("run_in_subprocess", [True, False])
@@ -25,5 +25,5 @@ def test_windows_failed_virtual_open_invalidates_the_client(
             c.ports()
 
 
-def receive(packet: ReceivedPacket) -> None:
+def receive(item: ReceivedPacket | StreamDiagnostic) -> None:
     raise AssertionError("unsupported virtual input dispatched a callback")
