@@ -323,9 +323,7 @@ class Input[T = events.InputItem](_Client, frozen=True):
         duration: float | str,
     ) -> Recording:
         """Capture to memory and close the input; use middy.write to save records."""
-        seconds = _units.real(duration, "second")
-        if not math.isfinite(seconds) or seconds < 0:
-            raise ValueError("duration must be finite and nonnegative")
+        seconds = _native.checked_input_seconds(duration, "recording duration")
         if self.raw:
             raise midi.StateError("recording requires decoded input (raw=False)")
         if self._connection is not None and self._connection._bridge is not None:
@@ -411,12 +409,17 @@ class Input[T = events.InputItem](_Client, frozen=True):
         timeout: float | str | None = None,
         cancel: events.Cancellation | None = None,
     ) -> T | None:
+        seconds = (
+            None
+            if timeout is None
+            else _native.checked_input_seconds(timeout, "receive timeout")
+        )
         if cancel is not None and cancel.cancelled:
             raise InterruptedError("MIDI receive cancelled")
         if self._connection is None:
             self.__enter__()
         assert self._connection is not None
-        return self._connection.receive(timeout=timeout, cancel=cancel)
+        return self._connection.receive(timeout=seconds, cancel=cancel)
 
     def start_recording(
         self,
@@ -431,9 +434,16 @@ class Input[T = events.InputItem](_Client, frozen=True):
         byte_limit: int | str = 8_388_608,
         metrics: bool = False,
     ) -> AttachedRecording:
-        """Start recording in memory or to a file until stopped or closed."""
+        """Start recording in memory or to a file until stopped or closed.
+
+        best_effort, descriptor_limit, and overwrite apply to path destinations.
+        """
         if self.raw:
             raise midi.StateError("recording requires decoded input (raw=False)")
+        if destination is None:
+            _native.check_memory_recording_options(
+                best_effort, overwrite, descriptor_limit
+            )
         self.__enter__()
         assert self._connection is not None
         recorder = self._connection.attach_recorder(
@@ -1253,21 +1263,12 @@ class _InputState[T = events.InputItem]:
     def receive(
         self,
         *,
-        timeout: float | str | None = None,
+        timeout: float | None = None,
         cancel: events.Cancellation | None = None,
     ) -> T | None:
         _native.check_thread()
         if self._bridge is not None:
             raise midi.StateError("receive is unavailable in callback mode")
-        if timeout is not None:
-            timeout = _units.real(timeout, "second")
-        if timeout is not None and (
-            isinstance(timeout, bool)
-            or not isinstance(timeout, (int, float))
-            or not math.isfinite(timeout)
-            or timeout < 0
-        ):
-            raise ValueError("timeout must be None or a finite nonnegative number")
         deadline = None if timeout is None else monotonic() + timeout
         while True:
             if cancel is not None and cancel.cancelled:
@@ -1369,8 +1370,7 @@ class _InputState[T = events.InputItem]:
 
     def stop_recording(self, *, timeout: float | str = 5.0) -> archive.RecordingReport:
         _native.check_thread()
-        timeout = _units.real(timeout, "second")
-        _native.check_recording_timeout(timeout)
+        timeout = _native.checked_input_seconds(timeout, "timeout")
         with self._lock:
             recorder = self._recorder
             if recorder is None:

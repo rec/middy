@@ -1,14 +1,17 @@
 # Play notes in Rust
 
-With the `middy` crate in your project, play middle C for half a second on
-the first MIDI output.
+[Add the Rust crate](../README.md#install-for-rust) and check the
+[native build requirements](../README.ai.md#build-and-qualification).
+This program plays middle C for half a second on the first MIDI output.
 
-```rust
+```rust,no_run
 use middy::{Note, Output};
 use std::time::Duration;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    Output::new().send(Note::new(Duration::from_millis(500), 60)?)?;
+    let mut out = Output::new();
+    out.send(Note::new(Duration::from_millis(500), 60)?)?;
+    out.close()?;
     Ok(())
 }
 ```
@@ -23,17 +26,20 @@ C3, use `middy::notes::number("C3", Some(3))?` and `middy::notes::name(60, Some(
 
 ## Play in beats
 
-Replace the send line in `main` with this sequence. Each note lasts one
+Each note in this sequence lasts one
 beat. At 120 beats per minute the three notes take a second and a half.
 
-```rust
-use middy::Beats;
+```rust,no_run
+use middy::{Beats, Note, Output};
 
-let mut out = Output::new().with_bpm(120)?;
-for key in [60, 62, 64] {
-    out.send(Note::new(Beats::from(1), key)?)?;
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut out = Output::new().with_bpm(120)?;
+    for key in [60, 62, 64] {
+        out.send(Note::new(Beats::from(1), key)?)?;
+    }
+    out.close()?;
+    Ok(())
 }
-out.close()?;
 ```
 
 Use `Beats::new(1, 2)?` for half a beat. Use `Duration` when the note

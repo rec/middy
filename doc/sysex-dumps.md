@@ -24,8 +24,9 @@ contain messages.
 
 In the Python and Rust APIs, `message_limit` counts messages.
 `payload_limit` bounds one SysEx payload in bytes and `byte_limit` bounds
-the total bytes. For UMP assembly, `stream_limit` caps the number of
-simultaneous streams. Python accepts byte quantities such as `"1 MiB"`.
+the total bytes. Python accepts byte quantities such as `"1 MiB"`.
+The UMP assembler (`ump.Assembler` in Python and `ump::Assembler` in Rust)
+has its own `stream_limit` for simultaneous packet assemblies.
 
 ## Choose a backup method
 
@@ -34,7 +35,7 @@ The default request covers these data. Follow the manual links for device settin
 - [VL70-m](https://data.yamaha.com/files/download/other_assets/7/314687/VL70mG2.pdf) saves system settings, six custom voices and 64 internal voices. Save edits first.
 - [VT-4](https://static.roland.com/assets/media/pdf/VT-4_MIDI_Imple_eng01_W.pdf) saves system settings, temporary and user patches and effects.
 - [DeepMind 12](https://dolibarr-new-prod.madridhifi.com/crm/documents/produit/0/5/10110750/photos/pdf/1/manual-instrucciones-behringer-deepmind-12.pdf) needs `model='behringer/deepmind-12'` and the matching device ID. Save edits before requesting all eight banks and global settings.
-- [minilogue xd](https://www.korg.com/us/support/download/manual/0/811/4440/) and [Prophet Rev2](https://www.sequential.com/wp-content/uploads/2021/02/Prophet-Rev2-Users-Guide-1.2.4.pdf) require `scope='current'` or `scope='system'`. Check minilogue captures manually. Rev2 global replies cannot be loaded directly.
+- [minilogue xd](https://www.korg.com/us/support/download/manual/0/811/4440/) and [Prophet Rev2](https://www.sequential.com/wp-content/uploads/2021/02/Prophet-Rev2-Users-Guide-1.2.4.pdf) require `scope='current'` or `scope='system'`. A matching minilogue reply has status `unverified` and `complete=False`. Check it manually and save it separately if you accept the capture. Rev2 global replies cannot be loaded directly.
 
 For a manual dump, start capture before sending from the instrument.
 For example, choose SysEx Send on a Digitakt while this runs.
@@ -58,8 +59,9 @@ and `moog/subsequent-37`.
 
 ## Restore
 
-**Restoring can overwrite presets.** Connect only the intended output and
-enable SysEx reception. Check the required delay before sending.
+**Restoring can overwrite presets.** Enable SysEx reception and check the
+required delay before sending. Replace `VL70` with part of the intended
+output port's name. The search must match exactly one port.
 
 ```python
 import middy as md
@@ -69,7 +71,10 @@ SYSEX_WAIT = '100 ms'
 # a few milliseconds to a second and conceivably more.
 # Check your manual!
 
-md.Output().send(
-    md.events.with_gap(md.Reader('backup.syx'), SYSEX_WAIT)
-)
+output = md.Output()
+target, = (p for p in output.ports() if 'VL70' in p.name)
+with md.Reader('backup.syx') as backup, output.connect(target):
+    output.send(md.events.with_gap(backup, SYSEX_WAIT))
 ```
+
+`with_gap` waits after each message, including the last one.

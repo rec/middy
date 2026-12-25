@@ -8,13 +8,13 @@ import pytest
 from middy import events, messages, midi, midi1, testing, tuning
 
 
-def query(bank: int | None = None) -> tuning.Query:
+def query(bank: int | None = None, *, stream: str = "s") -> tuning.Query:
     request = (
         tuning.BulkDumpRequest(device_id=1, program=2)
         if bank is None
         else tuning.BulkDumpRequest(device_id=1, bank=bank, program=2)
     )
-    return tuning.Query(request=request, stream="s", timeout="10 ns")
+    return tuning.Query(request=request, stream=stream, timeout="10 ns")
 
 
 def reply(bank: int | None = None) -> bytes:
@@ -129,6 +129,48 @@ def test_query_opens_input_before_sending() -> None:
     with pytest.raises(midi.StateError):
         tuning.query(query(), receiver, output)
     assert output.snapshot().attempts == 0
+
+
+def test_query_rejects_unrelated_input_before_sending(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    wrong = testing.Input(stream="s/port2", encoding=midi.Encoding.Midi1Bytes)
+    right = testing.Input(stream="s/port/child", encoding=midi.Encoding.Midi1Bytes)
+    output = testing.Output(encoding=midi.Encoding.Midi1Bytes)
+    clock = events.Clock(identity="c")
+    wrong.inject(reply(), clock=clock)
+    right.inject(reply(), clock=clock)
+    monkeypatch.setattr(tuning, "monotonic_ns", lambda: 0)
+    q = query(stream="s/port")
+
+    with pytest.raises(ValueError, match="incompatible with the receiver stream"):
+        tuning.query(q, wrong, output)
+    assert q.snapshot().status == "ready"
+    assert q.snapshot().deadline_ns is None
+    assert output.snapshot().attempts == 0
+    assert wrong.receive() is not None
+
+    assert tuning.query(q, right, output).status == "completed"
+    assert output.snapshot().attempts == 1
+
+
+def test_query_accepts_an_ancestor_of_its_stream(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class Receiver:
+        stream = "s"
+        dropped_packets = 0
+        failure = None
+
+        def receive(self, *, timeout: float) -> messages.Message:
+            return messages.SysEx(data=reply()[1:-1]).replace(stream="s/port")
+
+    monkeypatch.setattr(tuning, "monotonic_ns", lambda: 0)
+    output = testing.Output(encoding=midi.Encoding.Midi1Bytes)
+    q = query(stream="s/port")
+    report = tuning.query(q, Receiver(), output)  # ty: ignore[invalid-argument-type]
+    assert report.status == "completed"
+    assert output.snapshot().attempts == 1
 
 
 @pytest.mark.parametrize("fault", ["loss", "malformed", "timeout", "cancel", "worker"])

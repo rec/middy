@@ -35,6 +35,7 @@ class Input:
     def receive(
         self,
         *,
+        timeout: float | str | None = None,
         cancel: events.Cancellation | None = None,
     ) -> events.InputItem | None: ...
     def lose(self, count: int) -> None: ...

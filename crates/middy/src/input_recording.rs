@@ -1,10 +1,9 @@
 //! In-memory capture with the same records used by file archives and replay.
-use super::{Core, Input};
+use super::{checked_deadline, Core, Input};
 use crate::archive::RecordingSources;
 use crate::archive::{Record, RecordingReport};
 use crate::live::Item;
 use std::io;
-use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -62,19 +61,15 @@ impl Input {
         if self.callback_mode {
             return Err(super::invalid("recording is unavailable in callback mode").into());
         }
-        Instant::now()
-            .checked_add(duration)
-            .ok_or_else(|| super::invalid("recording duration exceeds clock range"))?;
+        checked_deadline(duration, "recording duration")?;
         let recorder = self.attach_recorder(
-            None::<&Path>,
+            None,
             &super::RecordingOptions {
                 record_limit: 65_536,
                 ..Default::default()
             },
         )?;
-        let deadline = Instant::now()
-            .checked_add(duration)
-            .ok_or_else(|| super::invalid("recording duration exceeds clock range"))?;
+        let deadline = checked_deadline(duration, "recording duration")?;
         while let Some(remaining) = deadline.checked_duration_since(Instant::now()) {
             match self.receive(Some(remaining), None) {
                 Ok(Some(_)) => {}

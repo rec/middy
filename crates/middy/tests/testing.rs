@@ -64,6 +64,25 @@ fn monitor_rejects_following_input_and_accepts_a_test_stream() {
 }
 
 #[test]
+fn test_input_checks_timeout_before_consuming_a_packet() {
+    let mut input = Input::new("s").unwrap();
+    input
+        .inject(Packet::Bytes(vec![0xf8]), clock(), None)
+        .unwrap();
+    assert!(
+        matches!(input.receive(Some(Duration::MAX), None), Err(middy::Error::Io(error)) if error.kind() == io::ErrorKind::InvalidInput)
+    );
+    assert!(matches!(
+        input.receive(Some(Duration::ZERO), None).unwrap(),
+        Some(Item::Message(_))
+    ));
+    assert!(input
+        .receive(Some(Duration::from_secs(5)), None)
+        .unwrap()
+        .is_none());
+}
+
+#[test]
 fn dropped_new_packets_advance_sequence_and_silence_still_reports_loss() {
     let mut i = Input::with_limits("s".into(), Encoding::Midi1Bytes, 1, 8, 1024, 64).unwrap();
     assert!(i
@@ -72,7 +91,7 @@ fn dropped_new_packets_advance_sequence_and_silence_still_reports_loss() {
     assert!(!i
         .inject(Packet::Bytes(vec![100]), clock(), Some(0))
         .unwrap());
-    let Item::Diagnostic(loss) = i.receive(None).unwrap().unwrap() else {
+    let Item::Diagnostic(loss) = i.receive(None, None).unwrap().unwrap() else {
         panic!()
     };
     assert_eq!(loss.lost, 1);
@@ -80,11 +99,11 @@ fn dropped_new_packets_advance_sequence_and_silence_still_reports_loss() {
     assert!(i
         .inject(Packet::Bytes(vec![0x90, 61, 100]), clock(), Some(5))
         .unwrap());
-    let Item::Message(event) = i.receive(None).unwrap().unwrap() else {
+    let Item::Message(event) = i.receive(None, None).unwrap().unwrap() else {
         panic!()
     };
     assert_eq!(event.span().unwrap().first_packet, 2);
-    assert!(i.receive(None).unwrap().is_none());
+    assert!(i.receive(None, None).unwrap().is_none());
 }
 #[test]
 fn framing_and_overflow_are_shared_and_each_retained_stage_is_bounded() {
@@ -95,13 +114,13 @@ fn framing_and_overflow_are_shared_and_each_retained_stage_is_bounded() {
         Some(12),
     )
     .unwrap();
-    let Item::Message(event) = i.receive(None).unwrap().unwrap() else {
+    let Item::Message(event) = i.receive(None, None).unwrap().unwrap() else {
         panic!()
     };
     assert_eq!(event.timestamp().unwrap().ticks, 12);
     assert!(matches!(i.failure(), Some(Error::Resource(_))));
     assert!(matches!(
-        i.receive(None),
+        i.receive(None, None),
         Err(middy::Error::Transport(Error::Resource(_)))
     ));
     assert!(matches!(
@@ -121,20 +140,26 @@ fn polling_preserves_cancelled_input_and_bounds_each_queue_independently() {
     let cancel = Cancellation::default();
     cancel.cancel();
     assert!(matches!(
-        i.receive(Some(&cancel)),
+        i.receive(None, Some(&cancel)),
         Err(middy::Error::Cancelled)
     ));
-    assert!(matches!(i.receive(None).unwrap(), Some(Item::Message(_))));
+    assert!(matches!(
+        i.receive(None, None).unwrap(),
+        Some(Item::Message(_))
+    ));
     assert!(i
         .inject(Packet::Bytes(vec![0x90, 60, 100]), clock(), None)
         .unwrap());
     assert_eq!(i.snapshot().queued_bytes, 5);
     for _ in 0..3 {
-        assert!(matches!(i.receive(None).unwrap(), Some(Item::Message(_))));
+        assert!(matches!(
+            i.receive(None, None).unwrap(),
+            Some(Item::Message(_))
+        ));
     }
-    assert!(i.receive(None).unwrap().is_none());
+    assert!(i.receive(None, None).unwrap().is_none());
     i.lose(2).unwrap();
-    let Item::Diagnostic(d) = i.receive(None).unwrap().unwrap() else {
+    let Item::Diagnostic(d) = i.receive(None, None).unwrap().unwrap() else {
         panic!()
     };
     assert_eq!(d.lost, 2);
@@ -169,15 +194,15 @@ fn failure_close_capacity_and_manual_time_are_explicit() {
         .unwrap());
     i.fail("disconnected");
     assert!(matches!(
-        i.receive(None).unwrap(),
+        i.receive(None, None).unwrap(),
         Some(Item::Diagnostic(_))
     ));
     assert!(matches!(
-        i.receive(None),
+        i.receive(None, None),
         Err(middy::Error::Transport(Error::Worker(_)))
     ));
     i.close();
-    assert!(matches!(i.receive(None), Err(middy::Error::Closed)));
+    assert!(matches!(i.receive(None, None), Err(middy::Error::Closed)));
     let mut o = Output::with_limits(Encoding::Midi1Bytes, 1, 3).unwrap();
     o.send(Packet::Bytes(vec![0x90, 60, 100])).unwrap();
     let failure = o.send(Packet::Bytes(vec![0x80, 60, 0])).unwrap_err();
@@ -586,14 +611,20 @@ fn loss_diagnostics_precede_later_messages_even_with_a_tiny_byte_limit() {
     let mut i = Input::with_limits("s".into(), Encoding::Midi1Bytes, 4, 8, 4, 64).unwrap();
     i.inject(Packet::Bytes(vec![0xf8]), clock(), None).unwrap();
     i.lose(1).unwrap();
-    assert!(matches!(i.receive(None).unwrap(), Some(Item::Message(_))));
+    assert!(matches!(
+        i.receive(None, None).unwrap(),
+        Some(Item::Message(_))
+    ));
     i.inject(Packet::Bytes(vec![0xf8]), clock(), None).unwrap();
-    let Some(Item::Diagnostic(loss)) = i.receive(None).unwrap() else {
+    let Some(Item::Diagnostic(loss)) = i.receive(None, None).unwrap() else {
         panic!()
     };
     assert_eq!(loss.lost, 1);
-    assert!(matches!(i.receive(None).unwrap(), Some(Item::Message(_))));
-    assert!(i.receive(None).unwrap().is_none());
+    assert!(matches!(
+        i.receive(None, None).unwrap(),
+        Some(Item::Message(_))
+    ));
+    assert!(i.receive(None, None).unwrap().is_none());
     assert_eq!(i.snapshot().dropped_events, 0);
     assert_eq!(i.snapshot().dropped_packets, 1);
 }
@@ -604,9 +635,12 @@ fn running_status_can_exceed_the_decoded_byte_limit() {
     assert!(i
         .inject(Packet::Bytes(vec![0x90, 60, 100, 61, 101]), clock(), None)
         .unwrap());
-    assert!(matches!(i.receive(None).unwrap(), Some(Item::Message(_))));
     assert!(matches!(
-        i.receive(None),
+        i.receive(None, None).unwrap(),
+        Some(Item::Message(_))
+    ));
+    assert!(matches!(
+        i.receive(None, None),
         Err(middy::Error::Transport(Error::Resource(_)))
     ));
     assert_eq!(i.snapshot().dropped_events, 1);

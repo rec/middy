@@ -143,7 +143,7 @@ fn captures_middle_c_on_channel_two() -> Result<(), Box<dyn std::error::Error>> 
 
 Use `testing::Input` for raw MIDI 1 fragments, UMP input and queue overflow.
 Match on `InputItem::Message` and `InputItem::Diagnostic` so a test fails if the
-fixture produces an unexpected diagnostic. Poll with `receive(None)?`.
+fixture produces an unexpected diagnostic. Poll with `receive(None, None)?`.
 Packet loss produces a diagnostic. Event queue overflow causes a terminal
 error after the accepted prefix. Both test and live outputs accept
 sequences and return a playback report.

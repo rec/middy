@@ -113,7 +113,8 @@ In Rust inspect `error.report.sent_events` and `error.cause`. In Python
 worker failures. Cancellation returns a report with `cancelled` set.
 
 To silence a synth explicitly, call `out.silence()`. This sends All Sound Off
-on all 16 channels, including notes played by other sources. Select channels
+on all 16 channels, including notes played by other sources. On UMP the
+default is group 1. Repeat the call for each additional group you want to silence. Select channels
 with `out.silence([1, 2])` or `out.silence_with([1, 2], 1)?` in Rust.
 
 ## Replaying several clocks
@@ -193,7 +194,10 @@ path explicitly.
 
 Live CLI commands expose `--run-in-subprocess` and `--no-run-in-subprocess`, plus
 `--subprocess-worker python|rust` and `--subprocess-executable PATH`.
-Their existing subprocess defaults are unchanged.
+Live CLI commands and `discovery.Poller` (`discovery::Poller` in Rust)
+use subprocesses by default. Rust pollers need `middy-worker` on PATH
+or an explicit worker path. For in-process polling use `subprocess=False`
+or `with_subprocess(false)?`.
 Both modes use a dedicated native owner thread per client for creation,
 operations and teardown; Windows COM initialization stays on that thread.
 
@@ -264,10 +268,11 @@ Python, subinterpreters and forking with imported/live MIDI state are unsupporte
 private `middy._core` extension. Rust use requires no Python. Both languages
 use the same libremidi implementation; midir has been removed.
 
-Source builds require Rust 1.87+, CMake 3.22+, a C++20 toolchain and CPython 3.13+.
+Source builds require Rust 1.87+, CMake 3.22+ and a C++20 toolchain.
+Building the Python extension also requires GIL-enabled CPython 3.13+.
 Package metadata requires Python >=3.13; .python-version selects Python 3.13
 for local development. To recreate the development environment
-with all optional dependencies, run `uv sync --locked --all-extras`.
+with all optional dependencies, run `uv sync --locked --no-editable --all-extras`.
 Native libremidi sources are pinned and statically linked with no production
 build-time download. macOS requires Command Line Tools and macOS 11+; Windows
 requires the MSVC C++ tools. Linux requires ALSA development headers and
@@ -300,24 +305,21 @@ hosts, with no separate project milestone or required model. The
 inventory, device-free builds, authorized software loopback and physical tests.
 
 ```sh
-uv run --frozen --all-extras pytest --ignore=test/test_public_symbols.py
-uv run --frozen python -m pytest -n 0 test/test_public_symbols.py
-uv run --frozen ruff check --select B,E,F,I middy test
-uv run --frozen ruff format --check middy test
-uv run --frozen --all-extras ty check middy test
+just test
+uv run --no-sync ruff check --select B,E,F,I middy test
+uv run --no-sync ruff format --check middy test
+uv run --no-sync ty check middy test
 cargo fmt --all --check
-cargo test --locked --workspace --exclude middy-python
-PYO3_PYTHON="$PWD/.venv/bin/python" PYTHONPATH="$PWD/.venv/lib/python3.13/site-packages" \
-  cargo test --locked -p middy-python -- --test-threads=1
-uv run maturin build --release --locked --sdist --out dist
+cargo clippy --locked --workspace --all-targets -- -D warnings
+uv run --no-sync maturin build --release --locked --sdist --out dist
 ```
 
 Pytest runs with up to four workers. Use `-n 0` for direct output or serial
 diagnostics. The embedded Python tests share interpreter state and run serially.
 
-Use the site-packages directory matching the installed Python version. On
-Windows set `PYO3_PYTHON` to `.venv/Scripts/python.exe` and `PYTHONPATH` to
-`.venv/Lib/site-packages`. Native software-port
+The Python suite checks the guide examples. The Rust binding tests compile
+the Rust guide examples and run the ones that need no devices or files.
+Native software-port
 checks in `test/manual/loopback.py` and `test/manual/windows.py` are explicit
 opt-ins and require target-host authorization. No unit test selects hardware.
 

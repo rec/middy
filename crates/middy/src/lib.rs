@@ -2,6 +2,7 @@
 
 pub mod ci;
 pub mod controls;
+pub mod drivers;
 pub mod gm;
 pub mod messages;
 pub mod metrics;
@@ -40,9 +41,6 @@ mod sequence;
 mod input;
 pub mod midi;
 mod output;
-
-#[doc(hidden)]
-pub mod drivers;
 
 pub mod discovery;
 

@@ -12,7 +12,7 @@ from packaging.requirements import Requirement
 def test_wheels_include_typed_api_and_matching_version_metadata() -> None:
     project = Path(__file__).resolve().parents[2]
     version = tomllib.loads((project / "Cargo.toml").read_text())["package"]["version"]
-    wheels = list((project / "dist").glob("middy-*.whl"))
+    wheels = list((project / "dist").glob(f"middy-{version}-*.whl"))
     assert wheels, "Build a wheel into dist/ before running distribution checks"
     for w in wheels:
         with ZipFile(w) as archive:
@@ -145,7 +145,8 @@ def test_wheels_include_typed_api_and_matching_version_metadata() -> None:
 
 def test_source_distribution_contains_build_typing_and_test_sources() -> None:
     project = Path(__file__).resolve().parents[2]
-    sources = list((project / "dist").glob("middy-*.tar.gz"))
+    version = tomllib.loads((project / "Cargo.toml").read_text())["package"]["version"]
+    sources = list((project / "dist").glob(f"middy-{version}.tar.gz"))
     assert sources, "Build a source distribution into dist/ first"
     for s in sources:
         with tarfile.open(s) as archive:
@@ -155,6 +156,14 @@ def test_source_distribution_contains_build_typing_and_test_sources() -> None:
                 "Cargo.lock",
                 "pyproject.toml",
                 "README.md",
+                "README.ai.md",
+                "doc/migration.md",
+                "doc/rust-examples.md",
+                "doc/input.md",
+                "doc/archive-format.md",
+                "doc/files.md",
+                "doc/testing.md",
+                "test/test_guide_examples.py",
                 "crates/middy/examples/qualification.rs",
                 "crates/middy/examples/qualification_transport.rs",
                 "test/qualification/measure.py",

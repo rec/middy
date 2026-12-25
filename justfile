@@ -10,4 +10,4 @@ test-python workers="auto":
 
 test-rust:
     cargo test --locked --workspace --exclude middy-python
-    uv run --locked --no-editable --extra cli python scripts/test_rust_bindings.py
+    uv run --locked --no-editable --all-extras python scripts/test_rust_bindings.py

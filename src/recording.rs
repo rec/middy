@@ -63,10 +63,8 @@ impl Recorder {
         #[pyo3(from_py_with=crate::ump::boolean)] metrics: bool,
     ) -> PyResult<Self> {
         crate::callback::check_thread()?;
-        if destination.is_none() && overwrite {
-            return Err(PyValueError::new_err(
-                "overwrite applies only to path destinations",
-            ));
+        if destination.is_none() {
+            check_memory_recording_options(best_effort, overwrite, descriptor_limit)?;
         }
         let descriptors = vec![
             Record::Clock(clock.value.clone()),
@@ -177,14 +175,13 @@ impl Recorder {
     fn failure(&self) -> Option<String> {
         self.value.failure()
     }
-    #[pyo3(signature=(*,timeout=5.0))]
+    #[pyo3(signature=(*,timeout=Duration::from_secs(5)), text_signature="($self, *, timeout=5.0)")]
     fn stop(
         &self,
         py: Python<'_>,
-        #[pyo3(from_py_with=crate::units::seconds)] timeout: f64,
+        #[pyo3(from_py_with=crate::units::recording_timeout)] timeout: Duration,
     ) -> PyResult<RecordingReport> {
         crate::callback::check_thread()?;
-        let timeout = checked_timeout(timeout)?;
         let result = py.detach(|| self.value.stop(timeout)).map_err(|e| {
             if e.kind() == std::io::ErrorKind::TimedOut {
                 PyTimeoutError::new_err(e.to_string())
@@ -196,21 +193,19 @@ impl Recorder {
     }
 }
 #[pyfunction]
-pub fn check_recording_timeout(timeout: f64) -> PyResult<()> {
-    checked_timeout(timeout).map(drop)
-}
-fn checked_timeout(timeout: f64) -> PyResult<Duration> {
-    if !timeout.is_finite() || timeout < 0.0 {
-        return Err(PyValueError::new_err(
-            "timeout must be finite and nonnegative",
-        ));
+pub fn check_memory_recording_options(
+    #[pyo3(from_py_with=crate::ump::boolean)] best_effort: bool,
+    #[pyo3(from_py_with=crate::ump::boolean)] overwrite: bool,
+    #[pyo3(from_py_with=limit)] descriptor_limit: usize,
+) -> PyResult<()> {
+    middy::RecordingOptions {
+        best_effort,
+        overwrite,
+        descriptor_limit,
+        ..Default::default()
     }
-    let duration = Duration::try_from_secs_f64(timeout)
-        .map_err(|_| PyValueError::new_err("timeout too large"))?;
-    std::time::Instant::now()
-        .checked_add(duration)
-        .ok_or_else(|| PyValueError::new_err("timeout exceeds clock range"))?;
-    Ok(duration)
+    .validate_memory()
+    .map_err(|error| PyValueError::new_err(error.to_string()))
 }
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<Recorder>()?;

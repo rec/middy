@@ -144,7 +144,7 @@ jobs:
       - name: Build wheel and source distribution
         uses: PyO3/maturin-action@3e2bdf6ba6453a61e649744019b8a2d906c7eb38 # v1.51.0
         with:
-          maturin-version: 'v1.15.0'
+          maturin-version: 'v1.16.0'
           rust-toolchain: '1.87.0'
           command: build
           args: --release --locked --sdist -i ${{ runner.os == 'Linux' && format('python{0}', matrix.python) || 'python' }} --out dist

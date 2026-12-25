@@ -1,5 +1,5 @@
 //! Typed input, background recording and serial callback delivery.
-use super::{invalid, report, Core};
+use super::{checked_deadline, invalid, report, Core};
 use crate::transport::all::AllItem;
 use crate::{
     archive::{Record, Recorder, RecordingReport},
@@ -70,7 +70,8 @@ where
 /// ```
 /// ```compile_fail
 /// use middy::midi::Input;
-/// Input::new().raw().unwrap().start_recording(Some("rec.middy"), &Default::default());
+/// use std::path::Path;
+/// Input::new().raw().unwrap().start_recording(Some(Path::new("rec.middy")), &Default::default());
 /// ```
 pub struct Input<T: Send + 'static = Payload> {
     core: Arc<Mutex<Core>>,
@@ -156,6 +157,26 @@ impl Default for RecordingOptions {
         }
     }
 }
+impl RecordingOptions {
+    #[doc(hidden)]
+    pub fn validate_memory(&self) -> io::Result<()> {
+        for (setting, nondefault) in [
+            ("overwrite", self.overwrite),
+            ("best_effort", self.best_effort),
+            (
+                "descriptor_limit",
+                self.descriptor_limit != crate::archive::DEFAULT_DESCRIPTOR_LIMIT,
+            ),
+        ] {
+            if nondefault {
+                return Err(invalid(&format!(
+                    "{setting} applies only to path destinations"
+                )));
+            }
+        }
+        Ok(())
+    }
+}
 impl Default for Input<Payload> {
     fn default() -> Self {
         Self::new()
@@ -219,22 +240,23 @@ impl Input<Payload> {
     /// Record independently of receive calls. None applies the record and byte limits to retained records;
     /// Some(path) uses a bounded background archive writer. Stop through the input
     /// to finalize diagnostics and detach while keeping the connection open.
+    /// `best_effort`, `descriptor_limit`, and `overwrite` apply to path destinations.
     /// An existing file is replaced only if overwrite is enabled.
     pub fn start_recording(
         &mut self,
-        path: Option<impl AsRef<Path>>,
+        path: Option<&Path>,
         options: &RecordingOptions,
     ) -> midi::Result<AttachedRecording> {
         self.attach_recorder(path, options).map(AttachedRecording)
     }
     pub(super) fn attach_recorder(
         &mut self,
-        path: Option<impl AsRef<Path>>,
+        path: Option<&Path>,
         options: &RecordingOptions,
     ) -> midi::Result<Arc<Recorder>> {
         transport::ensure_control_thread().map_err(midi::Error::Transport)?;
-        if path.is_none() && options.overwrite {
-            return Err(invalid("overwrite applies only to path destinations").into());
+        if path.is_none() {
+            options.validate_memory()?;
         }
         if self.closed() {
             let core = self.core.lock().unwrap_or_else(|p| p.into_inner());
@@ -264,7 +286,7 @@ impl Input<Payload> {
             Record::Stream {
                 id: stream,
                 label: options.label.clone(),
-                clock_identity: path.as_ref().map(|_| clock.identity().into()),
+                clock_identity: path.map(|_| clock.identity().into()),
             },
         ];
         let recorder = Arc::new(if let Some(path) = path {
@@ -563,11 +585,7 @@ impl<T: Send + 'static> Input<T> {
             return Err(invalid("receive and iteration are unavailable in callback mode").into());
         }
         let deadline = timeout
-            .map(|t| {
-                Instant::now()
-                    .checked_add(t)
-                    .ok_or_else(|| invalid("receive timeout exceeds clock range"))
-            })
+            .map(|t| checked_deadline(t, "receive timeout"))
             .transpose()?;
         loop {
             if cancel.is_some_and(Cancellation::cancelled) {
@@ -928,9 +946,7 @@ fn finish_recording(
     core: &Arc<Mutex<Core>>,
     timeout: Duration,
 ) -> midi::Result<Option<RecordingReport>> {
-    if Instant::now().checked_add(timeout).is_none() {
-        return Err(invalid("timeout must be within clock range").into());
-    }
+    checked_deadline(timeout, "timeout")?;
     let recorder = {
         let mut core = core.lock().unwrap_or_else(|p| p.into_inner());
         core.stop_recording_admission()
