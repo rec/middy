@@ -37,7 +37,7 @@ def timeline(
             v,
             (
                 messages.Message,
-                messages.Play,
+                messages.NoteOnOff,
                 messages.Chord,
                 messages.Rest,
                 bytes,
@@ -145,7 +145,7 @@ def _prepare_sequence(
             raise ValueError("untimed playback exceeds the sequence limit")
         deadline = round(elapsed * 1_000_000_000)
         rounded = (elapsed * 1_000_000_000).denominator != 1
-        if isinstance(v, (messages.Play, messages.Chord)):
+        if isinstance(v, (messages.NoteOnOff, messages.Chord)):
             planned, duration, members = _native.schedule_notes(
                 v,
                 output._beat_period,

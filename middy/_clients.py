@@ -549,7 +549,7 @@ class _PlaybackOutput(ResourceModel, frozen=True):
 
     def send(
         self,
-        *values: messages.Play
+        *values: messages.NoteOnOff
         | messages.Chord
         | messages.Rest
         | messages.Message

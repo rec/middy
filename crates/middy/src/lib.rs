@@ -51,9 +51,9 @@ pub use events::{
 pub use files::{write, Reader, Writer};
 pub use messages::{
     ActiveSensing, AnyMessage, Beats, ChannelPressure, Chord, Continue, ControlChange, Message,
-    NoteOff, NoteOn, ParameterSet, ParameterStep, PitchBend, Play, PolyPressure, PrimitiveMessage,
-    ProgramChange, QuarterFrame, Rest, SongPosition, SongSelect, Start, Stop, SysEx, SystemReset,
-    TimingClock, TuneRequest,
+    NoteOff, NoteOn, NoteOnOff, ParameterSet, ParameterStep, PitchBend, PolyPressure,
+    PrimitiveMessage, ProgramChange, QuarterFrame, Rest, SongPosition, SongSelect, Start, Stop,
+    SysEx, SystemReset, TimingClock, TuneRequest,
 };
 pub use midi::{
     Backend, Encoding, Error, Input, Output, PlaybackOptions, Port, Recording, RecordingOptions,

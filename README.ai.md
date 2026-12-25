@@ -102,7 +102,7 @@ later send fails. A device may have received the event that caused the error.
 ```python
 with md.Output() as out:
     try:
-        out.send(md.Play("500 ms", 60), md.Rest("100 ms"))
+        out.send(md.NoteOnOff("500 ms", 60), md.Rest("100 ms"))
     except md.PlaybackError as error:
         print(error.report.sent_events, error.__cause__)
         raise
