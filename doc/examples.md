@@ -33,52 +33,13 @@ md.Output(bpm='120 bpm').send(
 import middy as md
 
 for message in md.Input():
-    print(message.port, message)
+    print(message)
 ```
 
-`Input()` listens to all inputs exposed by the selected backend and encoding,
-including devices connected after opening. It can open with no devices present;
-clients share a device scanner with others using the same backend, direction,
-and subprocess settings. The default scan interval is 100 ms.
-`md.midi.set_scan_interval('250 ms')` changes the interval for all existing and future
-clients; numeric values are seconds. The interval must be positive.
-`Input(port='Keyboard')` follows all ports matching
-that name substring or shell pattern, just like `Input(port=['Keyboard'])`.
-Connect one snapshot returned by `input.ports()` to select exactly one device.
+This is fancier than `mido`, because it handles devices going on- and off-line during
+the sessions.
 
-Supply a collection to follow every port matching any entry, including devices
-connected later. Matches use case-sensitive name substrings or shell patterns:
-`*`, `?`, `[abc]`, `[a-z]` and `[!abc]`. Overlapping entries open a port once.
-An empty collection selects no ports; `None` selects all ports.
-
-```python
-import middy as md
-
-for message in md.Input(port=['Keyboard *', 'Pad[12]']):
-    print(message.port, message)
-```
-
-Live messages have an immutable `port` description with `name`, `backend`,
-`backend_id` and `identity`. Names and backend IDs can be duplicated. `identity`
-distinguishes connections and changes on reconnection; it is not a permanent
-hardware ID. Each port has its own stream, clock and decoder. `.middy` recordings
-retain these descriptions. Constructed messages and files without port metadata
-have `port=None`.
-
-`Output()` selects the first output. Supplying a string or collection sends to
-all matches, using the shared scanner's cached device list. New devices receive
-subsequent messages without replay. Overlapping patterns open each port once;
-sending with no matching ports raises an error. The same output can send again
-after a device appears. If a match fails to open, already connected devices
-still receive the event and the error identifies the confirmed destinations.
-
-```python
-import middy as md
-
-md.midi.set_scan_interval('250 ms')
-with md.Output(port=['Synth *', 'Pad[12]']) as output:
-    output.send(md.Note('500 ms', 60))
-```
+There's all sorts of filtering and things, look to the docs for details.
 
 ## 4. Transpose a keyboard up an octave
 
