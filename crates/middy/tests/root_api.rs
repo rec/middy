@@ -1,4 +1,4 @@
-use middy::{Clock, Message, Note, NoteOn, Output, PrimitiveMessage, Timestamp};
+use middy::{Clock, Message, NoteOn, Output, Play, PrimitiveMessage, Timestamp};
 use std::time::Duration;
 
 #[test]
@@ -14,7 +14,7 @@ fn root_classes_support_message_transforms_and_device_free_output() {
         .transpose(12);
     assert_eq!(note.encode().unwrap(), [0x91, 72, 90]);
     assert_eq!(note.timestamp(), Some(&timestamp));
-    let full_note = Note::new(Duration::from_millis(500), 60).unwrap();
+    let full_note = Play::new(Duration::from_millis(500), 60).unwrap();
     assert_eq!(full_note.note(), 60);
     let mut output = Output::new();
     assert_eq!(output.send(Vec::<NoteOn>::new()).unwrap().sent_events, 0);

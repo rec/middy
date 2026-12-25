@@ -101,11 +101,8 @@ def output(monkeypatch: pytest.MonkeyPatch) -> md.testing.Output:
 def test_readme(output: md.testing.Output) -> None:
     (play,) = python_blocks(ROOT / "README.md")
     exec(play, {})
-    assert output.clock.now_ns == 500_000_000
-    on, off = output.drain_packets()
-    assert isinstance(on, bytes) and isinstance(off, bytes)
-    assert on[:2] == b"\x90\x3c"
-    assert off[:2] == b"\x80\x3c"
+    assert output.clock.now_ns == 1_500_000_000
+    assert output.drain_packets() == [b"\x90\x3c\x5a", b"\x80\x3c\x00"] * 3
 
 
 def test_restore_guide(

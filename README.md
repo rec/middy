@@ -13,9 +13,9 @@ import middy as md
 o = md.Output()
 
 # all these work.
-o.send(md.Note(0.5, md))
-o.send(md.Note('500 ms', 60))
-o.send(md.Note('1/2 second', 60))
+o.send(md.Play(0.5, 60))
+o.send(md.Play('500 ms', 60))
+o.send(md.Play('1/2 second', 60))
 ```
 
 Continue with the [Python examples](doc/examples.md) or

@@ -51,7 +51,7 @@ def test_play_middle_c():
 If the code under test constructs a client, inject the factory. For existing
 code with a hard-coded constructor, show `monkeypatch` on the name in the
 application module and `create_autospec` for signature checks where useful.
-Use `testing.Output.send` for duration-bearing `Note` values, variadic batches,
+Use `testing.Output.send` for duration-bearing `Play` values, variadic batches,
 playback options and `PlaybackReport`. Keep fixture setup local to each test, with no global port registry or
 automatic patch of `middy` imports.
 

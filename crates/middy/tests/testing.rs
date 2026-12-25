@@ -3,7 +3,7 @@ use middy::{
     events::Clock,
     events::InputItem as Item,
     events::{Cancellation, PlaybackClock},
-    messages::{Note, NoteOn, Rest},
+    messages::{NoteOn, Play, Rest},
     testing::{Input, ManualClock, Output},
     transport::{Encoding, Error, Packet},
 };
@@ -225,7 +225,7 @@ fn playback_schedules_notes_and_rest_then_cleans_up_held_notes() {
         .with_clock(time.clone());
     let report = output
         .send((
-            Note::new(Duration::from_millis(10), 60).unwrap(),
+            Play::new(Duration::from_millis(10), 60).unwrap(),
             Rest::new(Duration::from_millis(5)),
         ))
         .unwrap();
@@ -262,7 +262,7 @@ fn mpe_packets_keep_output_cleanup_in_sync() {
         .with_channel(2)
         .unwrap();
     output.send((bend, NoteOn::new(60).unwrap())).unwrap();
-    let note = Note::new(Duration::from_millis(10), 65)
+    let note = Play::new(Duration::from_millis(10), 65)
         .unwrap()
         .bend(Duration::from_millis(5), 2.0)
         .unwrap();
@@ -278,7 +278,7 @@ fn rejected_mpe_attack_does_not_release_a_held_note() {
     let mut output = Output::new();
     output.send([0x91u8, 65, 90].repeat(4096)).unwrap();
     output.drain_packets();
-    let note = Note::new(Duration::from_millis(10), 65)
+    let note = Play::new(Duration::from_millis(10), 65)
         .unwrap()
         .bend(Duration::from_millis(5), 2.0)
         .unwrap();

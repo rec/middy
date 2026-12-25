@@ -317,7 +317,7 @@ class Output(ResourceModel):
     ) -> None: ...
     def send(
         self,
-        *values: messages.Note
+        *values: messages.Play
         | messages.Chord
         | messages.Rest
         | messages.Message

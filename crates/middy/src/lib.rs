@@ -51,7 +51,7 @@ pub use events::{
 pub use files::{write, Reader, Writer};
 pub use messages::{
     ActiveSensing, AnyMessage, Beats, ChannelPressure, Chord, Continue, ControlChange, Message,
-    Note, NoteOff, NoteOn, ParameterSet, ParameterStep, PitchBend, PolyPressure, PrimitiveMessage,
+    NoteOff, NoteOn, ParameterSet, ParameterStep, PitchBend, Play, PolyPressure, PrimitiveMessage,
     ProgramChange, QuarterFrame, Rest, SongPosition, SongSelect, Start, Stop, SysEx, SystemReset,
     TimingClock, TuneRequest,
 };

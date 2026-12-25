@@ -7,7 +7,7 @@ A graded series of examples.
 ```python
 import middy as md
 
-md.Output().send(md.Note('500 ms', 60))  # 0.5 also works
+md.Output().send(md.Play('500 ms', 60))  # 0.5 also works
 ```
 
 ## 2. Play a tune in 120 bpm
@@ -19,11 +19,11 @@ Use `'1 beat'` or `'1/2 beat'` to follow the tempo.
 import middy as md
 
 md.Output(bpm='120 bpm').send(
-    md.Note(duration='1 beat', note=60, velocity=90),  # 1 beat
-    md.Note('1/2 beat', 62, 70),
-    md.Note('1/2 beat', 64, 100),
+    md.Play(duration='1 beat', note=60, velocity=90),  # 1 beat
+    md.Play('1/2 beat', 62, 70),
+    md.Play('1/2 beat', 64, 100),
     md.Rest('1 beat'),
-    md.Note('2 beats', 64, 100),
+    md.Play('2 beats', 64, 100),
 )
 ```
 
@@ -228,8 +228,8 @@ next send.
 import middy as md
 
 md.Output(bpm=120).send(md.Chord(
-    md.Note(duration='2 beats', note=60, velocity=90),
-    md.Note(duration='2 beats', note=64, velocity=75).bend(at='1 beat', semitones=2),
+    md.Play(duration='2 beats', note=60, velocity=90),
+    md.Play(duration='2 beats', note=64, velocity=75).bend(at='1 beat', semitones=2),
 ))
 ```
 
@@ -885,7 +885,7 @@ can ignore it.
 import middy as md
 
 with md.Output() as out:
-    print(out.send(md.Note('500 ms', 60), md.Reader('rec.middy'), md.Note('500 ms', 67)))
+    print(out.send(md.Play('500 ms', 60), md.Reader('rec.middy'), md.Play('500 ms', 67)))
 ```
 
 Each argument follows the previous argument. A direct message sends immediately,
@@ -912,7 +912,7 @@ in a child process, use:
 ```python
 import middy as md
 
-md.Output(subprocess=True).send(md.Note('500 ms', 60))
+md.Output(subprocess=True).send(md.Play('500 ms', 60))
 ```
 
 The default child is a Python interpreter bootstrapping the shared Rust worker.
@@ -921,7 +921,7 @@ With `middy-worker` installed on PATH, launch the Rust executable directly:
 ```python
 import middy as md
 
-md.Output(subprocess=True, subprocess_worker='rust').send(md.Note('500 ms', 60))
+md.Output(subprocess=True, subprocess_worker='rust').send(md.Play('500 ms', 60))
 ```
 
 `subprocess_executable` can select a particular interpreter or Rust executable.
