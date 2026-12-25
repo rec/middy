@@ -727,7 +727,7 @@ fn following_recording_preserves_events_after_receive_overflow() {
         .with_receive_limits(8, 1, 8192, 1024)
         .unwrap();
     let recorder = input
-        .start_recording(None::<&std::path::Path>, &RecordingOptions::default())
+        .start_recording(None, &RecordingOptions::default())
         .unwrap();
     write_ports(&path, "Keys\nPad\n");
     let deadline = Instant::now() + Duration::from_secs(3);
@@ -965,9 +965,7 @@ fn all_port_recording_marks_pending_fragments_incomplete_without_completed_messa
         .unwrap()
         .with_subprocess_options(options("fragment"))
         .unwrap();
-    let recorder = input
-        .start_recording(None::<&std::path::Path>, &Default::default())
-        .unwrap();
+    let recorder = input.start_recording(None, &Default::default()).unwrap();
     assert!(input.last_packet_time().is_some());
     let report = input.stop_recording(Duration::from_secs(1)).unwrap();
     assert!(!report.complete);
@@ -1035,9 +1033,7 @@ fn default_input_follows_hotplug_and_preserves_port_descriptions_in_recordings()
         .with_subprocess_options(worker)
         .unwrap();
     assert!(input.receive(Some(Duration::ZERO), None).unwrap().is_none());
-    let recorder = input
-        .start_recording(None::<&std::path::Path>, &Default::default())
-        .unwrap();
+    let recorder = input.start_recording(None, &Default::default()).unwrap();
     write_ports(&path, "Keyboard\nKeyboard B\n");
     let mut ports = Vec::new();
     for _ in 0..2 {

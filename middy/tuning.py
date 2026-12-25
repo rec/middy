@@ -80,8 +80,11 @@ def query(
 ) -> tuning.QueryReport:
     """Send once, then receive until terminal. Never close connections or retry.
 
-    The caller supplies one MIDI 1 queued input and output. Existing queued input
-    is eligible: MTS has no transaction ID to disambiguate an identical old dump.
+    The caller supplies one MIDI 1 queued input and output. The receiver's stream
+    must match the query's stream or be a slash-delimited ancestor or descendant.
+    A stream mismatch raises ValueError and leaves the query ready to use.
+    Existing queued input is eligible because MTS has no transaction ID to
+    disambiguate an identical old dump.
     """
     return _core.run_tuning(
         query,

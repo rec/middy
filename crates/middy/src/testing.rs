@@ -246,9 +246,18 @@ impl Input {
         self.sequence = next;
         Ok(())
     }
-    /// Poll immediately. Cancellation consumes nothing. An event queue overflow
+    /// Poll immediately, even for a positive timeout. The timeout is validated
+    /// as for live input. No clock advances. Cancellation consumes nothing.
+    /// An event queue overflow
     /// preserves the accepted prefix and then reports a terminal resource error.
-    pub fn receive(&mut self, cancel: Option<&Cancellation>) -> midi::Result<Option<Item>> {
+    pub fn receive(
+        &mut self,
+        timeout: Option<std::time::Duration>,
+        cancel: Option<&Cancellation>,
+    ) -> midi::Result<Option<Item>> {
+        if let Some(timeout) = timeout {
+            crate::input::checked_deadline(timeout, "receive timeout")?;
+        }
         if cancel.is_some_and(Cancellation::cancelled) {
             return Err(midi::Error::Cancelled);
         }
@@ -345,8 +354,8 @@ impl Input {
     }
 }
 impl crate::drivers::Receiver for Input {
-    fn receive(&mut self, _: std::time::Duration) -> midi::Result<Option<Item>> {
-        self.receive(None)
+    fn receive(&mut self, timeout: std::time::Duration) -> midi::Result<Option<Item>> {
+        self.receive(Some(timeout), None)
     }
     fn check_monitor(&self) -> midi::Result<()> {
         self.available().map_err(midi::Error::Transport)

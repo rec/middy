@@ -203,14 +203,19 @@ def test_empty_receive_and_cancellation_never_advance_manual_time() -> None:
     time = testing.ManualClock(now_ns=100)
     with testing.Input(stream="s", encoding=midi.Encoding.Midi1Bytes) as i:
         assert i.receive() is None and time.now_ns == 100
-        with pytest.raises(TypeError):
-            i.receive(timeout=0)  # ty: ignore[unknown-argument]
+        assert i.receive(timeout=0) is None
+        assert i.receive(timeout="5 s") is None and time.now_ns == 100
         assert i.inject(b"\xf8", clock=clock())
+        for timeout in (True, -1, 1e30, float("nan")):
+            with pytest.raises(ValueError, match="timeout"):
+                i.receive(timeout=timeout)
         cancel = events.Cancellation()
         cancel.cancel()
+        with pytest.raises(ValueError, match="timeout"):
+            i.receive(timeout=-1, cancel=cancel)
         with pytest.raises(InterruptedError):
             i.receive(cancel=cancel)
-        assert i.receive() == messages.TimingClock()
+        assert i.receive(timeout="0 ms") == messages.TimingClock()
         time.advance(10)
         assert time.now_ns == 110
     assert i.closed

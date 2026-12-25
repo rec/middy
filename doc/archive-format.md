@@ -12,15 +12,47 @@ capture = source.connect(port).record('10 s')
 md.write(capture, 'rec.middy')
 
 # later
-md.Output().send(md.Reader('rec.middy'))
+output = md.Output()
+port, = output.ports()
+with md.Reader('rec.middy') as recording, output.connect(port):
+    output.send(recording)
+```
+
+In Rust, `record` takes ownership of the input and closes it when capture
+ends. Both examples expect one output for replay.
+
+```rust,no_run
+use middy::{Input, Output, Reader, write};
+use std::time::Duration;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut source = Input::new();
+    let ports = source.ports()?;
+    let [port] = ports.as_slice() else {
+        return Err("expected one MIDI input".into());
+    };
+    let capture = source.connect(port)?.record(Duration::from_secs(10))?;
+    write(capture, "rec.middy", false)?;
+
+    let mut output = Output::new();
+    let ports = output.ports()?;
+    let [port] = ports.as_slice() else {
+        return Err("expected one MIDI output".into());
+    };
+    let mut output = output.connect(port)?;
+    output.send(Reader::open("rec.middy")?)?;
+    output.close()?;
+    Ok(())
+}
 ```
 
 The capture contains the records and the final recording report, available as
 `capture.records` and `capture.report`. If capture stops early or detects a gap,
-iteration yields the retained records and then raises an error. This prevents
+iteration yields the retained records and then reports an error. This prevents
 `write(capture, ...)` from publishing an incomplete take as complete. To save
 the retained prefix, write `capture.records` to an archive writer and finish it
-with `complete=False` and the reason from `capture.report.failure`.
+with `complete=False` and the reason from `capture.report.failure`. In Rust,
+finish with `Writer::finish_with_status(false, reason)`.
 
 With several inputs, replace the port selection with a unique match.
 
@@ -46,6 +78,41 @@ with source.connect(port):
     if not report.complete or report.gap_records:
         print(report.failure, report.gap_records)
 ```
+
+```rust,no_run
+use middy::{Input, RecordingOptions};
+use std::{io, path::Path, time::Duration};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut source = Input::new();
+    let ports = source.ports()?;
+    let [port] = ports.as_slice() else {
+        return Err("expected one MIDI input".into());
+    };
+    let mut source = source.connect(port)?;
+    source.start_recording(
+        Some(Path::new("concert.middy")),
+        &RecordingOptions::default(),
+    )?;
+    println!("Press Enter to stop");
+    io::stdin().read_line(&mut String::new())?;
+    let report = source.stop_recording(Duration::from_secs(5))?;
+    if !report.complete || report.gap_records != 0 {
+        println!("{:?} {}", report.failure, report.gap_records);
+    }
+    source.close()?;
+    Ok(())
+}
+```
+
+Use `best_effort`, `descriptor_limit`, and `overwrite` only for file recording.
+Memory recordings reject nondefault values for these options. They retain
+gaps and mark the take incomplete.
+
+With the default file recording policy, the recorder ends the take as
+incomplete on the first receive gap. Set `best_effort=True` in Python or
+`RecordingOptions { best_effort: true, ..Default::default() }` in Rust to
+record gaps and continue. Check `gap_records` even when `complete` is true.
 
 Keep the original if you see a failure or gaps. A file can close successfully
 even when some of the performance is missing.

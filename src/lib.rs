@@ -1,3 +1,12 @@
+// Compile the user guides with the same middy dependency as the bindings.
+#[cfg(doctest)]
+#[doc = include_str!("../doc/rust-examples.md")]
+#[doc = include_str!("../doc/input.md")]
+#[doc = include_str!("../doc/archive-format.md")]
+#[doc = include_str!("../doc/files.md")]
+#[doc = include_str!("../doc/testing.md")]
+mod guides {}
+
 use pyo3::prelude::*;
 
 mod drivers;
@@ -224,9 +233,10 @@ fn populate_midi(module: &Bound<'_, PyModule>) -> PyResult<()> {
     native.add_function(wrap_pyfunction!(live::live_size, &native)?)?;
     native.add_function(wrap_pyfunction!(live::input_loss, &native)?)?;
     native.add_function(wrap_pyfunction!(
-        recording::check_recording_timeout,
+        recording::check_memory_recording_options,
         &native
     )?)?;
+    native.add_function(wrap_pyfunction!(units::checked_input_seconds, &native)?)?;
     playback::register_native(&native)?;
     PyModule::import(py, "sys")?
         .getattr("modules")?

@@ -84,14 +84,19 @@ impl Input {
             .inject(extract_packet(packet)?, clock.value.clone(), timestamp)
             .map_err(error)
     }
-    #[pyo3(signature=(*,cancel=None))]
+    /// Validate the timeout and poll immediately without advancing time.
+    #[pyo3(signature=(*,timeout=None,cancel=None))]
     fn receive(
         &mut self,
         py: Python<'_>,
+        timeout: Option<&Bound<'_, PyAny>>,
         cancel: Option<PyRef<'_, crate::playback::Cancellation>>,
     ) -> PyResult<Option<Py<PyAny>>> {
         self.value
-            .receive(cancel.as_ref().map(|c| &c.value))
+            .receive(
+                timeout.map(crate::units::input_timeout).transpose()?,
+                cancel.as_ref().map(|c| &c.value),
+            )
             .map_err(|e| match e {
                 middy::midi::Error::Cancelled => PyInterruptedError::new_err(e.to_string()),
                 _ => crate::errors::midi_error(&e),

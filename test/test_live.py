@@ -289,6 +289,18 @@ def test_memory_recorder_retains_diagnostics_and_stops_admission() -> None:
     assert recorder.records == records
 
 
+@pytest.mark.parametrize("timeout", [True, None, -1, float("inf"), 1e30])
+def test_invalid_recorder_stop_timeout_preserves_admission(
+    timeout: float | str,
+) -> None:
+    recorder = archive.Recorder(clock=clock(), stream="s")
+    with pytest.raises(ValueError, match="timeout"):
+        recorder.stop(timeout=timeout)
+    assert recorder.record(event(1))
+    report = recorder.stop(timeout="0 ms")
+    assert report.complete and report.records == 3
+
+
 def test_memory_recording_reports_limit_and_transfers_prefix_once() -> None:
     recorder = archive.Recorder(clock=clock(), stream="s", record_limit=3)
     assert recorder.record(event(1))
@@ -944,6 +956,33 @@ def test_ump_input_selects_channel_addressed_flex_data(
         assert client.receive(timeout=0) is None
 
 
+@pytest.mark.parametrize("setting", ["best_effort", "descriptor_limit", "overwrite"])
+def test_memory_recording_rejects_nondefault_file_options_before_opening(
+    iterable_input: list[Callable[[events.ReceivedPacket], object]],
+    setting: str,
+) -> None:
+    best_effort = setting == "best_effort"
+    overwrite = setting == "overwrite"
+    descriptor_limit = 1 if setting == "descriptor_limit" else 4_096
+    with pytest.raises(ValueError, match=setting):
+        archive.Recorder(
+            clock=clock(),
+            stream="s",
+            best_effort=best_effort,
+            overwrite=overwrite,
+            descriptor_limit=descriptor_limit,
+        )
+    source = midi.Input()
+    with pytest.raises(ValueError, match=setting):
+        source.start_recording(
+            best_effort=best_effort,
+            overwrite=overwrite,
+            descriptor_limit=descriptor_limit,
+        )
+    assert not iterable_input
+    assert not source.closed and source.recording_report is None
+
+
 def test_input_start_recording_sets_the_archive_descriptor_limit(
     iterable_input: list[Callable[[events.ReceivedPacket], object]], tmp_path: Path
 ) -> None:
@@ -1045,13 +1084,36 @@ def test_input_is_automatically_collected_after_scope_exit(
     assert reference() is None
 
 
-@pytest.mark.parametrize("duration", [-1, float("inf"), float("nan")])
+@pytest.mark.parametrize(
+    "duration",
+    [True, None, -1, float("inf"), float("nan"), 1e30, "100000000000000000000 s"],
+)
 def test_record_rejects_invalid_duration_before_opening(
-    iterable_input: list[Callable[[events.ReceivedPacket], object]], duration: float
+    iterable_input: list[Callable[[events.ReceivedPacket], object]],
+    duration: float | str,
 ) -> None:
     with pytest.raises(ValueError, match="duration"):
         midi.Input(subprocess=False).record(duration)
     assert not iterable_input
+
+
+@pytest.mark.parametrize(
+    "timeout",
+    [True, [], -1, float("inf"), float("nan"), 1e30, "100000000000000000000 s"],
+)
+def test_receive_rejects_invalid_timeout_before_opening(
+    iterable_input: list[Callable[[events.ReceivedPacket], object]],
+    timeout: float | str,
+) -> None:
+    source = midi.Input()
+    with pytest.raises(ValueError, match="timeout"):
+        source.receive(timeout=timeout)
+    assert not iterable_input
+    with source:
+        with pytest.raises(ValueError, match="timeout"):
+            source.receive(timeout=timeout)
+        assert source.receive(timeout="0 ms") is not None
+        assert source.receive(timeout="0 ms") is None
 
 
 def test_record_uses_duration_deadline_and_retains_terminal_failure(
@@ -1150,6 +1212,8 @@ def test_cancelled_receive_preserves_data_and_filtered_packets_update_activity(
     callback(packet(b"\x91\x3e\x64", 2, 2))
     cancel = events.Cancellation()
     cancel.cancel()
+    with pytest.raises(ValueError, match="timeout"):
+        source.receive(timeout=-1, cancel=cancel)
     with pytest.raises(InterruptedError):
         source.receive(timeout=0, cancel=cancel)
     assert not source.closed and source.failure is None
@@ -1199,14 +1263,16 @@ def test_blocked_receive_checks_cancellation_before_taking_the_next_item(
         assert source.receive(timeout=0) == messages.NoteOn(62, 100, 1)
 
 
+@pytest.mark.parametrize("timeout", [True, None, -1, float("inf"), 1e30])
 def test_invalid_stop_timeout_preserves_recording_admission(
     iterable_input: list[Callable[[events.ReceivedPacket], object]],
+    timeout: float | str,
 ) -> None:
     with midi.Input() as source:
         assert source.receive(timeout=0) is not None
         recording = source.start_recording()
         with pytest.raises(ValueError, match="timeout"):
-            source.stop_recording(timeout=1e30)
+            source.stop_recording(timeout=timeout)
         iterable_input[0](packet(b"\x90\x3e\x64", 1, 2))
         assert source.stop_recording().complete
         assert messages.NoteOn(62, 100, 1) in (recording.records or [])

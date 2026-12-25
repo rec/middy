@@ -1,10 +1,69 @@
-//! Shared caller-thread workflow I/O; no separate scheduler or transport backend.
-use crate::{events::Payload, live::Item, midi, playback::PlaybackClock};
+//! Input and output adapters for MIDI workflows that run on the caller's thread.
+//!
+//! [`midi::Input`], [`midi::Output`], and their counterparts in [`crate::testing`]
+//! implement these traits. Implement them for your own input queue or output sink
+//! to use it with workflows such as [`crate::tuning::query`].
+//!
+//! ```
+//! use middy::{
+//!     drivers::{Receiver, Sender, StreamReceiver},
+//!     events::{InputItem, Payload},
+//!     midi,
+//!     tuning::{self, BulkDumpRequest, Query},
+//! };
+//! use std::{collections::VecDeque, time::Duration};
+//!
+//! struct Queue(VecDeque<InputItem>);
+//! impl Receiver for Queue {
+//!     fn receive(&mut self, _: Duration) -> midi::Result<Option<InputItem>> {
+//!         Ok(self.0.pop_front())
+//!     }
+//!
+//!     fn check_monitor(&self) -> midi::Result<()> {
+//!         Ok(())
+//!     }
+//! }
+//! impl StreamReceiver for Queue {
+//!     fn input_stream(&mut self) -> midi::Result<&str> {
+//!         Ok("keyboard")
+//!     }
+//! }
+//!
+//! #[derive(Default)]
+//! struct Capture(Vec<Payload>);
+//! impl Sender for Capture {
+//!     fn send(&mut self, message: Payload) -> midi::Result<()> {
+//!         self.0.push(message);
+//!         Ok(())
+//!     }
+//! }
+//!
+//! let mut input = Queue(VecDeque::new());
+//! let mut output = Capture::default();
+//! let request = BulkDumpRequest::new(1, 2)?;
+//! let mut query = Query::new(request.into(), "keyboard".into(), 1_000_000)?;
+//! let report = tuning::query(&mut query, &mut input, &mut output, None)?;
+//! assert_eq!(report.status, "timed_out");
+//! assert_eq!(output.0.len(), 1);
+//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
+use crate::{
+    events::{InputItem, Payload},
+    midi,
+    playback::PlaybackClock,
+};
 use std::time::Duration;
 
+/// Supplies decoded input items and reports the health of the input connection.
 pub trait Receiver {
-    fn receive(&mut self, timeout: Duration) -> midi::Result<Option<Item>>;
+    /// Return the next queued message or diagnostic, waiting at most `timeout`.
+    /// A zero timeout polls immediately. Return `Ok(None)` when no item is available.
+    fn receive(&mut self, timeout: Duration) -> midi::Result<Option<InputItem>>;
+
+    /// Report a connection or worker failure without consuming queued input.
     fn check_monitor(&self) -> midi::Result<()>;
+
+    /// Check connection health and fail if the dropped packet counter is nonzero.
     fn check(&self) -> midi::Result<()> {
         self.check_monitor()?;
         if self.dropped_packets()? != 0 {
@@ -12,15 +71,22 @@ pub trait Receiver {
         }
         Ok(())
     }
+
+    /// Return the cumulative dropped packet count for this input.
     fn dropped_packets(&self) -> midi::Result<u64> {
         Ok(0)
     }
+
+    /// Report whether this input automatically follows changes to the set of ports.
     fn follows_ports(&self) -> bool {
         false
     }
 }
 
+/// A receiver with a stream identity for matching replies to input events.
 pub trait StreamReceiver: Receiver {
+    /// Return the input's stream identity. Events carry this identity or a
+    /// slash-delimited descendant when the input includes multiple sources.
     fn input_stream(&mut self) -> midi::Result<&str>;
 }
 impl StreamReceiver for midi::Input {
@@ -35,15 +101,19 @@ impl Receiver for midi::Input {
     fn check_monitor(&self) -> midi::Result<()> {
         self.check_health()
     }
-    fn receive(&mut self, timeout: Duration) -> midi::Result<Option<Item>> {
+    fn receive(&mut self, timeout: Duration) -> midi::Result<Option<InputItem>> {
         self.receive(Some(timeout), None)
     }
     fn follows_ports(&self) -> bool {
         self.follows_ports()
     }
 }
+/// Sends a workflow's outgoing MIDI messages or packets.
 pub trait Sender {
+    /// Send a single payload and report any failure or cancellation.
     fn send(&mut self, message: Payload) -> midi::Result<()>;
+
+    /// Send a MIDI-CI management message. The default sends it as SysEx.
     fn send_management(&mut self, message: crate::ci::Management) -> midi::Result<()> {
         self.send(Payload::Message(crate::messages::AnyMessage::SysEx(
             message.sysex(),
@@ -119,11 +189,11 @@ pub(crate) mod tests {
     }
     pub struct Input {
         pub clock: Clock,
-        pub items: VecDeque<Item>,
+        pub items: VecDeque<InputItem>,
         pub lost: bool,
     }
     impl Receiver for Input {
-        fn receive(&mut self, timeout: Duration) -> midi::Result<Option<Item>> {
+        fn receive(&mut self, timeout: Duration) -> midi::Result<Option<InputItem>> {
             if let Some(item) = self.items.pop_front() {
                 return Ok(Some(item));
             }
@@ -159,8 +229,8 @@ pub(crate) mod tests {
             Ok(())
         }
     }
-    pub fn sysex(data: &[u8]) -> Item {
-        Item::Message(Box::new(
+    pub fn sysex(data: &[u8]) -> InputItem {
+        InputItem::Message(Box::new(
             Payload::Message(AnyMessage::SysEx(SysEx::new(data.to_vec()).unwrap()))
                 .with_stream("s")
                 .unwrap(),

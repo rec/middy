@@ -13,10 +13,29 @@ with md.Input() as receiver:
 To listen to one channel, use `md.Input(channel=1)`. That excludes messages
 without a channel, such as MIDI clock. Use `channel=(1, None)` to include them.
 
+The Rust example follows all inputs and listens on channel 1. Remove
+`.with_channel(1)?` to see messages on every channel, or use
+`.with_channels([Some(1), None])?` to also receive messages without a channel.
+
+```rust,no_run
+use middy::{Input, Message};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut receiver = Input::new().with_channel(1)?.open()?;
+    for message in &mut receiver {
+        let message = message?;
+        println!("{:?} {message:?}", message.port());
+    }
+    receiver.close()?;
+    Ok(())
+}
+```
+
 Ordinary iteration yields messages. Use `receiver.items()` to see stream
-diagnostics too. Both forms raise on a terminal failure. In Rust, handle the
-`Result` for each item. Breaking out of a loop leaves the input open until
-you close it or leave its scope.
+diagnostics too. In Python, both forms raise on a terminal failure. In Rust,
+handle the `Result` for each item and iterate over `&mut receiver` to keep
+ownership of the input. Breaking out of a borrowed loop leaves the input open.
+Call `close()` when done, use a `with` block in Python or let the Rust input drop.
 
 Use `Input(raw=True)` in Python or `Input::new().raw()?` in Rust to read
 received packets. Ordinary iteration yields packets. Use `items()`,
@@ -67,24 +86,36 @@ Use `feed(item=...)` in Python to pass a message or diagnostic to an observer.
 In Rust, pass a reference to the payload, diagnostic or input item to each
 observer that needs it.
 
-```rust
-let mut tracker = middy::notes::Tracker::default();
-for item in receiver.items() {
-    let item = item?;
-    tracker.feed(&item)?;
-    println!("{:?}", tracker.snapshot().channels);
+```rust,no_run
+use middy::{Input, notes::Tracker};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut receiver = Input::new().open()?;
+    let mut tracker = Tracker::default();
+    for item in receiver.items() {
+        let item = item?;
+        tracker.feed(&item)?;
+        println!("{:?}", tracker.snapshot().channels);
+    }
+    receiver.close()?;
+    Ok(())
 }
 ```
 
 ## Split at middle C
 
 Set your keyboard to send on channel 1. Set the synth to play bass on channel 2
-and lead on channel 3. Replace `Keyboard` with part of your input port's name.
+and lead on channel 3. Replace `Keyboard` and `Synth` with parts of the input
+and output port names. Each search must match exactly one port.
 
 ```python
 import middy as md
 
-with md.Output() as out, md.Input(port='Keyboard', channel=1) as receiver:
+source = md.Input(channel=1)
+output = md.Output()
+keyboard, = (p for p in source.ports() if 'Keyboard' in p.name)
+synth, = (p for p in output.ports() if 'Synth' in p.name)
+with source.connect(keyboard) as receiver, output.connect(synth) as out:
     for m in receiver:
         if hasattr(m, 'note'):
             if m.note < 60:

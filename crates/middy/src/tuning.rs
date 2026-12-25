@@ -1033,6 +1033,20 @@ impl Query {
     pub fn snapshot(&self) -> QueryReport {
         self.report.clone()
     }
+    #[doc(hidden)]
+    pub fn check_receiver_stream(&self, receiver_stream: &str) -> midi::Result<()> {
+        use crate::events::source_matches;
+
+        if receiver_stream.is_empty()
+            || !(source_matches(&self.stream, Some(receiver_stream))
+                || source_matches(receiver_stream, Some(&self.stream)))
+        {
+            return Err(drivers::invalid(
+                "query stream is incompatible with the receiver stream",
+            ));
+        }
+        Ok(())
+    }
     pub fn write(&self, writer: &mut impl Write) -> io::Result<()> {
         let reply = self
             .report
@@ -1058,6 +1072,9 @@ fn invalid(reason: &str) -> ValueError {
     ValueError(reason.into())
 }
 
+/// Send a fresh query once, then wait for a matching tuning dump.
+/// The receiver's stream must match the query's stream or be a slash-delimited
+/// ancestor or descendant. A stream mismatch leaves the query ready to use.
 pub fn query(
     query: &mut Query,
     receiver: &mut impl crate::drivers::StreamReceiver,
@@ -1067,7 +1084,7 @@ pub fn query(
     if query.snapshot().status != "ready" {
         return Err(drivers::invalid("query must be fresh"));
     }
-    receiver.input_stream()?;
+    query.check_receiver_stream(receiver.input_stream()?)?;
     query_with(
         query,
         receiver,

@@ -1007,6 +1007,11 @@ impl Queue {
 fn invalid(reason: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, reason)
 }
+pub(crate) fn checked_deadline(duration: Duration, parameter: &str) -> io::Result<Instant> {
+    Instant::now()
+        .checked_add(duration)
+        .ok_or_else(|| invalid(&format!("{parameter} exceeds clock range")))
+}
 fn report(error: &impl std::fmt::Display) {
     let _ = writeln!(io::stderr().lock(), "middy: {error}");
 }
@@ -1032,6 +1037,19 @@ mod tests {
             timestamp: Some(sequence as i64 * 100),
         }
     }
+    #[test]
+    fn receive_rejects_an_out_of_range_timeout_before_opening() {
+        let mut input = Input::new();
+        let error = input.receive(Some(Duration::MAX), None).unwrap_err();
+        assert!(matches!(
+            error,
+            crate::midi::Error::Io(error)
+                if error.kind() == io::ErrorKind::InvalidInput
+                    && error.to_string().contains("receive timeout exceeds clock range")
+        ));
+        assert!(input.with_receive_limits(1, 1, 8192, 1024).is_ok());
+    }
+
     #[test]
     fn cancellation_preserves_queued_input_and_closure_is_distinct_from_timeout() {
         let core = input(transport::Encoding::Midi1Bytes)
@@ -1130,12 +1148,48 @@ mod tests {
     }
 
     #[test]
+    fn memory_recording_rejects_nondefault_file_options_before_opening() {
+        for (setting, options) in [
+            (
+                "best_effort",
+                RecordingOptions {
+                    best_effort: true,
+                    ..Default::default()
+                },
+            ),
+            (
+                "descriptor_limit",
+                RecordingOptions {
+                    descriptor_limit: 1,
+                    ..Default::default()
+                },
+            ),
+            (
+                "overwrite",
+                RecordingOptions {
+                    overwrite: true,
+                    ..Default::default()
+                },
+            ),
+        ] {
+            let mut input = Input::new();
+            assert!(matches!(
+                input.start_recording(None, &options),
+                Err(crate::midi::Error::Io(error))
+                    if error.kind() == io::ErrorKind::InvalidInput
+                        && error.to_string() == format!("{setting} applies only to path destinations")
+            ));
+            assert!(input.with_receive_limits(1, 1, 8192, 1024).is_ok());
+        }
+    }
+
+    #[test]
     fn invalid_stop_timeout_preserves_admission_and_zero_finalizes_memory_recording() {
         let core = input(transport::Encoding::Midi1Bytes);
         let queue = core.queue.clone();
         let mut input = Input::decoded(core);
         let take = input
-            .start_recording(None::<&str>, &RecordingOptions::default())
+            .start_recording(None, &RecordingOptions::default())
             .unwrap();
         assert!(input.stop_recording(Duration::MAX).is_err());
         queue.push(packet(0, &[0x90, 60, 90]));
@@ -1470,9 +1524,7 @@ mod tests {
         core.queue.push(packet(0, &[0x90, 60, 90]));
         let queue = core.queue.clone();
         let mut input = Input::decoded(core);
-        let recorder = input
-            .start_recording(None::<&std::path::Path>, &Default::default())
-            .unwrap();
+        let recorder = input.start_recording(None, &Default::default()).unwrap();
         let report = input.stop_recording(Duration::from_secs(1)).unwrap();
         assert!(report.complete);
         assert!(!input.closed());
@@ -1536,11 +1588,17 @@ mod tests {
             .failure
             .unwrap()
             .contains("sequence exhausted"));
-        assert!(Input::new()
-            .record(Duration::MAX)
-            .unwrap_err()
-            .to_string()
-            .contains("clock range"));
+    }
+
+    #[test]
+    fn record_rejects_an_out_of_range_duration_before_opening() {
+        let error = Input::new().record(Duration::MAX).unwrap_err();
+        assert!(matches!(
+            error,
+            crate::midi::Error::Io(error)
+                if error.kind() == io::ErrorKind::InvalidInput
+                    && error.to_string().contains("recording duration exceeds clock range")
+        ));
     }
 
     #[test]

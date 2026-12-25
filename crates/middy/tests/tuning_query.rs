@@ -1,13 +1,16 @@
 use middy::messages::Message;
 use middy::{
+    drivers::{Receiver, StreamReceiver},
     events::Payload,
     events::{
         InputItem as Item, StreamDiagnostic as Diagnostic, StreamDiagnosticKind as DiagnosticKind,
     },
     messages::SysEx,
+    midi, testing, tuning,
     tuning::Query,
     tuning::{BulkDumpRequest, ChecksumStatus},
 };
+use std::{io::ErrorKind, time::Duration};
 
 fn dump(kind: &str) -> SysEx {
     let text = include_str!("fixtures/tuning.txt")
@@ -136,4 +139,74 @@ fn deadlines_and_failure_boundaries_preserve_known_send_progress() {
     let mut q = query();
     q.cancel("before send");
     assert!(!q.snapshot().uncertain_send && !q.snapshot().request_sent);
+}
+
+#[test]
+fn query_rejects_unrelated_input_before_sending() {
+    let mut query = Query::new(
+        BulkDumpRequest::new(1, 2).unwrap().into(),
+        "s/port".into(),
+        1_000_000_000,
+    )
+    .unwrap();
+    let mut wrong = testing::Input::new("s/port2").unwrap();
+    let mut output = testing::Output::new();
+    let error = tuning::query(&mut query, &mut wrong, &mut output, None).unwrap_err();
+    assert!(matches!(error, midi::Error::Io(e) if e.kind() == ErrorKind::InvalidInput));
+    assert_eq!(query.snapshot().status, "ready");
+    assert_eq!(query.snapshot().deadline_ns, None);
+    assert_eq!(output.snapshot().attempts, 0);
+
+    let mut right = Reply::new("s/port/child");
+    let report = tuning::query(&mut query, &mut right, &mut output, None).unwrap();
+    assert_eq!(report.status, "completed");
+    assert_eq!(output.snapshot().attempts, 1);
+}
+
+#[test]
+fn query_accepts_an_ancestor_of_its_stream() {
+    let mut query = Query::new(
+        BulkDumpRequest::new(1, 2).unwrap().into(),
+        "s/port".into(),
+        1_000_000_000,
+    )
+    .unwrap();
+    let mut receiver = Reply::new("s");
+    let mut output = testing::Output::new();
+    let report = tuning::query(&mut query, &mut receiver, &mut output, None).unwrap();
+    assert_eq!(report.status, "completed");
+    assert_eq!(output.snapshot().attempts, 1);
+}
+
+struct Reply {
+    stream: &'static str,
+    item: Option<Item>,
+}
+
+impl Reply {
+    fn new(stream: &'static str) -> Self {
+        let payload = Payload::Message(middy::messages::AnyMessage::SysEx(dump("BulkDump")))
+            .with_stream("s/port/child")
+            .unwrap();
+        Self {
+            stream,
+            item: Some(Item::Message(Box::new(payload))),
+        }
+    }
+}
+
+impl Receiver for Reply {
+    fn receive(&mut self, _: Duration) -> midi::Result<Option<Item>> {
+        Ok(self.item.take())
+    }
+
+    fn check_monitor(&self) -> midi::Result<()> {
+        Ok(())
+    }
+}
+
+impl StreamReceiver for Reply {
+    fn input_stream(&mut self) -> midi::Result<&str> {
+        Ok(self.stream)
+    }
 }
