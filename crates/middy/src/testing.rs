@@ -462,6 +462,14 @@ impl Output {
         Ok(self)
     }
 
+    pub fn set_bpm(&mut self, bpm: impl Into<crate::events::Rational>) -> midi::Result<()> {
+        self.playback.set_bpm(bpm)
+    }
+
+    pub fn clear_bpm(&mut self) {
+        self.playback.clear_bpm();
+    }
+
     pub fn with_sequence_limit(mut self, limit: usize) -> crate::midi::Result<Self> {
         self.playback = self.playback.with_sequence_limit(limit)?;
         Ok(self)

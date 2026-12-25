@@ -8,7 +8,7 @@ import sys
 from _thread import LockType
 from collections.abc import Callable, Generator, Iterable, Iterator
 from fractions import Fraction
-from functools import cached_property, partial
+from functools import partial
 from itertools import chain
 from os import PathLike
 from pathlib import Path
@@ -543,9 +543,11 @@ class _PlaybackOutput(ResourceModel, frozen=True):
             raise ValueError("bpm must be positive and finite")
         return value
 
-    @cached_property
-    def _beat_period(self) -> Fraction | None:
-        return None if self.bpm is None else Fraction(60) / Fraction(str(self.bpm))
+    def __setattr__(self, name: str, value: object) -> None:
+        if name == "bpm":
+            self.__pydantic_validator__.validate_assignment(self, name, value)
+        else:
+            super().__setattr__(name, value)
 
     def send(
         self,
@@ -568,9 +570,12 @@ class _PlaybackOutput(ResourceModel, frozen=True):
     ) -> events.PlaybackReport:
         """Send values in sequence. PlaybackError retains the cause and progress.
 
+        Beat durations use the tempo at entry, even if a source changes bpm.
         Cancellation during a source pull reports cancellation at normal
         exhaustion. An error raised by the source still propagates.
         """
+        bpm = self.bpm
+        beat_period = None if bpm is None else Fraction(60) / Fraction(str(bpm))
         sending = False
 
         def prepare() -> Iterator[tuple[int, object, bool, int | None]]:
@@ -581,7 +586,7 @@ class _PlaybackOutput(ResourceModel, frozen=True):
                 raise midi.StateError("output is already sending")
             sending = True
             timeline = _playback.timeline(
-                self, values, origin, mappings, allow_rounding, cancel
+                self, values, origin, mappings, allow_rounding, cancel, beat_period
             )
             if cancel is None or not cancel.cancelled:
                 first = next(timeline, None)

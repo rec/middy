@@ -279,12 +279,24 @@ impl Output {
         Ok(self)
     }
     pub fn with_bpm(mut self, bpm: impl Into<Rational>) -> crate::midi::Result<Self> {
+        self.set_bpm(bpm)?;
+        Ok(self)
+    }
+
+    /// Set the tempo for subsequent sends. Each send borrows the output
+    /// exclusively, so its tempo stays fixed throughout playback.
+    pub fn set_bpm(&mut self, bpm: impl Into<Rational>) -> crate::midi::Result<()> {
         let bpm = bpm.into();
         if bpm.numerator() <= 0 {
             return Err(invalid("tempo must be positive").into());
         }
         self.bpm = Some(bpm);
-        Ok(self)
+        Ok(())
+    }
+
+    /// Require a new tempo before sending beat durations again.
+    pub fn clear_bpm(&mut self) {
+        self.bpm = None;
     }
     /// Follow all outputs matching a string or collection of shell patterns/name substrings.
     /// Omitting this option opens the first output. An empty collection selects none.

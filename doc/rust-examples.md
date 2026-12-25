@@ -44,6 +44,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 Use `Beats::new(1, 2)?` for half a beat. Use `Duration` when the note
 length should stay the same as the tempo changes.
+Call `out.set_bpm(60)?` between sends to make each beat last one second.
+After `out.clear_bpm()`, beat durations require a new tempo.
 
 ## MIDI 1 pitch bend
 

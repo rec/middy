@@ -18,7 +18,9 @@ Use `'1 beat'` or `'1/2 beat'` to follow the tempo.
 ```python
 import middy as md
 
-md.Output(bpm='120 bpm').send(
+o = md.Output()
+o.bpm = 120
+o.send(
     md.NoteOnOff(duration='1 beat', note=60, velocity=90),  # 1 beat
     md.NoteOnOff('1/2 beat', 62, 70),
     md.NoteOnOff('1/2 beat', 64, 100),
@@ -933,7 +935,7 @@ an instrument's state from other applications, or cancel a running parent callba
 
 ## Inspect connection settings
 
-Python `Input`, `Output` and `discovery.Poller` use frozen Pydantic configuration
+Python `Input`, `Output` and `discovery.Poller` use Pydantic configuration
 models. Construction still opens no MIDI ports. Inspect settings directly:
 
 ```python
@@ -945,7 +947,9 @@ output.close()
 ```
 
 Invalid settings raise `pydantic.ValidationError`, a `ValueError`. Configuration
-fields are read-only; native handles and mutable runtime state are private.
+fields are read-only except for `Output.bpm`. Each `send()` uses the tempo
+it started with. Set `bpm` to `None` to clear it.
+Native handles and mutable runtime state are private.
 Copying and pickling a resource is rejected. Create a fresh connection from its
 settings when needed; message iteration and normal context cleanup are unchanged.
 
