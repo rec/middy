@@ -93,7 +93,7 @@ without sleeping.
 
 ```python
 def test_timed_note(output: testing.Output) -> None:
-    report = output.send(messages.Note("10 ms", 60, velocity=100))
+    report = output.send(messages.Play("10 ms", 60, velocity=100))
     assert report.sent_events == 2
     assert output.clock.now_ns == 10_000_000
     assert output.drain_packets() == [b"\x90\x3c\x64", b"\x80\x3c\x00"]
@@ -175,14 +175,14 @@ and `send_with` run normal playback. The clock is available through `clock()`
 and the captured packets through `drain_packets()`, including after `close()`.
 
 ```rust
-use middy::messages::Note;
+use middy::messages::Play;
 use middy::testing::Output;
 use middy::transport::Packet;
 use std::time::Duration;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut output = Output::new();
-    let note = Note::new(Duration::from_millis(10), 60)?.with_velocity(100)?;
+    let note = Play::new(Duration::from_millis(10), 60)?.with_velocity(100)?;
     let report = output.send(note)?;
     assert_eq!(report.sent_events, 2);
     assert_eq!(output.clock().now_ns(), 10_000_000);

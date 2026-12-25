@@ -15,7 +15,7 @@ import pytest
 
 from middy import (
     Chord,
-    Note,
+    Play,
     _native,
     controls,
     events,
@@ -188,9 +188,9 @@ def test_untimed_preflight_limits_iterables_and_generated_events(
     with pytest.raises(events.PlaybackError, match="sequence limit"):
         output.send(repeat(messages.NoteOn(60)))
     with pytest.raises(events.PlaybackError, match="sequence limit"):
-        output.send(Chord(Note(0, 60), Note(0, 64)))
+        output.send(Chord(Play(0, 60), Play(0, 64)))
     assert transport.packets() == []
-    assert output.send(Note(0, 60)).sent_events == 2
+    assert output.send(Play(0, 60)).sent_events == 2
     output.close()
 
 
@@ -396,12 +396,12 @@ def test_staggered_chord_bends_only_one_note_and_advances_to_last_release(
     with midi.Output(bpm=120) as out:
         out.send(
             Chord(
-                Note(duration="2 beats", note=60),
-                Note(duration=1, note=64, velocity=75, start=0.02).bend(
+                Play(duration="2 beats", note=60),
+                Play(duration=1, note=64, velocity=75, start=0.02).bend(
                     at=0.5, semitones=2
                 ),
             ),
-            Note(duration="0 ms", note=67),
+            Play(duration="0 ms", note=67),
         )
     setup = midi1.expand(ZoneConfiguration(manager_channel=1, members=2))
     teardown = midi1.expand(ZoneConfiguration(manager_channel=1, members=0))
@@ -428,7 +428,7 @@ def test_staggered_chord_bends_only_one_note_and_advances_to_last_release(
 
 def test_bend_outside_note_fails_before_sending(transport: NativeConnection) -> None:
     with pytest.raises(events.PlaybackError, match="bend offset"):
-        midi.Output(bpm=120).send(Note(duration=1, note=60).bend(at=1, semitones=2))
+        midi.Output(bpm=120).send(Play(duration=1, note=60).bend(at=1, semitones=2))
     assert transport.packets() == []
 
 
@@ -598,13 +598,13 @@ def test_full_notes_and_rests_schedule_beats_and_release_before_next_attack(
                 send(m)
 
     monkeypatch.setattr(_native, "output_sequence", sequence)
-    note = messages.Note(1, 60)
+    note = messages.Play(1, 60)
     with midi.Output(bpm=120, channel=2) as out:
         out.send(
             note,
-            messages.Note(0.5, 60, 70),
+            messages.Play(0.5, 60, 70),
             messages.Rest("1 beat"),
-            messages.Note("250ms", 64, channel=3),
+            messages.Play("250ms", 64, channel=3),
         )
     assert note.channel is None
     assert deadlines == [
@@ -645,7 +645,7 @@ def test_full_note_defaults_to_seconds_and_interrupt_cleanup_releases_it(
     monkeypatch.setattr(_native, "output_sequence", sequence)
     with pytest.raises(KeyboardInterrupt):
         with midi.Output() as out:
-            out.send(messages.Note(0.5, 60))
+            out.send(messages.Play(0.5, 60))
     assert transport.packets() == [b"\x90\x3c\x5a", b"\x80\x3c\x00"]
     assert transport.closed
 
@@ -668,13 +668,13 @@ def test_fractional_beat_deadlines_round_totals_without_drift(
 
     monkeypatch.setattr(_native, "output_sequence", sequence)
     with midi.Output(bpm=123) as out:
-        out.send(*(messages.Note("1/3 beat", 60) for _ in range(123)))
+        out.send(*(messages.Play("1/3 beat", 60) for _ in range(123)))
     assert deadlines[-1] == 20_000_000_000
     assert deadlines[1] == 162_601_626
 
 
 @pytest.mark.parametrize(
-    "value", [messages.Note("1 beat", 60), messages.Rest("1 beat")]
+    "value", [messages.Play("1 beat", 60), messages.Rest("1 beat")]
 )
 def test_beats_require_tempo_before_any_sends(
     transport: NativeConnection, value: object
@@ -722,7 +722,7 @@ def test_full_note_releases_at_its_deadline_before_context_exit(
     transport: NativeConnection,
 ) -> None:
     with midi.Output() as out:
-        out.send(messages.Note("2 ms", 60))
+        out.send(messages.Play("2 ms", 60))
         assert transport.packets() == [b"\x90\x3c\x5a", b"\x80\x3c\x00"]
     assert transport.packets() == []
 
@@ -880,7 +880,7 @@ def test_send_combines_notes_recorded_timing_and_immediate_messages(
     ]
     with midi.Output() as output:
         report = output.send(
-            messages.Note("1 ms", 60), notes, messages.NoteOff(62), metrics=True
+            messages.Play("1 ms", 60), notes, messages.NoteOff(62), metrics=True
         )
         assert report.sent_events == 5
         assert report.lateness is not None and report.lateness.count == 5
@@ -943,7 +943,7 @@ def test_send_failure_keeps_original_type_and_report(
     transport.fail_release = True
     output = midi.Output()
     with pytest.raises(events.PlaybackError) as caught:
-        output.send(messages.Note(0, 60))
+        output.send(messages.Play(0, 60))
     assert caught.value.report.sent_events == 1
     assert isinstance(caught.value.__cause__, midi.SendError)
     transport.fail_release = False
@@ -954,7 +954,7 @@ def test_scalar_note_report_counts_rounded_deadlines(
     transport: NativeConnection,
 ) -> None:
     with midi.Output(bpm=120_000_000_000) as output:
-        report = output.send(messages.Note("1 beat", 60))
+        report = output.send(messages.Play("1 beat", 60))
         assert report.sent_events == 2
         assert report.rounded_events == 1
 
@@ -962,7 +962,7 @@ def test_scalar_note_report_counts_rounded_deadlines(
 def test_root_api_sends_a_full_note(transport: NativeConnection) -> None:
     import middy as md
 
-    report = md.Output().send(md.Note("500 ms", 60))
+    report = md.Output().send(md.Play("500 ms", 60))
     assert report.sent_events == 2
     assert transport.packets() == [b"\x90\x3c\x5a", b"\x80\x3c\x00"]
     assert transport.closed

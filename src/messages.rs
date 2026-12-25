@@ -1159,14 +1159,14 @@ pub(crate) fn value_hash(value: &impl Hash) -> u64 {
 
 /// A performed note: the existing NoteOn value plus an authored duration.
 #[pyclass(frozen, module = "middy.messages")]
-struct Note {
+struct Play {
     duration: Py<PyAny>,
     attack: Py<NoteOn>,
     start: Py<PyAny>,
     bends: Vec<(Py<PyAny>, f64)>,
 }
 #[pymethods]
-impl Note {
+impl Play {
     #[new]
     #[pyo3(signature=(duration, note, velocity=90, channel=None, *, start=None))]
     fn new(
@@ -1241,7 +1241,7 @@ impl Note {
     fn __repr__(&self, py: Python<'_>) -> PyResult<String> {
         use std::fmt::Write as _;
         let mut representation = format!(
-            "Note(duration={}, note={}, velocity={}, channel={}",
+            "Play(duration={}, note={}, velocity={}, channel={}",
             self.duration.bind(py).repr()?,
             self.note(py),
             self.velocity(py),
@@ -1276,7 +1276,7 @@ impl Chord {
     #[pyo3(signature=(*notes))]
     fn new(notes: &Bound<'_, PyTuple>) -> PyResult<Self> {
         for note in notes {
-            note.cast::<Note>()?;
+            note.cast::<Play>()?;
         }
         Ok(Self {
             notes: notes.clone().unbind(),
@@ -1310,7 +1310,7 @@ pub(crate) fn schedule_notes(
         Rational::new(n, d).map_err(|error| PyValueError::new_err(error.to_string()))
     };
     let mut remaining = limit;
-    let mut resolve_note = |note: PyRef<'_, Note>| -> PyResult<messages::ResolvedNote> {
+    let mut resolve_note = |note: PyRef<'_, Play>| -> PyResult<messages::ResolvedNote> {
         remaining = remaining
             .checked_sub(note.bends.len().saturating_add(2))
             .ok_or_else(|| PyValueError::new_err("untimed playback exceeds the sequence limit"))?;
@@ -1387,7 +1387,7 @@ fn validate_duration(value: &Bound<'_, PyAny>) -> PyResult<()> {
 
 pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<Message>()?;
-    module.add_class::<Note>()?;
+    module.add_class::<Play>()?;
     module.add_class::<Chord>()?;
     module.add_class::<Rest>()?;
     module.add_class::<SysEx>()?;

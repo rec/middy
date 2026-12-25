@@ -1127,7 +1127,7 @@ def test_mpe_excludes_hotplug_and_releases_the_original_outputs(
     monkeypatch.setattr(_native, "output_sequence", play_and_change_topology)
     with midi.Output(port="Synth *", subprocess=True, encoding=encoding) as output:
         report = output.send(
-            messages.Note("20 ms", 60).bend(at="10 ms", semitones=2),
+            messages.Play("20 ms", 60).bend(at="10 ms", semitones=2),
             cancel=cancellation,
         )
         assert report.cancelled is interrupt
@@ -1159,7 +1159,7 @@ def test_partial_mpe_setup_cleans_only_destinations_that_were_attempted(
     monkeypatch.setenv("MIDDY_TEST_FAIL_AFTER", "1")
     output = midi.Output(port="*", subprocess=True)
     with pytest.raises(events.PlaybackError) as raised:
-        output.send(messages.Note("20 ms", 60).bend(at=0, semitones=2))
+        output.send(messages.Play("20 ms", 60).bend(at=0, semitones=2))
     playback, cleanup = playback_cause(raised.value, ExceptionGroup).exceptions
     assert isinstance(playback, midi.BroadcastSendError)
     assert [port.name for port in playback.completed_ports] == ["Good"]

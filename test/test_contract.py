@@ -118,7 +118,7 @@ def test_root_exports_public_modules_curated_classes_and_functions() -> None:
         assert getattr(import_module(value.__module__), value.__name__) is value
     assert md.Input is md.midi.Input
     assert md.Output is md.midi.Output
-    assert md.Note is md.messages.Note
+    assert md.Play is md.messages.Play
     assert md.Reader is md.files.Reader
     assert md.Writer is md.files.Writer
     assert md.write is md.files.write

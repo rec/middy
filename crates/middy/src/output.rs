@@ -3,7 +3,7 @@ use crate::events::{Payload, Rational};
 #[cfg(test)]
 use crate::messages::Beats;
 use crate::messages::{self, AnyCommand, AnyMessage, Command, Message, PrimitiveMessage};
-use crate::messages::{Chord, Note, Rest};
+use crate::messages::{Chord, Play, Rest};
 use crate::midi1::{DecodeItem, Decoder};
 use crate::playback::{Cancellation, MonotonicClock, PlaybackClock};
 use crate::transport::{self, Encoding, Packet, Port};
@@ -24,15 +24,15 @@ pub use group::OutputGroup;
 /// state best-effort; call `close` to receive cleanup errors.
 ///
 /// ```no_run
-/// use middy::messages::{Beats, Note, Rest};
+/// use middy::messages::{Beats, Play, Rest};
 /// use middy::midi::{Output};
 /// use std::time::Duration;
 /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
-/// Output::new().send(Note::new(Duration::from_millis(500), 60)?)?;
+/// Output::new().send(Play::new(Duration::from_millis(500), 60)?)?;
 /// let mut output = Output::new().with_bpm(120)?;
 /// output.send([
-///     middy::midi::OutputValue::from(Note::new(Beats::from(1), 60)?),
-///     Note::new(Beats::new(1, 2)?, 62)?.with_velocity(70)?.into(),
+///     middy::midi::OutputValue::from(Play::new(Beats::from(1), 60)?),
+///     Play::new(Beats::new(1, 2)?, 62)?.with_velocity(70)?.into(),
 ///     Rest::new(Beats::from(1)).into(),
 /// ])?;
 /// output.close()?;
@@ -66,7 +66,7 @@ pub const DEFAULT_SEQUENCE_BYTE_LIMIT: usize = 64 * 1024 * 1024;
 pub enum OutputValue {
     Message(Payload),
     Packet(Packet),
-    Note(Note),
+    Play(Play),
     Chord(Chord),
     Rest(Rest),
 
@@ -718,7 +718,7 @@ impl Output {
                 OutputValue::Record(_) => {
                     return Err(invalid("archive record requires source normalization"))
                 }
-                OutputValue::Note(note) => {
+                OutputValue::Play(note) => {
                     self.prepare_notes(std::slice::from_ref(&note), elapsed, &mut plan)?;
                 }
                 OutputValue::Chord(chord) => {
@@ -754,7 +754,7 @@ impl Output {
     }
     fn prepare_notes(
         &self,
-        notes: &[Note],
+        notes: &[Play],
         elapsed: &mut Rational,
         plan: &mut Vec<(u64, Option<Prepared>, bool)>,
     ) -> io::Result<()> {
@@ -1330,9 +1330,9 @@ impl From<Vec<u8>> for OutputValue {
         Self::Packet(Packet::Bytes(v))
     }
 }
-impl From<Note> for OutputValue {
-    fn from(v: Note) -> Self {
-        Self::Note(v)
+impl From<Play> for OutputValue {
+    fn from(v: Play) -> Self {
+        Self::Play(v)
     }
 }
 impl From<Chord> for OutputValue {
@@ -1447,8 +1447,8 @@ mod tests {
         let mut fixture = Fixture::new();
         fixture.output = fixture.output.with_bpm(120).unwrap();
         let chord = Chord::new([
-            Note::new(Beats::from(2), 60).unwrap(),
-            Note::new(Beats::from(2), 64)
+            Play::new(Beats::from(2), 60).unwrap(),
+            Play::new(Beats::from(2), 64)
                 .unwrap()
                 .with_start(Duration::from_millis(20))
                 .bend(Beats::from(1), 2.0)
@@ -1738,8 +1738,8 @@ mod tests {
         f.output = f.output.with_bpm(120).unwrap();
         f.output
             .send([
-                OutputValue::from(Note::new(Beats::new(1, 3).unwrap(), 60).unwrap()),
-                Note::new(Beats::new(1, 3).unwrap(), 62)
+                OutputValue::from(Play::new(Beats::new(1, 3).unwrap(), 60).unwrap()),
+                Play::new(Beats::new(1, 3).unwrap(), 62)
                     .unwrap()
                     .with_velocity(70)
                     .unwrap()
@@ -1801,8 +1801,8 @@ mod tests {
             matches!(failure.cause, Cause::Source(e) if e.to_string().contains("sequence limit"))
         );
         let chord = Chord::new([
-            Note::new(Duration::ZERO, 60).unwrap(),
-            Note::new(Duration::ZERO, 64).unwrap(),
+            Play::new(Duration::ZERO, 60).unwrap(),
+            Play::new(Duration::ZERO, 64).unwrap(),
         ]);
         let failure = fixture.output.send(chord).unwrap_err();
         assert!(
@@ -2133,7 +2133,7 @@ mod tests {
             .output
             .send_with(
                 (
-                    Note::new(Duration::from_millis(1), 60).unwrap(),
+                    Play::new(Duration::from_millis(1), 60).unwrap(),
                     [Ok(recorded(10_000_000, 62)), Ok(recorded(11_000_000, 64))]
                         .into_iter()
                         .take(2),
@@ -2219,7 +2219,7 @@ mod tests {
             .unwrap();
         let report = f
             .output
-            .send(Note::new(Beats::from(1), 60).unwrap())
+            .send(Play::new(Beats::from(1), 60).unwrap())
             .unwrap();
         assert_eq!(report.sent_events, 2);
         assert_eq!(report.rounded_events, 1);

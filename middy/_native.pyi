@@ -149,7 +149,7 @@ def prepare_output(
 def prepared_size(value: object) -> int: ...
 def resolve_output_channel(message: object, channel: int | None) -> object: ...
 def schedule_notes(
-    value: messages.Note | messages.Chord,
+    value: messages.Play | messages.Chord,
     beat_period: Fraction | None,
     channel: int | None,
     limit: int,

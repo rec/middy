@@ -424,7 +424,7 @@ fn vanished_destination_is_reported_for_broadcast_and_pin() {
     assert_eq!(progress.completed_ports.len(), 1);
     assert_eq!(progress.total_ports, 2);
     let mut mpe = follower("*");
-    let note = middy::Note::new(Duration::from_millis(2), 60)
+    let note = middy::Play::new(Duration::from_millis(2), 60)
         .unwrap()
         .bend(Duration::from_millis(1), 2.0)
         .unwrap();
@@ -543,7 +543,7 @@ fn cancelled_mpe_cleans_only_the_pinned_destinations() {
         cancel: cancel.clone(),
         ..Default::default()
     };
-    let note = middy::Note::new(Duration::from_secs(10), 60)
+    let note = middy::Play::new(Duration::from_secs(10), 60)
         .unwrap()
         .bend(Duration::from_secs(5), 2.0)
         .unwrap();
@@ -583,7 +583,7 @@ fn failed_mpe_setup_preserves_send_and_cleanup_progress() {
         .unwrap()
         .with_port("*")
         .unwrap();
-    let note = middy::Note::new(Duration::from_millis(20), 60)
+    let note = middy::Play::new(Duration::from_millis(20), 60)
         .unwrap()
         .bend(Duration::ZERO, 2.0)
         .unwrap();

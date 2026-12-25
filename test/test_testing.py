@@ -363,7 +363,7 @@ def test_compound_output_failure_preserves_prefix_and_reports_progress() -> None
 def test_output_schedules_notes_and_rest_then_cleans_up_held_notes() -> None:
     time = testing.ManualClock(now_ns=7)
     with testing.Output(clock=time, channel=2) as output:
-        report = output.send(messages.Note("10 ms", 60), messages.Rest("5 ms"))
+        report = output.send(messages.Play("10 ms", 60), messages.Rest("5 ms"))
         assert report.sent_events == 2
         assert time.now_ns == 15_000_007
         assert time.deadlines_ns == [7, 10_000_007, 15_000_007]
@@ -377,7 +377,7 @@ def test_output_schedules_notes_and_rest_then_cleans_up_held_notes() -> None:
 def test_mpe_packets_keep_output_cleanup_in_sync() -> None:
     with testing.Output() as output:
         output.send(messages.PitchBend(value=100, channel=2), messages.NoteOn(60))
-        output.send(messages.Note("10 ms", 65).bend(at="5 ms", semitones=2))
+        output.send(messages.Play("10 ms", 65).bend(at="5 ms", semitones=2))
         output.send(b"\x3d\x5a")
         output.drain_packets()
     assert output.drain_packets() == [b"\x80\x3c\x00"]
@@ -387,7 +387,7 @@ def test_rejected_mpe_attack_does_not_release_a_held_note() -> None:
     with testing.Output() as output:
         output.send(b"\x91\x41\x5a" * 4096)
         output.drain_packets()
-        note = messages.Note("10 ms", 65).bend(at="5 ms", semitones=2)
+        note = messages.Play("10 ms", 65).bend(at="5 ms", semitones=2)
         with pytest.raises(events.PlaybackError, match="held note limit"):
             output.send(note)
         assert b"\x81\x41\x00" not in output.drain_packets()

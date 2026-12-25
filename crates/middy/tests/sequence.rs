@@ -1,5 +1,5 @@
 use middy::events::Rational;
-use middy::messages::{Beats, Note, NoteDuration, Rest};
+use middy::messages::{Beats, NoteDuration, Play, Rest};
 use std::time::Duration;
 
 #[test]
@@ -28,7 +28,7 @@ fn beats_keep_exact_fractions_and_time_is_independent_of_tempo() {
 
 #[test]
 fn note_defaults_and_builders_preserve_duration_and_unassigned_channel() {
-    let note = Note::new(Duration::from_millis(500), 60).unwrap();
+    let note = Play::new(Duration::from_millis(500), 60).unwrap();
     assert_eq!(note.channel(), None);
     assert_eq!(note.velocity(), 90);
     let changed = note
@@ -43,7 +43,7 @@ fn note_defaults_and_builders_preserve_duration_and_unassigned_channel() {
     assert_eq!(changed.duration(), note.duration());
     assert!(note.clone().with_velocity(128).is_err());
     assert!(note.with_channel(17).is_err());
-    assert!(Note::new(Beats::from(1), 128).is_err());
+    assert!(Play::new(Beats::from(1), 128).is_err());
     let rest = Rest::new(Beats::new(1, 2).unwrap());
     assert_eq!(
         rest.duration(),
