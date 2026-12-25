@@ -324,7 +324,7 @@ def test_unassigned_messages_preserve_identity_until_resolved() -> None:
 def test_full_notes_delegate_midi_validation_and_keep_authored_duration() -> None:
     import pytest
 
-    note = messages.Play("500 ms", 60)
+    note = messages.NoteOnOff("500 ms", 60)
     assert (note.duration, note.note, note.velocity, note.channel) == (
         "500 ms",
         60,
@@ -332,14 +332,14 @@ def test_full_notes_delegate_midi_validation_and_keep_authored_duration() -> Non
         None,
     )
     assert messages.Rest("1 beat").duration == "1 beat"
-    expressive = messages.Play(2, 64, start="20 ms").bend(at=1, semitones=2)
+    expressive = messages.NoteOnOff(2, 64, start="20 ms").bend(at=1, semitones=2)
     assert repr(expressive) == (
-        "Play(duration=2, note=64, velocity=90, channel=None, start='20 ms')"
+        "NoteOnOff(duration=2, note=64, velocity=90, channel=None, start='20 ms')"
         ".bend(at=1, semitones=2.0)"
     )
     for duration in [-1, float("inf"), float("nan"), True, "1 Hz", "-1 beat"]:
         with pytest.raises((ValueError, TypeError)):
-            messages.Play(duration, 60)
+            messages.NoteOnOff(duration, 60)
         with pytest.raises((ValueError, TypeError)):
             messages.Rest(duration)
     for fields in [
@@ -349,7 +349,7 @@ def test_full_notes_delegate_midi_validation_and_keep_authored_duration() -> Non
         {"note": 60, "channel": 17},
     ]:
         with pytest.raises((ValueError, TypeError)):
-            messages.Play(1, **fields)
+            messages.NoteOnOff(1, **fields)
     with pytest.raises(AttributeError):
         note.duration = 2  # ty: ignore[invalid-assignment]
 

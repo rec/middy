@@ -17,7 +17,7 @@
 
 #[doc(hidden)]
 pub use crate::sequence::{schedule_notes, ResolvedNote};
-pub use crate::sequence::{Beats, Chord, NoteDuration, Play, Rest};
+pub use crate::sequence::{Beats, Chord, NoteDuration, NoteOnOff, Rest};
 use std::error::Error;
 use std::fmt;
 

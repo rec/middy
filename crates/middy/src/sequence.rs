@@ -83,14 +83,14 @@ impl From<Beats> for NoteDuration {
 
 /// An attack and release separated by its duration. Never synthesized by input.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct Play {
+pub struct NoteOnOff {
     duration: NoteDuration,
     attack: NoteOn,
     start: NoteDuration,
     bends: Vec<(NoteDuration, i64)>,
 }
 
-impl Play {
+impl NoteOnOff {
     pub fn new(duration: impl Into<NoteDuration>, note: i64) -> Result<Self, ValueError> {
         Ok(Self {
             duration: duration.into(),
@@ -196,17 +196,17 @@ impl ResolvedNote {
 /// Notes whose start offsets share a common origin.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Chord {
-    notes: Vec<Play>,
+    notes: Vec<NoteOnOff>,
 }
 
 impl Chord {
-    pub fn new(notes: impl IntoIterator<Item = Play>) -> Self {
+    pub fn new(notes: impl IntoIterator<Item = NoteOnOff>) -> Self {
         Self {
             notes: notes.into_iter().collect(),
         }
     }
 
-    pub fn notes(&self) -> &[Play] {
+    pub fn notes(&self) -> &[NoteOnOff] {
         &self.notes
     }
 }
@@ -218,7 +218,7 @@ enum Action {
     Bend(i64),
 }
 
-pub(crate) fn check_event_limit(notes: &[Play], mut remaining: usize) -> io::Result<()> {
+pub(crate) fn check_event_limit(notes: &[NoteOnOff], mut remaining: usize) -> io::Result<()> {
     for note in notes {
         remaining = remaining
             .checked_sub(note.bends.len().saturating_add(2))

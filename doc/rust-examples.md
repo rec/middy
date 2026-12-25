@@ -5,12 +5,12 @@
 This program plays middle C for half a second on the first MIDI output.
 
 ```rust,no_run
-use middy::{Output, Play};
+use middy::{NoteOnOff, Output};
 use std::time::Duration;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut out = Output::new();
-    out.send(Play::new(Duration::from_millis(500), 60)?)?;
+    out.send(NoteOnOff::new(Duration::from_millis(500), 60)?)?;
     out.close()?;
     Ok(())
 }
@@ -30,12 +30,12 @@ Each note in this sequence lasts one
 beat. At 120 beats per minute the three notes take a second and a half.
 
 ```rust,no_run
-use middy::{Beats, Output, Play};
+use middy::{Beats, NoteOnOff, Output};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut out = Output::new().with_bpm(120)?;
     for key in [60, 62, 64] {
-        out.send(Play::new(Beats::from(1), key)?)?;
+        out.send(NoteOnOff::new(Beats::from(1), key)?)?;
     }
     out.close()?;
     Ok(())
