@@ -27,6 +27,7 @@ def timeline(
     mappings: list[events.ClockMapping] | tuple[events.ClockMapping, ...] | None,
     allow_rounding: bool,
     cancel: events.Cancellation | None,
+    beat_period: Fraction | None,
 ) -> Iterator[tuple[int, object, bool, int | None]]:
     elapsed = Fraction(0)
     pending: list[object] = []
@@ -54,7 +55,7 @@ def timeline(
                 raise ValueError("untimed playback exceeds the sequence limit")
             continue
         if pending:
-            plan, elapsed = _prepare_sequence(output, pending, elapsed)
+            plan, elapsed = _prepare_sequence(output, pending, elapsed, beat_period)
             yield from _batch(plan)
             plan.clear()
             pending.clear()
@@ -65,7 +66,7 @@ def timeline(
             continue
         items = chain((first,), source)
         if not isinstance(first, messages.Message) or first.timestamp is None:
-            plan, elapsed = _prepare_sequence(output, items, elapsed)
+            plan, elapsed = _prepare_sequence(output, items, elapsed, beat_period)
             if cancel is not None and cancel.cancelled:
                 return
             yield from _batch(plan)
@@ -92,7 +93,7 @@ def timeline(
                 None,
             )
     if pending:
-        plan, elapsed = _prepare_sequence(output, pending, elapsed)
+        plan, elapsed = _prepare_sequence(output, pending, elapsed, beat_period)
         yield from _batch(plan)
 
 
@@ -137,6 +138,7 @@ def _prepare_sequence(
     output: _PlaybackOutput,
     values: Iterable[object],
     elapsed: Fraction,
+    beat_period: Fraction | None,
 ) -> tuple[list[tuple[int, object, bool]], Fraction]:
     timeline: list[tuple[int, object, bool]] = []
     remaining_bytes = output.sequence_byte_limit
@@ -148,7 +150,7 @@ def _prepare_sequence(
         if isinstance(v, (messages.NoteOnOff, messages.Chord)):
             planned, duration, members = _native.schedule_notes(
                 v,
-                output._beat_period,
+                beat_period,
                 output.channel,
                 output.sequence_limit - len(timeline),
                 output.encoding,
@@ -176,7 +178,7 @@ def _prepare_sequence(
                 )
             elapsed += Fraction(*duration)
         elif isinstance(v, messages.Rest):
-            elapsed += _units.sequence_duration(v.duration, output._beat_period)
+            elapsed += _units.sequence_duration(v.duration, beat_period)
         elif isinstance(v, (int, float, str)):
             raise TypeError("use Rest(duration) for playback delays")
         else:

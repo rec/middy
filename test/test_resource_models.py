@@ -37,6 +37,19 @@ def test_settings_roundtrip_creates_a_distinct_resource_without_runtime_state(
         resource.model_copy()
 
 
+def test_only_output_tempo_can_change() -> None:
+    output = midi.Output()
+    output.bpm = "120 bpm"
+    assert output.model_dump()["bpm"] == 120
+    with pytest.raises(ValidationError, match="bpm"):
+        output.bpm = 0
+    assert output.bpm == 120
+    output.bpm = None
+    assert output.bpm is None
+    with pytest.raises(ValidationError, match="frozen"):
+        output.channel = 2  # ty: ignore[invalid-assignment]
+
+
 def test_unit_values_and_iterable_channels_become_validated_fields() -> None:
     source = [1, 3, None]
     resource = midi.Input(

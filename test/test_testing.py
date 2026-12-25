@@ -490,6 +490,20 @@ def test_with_gap_rejects_timestamped_items_before_sending() -> None:
         assert output.drain_packets() == []
 
 
+def test_send_snapshots_tempo_before_pulling_any_source() -> None:
+    with testing.Output(bpm=120) as output:
+
+        def source() -> Iterator[messages.Rest]:
+            output.bpm = "60 bpm"
+            yield messages.Rest("1 beat")
+
+        note = messages.NoteOnOff("1 beat", 60)
+        output.send(source(), note)
+        assert output.clock.now_ns == 1_000_000_000
+        output.send(note)
+        assert output.clock.now_ns == 2_000_000_000
+
+
 def test_with_gap_schedules_beats_at_the_output_tempo() -> None:
     with testing.Output(bpm=120) as output:
         report = output.send(events.with_gap([b"\xf8", b"\xf8"], "1 beat"))

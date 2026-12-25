@@ -434,6 +434,20 @@ fn with_gap_rejects_timestamped_items_before_sending() {
 }
 
 #[test]
+fn tempo_changes_between_sends() {
+    let mut output = Output::new().with_bpm(120).unwrap();
+    let note = || middy::NoteOnOff::new(middy::Beats::from(1), 60).unwrap();
+    output.send(note()).unwrap();
+    assert_eq!(output.clock().now_ns(), 500_000_000);
+    output.set_bpm(60).unwrap();
+    assert!(output.set_bpm(0).is_err());
+    output.send(note()).unwrap();
+    assert_eq!(output.clock().now_ns(), 1_500_000_000);
+    output.clear_bpm();
+    assert!(output.send(note()).is_err());
+}
+
+#[test]
 fn with_gap_schedules_beats_at_the_output_tempo() {
     let mut output = Output::new().with_bpm(120).unwrap();
     let messages = [

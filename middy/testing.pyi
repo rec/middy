@@ -77,6 +77,10 @@ class InputReport:
     def failure(self) -> str | None: ...
 
 class Output(_PlaybackOutput):
+    @property
+    def bpm(self) -> int | float | None: ...
+    @bpm.setter
+    def bpm(self, value: int | float | str | None) -> None: ...
     def __init__(
         self,
         *,
