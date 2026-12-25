@@ -396,9 +396,9 @@ def test_staggered_chord_bends_only_one_note_and_advances_to_last_release(
     with midi.Output(bpm=120) as out:
         out.send(
             Chord(
-                Note(duration=2, note=60),
-                Note(duration=2, note=64, velocity=75, start="20 ms").bend(
-                    at=1, semitones=2
+                Note(duration="2 beats", note=60),
+                Note(duration=1, note=64, velocity=75, start=0.02).bend(
+                    at=0.5, semitones=2
                 ),
             ),
             Note(duration="0 ms", note=67),
@@ -436,9 +436,9 @@ def test_bend_outside_note_fails_before_sending(transport: NativeConnection) -> 
     ("gap", "bpm", "step"),
     [
         (0.1, None, 100_000_000),
-        (0.1, 120, 50_000_000),
+        (0.1, 120, 100_000_000),
         ("100 ms", "120 bpm", 100_000_000),
-        ("1 / 5 beat", "500 ms / beat", 100_000_000),
+        ("1 / 2 beat", "500 ms / beat", 250_000_000),
     ],
 )
 def test_with_gap_schedules_sysex_and_trailing_wait(
@@ -609,12 +609,12 @@ def test_full_notes_and_rests_schedule_beats_and_release_before_next_attack(
     assert note.channel is None
     assert deadlines == [
         0,
-        500_000_000,
-        500_000_000,
-        750_000_000,
-        1_250_000_000,
+        1_000_000_000,
+        1_000_000_000,
         1_500_000_000,
-        1_500_000_000,
+        2_000_000_000,
+        2_250_000_000,
+        2_250_000_000,
     ]
     assert transport.packets() == [
         b"\x91\x3c\x5a",
@@ -691,7 +691,7 @@ def test_invalid_tempo_is_rejected(transport: NativeConnection, bpm: object) -> 
         midi.Output(bpm=bpm)  # ty: ignore[invalid-argument-type]
 
 
-def test_rests_follow_tempo_but_explicit_seconds_do_not(
+def test_only_explicit_beat_rests_follow_tempo(
     transport: NativeConnection,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -713,9 +713,9 @@ def test_rests_follow_tempo_but_explicit_seconds_do_not(
             messages.Rest(1),
             messages.Rest("1"),
             messages.Rest("500 ms"),
-            messages.Rest(1),
+            messages.Rest("1 beat"),
         )
-    assert deadlines == [2_000_000_000]
+    assert deadlines == [3_000_000_000]
 
 
 def test_full_note_releases_at_its_deadline_before_context_exit(
@@ -954,7 +954,7 @@ def test_scalar_note_report_counts_rounded_deadlines(
     transport: NativeConnection,
 ) -> None:
     with midi.Output(bpm=120_000_000_000) as output:
-        report = output.send(messages.Note(1, 60))
+        report = output.send(messages.Note("1 beat", 60))
         assert report.sent_events == 2
         assert report.rounded_events == 1
 

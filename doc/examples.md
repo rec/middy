@@ -12,15 +12,18 @@ md.Output().send(md.Note('500 ms', 60))  # 0.5 also works
 
 ## 2. Play a tune in 120 bpm
 
+Numeric durations and offsets always mean seconds, even when you set `bpm`.
+Use `'1 beat'` or `'1/2 beat'` to follow the tempo.
+
 ```python
 import middy as md
 
 md.Output(bpm='120 bpm').send(
-    md.Note(duration=1, note=60, velocity=90),  # 1 beat
-    md.Note(0.5, 62, 70),
-    md.Note(0.5, 64, 100),
+    md.Note(duration='1 beat', note=60, velocity=90),  # 1 beat
+    md.Note('1/2 beat', 62, 70),
+    md.Note('1/2 beat', 64, 100),
     md.Rest('1 beat'),
-    md.Note(2, 64, 100),
+    md.Note('2 beats', 64, 100),
 )
 ```
 
@@ -264,8 +267,8 @@ next send.
 import middy as md
 
 md.Output(bpm=120).send(md.Chord(
-    md.Note(duration=2, note=60, velocity=90),
-    md.Note(duration=2, note=64, velocity=75).bend(at=1, semitones=2),
+    md.Note(duration='2 beats', note=60, velocity=90),
+    md.Note(duration='2 beats', note=64, velocity=75).bend(at='1 beat', semitones=2),
 ))
 ```
 
