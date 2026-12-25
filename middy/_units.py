@@ -86,13 +86,13 @@ def musical_duration(value: float | str) -> tuple[Fraction, str | None]:
 
 
 def sequence_duration(value: float | str, beat_period: Fraction | None) -> Fraction:
-    """Resolve contextual numbers and explicit units to exact seconds."""
+    """Resolve durations to exact seconds. Only explicit beats use the tempo."""
     amount, unit = musical_duration(value)
-    if unit == "beat" and beat_period is None:
+    if unit != "beat":
+        return amount
+    if beat_period is None:
         raise ValueError("Beat durations require Output(bpm=...)")
-    if unit != "second" and beat_period is not None:
-        amount *= beat_period
-    return amount
+    return amount * beat_period
 
 
 def _beat_period(value: float | str) -> Fraction:
