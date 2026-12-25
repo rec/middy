@@ -18,11 +18,22 @@ GUIDES = [
 ]
 
 
-def python_blocks(path: Path) -> list[CodeType]:
+def python_blocks(path: Path, *, section: str | None = None) -> list[CodeType]:
     text = path.read_text(encoding="utf-8")
+    start = 0
+    end = len(text)
+    if section is not None:
+        heading = re.search(rf"^## {re.escape(section)}$", text, re.M)
+        assert heading is not None, section
+        start = heading.end()
+        next_heading = re.search(r"^## ", text[start:], re.M)
+        if next_heading is not None:
+            end = start + next_heading.start()
     return [
         compile("\n" * text.count("\n", 0, m.start(1)) + m[1], str(path), "exec")
-        for m in re.finditer(r"^```python\n(.*?)^```$", text, re.M | re.S)
+        for m in re.compile(r"^```python\n(.*?)^```$", re.M | re.S).finditer(
+            text, start, end
+        )
     ]
 
 
@@ -42,9 +53,28 @@ def test_guide_syntax_and_local_links(path: Path) -> None:
             assert (base / target).exists(), link
 
 
-def test_play_notes_guide(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize(
+    "section",
+    [
+        "1. Play middle C for half a second",
+        "2. Play a tune in 120 bpm",
+        "10. Bend one note of an MPE chord",
+        "Select a program and bank",
+        "Change a tuning note",
+        "Send controller values",
+        "Step an RPN or NRPN parameter",
+        "Send native MIDI 2 messages",
+        "Assemble UMP and report an unfinished dump",
+        "Inspect packet framing and validate MIDI-file metadata",
+        "Map two clocks",
+        "Inspect one input universe",
+    ],
+)
+def test_practical_guide_without_devices(
+    section: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setattr(md, "Output", md.testing.Output)
-    examples = python_blocks(ROOT / "doc/examples.md")
+    examples = python_blocks(ROOT / "doc/examples.md", section=section)
     assert examples
     for example in examples:
         exec(example, {})
@@ -138,6 +168,24 @@ def test_tuning_guide(
     assert packets[0] == b"\xf0" + dump.data + b"\xf7"
     assert isinstance(packets[1], bytes)
     assert packets[1][:2] == b"\xb0\x65"
+
+
+def test_practical_guide_just_intonation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pytest.importorskip("ufor")
+    monkeypatch.chdir(tmp_path)
+    (example,) = python_blocks(
+        ROOT / "doc/examples.md", section="9. Export a just-intonation tuning"
+    )
+    exec(example, {})
+    with md.Reader("just-three.syx") as reader:
+        (dump,) = reader
+    assert isinstance(dump, md.SysEx)
+    decoded = md.tuning.decode(dump)
+    assert decoded is not None and isinstance(decoded.message, md.tuning.BulkDump)
+    assert isinstance(decoded.message.table.values[68], md.tuning.NoChange)
+    assert decoded.message.table.values[69] == md.tuning.Pitch(semitone=69, fraction=0)
 
 
 def test_testing_guide(tmp_path: Path) -> None:
