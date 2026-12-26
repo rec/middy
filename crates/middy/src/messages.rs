@@ -1,20 +1,3 @@
-//! Immutable musical values. Channels are numbered 1 through 16.
-//!
-//! Constructors take the essential payload and leave the channel unassigned.
-//! Builders validate their values; encoding requires a channel to be assigned.
-//! The `Message` trait also exposes optional timestamp, source and packet-span
-//! metadata. Builders and note transposition retain it; equality, hashing and
-//! wire encoding ignore it.
-//!
-//! ```
-//! use middy::messages::{Message, NoteOn, PrimitiveMessage, ValueError};
-//!
-//! let note = NoteOn::new(60)?.with_velocity(70)?.with_channel(2)?
-//!     .with_stream("keyboard")?;
-//! println!("{:?}", note.transpose(12)?.encode()?);
-//! # Ok::<(), ValueError>(())
-//! ```
-
 use crate::notes::{IntoNote, Note};
 #[doc(hidden)]
 pub use crate::sequence::{schedule_notes, ResolvedNote};
@@ -25,13 +8,17 @@ use std::fmt;
 /// Optional provenance. It does not affect message equality, hashing or encoding.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Metadata {
+    #[doc = messages_doc!(port)]
     pub port: Option<std::sync::Arc<crate::events::PortInfo>>,
+    #[doc = fields_doc!(timestamp)]
     pub timestamp: Option<crate::events::Timestamp>,
     /// Shared source identity. Convert owned strings with `.into()`.
     pub stream: Option<std::sync::Arc<str>>,
+    #[doc = messages_doc!(span)]
     pub span: Option<crate::events::SourceSpan>,
 }
 impl Metadata {
+    #[doc = messages_doc!(validate)]
     pub fn validate(&self) -> Result<(), ValueError> {
         if self.port.as_ref().is_some_and(|p| p.identity.is_empty()) {
             return Err(ValueError("empty port identity".into()));
@@ -54,20 +41,20 @@ impl Metadata {
     }
 }
 
-/// Common immutable musical value, primitive message or compound command.
-/// Metadata describes an occurrence; equality and hashing describe its MIDI value.
+#[doc = messages_doc!(Message)]
 pub trait Message: fmt::Debug {
+    #[doc = messages_doc!(metadata)]
     fn metadata(&self) -> Option<&Metadata>;
+    #[doc = messages_doc!(with_metadata)]
     fn with_metadata(self, metadata: Metadata) -> Result<Self, ValueError>
     where
         Self: Sized;
+    #[doc = messages_doc!(without_metadata)]
     fn without_metadata(self) -> Self
     where
         Self: Sized;
 
-    /// Shift note-number addresses. Other messages are returned unchanged.
-    ///
-    /// Returns an error if the resulting note is outside 0..=127.
+    #[doc = messages_doc!(Message.transpose)]
     fn transpose(self, _semitones: i64) -> Result<Self, ValueError>
     where
         Self: Sized,
@@ -75,12 +62,15 @@ pub trait Message: fmt::Debug {
         Ok(self)
     }
 
+    #[doc = messages_doc!(Message.timestamp)]
     fn timestamp(&self) -> Option<&crate::events::Timestamp> {
         self.metadata().and_then(|m| m.timestamp.as_ref())
     }
+    #[doc = messages_doc!(Message.port)]
     fn port(&self) -> Option<&crate::events::PortInfo> {
         self.metadata().and_then(|m| m.port.as_deref())
     }
+    #[doc = messages_doc!(with_port)]
     fn with_port(
         self,
         port: impl Into<std::sync::Arc<crate::events::PortInfo>>,
@@ -92,12 +82,15 @@ pub trait Message: fmt::Debug {
         metadata.port = Some(port.into());
         self.with_metadata(metadata)
     }
+    #[doc = messages_doc!(Message.stream)]
     fn stream(&self) -> Option<&str> {
         self.metadata().and_then(|m| m.stream.as_deref())
     }
+    #[doc = messages_doc!(Message.span)]
     fn span(&self) -> Option<&crate::events::SourceSpan> {
         self.metadata().and_then(|m| m.span.as_ref())
     }
+    #[doc = messages_doc!(with_timestamp)]
     fn with_timestamp(self, timestamp: crate::events::Timestamp) -> Result<Self, ValueError>
     where
         Self: Sized,
@@ -106,6 +99,7 @@ pub trait Message: fmt::Debug {
         metadata.timestamp = Some(timestamp);
         self.with_metadata(metadata)
     }
+    #[doc = messages_doc!(with_stream)]
     fn with_stream(self, source: impl Into<String>) -> Result<Self, ValueError>
     where
         Self: Sized,
@@ -114,6 +108,7 @@ pub trait Message: fmt::Debug {
         metadata.stream = Some(source.into().into());
         self.with_metadata(metadata)
     }
+    #[doc = messages_doc!(with_span)]
     fn with_span(self, span: crate::events::SourceSpan) -> Result<Self, ValueError>
     where
         Self: Sized,
@@ -126,6 +121,7 @@ pub trait Message: fmt::Debug {
 
 macro_rules! transpose_methods {
     (@inherent; note $(, $rest:ident)*) => {
+        #[doc = messages_doc!(transpose)]
         pub fn transpose(mut self, semitones: i64) -> Result<Self, crate::messages::ValueError> {
             self.note = self.note.transpose(semitones)?;
             Ok(self)
@@ -198,13 +194,16 @@ macro_rules! enum_metadata {
 }
 pub(crate) use enum_metadata;
 
+#[doc = messages_doc!(PrimitiveMessage)]
 pub trait PrimitiveMessage: Message {
     /// Encode one complete message, always including its status byte.
     /// Returns an error when a channel message still has an unassigned channel.
     fn encode(&self) -> Result<Vec<u8>, ValueError>;
 }
 
+#[doc = messages_doc!(Command)]
 pub trait Command: Message {
+    #[doc = midi1_doc!(expand)]
     fn expand(&self) -> Result<Vec<AnyMessage>, ValueError>;
 }
 
@@ -219,13 +218,16 @@ pub(crate) fn require_ungrouped(group: Option<u8>) -> Result<(), ValueError> {
 
 macro_rules! group_methods {
     () => {
+        #[doc = fields_doc!(group)]
         pub fn group(&self) -> Option<u8> {
             self.group
         }
+        #[doc = fields_doc!(with_group)]
         pub fn with_group(mut self, group: i64) -> Result<Self, crate::messages::ValueError> {
             self.group = Some(crate::messages::checked_group(group)?);
             Ok(self)
         }
+        #[doc = messages_doc!(without_group)]
         pub fn without_group(mut self) -> Result<Self, crate::messages::ValueError> {
             self.group = None;
             Ok(self)
@@ -237,8 +239,8 @@ pub(crate) fn checked_group(group: i64) -> Result<u8, ValueError> {
     Ok(bounded(group, "group", 1, 16)? as u8)
 }
 
-/// An absolute registered or non-registered parameter value.
 #[derive(Clone, Debug)]
+#[doc = messages_doc!(ParameterSet)]
 pub struct ParameterSet {
     metadata: Option<std::sync::Arc<Metadata>>,
     group: Option<u8>,
@@ -258,6 +260,7 @@ value_metadata!(ParameterSet {
 });
 impl ParameterSet {
     group_methods!();
+    #[doc = messages_doc!(ParameterSet.new)]
     pub fn new(parameter: i64, value: i64) -> Result<Self, ValueError> {
         validate_resolution(value, 14)?;
         Ok(Self {
@@ -270,21 +273,27 @@ impl ParameterSet {
             family: crate::controls::ParameterFamily::Rpn,
         })
     }
+    #[doc = messages_doc!(ParameterSet.parameter)]
     pub fn parameter(&self) -> u16 {
         self.parameter
     }
+    #[doc = messages_doc!(ParameterSet.value)]
     pub fn value(&self) -> u16 {
         self.value
     }
+    #[doc = messages_doc!(ParameterSet.resolution)]
     pub fn resolution(&self) -> u8 {
         self.resolution
     }
+    #[doc = messages_doc!(ParameterSet.family)]
     pub fn family(&self) -> crate::controls::ParameterFamily {
         self.family
     }
+    #[doc = messages_doc!(ParameterSet.channel)]
     pub fn channel(&self) -> Option<u8> {
         self.channel
     }
+    #[doc = messages_doc!(with_parameter)]
     pub fn with_parameter(mut self, parameter: i64) -> Result<Self, ValueError> {
         let maximum = if self.family == crate::controls::ParameterFamily::Rpn {
             16382
@@ -294,16 +303,19 @@ impl ParameterSet {
         self.parameter = bounded(parameter, "parameter", 0, maximum)? as u16;
         Ok(self)
     }
+    #[doc = messages_doc!(with_value)]
     pub fn with_value(mut self, value: i64) -> Result<Self, ValueError> {
         validate_resolution(value, self.resolution.into())?;
         self.value = value as u16;
         Ok(self)
     }
+    #[doc = messages_doc!(with_resolution)]
     pub fn with_resolution(mut self, resolution: i64) -> Result<Self, ValueError> {
         validate_resolution(self.value.into(), resolution)?;
         self.resolution = resolution as u8;
         Ok(self)
     }
+    #[doc = messages_doc!(with_family)]
     pub fn with_family(
         mut self,
         family: crate::controls::ParameterFamily,
@@ -312,10 +324,12 @@ impl ParameterSet {
         let parameter = self.parameter;
         self.with_parameter(parameter.into())
     }
+    #[doc = fields_doc!(with_channel)]
     pub fn with_channel(mut self, channel: i64) -> Result<Self, ValueError> {
         self.channel = Some(bounded(channel, "channel", 1, 16)? as u8);
         Ok(self)
     }
+    #[doc = messages_doc!(without_channel)]
     pub fn without_channel(mut self) -> Self {
         self.channel = None;
         self
@@ -349,31 +363,41 @@ macro_rules! channel_values {
         $($field:ident: $ty:ty => $setter:ident = ($low1:expr, $high1:expr, $low2:expr, $high2:expr) => ($initial1:expr, $initial2:expr)),*
     } { $($extra:ident: $ety:ty => $esetter:ident = $max:expr),* };)*) => {$(
         #[derive(Clone, Debug)]
+        #[doc = messages_doc!($name)]
         pub struct $name { metadata: Option<std::sync::Arc<Metadata>>, format: ChannelFormat, channel: Option<std::num::NonZeroU8>, $($field: $ty,)* $($extra: $ety,)* }
         value_metadata!($name { format, channel, $($field,)* $($extra,)* });
         impl $name {
+            #[doc = messages_doc!(create)]
             pub fn new($($arg: impl IntoNote),*) -> Result<Self, ValueError> {
                 Ok(Self { metadata: None, format: ChannelFormat::Midi1 { group: None }, channel: None,
                     $($field: checked_field!($field,$ty,$initial1,$low1,$high1),)* $($extra: 0,)* })
             }
+            #[doc = messages_doc!(new_midi2)]
             pub fn new_midi2($($arg: impl IntoNote),*) -> Result<Self, ValueError> {
                 Ok(Self { metadata: None, format: ChannelFormat::Midi2 { group: 1 }, channel: None,
                     $($field: checked_field!($field,$ty,$initial2,$low2,$high2),)* $($extra: 0,)* })
             }
+            #[doc = fields_doc!(version)]
             pub fn version(&self) -> u8 { match self.format { ChannelFormat::Midi1 { .. } => 1, ChannelFormat::Midi2 { .. } => 2 } }
+            #[doc = fields_doc!(group)]
             pub fn group(&self) -> Option<u8> { match self.format { ChannelFormat::Midi1 { group } => group, ChannelFormat::Midi2 { group } => Some(group) } }
+            #[doc = fields_doc!(with_group)]
             pub fn with_group(mut self, group: i64) -> Result<Self, ValueError> {
                 let group = bounded(group, "group", 1, 16)? as u8;
                 self.format = match self.format { ChannelFormat::Midi1 { .. } => ChannelFormat::Midi1 { group: Some(group) }, ChannelFormat::Midi2 { .. } => ChannelFormat::Midi2 { group } }; Ok(self)
             }
+            #[doc = messages_doc!(without_group)]
             pub fn without_group(mut self) -> Result<Self, ValueError> {
                 if self.version() != 1 { return Err(ValueError("MIDI 2 requires a group".into())); }
                 self.format = ChannelFormat::Midi1 { group: None }; Ok(self)
             }
+            #[doc = fields_doc!(channel)]
             pub fn channel(&self) -> Option<u8> { self.channel.map(std::num::NonZeroU8::get) }
+            #[doc = fields_doc!(with_channel)]
             pub fn with_channel(mut self, channel: i64) -> Result<Self, ValueError> {
                 self.channel = std::num::NonZeroU8::new(bounded(channel, "channel", 1, 16)? as u8); Ok(self)
             }
+            #[doc = messages_doc!(without_channel)]
             pub fn without_channel(mut self) -> Self { self.channel = None; self }
             pub(crate) fn resolved_channel(&self) -> Result<u8, ValueError> {
                 self.channel().ok_or_else(|| ValueError("message channel is unassigned".into()))
@@ -383,11 +407,13 @@ macro_rules! channel_values {
                 require_ungrouped(self.group())?;
                 self.resolved_channel()
             }
-            $(pub fn $field(&self) -> $ty { self.$field.clone() }
+            $(#[doc = messages_doc!($field)] pub fn $field(&self) -> $ty { self.$field.clone() }
+            #[doc = messages_doc!(with_field)]
             pub fn $setter(mut self, value: argument!($field)) -> Result<Self, ValueError> {
                 self.$field = checked_field!($field,$ty,value,if self.version()==1 {$low1} else {$low2},if self.version()==1 {$high1} else {$high2}); Ok(self)
             })*
-            $(pub fn $extra(&self) -> Option<$ety> { (self.version() == 2).then_some(self.$extra) }
+            $(#[doc = messages_doc!($extra)] pub fn $extra(&self) -> Option<$ety> { (self.version() == 2).then_some(self.$extra) }
+            #[doc = messages_doc!(with_attribute)]
             pub fn $esetter(mut self, value: i64) -> Result<Self, ValueError> {
                 if self.version() != 2 { return Err(ValueError(concat!(stringify!($extra), " requires MIDI 2").into())); }
                 self.$extra = bounded(value, stringify!($extra), 0, $max)? as $ety;
@@ -431,6 +457,7 @@ channel_values! {
 }
 
 #[derive(Clone, Debug)]
+#[doc = messages_doc!(ProgramChange)]
 pub struct ProgramChange {
     metadata: Option<std::sync::Arc<Metadata>>,
     format: ChannelFormat,
@@ -445,6 +472,7 @@ value_metadata!(ProgramChange {
     bank
 });
 impl ProgramChange {
+    #[doc = messages_doc!(ProgramChange.new)]
     pub fn new(program: i64) -> Result<Self, ValueError> {
         Ok(Self {
             metadata: None,
@@ -454,39 +482,48 @@ impl ProgramChange {
             bank: None,
         })
     }
+    #[doc = messages_doc!(new_midi2)]
     pub fn new_midi2(program: i64) -> Result<Self, ValueError> {
         let mut value = Self::new(program)?;
         value.format = ChannelFormat::Midi2 { group: 1 };
         Ok(value)
     }
+    #[doc = messages_doc!(ProgramChange.program)]
     pub fn program(&self) -> u8 {
         self.program
     }
+    #[doc = messages_doc!(ProgramChange.channel)]
     pub fn channel(&self) -> Option<u8> {
         self.channel
     }
+    #[doc = messages_doc!(ProgramChange.bank_msb)]
     pub fn bank_msb(&self) -> Option<u8> {
         self.bank.map(|v| v.0)
     }
+    #[doc = messages_doc!(ProgramChange.bank_lsb)]
     pub fn bank_lsb(&self) -> Option<u8> {
         self.bank.map(|v| v.1)
     }
+    #[doc = messages_doc!(ProgramChange.version)]
     pub fn version(&self) -> u8 {
         match self.format {
             ChannelFormat::Midi1 { .. } => 1,
             ChannelFormat::Midi2 { .. } => 2,
         }
     }
+    #[doc = messages_doc!(ProgramChange.group)]
     pub fn group(&self) -> Option<u8> {
         match self.format {
             ChannelFormat::Midi1 { group } => group,
             ChannelFormat::Midi2 { group } => Some(group),
         }
     }
+    #[doc = messages_doc!(with_program)]
     pub fn with_program(mut self, program: i64) -> Result<Self, ValueError> {
         self.program = bounded(program, "program", 1, 128)? as u8;
         Ok(self)
     }
+    #[doc = messages_doc!(with_bank)]
     pub fn with_bank(mut self, msb: i64, lsb: i64) -> Result<Self, ValueError> {
         self.bank = Some((
             bounded(msb, "bank_msb", 0, 127)? as u8,
@@ -494,18 +531,22 @@ impl ProgramChange {
         ));
         Ok(self)
     }
+    #[doc = messages_doc!(without_bank)]
     pub fn without_bank(mut self) -> Self {
         self.bank = None;
         self
     }
+    #[doc = fields_doc!(with_channel)]
     pub fn with_channel(mut self, channel: i64) -> Result<Self, ValueError> {
         self.channel = Some(bounded(channel, "channel", 1, 16)? as u8);
         Ok(self)
     }
+    #[doc = messages_doc!(without_channel)]
     pub fn without_channel(mut self) -> Self {
         self.channel = None;
         self
     }
+    #[doc = fields_doc!(with_group)]
     pub fn with_group(mut self, group: i64) -> Result<Self, ValueError> {
         let group = bounded(group, "group", 1, 16)? as u8;
         self.format = match self.format {
@@ -514,6 +555,7 @@ impl ProgramChange {
         };
         Ok(self)
     }
+    #[doc = messages_doc!(without_group)]
     pub fn without_group(mut self) -> Result<Self, ValueError> {
         if self.version() != 1 {
             return Err(ValueError("MIDI 2 requires a group".into()));
@@ -541,8 +583,8 @@ impl ProgramChange {
     }
 }
 
-/// A controller value with an explicit wire resolution.
 #[derive(Clone, Debug)]
+#[doc = messages_doc!(ControlChange)]
 pub struct ControlChange {
     metadata: Option<std::sync::Arc<Metadata>>,
     format: ChannelFormat,
@@ -559,9 +601,11 @@ value_metadata!(ControlChange {
     resolution
 });
 impl ControlChange {
+    #[doc = messages_doc!(ControlChange.new)]
     pub fn new(controller: i64, value: i64) -> Result<Self, ValueError> {
         Self::new_with_resolution(controller, value, 7)
     }
+    #[doc = messages_doc!(new_with_resolution)]
     pub fn new_with_resolution(
         controller: i64,
         value: i64,
@@ -582,6 +626,7 @@ impl ControlChange {
             resolution: resolution as u8,
         })
     }
+    #[doc = messages_doc!(new_midi2)]
     pub fn new_midi2(controller: i64, value: i64) -> Result<Self, ValueError> {
         Ok(Self {
             metadata: None,
@@ -592,18 +637,23 @@ impl ControlChange {
             resolution: 32,
         })
     }
+    #[doc = messages_doc!(ControlChange.channel)]
     pub fn channel(&self) -> Option<u8> {
         self.channel
     }
+    #[doc = messages_doc!(ControlChange.controller)]
     pub fn controller(&self) -> u8 {
         self.controller
     }
+    #[doc = messages_doc!(ControlChange.value)]
     pub fn value(&self) -> u32 {
         self.value
     }
+    #[doc = messages_doc!(ControlChange.resolution)]
     pub fn resolution(&self) -> u8 {
         self.resolution
     }
+    #[doc = messages_doc!(ControlChange.version)]
     pub fn version(&self) -> u8 {
         if self.resolution == 32 {
             2
@@ -611,20 +661,24 @@ impl ControlChange {
             1
         }
     }
+    #[doc = messages_doc!(ControlChange.group)]
     pub fn group(&self) -> Option<u8> {
         match self.format {
             ChannelFormat::Midi1 { group } => group,
             ChannelFormat::Midi2 { group } => Some(group),
         }
     }
+    #[doc = fields_doc!(with_channel)]
     pub fn with_channel(mut self, channel: i64) -> Result<Self, ValueError> {
         self.channel = Some(bounded(channel, "channel", 1, 16)? as u8);
         Ok(self)
     }
+    #[doc = messages_doc!(without_channel)]
     pub fn without_channel(mut self) -> Self {
         self.channel = None;
         self
     }
+    #[doc = fields_doc!(with_group)]
     pub fn with_group(mut self, group: i64) -> Result<Self, ValueError> {
         let group = bounded(group, "group", 1, 16)? as u8;
         self.format = match self.format {
@@ -633,6 +687,7 @@ impl ControlChange {
         };
         Ok(self)
     }
+    #[doc = messages_doc!(without_group)]
     pub fn without_group(mut self) -> Result<Self, ValueError> {
         if self.version() != 1 {
             return Err(ValueError("MIDI 2 requires a group".into()));
@@ -640,6 +695,7 @@ impl ControlChange {
         self.format = ChannelFormat::Midi1 { group: None };
         Ok(self)
     }
+    #[doc = messages_doc!(with_controller)]
     pub fn with_controller(mut self, controller: i64) -> Result<Self, ValueError> {
         self.controller = bounded(
             controller,
@@ -649,6 +705,7 @@ impl ControlChange {
         )? as u8;
         Ok(self)
     }
+    #[doc = messages_doc!(with_value)]
     pub fn with_value(mut self, value: i64) -> Result<Self, ValueError> {
         let max = match self.resolution {
             7 => 127,
@@ -658,6 +715,7 @@ impl ControlChange {
         self.value = bounded(value, "value", 0, max)? as u32;
         Ok(self)
     }
+    #[doc = messages_doc!(with_resolution)]
     pub fn with_resolution(mut self, resolution: i64) -> Result<Self, ValueError> {
         if self.version() == 2 {
             if resolution != 32 {
@@ -695,8 +753,8 @@ impl ControlChange {
     }
 }
 
-/// A single relative step of a registered or non-registered parameter.
 #[derive(Clone, Debug)]
+#[doc = messages_doc!(ParameterStep)]
 pub struct ParameterStep {
     metadata: Option<std::sync::Arc<Metadata>>,
     group: Option<u8>,
@@ -714,6 +772,7 @@ value_metadata!(ParameterStep {
 });
 impl ParameterStep {
     group_methods!();
+    #[doc = messages_doc!(ParameterStep.new)]
     pub fn new(parameter: i64) -> Result<Self, ValueError> {
         Self {
             metadata: None,
@@ -725,18 +784,23 @@ impl ParameterStep {
         }
         .with_parameter(parameter)
     }
+    #[doc = messages_doc!(ParameterStep.parameter)]
     pub fn parameter(&self) -> u16 {
         self.parameter
     }
+    #[doc = messages_doc!(ParameterStep.channel)]
     pub fn channel(&self) -> Option<u8> {
         self.channel
     }
+    #[doc = messages_doc!(ParameterStep.family)]
     pub fn family(&self) -> crate::controls::ParameterFamily {
         self.family
     }
+    #[doc = messages_doc!(ParameterStep.direction)]
     pub fn direction(&self) -> crate::controls::StepDirection {
         self.direction
     }
+    #[doc = messages_doc!(with_parameter)]
     pub fn with_parameter(mut self, parameter: i64) -> Result<Self, ValueError> {
         let maximum = if self.family == crate::controls::ParameterFamily::Rpn {
             16382
@@ -746,6 +810,7 @@ impl ParameterStep {
         self.parameter = bounded(parameter, "parameter", 0, maximum)? as u16;
         Ok(self)
     }
+    #[doc = messages_doc!(with_family)]
     pub fn with_family(
         mut self,
         family: crate::controls::ParameterFamily,
@@ -754,14 +819,17 @@ impl ParameterStep {
         let parameter = self.parameter;
         self.with_parameter(parameter.into())
     }
+    #[doc = messages_doc!(with_direction)]
     pub fn with_direction(mut self, direction: crate::controls::StepDirection) -> Self {
         self.direction = direction;
         self
     }
+    #[doc = fields_doc!(with_channel)]
     pub fn with_channel(mut self, channel: i64) -> Result<Self, ValueError> {
         self.channel = Some(bounded(channel, "channel", 1, 16)? as u8);
         Ok(self)
     }
+    #[doc = messages_doc!(without_channel)]
     pub fn without_channel(mut self) -> Self {
         self.channel = None;
         self
@@ -775,14 +843,16 @@ impl ParameterStep {
 macro_rules! system_messages {
     ($($name:ident { $($field:ident: $ty:ty = $low:literal ..= $high:literal),* };)*) => {
         $(#[derive(Clone, Debug)]
+        #[doc = messages_doc!($name)]
         pub struct $name { metadata: Option<std::sync::Arc<Metadata>>, group: Option<u8>, $($field: $ty),* }
         value_metadata!($name { group, $($field),* });
         impl $name {
             group_methods!();
+            #[doc = messages_doc!(create)]
             pub fn new($($field: i64),*) -> Result<Self, ValueError> {
                 Ok(Self { metadata: None, group: None, $($field: bounded($field, stringify!($field), $low, $high)? as $ty),* })
             }
-            $(pub fn $field(&self) -> $ty { self.$field })*
+            $(#[doc = messages_doc!($field)] pub fn $field(&self) -> $ty { self.$field })*
         })*
     };
 }
@@ -796,29 +866,53 @@ system_messages! {
 include!("messages_midi2.rs");
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[doc = messages_doc!(AnyMessage)]
 pub enum AnyMessage {
+    #[doc = messages_doc!(PerNoteController)]
     PerNoteController(PerNoteController),
+    #[doc = messages_doc!(PerNoteManagement)]
     PerNoteManagement(PerNoteManagement),
+    #[doc = messages_doc!(ParameterController)]
     ParameterController(ParameterController),
+    #[doc = messages_doc!(RelativeParameterController)]
     RelativeParameterController(RelativeParameterController),
+    #[doc = messages_doc!(PerNotePitchBend)]
     PerNotePitchBend(PerNotePitchBend),
+    #[doc = messages_doc!(NoteOn)]
     NoteOn(NoteOn),
+    #[doc = messages_doc!(NoteOff)]
     NoteOff(NoteOff),
+    #[doc = messages_doc!(PolyPressure)]
     PolyPressure(PolyPressure),
+    #[doc = messages_doc!(ControlChange)]
     ControlChange(ControlChange),
+    #[doc = messages_doc!(ProgramChange)]
     ProgramChange(ProgramChange),
+    #[doc = messages_doc!(ChannelPressure)]
     ChannelPressure(ChannelPressure),
+    #[doc = messages_doc!(PitchBend)]
     PitchBend(PitchBend),
+    #[doc = messages_doc!(QuarterFrame)]
     QuarterFrame(QuarterFrame),
+    #[doc = messages_doc!(SongPosition)]
     SongPosition(SongPosition),
+    #[doc = messages_doc!(SongSelect)]
     SongSelect(SongSelect),
+    #[doc = messages_doc!(TuneRequest)]
     TuneRequest(TuneRequest),
+    #[doc = messages_doc!(TimingClock)]
     TimingClock(TimingClock),
+    #[doc = messages_doc!(Start)]
     Start(Start),
+    #[doc = messages_doc!(Continue)]
     Continue(Continue),
+    #[doc = messages_doc!(Stop)]
     Stop(Stop),
+    #[doc = messages_doc!(ActiveSensing)]
     ActiveSensing(ActiveSensing),
+    #[doc = messages_doc!(SystemReset)]
     SystemReset(SystemReset),
+    #[doc = messages_doc!(SysEx)]
     SysEx(SysEx),
 }
 enum_metadata!(AnyMessage {
@@ -847,6 +941,7 @@ enum_metadata!(AnyMessage {
     SysEx
 });
 impl AnyMessage {
+    #[doc = fields_doc!(channel)]
     pub fn channel(&self) -> Option<u8> {
         match self {
             Self::PerNoteController(v) => Some(v.channel()),
@@ -865,6 +960,7 @@ impl AnyMessage {
         }
     }
 
+    #[doc = fields_doc!(with_channel)]
     pub fn with_channel(self, channel: i64) -> Result<Self, ValueError> {
         bounded(channel, "channel", 1, 16)?;
         macro_rules! remap { ($($name:ident),*) => { match self {
@@ -887,6 +983,7 @@ impl AnyMessage {
         )
     }
 
+    #[doc = fields_doc!(group)]
     pub fn group(&self) -> Option<u8> {
         macro_rules! groups { ($($name:ident),*) => { match self {
             $(Self::$name(v) => v.group(),)*
@@ -918,6 +1015,7 @@ impl AnyMessage {
         )
     }
 
+    #[doc = fields_doc!(with_group)]
     pub fn with_group(self, group: i64) -> Result<Self, ValueError> {
         macro_rules! groups { ($($name:ident),*) => { match self { $(Self::$name(v) => Ok(Self::$name(v.with_group(group)?)),)* } }; }
         groups!(
@@ -947,6 +1045,7 @@ impl AnyMessage {
         )
     }
 
+    #[doc = messages_doc!(without_group)]
     pub fn without_group(self) -> Result<Self, ValueError> {
         macro_rules! groups { ($($name:ident),*) => { match self {
             $(Self::$name(v) => Ok(Self::$name(v.without_group()?)),)*
@@ -974,6 +1073,7 @@ impl AnyMessage {
         )
     }
 
+    #[doc = messages_doc!(kind)]
     pub fn kind(&self) -> &'static str {
         macro_rules! kinds { ($($name:ident),*) => { match self { $(Self::$name(_) => stringify!($name),)* } }; }
         kinds!(
@@ -1003,6 +1103,7 @@ impl AnyMessage {
         )
     }
 
+    #[doc = fields_doc!(version)]
     pub fn version(&self) -> u8 {
         match self {
             Self::PerNoteController(_)
@@ -1057,8 +1158,8 @@ impl AnyMessage {
     }
 }
 
-/// Seven-bit SysEx payload, without the F0/F7 framing bytes.
 #[derive(Clone, Debug)]
+#[doc = messages_doc!(SysEx)]
 pub struct SysEx {
     metadata: Option<std::sync::Arc<crate::messages::Metadata>>,
     group: Option<u8>,
@@ -1067,11 +1168,17 @@ pub struct SysEx {
 crate::messages::value_metadata!(SysEx { group, data });
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[doc = messages_doc!(AnyCommand)]
 pub enum AnyCommand {
+    #[doc = messages_doc!(ControlChange)]
     ControlChange(ControlChange),
+    #[doc = messages_doc!(ParameterSet)]
     ParameterSet(ParameterSet),
+    #[doc = messages_doc!(ParameterStep)]
     ParameterStep(ParameterStep),
+    #[doc = messages_doc!(ProgramChange)]
     ProgramChange(ProgramChange),
+    #[doc = mpe_doc!(ZoneConfiguration)]
     ZoneConfiguration(crate::mpe::ZoneConfiguration),
 }
 enum_metadata!(AnyCommand {
@@ -1082,6 +1189,7 @@ enum_metadata!(AnyCommand {
     ZoneConfiguration
 });
 impl AnyCommand {
+    #[doc = fields_doc!(channel)]
     pub fn channel(&self) -> Option<u8> {
         match self {
             Self::ControlChange(v) => v.channel(),
@@ -1091,6 +1199,7 @@ impl AnyCommand {
             Self::ZoneConfiguration(v) => Some(v.manager_channel()),
         }
     }
+    #[doc = fields_doc!(with_channel)]
     pub fn with_channel(self, channel: i64) -> Result<Self, ValueError> {
         match self {
             Self::ControlChange(v) => Ok(Self::ControlChange(v.with_channel(channel)?)),
@@ -1100,6 +1209,7 @@ impl AnyCommand {
             Self::ZoneConfiguration(v) => Ok(Self::ZoneConfiguration(v.with_channel(channel)?)),
         }
     }
+    #[doc = fields_doc!(group)]
     pub fn group(&self) -> Option<u8> {
         match self {
             Self::ControlChange(v) => v.group(),
@@ -1109,6 +1219,7 @@ impl AnyCommand {
             Self::ZoneConfiguration(v) => v.group(),
         }
     }
+    #[doc = fields_doc!(with_group)]
     pub fn with_group(self, group: i64) -> Result<Self, ValueError> {
         match self {
             Self::ControlChange(v) => Ok(Self::ControlChange(v.with_group(group)?)),
@@ -1130,6 +1241,7 @@ fn validate_resolution(value: i64, resolution: i64) -> Result<(), ValueError> {
 
 impl SysEx {
     group_methods!();
+    #[doc = messages_doc!(SysEx.new)]
     pub fn new(data: Vec<u8>) -> Result<Self, ValueError> {
         Self::from_slice(&data)
     }
@@ -1153,12 +1265,14 @@ impl SysEx {
         })
     }
 
+    #[doc = messages_doc!(SysEx.data)]
     pub fn data(&self) -> &[u8] {
         &self.data
     }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[doc = messages_doc!(ValueError)]
 pub struct ValueError(pub(crate) String);
 
 impl fmt::Display for ValueError {

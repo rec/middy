@@ -2,16 +2,23 @@
 use super::*;
 use std::collections::BTreeMap;
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[doc = ump_doc!(DecodeDiagnostic)]
 pub struct DecodeDiagnostic {
+    #[doc = ump_doc!(DecodeDiagnostic.word_offset)]
     pub word_offset: usize,
+    #[doc = ump_doc!(DecodeDiagnostic.reason)]
     pub reason: String,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[doc = ump_doc!(DecodeOutput)]
 pub enum DecodeOutput {
+    #[doc = fields_doc!(Message)]
     Message(Payload),
+    #[doc = fields_doc!(Diagnostic)]
     Diagnostic(DecodeDiagnostic),
 }
 #[derive(Clone, Debug)]
+#[doc = ump_doc!(Decoder)]
 pub struct Decoder {
     preserve_unknown: bool,
     pending: Vec<u32>,
@@ -19,6 +26,7 @@ pub struct Decoder {
     start: usize,
 }
 impl Decoder {
+    #[doc = ump_doc!(Decoder.new)]
     pub fn new(preserve_unknown: bool) -> Self {
         Self {
             preserve_unknown,
@@ -27,18 +35,22 @@ impl Decoder {
             start: 0,
         }
     }
+    #[doc = ump_doc!(Decoder.feed)]
     pub fn feed(&mut self, words: &[u32]) -> Vec<DecodeOutput> {
         self.feed_spanned(words)
             .into_iter()
             .map(|(v, _, _)| v)
             .collect()
     }
+    #[doc = ump_doc!(offset)]
     pub fn offset(&self) -> usize {
         self.offset
     }
+    #[doc = fields_doc!(pending_start)]
     pub fn pending_start(&self) -> Option<usize> {
         (!self.pending.is_empty()).then_some(self.start)
     }
+    #[doc = ump_doc!(feed_spanned)]
     pub fn feed_spanned(&mut self, words: &[u32]) -> Vec<(DecodeOutput, usize, usize)> {
         let mut out = Vec::new();
         for &w in words {
@@ -61,6 +73,7 @@ impl Decoder {
         }
         out
     }
+    #[doc = ump_doc!(Decoder.finish)]
     pub fn finish(&mut self) -> Vec<DecodeOutput> {
         if self.pending.is_empty() {
             vec![]
@@ -72,29 +85,45 @@ impl Decoder {
             })]
         }
     }
+    #[doc = ump_doc!(Decoder.reset)]
     pub fn reset(&mut self) {
         self.pending.clear();
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[doc = ump_doc!(DataKind)]
 pub enum DataKind {
+    #[doc = ump_doc!(SysEx7)]
     SysEx7,
+    #[doc = ump_doc!(SysEx8)]
     SysEx8,
+    #[doc = ump_doc!(FlexData)]
     FlexData,
+    #[doc = ump_doc!(StreamText)]
     StreamText,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[doc = ump_doc!(AssembledData)]
 pub struct AssembledData {
+    #[doc = ump_doc!(AssembledData.kind)]
     pub kind: DataKind,
+    #[doc = ump_doc!(AssembledData.group)]
     pub group: Option<u8>,
+    #[doc = ump_doc!(AssembledData.channel)]
     pub channel: Option<u8>,
+    #[doc = ump_doc!(AssembledData.stream_id)]
     pub stream_id: Option<u8>,
+    #[doc = ump_doc!(AssembledData.function_block)]
     pub function_block: Option<u8>,
+    #[doc = ump_doc!(AssembledData.status_bank)]
     pub status_bank: Option<u8>,
+    #[doc = ump_doc!(AssembledData.status)]
     pub status: Option<u16>,
+    #[doc = ump_doc!(AssembledData.data)]
     pub data: Vec<u8>,
 }
 impl AssembledData {
+    #[doc = ump_doc!(AssembledData.text)]
     pub fn text(&self) -> Option<&str> {
         if self.kind == DataKind::StreamText
             || self.kind == DataKind::FlexData && matches!(self.status_bank, Some(1 | 2))
@@ -106,19 +135,31 @@ impl AssembledData {
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[doc = ump_doc!(AssemblyDiagnostic)]
 pub enum AssemblyDiagnostic {
+    #[doc = ump_doc!(Interrupted)]
     Interrupted,
+    #[doc = ump_doc!(UnexpectedContinuation)]
     UnexpectedContinuation,
+    #[doc = ump_doc!(Aborted)]
     Aborted,
+    #[doc = ump_doc!(PayloadLimit)]
     PayloadLimit,
+    #[doc = ump_doc!(StreamLimit)]
     StreamLimit,
+    #[doc = ump_doc!(MalformedText)]
     MalformedText,
+    #[doc = ump_doc!(TooManyPackets)]
     TooManyPackets,
+    #[doc = ump_doc!(Truncated)]
     Truncated,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[doc = ump_doc!(AssemblyItem)]
 pub enum AssemblyItem {
+    #[doc = ump_doc!(Data)]
     Data(AssembledData),
+    #[doc = fields_doc!(Diagnostic)]
     Diagnostic(AssemblyDiagnostic),
 }
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -440,6 +481,7 @@ impl AssemblyState {
     }
 }
 
+#[doc = ump_doc!(packetize_flex_text)]
 pub fn packetize_flex_text(
     group: i64,
     channel: Option<i64>,
@@ -473,6 +515,7 @@ pub fn packetize_flex_text(
         })
         .collect()
 }
+#[doc = ump_doc!(packetize_stream_text)]
 pub fn packetize_stream_text(
     status: i64,
     function_block: Option<i64>,

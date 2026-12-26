@@ -1,6 +1,3 @@
-//! Optional observations of one source's primitive stream. Never replaces raw
-//! messages or infers physical units, lost messages, or unknown absolute values.
-
 use std::collections::HashMap;
 use std::io;
 
@@ -10,78 +7,125 @@ use crate::messages::{AnyMessage, ControlChange};
 pub use crate::velocity::VelocityObservation;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[doc = controls_doc!(ParameterFamily)]
 pub enum ParameterFamily {
+    #[doc = controls_doc!(Rpn)]
     Rpn,
+    #[doc = controls_doc!(Nrpn)]
     Nrpn,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[doc = controls_doc!(StepDirection)]
 pub enum StepDirection {
+    #[doc = controls_doc!(Increment)]
     Increment,
+    #[doc = controls_doc!(Decrement)]
     Decrement,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[doc = controls_doc!(ControlObservation)]
 pub struct ControlObservation {
+    #[doc = controls_doc!(ControlObservation.channel)]
     pub channel: u8,
+    #[doc = controls_doc!(ControlObservation.controller)]
     pub controller: u8,
+    #[doc = controls_doc!(ControlObservation.value)]
     pub value: u16,
+    #[doc = controls_doc!(ControlObservation.resolution)]
     pub resolution: u8,
+    #[doc = controls_doc!(ControlObservation.first_index)]
     pub first_index: usize,
+    #[doc = controls_doc!(ControlObservation.last_index)]
     pub last_index: usize,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[doc = controls_doc!(ParameterObservation)]
 pub struct ParameterObservation {
+    #[doc = controls_doc!(ParameterObservation.channel)]
     pub channel: u8,
+    #[doc = controls_doc!(ParameterObservation.family)]
     pub family: ParameterFamily,
+    #[doc = controls_doc!(ParameterObservation.parameter)]
     pub parameter: u16,
+    #[doc = controls_doc!(ParameterObservation.value)]
     pub value: u16,
+    #[doc = controls_doc!(ParameterObservation.resolution)]
     pub resolution: u8,
+    #[doc = controls_doc!(ParameterObservation.first_index)]
     pub first_index: usize,
+    #[doc = controls_doc!(ParameterObservation.last_index)]
     pub last_index: usize,
 }
 
-/// Last observed components of one parameter; missing components remain unknown.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[doc = controls_doc!(ParameterState)]
 pub struct ParameterState {
+    #[doc = controls_doc!(ParameterState.coarse)]
     pub coarse: Option<u8>,
+    #[doc = controls_doc!(ParameterState.fine)]
     pub fine: Option<u8>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[doc = controls_doc!(ParameterStepObservation)]
 pub struct ParameterStepObservation {
+    #[doc = controls_doc!(ParameterStepObservation.channel)]
     pub channel: u8,
+    #[doc = controls_doc!(ParameterStepObservation.family)]
     pub family: ParameterFamily,
+    #[doc = controls_doc!(ParameterStepObservation.parameter)]
     pub parameter: u16,
+    #[doc = controls_doc!(ParameterStepObservation.direction)]
     pub direction: StepDirection,
+    #[doc = controls_doc!(ParameterStepObservation.first_index)]
     pub first_index: usize,
+    #[doc = controls_doc!(ParameterStepObservation.last_index)]
     pub last_index: usize,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[doc = controls_doc!(DiagnosticKind)]
 pub enum DiagnosticKind {
+    #[doc = controls_doc!(MissingCoarse)]
     MissingCoarse,
+    #[doc = controls_doc!(MissingSelection)]
     MissingSelection,
+    #[doc = controls_doc!(IncompleteSelection)]
     IncompleteSelection,
+    #[doc = controls_doc!(SelectionInvalidated)]
     SelectionInvalidated,
+    #[doc = controls_doc!(StateReset)]
     StateReset,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[doc = controls_doc!(Diagnostic)]
 pub struct Diagnostic {
+    #[doc = controls_doc!(Diagnostic.kind)]
     pub kind: DiagnosticKind,
+    #[doc = controls_doc!(Diagnostic.channel)]
     pub channel: Option<u8>,
+    #[doc = controls_doc!(Diagnostic.controller)]
     pub controller: Option<u8>,
+    #[doc = controls_doc!(Diagnostic.first_index)]
     pub first_index: usize,
+    #[doc = controls_doc!(Diagnostic.last_index)]
     pub last_index: usize,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[doc = controls_doc!(Observation)]
 pub enum Observation {
+    #[doc = controls_doc!(Control)]
     Control(ControlObservation),
+    #[doc = controls_doc!(Parameter)]
     Parameter(ParameterObservation),
+    #[doc = controls_doc!(Step)]
     Step(ParameterStepObservation),
+    #[doc = controls_doc!(Diagnostic)]
     Diagnostic(Diagnostic),
 }
 
@@ -443,7 +487,7 @@ fn diagnostic(
     })
 }
 
-/// Convert a signed MIDI 1 pitch bend into the interval [-1, 1].
+#[doc = controls_doc!(normalize_pitch_bend)]
 pub fn normalize_pitch_bend(value: i64) -> Result<f64, &'static str> {
     if !(-8192..=8191).contains(&value) {
         return Err("pitch bend must be in -8192..=8191");
@@ -451,7 +495,7 @@ pub fn normalize_pitch_bend(value: i64) -> Result<f64, &'static str> {
     Ok(value as f64 / if value < 0 { 8192.0 } else { 8191.0 })
 }
 
-/// Convert a normalized bend to a signed MIDI 1 pitch bend. Ties round upward.
+#[doc = controls_doc!(pitch_bend_from_normalized)]
 pub fn pitch_bend_from_normalized(value: f64) -> Result<i16, &'static str> {
     if !(-1.0..=1.0).contains(&value) {
         return Err("normalized pitch bend must be in -1..=1");
@@ -460,7 +504,7 @@ pub fn pitch_bend_from_normalized(value: f64) -> Result<i16, &'static str> {
     Ok((scaled + 0.5).floor() as i16)
 }
 
-/// Convert a rational bend without rounding through a floating-point value. Ties round upward.
+#[doc = controls_doc!(pitch_bend_from_ratio)]
 pub fn pitch_bend_from_ratio(numerator: i64, denominator: i64) -> Result<i16, &'static str> {
     if denominator <= 0 || !(-denominator..=denominator).contains(&numerator) {
         return Err("pitch bend ratio must be in -1..=1 with a positive denominator");
@@ -470,7 +514,7 @@ pub fn pitch_bend_from_ratio(numerator: i64, denominator: i64) -> Result<i16, &'
     Ok((2 * scaled + d).div_euclid(2 * d) as i16)
 }
 
-/// Named RPN helpers retain exact protocol units and the shared release policy.
+#[doc = controls_doc!(pitch_bend_sensitivity)]
 pub fn pitch_bend_sensitivity(
     channel: i64,
     semitones: i64,
@@ -485,6 +529,7 @@ pub fn pitch_bend_sensitivity(
         .and_then(|m| m.with_resolution(14))
         .and_then(|m| m.with_channel(channel))
 }
+#[doc = controls_doc!(channel_fine_tuning)]
 pub fn channel_fine_tuning(
     channel: i64,
     value: i64,
@@ -498,6 +543,7 @@ pub fn channel_fine_tuning(
         .and_then(|m| m.with_resolution(14))
         .and_then(|m| m.with_channel(channel))
 }
+#[doc = controls_doc!(channel_coarse_tuning)]
 pub fn channel_coarse_tuning(
     channel: i64,
     semitones: i64,
@@ -511,6 +557,7 @@ pub fn channel_coarse_tuning(
         .and_then(|m| m.with_resolution(7))
         .and_then(|m| m.with_channel(channel))
 }
+#[doc = controls_doc!(tuning_program)]
 pub fn tuning_program(
     channel: i64,
     program: i64,
@@ -519,6 +566,7 @@ pub fn tuning_program(
         .and_then(|m| m.with_resolution(7))
         .and_then(|m| m.with_channel(channel))
 }
+#[doc = controls_doc!(tuning_bank)]
 pub fn tuning_bank(
     channel: i64,
     bank: i64,
@@ -527,8 +575,7 @@ pub fn tuning_bank(
         .and_then(|m| m.with_resolution(7))
         .and_then(|m| m.with_channel(channel))
 }
-/// GM2's modulation-depth units are 1/128 semitone; this is not the cents LSB
-/// of Pitch Bend Sensitivity. Other profiles can assign a different response.
+#[doc = controls_doc!(modulation_depth_range)]
 pub fn modulation_depth_range(
     channel: i64,
     value: i64,
@@ -538,61 +585,109 @@ pub fn modulation_depth_range(
         .and_then(|m| m.with_channel(channel))
 }
 
-/// Common standardized controller identifiers. Values remain wire numbers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[repr(u8)]
+#[doc = controls_doc!(Controller)]
 pub enum Controller {
+    #[doc = controls_doc!(BankSelectMsb)]
     BankSelectMsb = 0,
+    #[doc = controls_doc!(Modulation)]
     Modulation = 1,
+    #[doc = controls_doc!(Breath)]
     Breath = 2,
+    #[doc = controls_doc!(Foot)]
     Foot = 4,
+    #[doc = controls_doc!(PortamentoTime)]
     PortamentoTime = 5,
+    #[doc = controls_doc!(DataEntryMsb)]
     DataEntryMsb = 6,
+    #[doc = controls_doc!(ChannelVolume)]
     ChannelVolume = 7,
+    #[doc = controls_doc!(Balance)]
     Balance = 8,
+    #[doc = controls_doc!(Pan)]
     Pan = 10,
+    #[doc = controls_doc!(Expression)]
     Expression = 11,
+    #[doc = controls_doc!(EffectControl1)]
     EffectControl1 = 12,
+    #[doc = controls_doc!(EffectControl2)]
     EffectControl2 = 13,
+    #[doc = controls_doc!(BankSelectLsb)]
     BankSelectLsb = 32,
+    #[doc = controls_doc!(DataEntryLsb)]
     DataEntryLsb = 38,
+    #[doc = controls_doc!(Hold1)]
     Hold1 = 64,
+    #[doc = controls_doc!(Portamento)]
     Portamento = 65,
+    #[doc = controls_doc!(Sostenuto)]
     Sostenuto = 66,
+    #[doc = controls_doc!(SoftPedal)]
     SoftPedal = 67,
+    #[doc = controls_doc!(LegatoFootswitch)]
     LegatoFootswitch = 68,
+    #[doc = controls_doc!(Hold2)]
     Hold2 = 69,
+    #[doc = controls_doc!(SoundVariation)]
     SoundVariation = 70,
+    #[doc = controls_doc!(FilterResonance)]
     FilterResonance = 71,
+    #[doc = controls_doc!(ReleaseTime)]
     ReleaseTime = 72,
+    #[doc = controls_doc!(AttackTime)]
     AttackTime = 73,
+    #[doc = controls_doc!(Brightness)]
     Brightness = 74,
+    #[doc = controls_doc!(DecayTime)]
     DecayTime = 75,
+    #[doc = controls_doc!(VibratoRate)]
     VibratoRate = 76,
+    #[doc = controls_doc!(VibratoDepth)]
     VibratoDepth = 77,
+    #[doc = controls_doc!(VibratoDelay)]
     VibratoDelay = 78,
+    #[doc = controls_doc!(PortamentoControl)]
     PortamentoControl = 84,
+    #[doc = controls_doc!(ReverbSend)]
     ReverbSend = 91,
+    #[doc = controls_doc!(ChorusSend)]
     ChorusSend = 93,
+    #[doc = controls_doc!(DataIncrement)]
     DataIncrement = 96,
+    #[doc = controls_doc!(DataDecrement)]
     DataDecrement = 97,
+    #[doc = controls_doc!(NrpnLsb)]
     NrpnLsb = 98,
+    #[doc = controls_doc!(NrpnMsb)]
     NrpnMsb = 99,
+    #[doc = controls_doc!(RpnLsb)]
     RpnLsb = 100,
+    #[doc = controls_doc!(RpnMsb)]
     RpnMsb = 101,
+    #[doc = controls_doc!(AllSoundOff)]
     AllSoundOff = 120,
+    #[doc = controls_doc!(ResetAllControllers)]
     ResetAllControllers = 121,
+    #[doc = controls_doc!(LocalControl)]
     LocalControl = 122,
+    #[doc = controls_doc!(AllNotesOff)]
     AllNotesOff = 123,
+    #[doc = controls_doc!(OmniOff)]
     OmniOff = 124,
+    #[doc = controls_doc!(OmniOn)]
     OmniOn = 125,
+    #[doc = controls_doc!(MonoMode)]
     MonoMode = 126,
+    #[doc = controls_doc!(PolyMode)]
     PolyMode = 127,
 }
 impl Controller {
+    #[doc = controls_doc!(Controller.number)]
     pub fn number(self) -> u8 {
         self as u8
     }
+    #[doc = controls_doc!(Controller.message)]
     pub fn message(
         self,
         channel: i64,
@@ -602,37 +697,44 @@ impl Controller {
             .and_then(|m| m.with_channel(channel))
     }
 }
+#[doc = controls_doc!(all_sound_off)]
 pub fn all_sound_off(
     channel: i64,
 ) -> Result<crate::messages::ControlChange, crate::messages::ValueError> {
     Controller::AllSoundOff.message(channel, 0)
 }
+#[doc = controls_doc!(reset_all_controllers)]
 pub fn reset_all_controllers(
     channel: i64,
 ) -> Result<crate::messages::ControlChange, crate::messages::ValueError> {
     Controller::ResetAllControllers.message(channel, 0)
 }
+#[doc = controls_doc!(local_control)]
 pub fn local_control(
     channel: i64,
     enabled: bool,
 ) -> Result<crate::messages::ControlChange, crate::messages::ValueError> {
     Controller::LocalControl.message(channel, if enabled { 127 } else { 0 })
 }
+#[doc = controls_doc!(all_notes_off)]
 pub fn all_notes_off(
     channel: i64,
 ) -> Result<crate::messages::ControlChange, crate::messages::ValueError> {
     Controller::AllNotesOff.message(channel, 0)
 }
+#[doc = controls_doc!(omni_off)]
 pub fn omni_off(
     channel: i64,
 ) -> Result<crate::messages::ControlChange, crate::messages::ValueError> {
     Controller::OmniOff.message(channel, 0)
 }
+#[doc = controls_doc!(omni_on)]
 pub fn omni_on(
     channel: i64,
 ) -> Result<crate::messages::ControlChange, crate::messages::ValueError> {
     Controller::OmniOn.message(channel, 0)
 }
+#[doc = controls_doc!(mono_mode)]
 pub fn mono_mode(
     channel: i64,
     channels: i64,
@@ -644,6 +746,7 @@ pub fn mono_mode(
     }
     Controller::MonoMode.message(channel, channels)
 }
+#[doc = controls_doc!(poly_mode)]
 pub fn poly_mode(
     channel: i64,
 ) -> Result<crate::messages::ControlChange, crate::messages::ValueError> {

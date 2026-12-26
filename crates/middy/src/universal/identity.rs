@@ -9,20 +9,33 @@ use crate::playback::{Cancellation, MonotonicClock, PlaybackClock};
 use std::time::Duration;
 
 #[derive(Clone, Debug)]
+#[doc = universal_doc!(IdentityReport)]
 pub struct IdentityReport {
+    #[doc = universal_doc!(IdentityReport.messages)]
     pub messages: Vec<SysEx>,
+    #[doc = universal_doc!(IdentityReport.status)]
     pub status: &'static str,
+    #[doc = universal_doc!(IdentityReport.uncertain_send)]
     pub uncertain_send: bool,
+    #[doc = universal_doc!(IdentityReport.ignored_events)]
     pub ignored_events: usize,
+    #[doc = universal_doc!(IdentityReport.reason)]
     pub reason: Option<String>,
 }
 #[derive(Clone)]
+#[doc = universal_doc!(IdentityOptions)]
 pub struct IdentityOptions {
+    #[doc = fields_doc!(device_id)]
     pub device_id: u8,
+    #[doc = fields_doc!(timeout)]
     pub timeout: Duration,
+    #[doc = fields_doc!(message_limit)]
     pub message_limit: usize,
+    #[doc = fields_doc!(byte_limit)]
     pub byte_limit: usize,
+    #[doc = fields_doc!(payload_limit)]
     pub payload_limit: usize,
+    #[doc = fields_doc!(cancellation)]
     pub cancel: Cancellation,
 }
 impl Default for IdentityOptions {
@@ -37,8 +50,7 @@ impl Default for IdentityOptions {
         }
     }
 }
-/// Send one identity request, then collect all raw replies through the timeout.
-/// Connections remain open. Buffered input is discarded before the request.
+#[doc = universal_doc!(identify)]
 pub fn identify(
     receiver: &mut impl crate::drivers::StreamReceiver,
     output: &mut impl Sender,

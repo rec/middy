@@ -1,0 +1,128 @@
+# events
+
+Associate MIDI data with its source and clock. A timestamp counts ticks
+on a particular clock. Use an explicit mapping to compare different clocks.
+
+## Clock
+
+Define the length of one tick as a fraction of a second. The default tick
+is one nanosecond. The resolution describes what the clock can distinguish.
+
+```python
+import middy as md
+
+clock = md.Clock(identity="take", tick_denominator=1000)
+stamp = md.Timestamp(ticks=500, clock=clock)
+assert stamp.seconds.numerator == 1
+assert stamp.seconds.denominator == 2
+```
+
+## Time and provenance
+
+- `Timestamp` A count of ticks measured on one clock.
+- `PortInfo` Description of a source that can outlive the connection.
+- `PortInfo.from_port` Copy a port description with a fresh identity for this use.
+- `Clock.backend` Backend recorded with the clock. A saved clock may name a backend newer than the reader.
+- `SourceSpan` Inclusive range of packets that contributed to a decoded message.
+- `Rational` An exact fraction reduced to lowest terms.
+- `identity` Identifier that distinguishes this clock or source from others.
+- `Clock.origin` Description of the instant represented by tick zero.
+- `mode` Timestamp convention selected on the transport.
+- `tick_numerator` Numerator of the tick duration in seconds.
+- `tick_denominator` Denominator of the tick duration in seconds.
+- `resolution_ns` Clock resolution in whole nanoseconds when exactly representable.
+- `resolution_ticks` Smallest distinguishable interval in ticks, when known.
+- `ticks` Number of clock ticks from the origin.
+- `seconds` Exact elapsed time in seconds from the clock origin.
+- `numerator` Signed numerator of the reduced fraction.
+- `denominator` Positive denominator of the reduced fraction.
+- `round` Return an integer and the rounding error. Fractional input requires permission to round.
+- `first_packet` Sequence number of the first contributing packet.
+- `last_packet` Sequence number of the last contributing packet.
+
+## Receiving data
+
+- `ReceivedPacket` Raw bytes or UMP words with their clock and optional arrival metadata.
+- `PacketDecoder` Incrementally decode packets from a single stream using its wire encoding.
+- `StreamDiagnostic` Report a decoding problem or loss of input on a stream.
+- `Observation` An interpreted value with the source range that produced it.
+- `packet` Raw MIDI bytes or a single Universal MIDI Packet.
+- `StreamDiagnostic.packet` Packet index associated with this diagnostic.
+- `sequence` Packet's position in admission order, if supplied.
+- `timestamp_ns` Packet time in nanoseconds on the supplied clock, when available.
+- `kind` Category of the stream problem.
+- `loss` Record missing packets and return a diagnostic for the gap.
+- `pending` Whether decoding still needs more input to complete a message.
+- `finish` Return any final items and report partial messages.
+- `value` Interpreted result produced by the observer.
+
+## Scheduling playback
+
+- `with_gap` Yield each untimestamped item followed by a delay, including the last.
+- `Cancellation` Share a cancellation request between a caller and a running operation.
+- `wait_for` Wait up to the supplied duration and report whether cancellation occurred.
+- `ClockMapping` Convert source time to target time by scaling it and adding an offset.
+- `source` Clock whose timestamps are being converted.
+- `target` Clock used for the result.
+- `rate` Factor applied to elapsed source time.
+- `offset` Time added after scaling the source time.
+- `uncertainty` Estimated uncertainty of the clock conversion, when known.
+- `map_time` Convert a source timestamp to exact seconds on the target clock.
+- `PlannedEvent` Delay and rounding error for one scheduled event.
+- `PlaybackPlan` Calculate event deadlines relative to an origin using explicit clock mappings.
+- `deadline` Resolve the timestamp of a message into a delay from the plan origin.
+- `delay_ns` Scheduled offset from the playback origin in nanoseconds.
+- `rounding_error_ns` Exact rounding error from using a whole number of nanoseconds.
+- `PlaybackReport` Progress and timing measurements for one playback operation.
+- `PlaybackError` Playback stopped with an error. Inspect the report for progress before the failure.
+- `lateness` Distribution of missed deadline times when metrics are enabled.
+- `max_lateness_ns` Largest delay past a scheduled deadline in nanoseconds.
+- `rounded_events` Number of deadlines rounded to whole nanoseconds.
+- `sent_events` Number of events successfully sent.
+
+## Rust API
+
+- `ObservationValue` A typed interpretation or a break in observation history.
+- `Control` Interpreted controller or parameter activity.
+- `Velocity` Interpreted note velocity.
+- `Mpe` Member channel expression.
+- `Timecode` Assembled timecode or a timecode diagnostic.
+- `Tuning` MIDI Tuning Standard observation.
+- `Ump` Universal MIDI Packet data or assembly result.
+- `Boundary` A break that invalidates earlier interpretation state.
+- `View` Interpret input incrementally and discard state at stream boundaries.
+- `Item` An input value in a sequence with explicit waits.
+- `Rest` A delay inserted between values or after the final value.
+- `Clock.new` Define the tick duration, clock identity, origin and optional resolution.
+- `with_transport` Associate this clock with a backend and timestamp policy.
+- `validate` Check consistency of the event data and its source information.
+- `Payload` A message, UMP packet value or compound command.
+- `Command` A command that can expand into primitive messages.
+- `Rational.new` Reduce a ratio with a nonzero denominator.
+- `checked_add` Add two fractions and report arithmetic overflow.
+- `checked_sub` Subtract another fraction and report arithmetic overflow.
+- `multiply` Scale the fraction by a checked ratio.
+- `PortInfo.new` Store a port description independently of a discovery snapshot.
+- `StreamDiagnosticKind` Classify packet loss, malformed data or a change of time base.
+- `Loss` One or more packets were lost.
+- `Malformed` The input contains invalid MIDI data.
+- `ClockChange` The source changed its timestamp clock.
+- `Truncated` A partial message remained at the end of input.
+- `InputItem` A musical payload or a stream diagnostic.
+- `PacketDecoder.new` Select the stream, packet encoding and SysEx limit.
+- `with_port` Include the port description in decoded messages.
+- `ClockMapping.new` Relate two clocks with an exact rate and offset.
+- `map` Convert a timestamp to exact seconds on the destination clock.
+- `PlaybackPlan.new` Set the origin, clock mappings and deadline rounding policy.
+- `PlaybackClock` Provide a monotonic time source and cancellable waits for playback.
+- `now_ns` Read the current playback time in nanoseconds.
+- `wait_until` Wait until the deadline or cancellation and report whether playback should continue.
+- `MonotonicClock` Elapsed time measured using the system monotonic clock.
+- `PlaybackCause` Distinguish source, transmission and cleanup failures.
+- `Source` Input iteration or planning failed.
+- `Send` The output rejected a scheduled event.
+- `Cleanup` Cleanup failed after playback stopped.
+- `error` Failure reported by cleanup.
+- `trigger` Original failure that led to cleanup, if any.
+- `report` Progress recorded before the failure.
+- `play` Schedule events on the supplied clock and return delivery progress.

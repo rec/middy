@@ -1,4 +1,8 @@
-"""MIDI-CI 1.2.1 management. Profiles and Property Exchange remain deferred."""
+"""Discover MIDI-CI peers and exchange management messages. A MUID identifies
+one participant during a session. This module covers discovery and
+endpoint management in MIDI-CI 1.2.1. Profiles and Property Exchange
+are outside its scope.
+"""
 
 from typing import ClassVar
 
@@ -9,14 +13,21 @@ BROADCAST_MUID: int
 MAX_MUID: int
 
 class Address:
+    """Select one channel, a group or the entire function block."""
+
     GROUP: ClassVar[Address]
     FUNCTION_BLOCK: ClassVar[Address]
     @staticmethod
-    def channel(*, channel: int) -> Address: ...
+    def channel(*, channel: int) -> Address:
+        """Construct an address for one MIDI channel from 1 to 16."""
     @property
-    def channel_number(self) -> int | None: ...
+    def channel_number(self) -> int | None:
+        """Selected channel, absent for group and function block addresses."""
 
 class Header:
+    """Source and destination MUIDs, protocol version and address shared by
+    MIDI-CI messages.
+    """
     def __init__(
         self,
         *,
@@ -26,16 +37,22 @@ class Header:
         address: Address | None = None,
     ) -> None: ...
     @property
-    def source_muid(self) -> int: ...
+    def source_muid(self) -> int:
+        """Identifier of the participant sending this message."""
     @property
-    def destination_muid(self) -> int: ...
+    def destination_muid(self) -> int:
+        """Identifier of the recipient or the broadcast address."""
     @property
-    def version(self) -> int: ...
+    def version(self) -> int:
+        """MIDI-CI message format version."""
     @property
-    def address(self) -> Address: ...
-    def replace(self, **changes: object) -> Header: ...
+    def address(self) -> Address:
+        """Channel, group or function block addressed by the message."""
+    def replace(self, **changes: object) -> Header:
+        """Return a validated copy with the specified fields changed."""
 
 class Identity:
+    """Manufacturer, family, model and revision used for discovery."""
     def __init__(
         self,
         *,
@@ -45,16 +62,22 @@ class Identity:
         revision: bytes | bytearray | memoryview,
     ) -> None: ...
     @property
-    def manufacturer(self) -> bytes: ...
+    def manufacturer(self) -> bytes:
+        """Manufacturer identifier as one or three MIDI data bytes."""
     @property
-    def family(self) -> int: ...
+    def family(self) -> int:
+        """Manufacturer's device family number."""
     @property
-    def model(self) -> int: ...
+    def model(self) -> int:
+        """Model number within the family."""
     @property
-    def revision(self) -> bytes: ...
-    def replace(self, **changes: object) -> Identity: ...
+    def revision(self) -> bytes:
+        """Four revision bytes supplied by the device."""
+    def replace(self, **changes: object) -> Identity:
+        """Return a validated copy with the specified fields changed."""
 
 class DiscoveryInfo:
+    """Identity and communication limits advertised by a participant."""
     def __init__(
         self,
         *,
@@ -64,16 +87,22 @@ class DiscoveryInfo:
         output_path: int | None = None,
     ) -> None: ...
     @property
-    def identity(self) -> Identity: ...
+    def identity(self) -> Identity:
+        """Device identification supplied during discovery."""
     @property
-    def capabilities(self) -> int: ...
+    def capabilities(self) -> int:
+        """Advertised MIDI-CI capability bits."""
     @property
-    def max_sysex(self) -> int: ...
+    def max_sysex(self) -> int:
+        """Maximum SysEx size the participant advertises, in bytes."""
     @property
-    def output_path(self) -> int | None: ...
-    def replace(self, **changes: object) -> DiscoveryInfo: ...
+    def output_path(self) -> int | None:
+        """Output path identifier supplied by the sender, if present."""
+    def replace(self, **changes: object) -> DiscoveryInfo:
+        """Return a validated copy with the specified fields changed."""
 
 class Notice:
+    """Details of a positive or negative acknowledgment."""
     def __init__(
         self,
         *,
@@ -84,18 +113,25 @@ class Notice:
         message_text: bytes | bytearray | memoryview,
     ) -> None: ...
     @property
-    def original(self) -> int: ...
+    def original(self) -> int:
+        """Message type being acknowledged."""
     @property
-    def status(self) -> int: ...
+    def status(self) -> int:
+        """Status code describing the acknowledgment."""
     @property
-    def status_data(self) -> int: ...
+    def status_data(self) -> int:
+        """Additional data associated with the status code."""
     @property
-    def details(self) -> bytes: ...
+    def details(self) -> bytes:
+        """Five detail bytes accompanying the status."""
     @property
-    def message_text(self) -> bytes: ...
-    def replace(self, **changes: object) -> Notice: ...
+    def message_text(self) -> bytes:
+        """Raw seven-bit message text, including uninterpreted escapes."""
+    def replace(self, **changes: object) -> Notice:
+        """Return a validated copy with the specified fields changed."""
 
 class Discovery(Message):
+    """Announce the sender and request replies from peers."""
     def __init__(
         self,
         *,
@@ -104,14 +140,19 @@ class Discovery(Message):
         extensions: bytes | bytearray | memoryview | None = None,
     ) -> None: ...
     @property
-    def header(self) -> Header: ...
+    def header(self) -> Header:
+        """Common MIDI-CI addressing information."""
     @property
-    def info(self) -> DiscoveryInfo: ...
+    def info(self) -> DiscoveryInfo:
+        """Identity and capabilities from discovery."""
     @property
-    def extensions(self) -> bytes: ...
-    def replace(self, **changes: object) -> Discovery: ...
+    def extensions(self) -> bytes:
+        """Additional bytes retained from the management message."""
+    def replace(self, **changes: object) -> Discovery:
+        """Return a validated copy with the specified fields changed."""
 
 class DiscoveryReply(Message):
+    """Advertise the responding participant's identity and capabilities."""
     def __init__(
         self,
         *,
@@ -121,16 +162,22 @@ class DiscoveryReply(Message):
         extensions: bytes | bytearray | memoryview | None = None,
     ) -> None: ...
     @property
-    def header(self) -> Header: ...
+    def header(self) -> Header:
+        """Common MIDI-CI addressing information."""
     @property
-    def info(self) -> DiscoveryInfo: ...
+    def info(self) -> DiscoveryInfo:
+        """Identity and capabilities from discovery."""
     @property
-    def function_block(self) -> int | None: ...
+    def function_block(self) -> int | None:
+        """Function block identified by the reply, if supplied."""
     @property
-    def extensions(self) -> bytes: ...
-    def replace(self, **changes: object) -> DiscoveryReply: ...
+    def extensions(self) -> bytes:
+        """Additional bytes retained from the management message."""
+    def replace(self, **changes: object) -> DiscoveryReply:
+        """Return a validated copy with the specified fields changed."""
 
 class EndpointInquiry(Message):
+    """Request information about a particular endpoint."""
     def __init__(
         self,
         *,
@@ -138,12 +185,16 @@ class EndpointInquiry(Message):
         extensions: bytes | bytearray | memoryview | None = None,
     ) -> None: ...
     @property
-    def header(self) -> Header: ...
+    def header(self) -> Header:
+        """Common MIDI-CI addressing information."""
     @property
-    def extensions(self) -> bytes: ...
-    def replace(self, **changes: object) -> EndpointInquiry: ...
+    def extensions(self) -> bytes:
+        """Additional bytes retained from the management message."""
+    def replace(self, **changes: object) -> EndpointInquiry:
+        """Return a validated copy with the specified fields changed."""
 
 class EndpointReply(Message):
+    """Supply the requested endpoint information."""
     def __init__(
         self,
         *,
@@ -152,14 +203,19 @@ class EndpointReply(Message):
         extensions: bytes | bytearray | memoryview | None = None,
     ) -> None: ...
     @property
-    def header(self) -> Header: ...
+    def header(self) -> Header:
+        """Common MIDI-CI addressing information."""
     @property
-    def product_instance_id(self) -> str: ...
+    def product_instance_id(self) -> str:
+        """Product instance identifier reported by the endpoint."""
     @property
-    def extensions(self) -> bytes: ...
-    def replace(self, **changes: object) -> EndpointReply: ...
+    def extensions(self) -> bytes:
+        """Additional bytes retained from the management message."""
+    def replace(self, **changes: object) -> EndpointReply:
+        """Return a validated copy with the specified fields changed."""
 
 class InvalidateMuid(Message):
+    """Notify participants that a MUID must be retired."""
     def __init__(
         self,
         *,
@@ -168,14 +224,19 @@ class InvalidateMuid(Message):
         extensions: bytes | bytearray | memoryview | None = None,
     ) -> None: ...
     @property
-    def header(self) -> Header: ...
+    def header(self) -> Header:
+        """Common MIDI-CI addressing information."""
     @property
-    def target(self) -> int: ...
+    def target(self) -> int:
+        """MUID to invalidate."""
     @property
-    def extensions(self) -> bytes: ...
-    def replace(self, **changes: object) -> InvalidateMuid: ...
+    def extensions(self) -> bytes:
+        """Additional bytes retained from the management message."""
+    def replace(self, **changes: object) -> InvalidateMuid:
+        """Return a validated copy with the specified fields changed."""
 
 class Ack(Message):
+    """Acknowledge a MIDI-CI message."""
     def __init__(
         self,
         *,
@@ -184,14 +245,19 @@ class Ack(Message):
         extensions: bytes | bytearray | memoryview | None = None,
     ) -> None: ...
     @property
-    def header(self) -> Header: ...
+    def header(self) -> Header:
+        """Common MIDI-CI addressing information."""
     @property
-    def notice(self) -> Notice: ...
+    def notice(self) -> Notice:
+        """Acknowledgment details, when present."""
     @property
-    def extensions(self) -> bytes: ...
-    def replace(self, **changes: object) -> Ack: ...
+    def extensions(self) -> bytes:
+        """Additional bytes retained from the management message."""
+    def replace(self, **changes: object) -> Ack:
+        """Return a validated copy with the specified fields changed."""
 
 class Nak(Message):
+    """Report that a MIDI-CI message could not be handled."""
     def __init__(
         self,
         *,
@@ -200,58 +266,88 @@ class Nak(Message):
         extensions: bytes | bytearray | memoryview | None = None,
     ) -> None: ...
     @property
-    def header(self) -> Header: ...
+    def header(self) -> Header:
+        """Common MIDI-CI addressing information."""
     @property
-    def notice(self) -> Notice | None: ...
+    def notice(self) -> Notice | None:
+        """Acknowledgment details, when present."""
     @property
-    def extensions(self) -> bytes: ...
-    def replace(self, **changes: object) -> Nak: ...
+    def extensions(self) -> bytes:
+        """Additional bytes retained from the management message."""
+    def replace(self, **changes: object) -> Nak:
+        """Return a validated copy with the specified fields changed."""
 
 class Route:
+    """Pair an input stream and output destination with an optional UMP
+    group.
+    """
     def __init__(
         self, *, input: str, output: str, group: int | None = None
     ) -> None: ...
     @property
-    def input(self) -> str: ...
+    def input(self) -> str:
+        """Stream used for replies on this route."""
     @property
-    def output(self) -> str: ...
+    def output(self) -> str:
+        """Destination used for requests on this route."""
     @property
-    def group(self) -> int | None: ...
-    def replace(self, **changes: object) -> Route: ...
+    def group(self) -> int | None:
+        """UMP group from 1 to 16 when present. Ungrouped MIDI has no group."""
+    def replace(self, **changes: object) -> Route:
+        """Return a validated copy with the specified fields changed."""
 
 class Peer:
+    """Information learned about one remote MIDI-CI participant."""
     @property
-    def muid(self) -> int: ...
+    def muid(self) -> int:
+        """Identifier assigned to the discovered participant."""
     @property
-    def version(self) -> int: ...
+    def version(self) -> int:
+        """MIDI-CI message format version."""
     @property
-    def info(self) -> DiscoveryInfo: ...
+    def info(self) -> DiscoveryInfo:
+        """Identity and capabilities from discovery."""
     @property
-    def function_block(self) -> int | None: ...
+    def function_block(self) -> int | None:
+        """Function block identified by the reply, if supplied."""
     @property
-    def product_instance_id(self) -> str | None: ...
+    def product_instance_id(self) -> str | None:
+        """Product instance identifier reported by the endpoint."""
 
 class Action:
+    """Outgoing message with a token for reporting the send result."""
     @property
-    def token(self) -> int: ...
+    def token(self) -> int:
+        """Identifier correlating an outgoing action with its result."""
     @property
-    def route(self) -> Route: ...
+    def route(self) -> Route:
+        """Input and output path for the exchange."""
     @property
-    def message(self) -> Message: ...
+    def message(self) -> Message:
+        """Management message associated with this action or observation."""
 
 class Observation:
+    """Session event associated with a peer, message or pending action."""
     @property
-    def kind(self) -> str: ...
+    def kind(self) -> str:
+        """Category of the session event or diagnostic."""
     @property
-    def peer_muid(self) -> int | None: ...
+    def peer_muid(self) -> int | None:
+        """Identifier of the remote participant, when known."""
     @property
-    def token(self) -> int | None: ...
+    def token(self) -> int | None:
+        """Identifier correlating an outgoing action with its result."""
     @property
-    def message(self) -> Message | None: ...
+    def message(self) -> Message | None:
+        """Management message associated with this action or observation."""
     @property
-    def reason(self) -> str: ...
+    def reason(self) -> str:
+        """Explanation of the reported outcome."""
 
 class Session:
+    """Drive MIDI-CI management explicitly by feeding input, polling
+    deadlines and reporting sends.
+    """
     def __init__(
         self,
         *,
@@ -266,22 +362,30 @@ class Session:
         reply_byte_limit: int | str = 8_388_608,
     ) -> None: ...
     @property
-    def local_muid(self) -> int: ...
+    def local_muid(self) -> int:
+        """Identifier used by the local participant."""
     @property
-    def active(self) -> bool: ...
+    def active(self) -> bool:
+        """Whether this session can still participate in exchanges."""
     @property
-    def route(self) -> Route: ...
+    def route(self) -> Route:
+        """Input and output path for the exchange."""
     @property
-    def peers(self) -> list[Peer]: ...
+    def peers(self) -> list[Peer]:
+        """Participants discovered so far."""
     @property
-    def pending_count(self) -> int: ...
-    def discover(self, *, now_ns: int | str, timeout: float | str = 3.0) -> Action: ...
+    def pending_count(self) -> int:
+        """Number of outstanding requests."""
+    def discover(self, *, now_ns: int | str, timeout: float | str = 3.0) -> Action:
+        """Prepare a discovery request and its response window."""
     def inquire_endpoint(
         self, *, peer_muid: int, now_ns: int | str, timeout: float | str
-    ) -> Action: ...
+    ) -> Action:
+        """Prepare an inquiry for a known peer's endpoint."""
     def report_send(
         self, *, token: int, sent: bool, now_ns: int | str
-    ) -> list[Action | Observation]: ...
+    ) -> list[Action | Observation]:
+        """Supply the outcome of handing an action to the output."""
     def feed(
         self,
         message: Message,
@@ -289,13 +393,20 @@ class Session:
         input: str,
         group: int | None = None,
         now_ns: int | str,
-    ) -> list[Action | Observation]: ...
-    def poll(self, *, now_ns: int | str) -> list[Action | Observation]: ...
-    def reset(self, *, reason: str) -> list[Action | Observation]: ...
-    def restart(self, *, local_muid: int, now_ns: int | str) -> None: ...
+    ) -> list[Action | Observation]:
+        """Supply complete SysEx from the selected route and group at the given
+        time. Assemble UMP SysEx7 before feeding the session.
+        """
+    def poll(self, *, now_ns: int | str) -> list[Action | Observation]:
+        """Process expired deadlines at the supplied time in nanoseconds."""
+    def reset(self, *, reason: str) -> list[Action | Observation]:
+        """End outstanding exchanges and record the reason."""
+    def restart(self, *, local_muid: int, now_ns: int | str) -> None:
+        """Begin again with a new local MUID and time origin."""
     def respond(
         self, message: Message, *, now_ns: int | str, timeout: float | str
-    ) -> Action: ...
+    ) -> Action:
+        """Prepare a response to an incoming management request."""
 
 def decode(
     message: SysEx,
@@ -308,11 +419,17 @@ def decode(
     | Ack
     | Nak
     | None
-): ...
+):
+    """Return no result for non-CI data and unsupported families or
+    selectors. Malformed supported messages fail. Keep the original SysEx
+    for recovery.
+    """
 
 class Browser:
+    """Coordinate discovery and endpoint inquiries over one route."""
     @property
-    def route(self) -> Route: ...
+    def route(self) -> Route:
+        """Input and output path for the exchange."""
     def __init__(
         self,
         *,
@@ -330,8 +447,10 @@ class Browser:
         timeout: float | str = 30.0,
         detail_limit: int = 128,
     ) -> None: ...
-    def start(self, now_ns: int | str) -> list[Action]: ...
-    def poll(self, now_ns: int | str) -> list[Action]: ...
+    def start(self, now_ns: int | str) -> list[Action]:
+        """Begin browsing and return the first outgoing actions."""
+    def poll(self, now_ns: int | str) -> list[Action]:
+        """Process expired deadlines at the supplied time in nanoseconds."""
     def feed(
         self,
         message: Message,
@@ -339,44 +458,64 @@ class Browser:
         input: str,
         group: int | None = None,
         now_ns: int | str,
-    ) -> list[Action]: ...
-    def report_send(
-        self, *, token: int, sent: bool, now_ns: int | str
-    ) -> list[Action]: ...
-    def stop(self, reason: str) -> None: ...
-    def snapshot(self) -> BrowseReport: ...
+    ) -> list[Action]:
+        """Supply complete SysEx from the selected route and group at the given
+        time. Assemble UMP SysEx7 before feeding the session.
+        """
+    def report_send(self, *, token: int, sent: bool, now_ns: int | str) -> list[Action]:
+        """Supply the outcome of handing an action to the output."""
+    def stop(self, reason: str) -> None:
+        """End browsing with the supplied reason."""
+    def snapshot(self) -> BrowseReport:
+        """Return the current observations without clearing them."""
 
 class BrowseReport:
+    """Peers found and progress of outgoing actions during a browse."""
     @property
-    def status(self) -> str: ...
+    def status(self) -> str:
+        """Current or terminal state of the browse."""
     @property
-    def local_muid(self) -> int: ...
+    def local_muid(self) -> int:
+        """Identifier used by the local participant."""
     @property
-    def peers(self) -> list[Peer]: ...
+    def peers(self) -> list[Peer]:
+        """Participants discovered so far."""
     @property
-    def confirmed_actions(self) -> int: ...
+    def confirmed_actions(self) -> int:
+        """Actions handed off in full."""
     @property
-    def uncertain_token(self) -> int | None: ...
+    def uncertain_token(self) -> int | None:
+        """Token of an action whose send outcome is unknown."""
     @property
-    def pending_tokens(self) -> list[int]: ...
+    def pending_tokens(self) -> list[int]:
+        """Action tokens still awaiting confirmation."""
     @property
-    def diagnostics(self) -> list[BrowseDiagnostic]: ...
+    def diagnostics(self) -> list[BrowseDiagnostic]:
+        """Retained problems in observation order."""
     @property
-    def omitted_diagnostics(self) -> int: ...
+    def omitted_diagnostics(self) -> int:
+        """Count of diagnostics beyond the retained detail limit."""
     @property
-    def problems(self) -> int: ...
+    def problems(self) -> int:
+        """Total problems, including those omitted from the diagnostic list."""
     @property
-    def reason(self) -> str | None: ...
+    def reason(self) -> str | None:
+        """Explanation of the reported outcome."""
 
 class BrowseDiagnostic:
+    """Problem encountered during discovery or endpoint inquiry."""
     @property
-    def kind(self) -> str: ...
+    def kind(self) -> str:
+        """Category of the session event or diagnostic."""
     @property
-    def peer_muid(self) -> int | None: ...
+    def peer_muid(self) -> int | None:
+        """Identifier of the remote participant, when known."""
     @property
-    def token(self) -> int | None: ...
+    def token(self) -> int | None:
+        """Identifier correlating an outgoing action with its result."""
     @property
-    def reason(self) -> str: ...
+    def reason(self) -> str:
+        """Explanation of the reported outcome."""
 
 def browse(
     browser: Browser,
@@ -386,4 +525,9 @@ def browse(
     cancel: events.Cancellation | None = None,
     payload_limit: int | str = 1_048_576,
     byte_limit: int | str = 8_388_608,
-) -> BrowseReport: ...
+) -> BrowseReport:
+    """Run a fresh browser. The caller owns the connections and serializes
+    access. An ungrouped route uses MIDI 1 bytes. A route with an explicit
+    group uses UMP SysEx7. The report counts complete action handoffs and
+    identifies a partial or interrupted send as uncertain.
+    """

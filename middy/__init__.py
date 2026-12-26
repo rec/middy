@@ -1,4 +1,10 @@
-"""MIDI values and I/O, with public submodules for specialist workflows."""
+"""Read, construct, schedule and send MIDI messages.
+
+Start with Input and Output for live ports, Reader and Writer for files,
+and Note for pitches. The same message values work with both live and
+recorded data. Specialist modules provide codecs, analysis and device
+protocols.
+"""
 
 # Validate interpreter support before importing Python dependencies.
 from . import _core  # noqa: F401

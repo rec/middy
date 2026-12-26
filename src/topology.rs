@@ -4,6 +4,7 @@ use middy::topology;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
+#[doc = topology_doc!(Endpoint)]
 #[pyclass(frozen, module = "middy.topology")]
 struct Endpoint {
     value: topology::Endpoint,
@@ -11,6 +12,7 @@ struct Endpoint {
 #[pymethods]
 impl Endpoint {
     #[staticmethod]
+    #[doc = topology_doc!(Endpoint.from_port)]
     fn from_port(port: &crate::ports::Port) -> PyResult<Self> {
         Self::new(
             format!("{:?}", port.backend.native()),
@@ -36,22 +38,27 @@ impl Endpoint {
         })
     }
     #[getter]
+    #[doc = topology_doc!(Endpoint.backend)]
     fn backend(&self) -> &str {
         self.value.backend()
     }
     #[getter]
+    #[doc = topology_doc!(Endpoint.encoding)]
     fn encoding(&self) -> Encoding {
         self.value.encoding().into()
     }
     #[getter]
+    #[doc = topology_doc!(Endpoint.direction)]
     fn direction(&self) -> &str {
         self.value.direction()
     }
     #[getter]
+    #[doc = topology_doc!(Endpoint.backend_id)]
     fn backend_id(&self) -> u64 {
         self.value.backend_id()
     }
     #[getter]
+    #[doc = topology_doc!(Endpoint.name)]
     fn name(&self) -> &str {
         self.value.name()
     }
@@ -64,6 +71,7 @@ impl Endpoint {
         crate::tuning::hash(&self.value)
     }
 }
+#[doc = topology_doc!(PortCount)]
 #[pyclass(frozen, module = "middy.topology")]
 struct PortCount {
     value: topology::PortCount,
@@ -71,16 +79,19 @@ struct PortCount {
 #[pymethods]
 impl PortCount {
     #[getter]
+    #[doc = topology_doc!(PortCount.endpoint)]
     fn endpoint(&self) -> Endpoint {
         Endpoint {
             value: self.value.endpoint.clone(),
         }
     }
     #[getter]
+    #[doc = topology_doc!(PortCount.count)]
     fn count(&self) -> usize {
         self.value.count
     }
 }
+#[doc = topology_doc!(Change)]
 #[pyclass(frozen, module = "middy.topology")]
 struct Change {
     value: topology::Change,
@@ -88,20 +99,24 @@ struct Change {
 #[pymethods]
 impl Change {
     #[getter]
+    #[doc = topology_doc!(Change.kind)]
     fn kind(&self) -> &str {
         self.value.kind
     }
     #[getter]
+    #[doc = topology_doc!(Change.endpoint)]
     fn endpoint(&self) -> Endpoint {
         Endpoint {
             value: self.value.endpoint.clone(),
         }
     }
     #[getter]
+    #[doc = topology_doc!(Change.count)]
     fn count(&self) -> usize {
         self.value.count
     }
 }
+#[doc = topology_doc!(Delta)]
 #[pyclass(frozen, module = "middy.topology")]
 struct Delta {
     value: topology::Delta,
@@ -109,18 +124,22 @@ struct Delta {
 #[pymethods]
 impl Delta {
     #[getter]
+    #[doc = topology_doc!(Delta.generation)]
     fn generation(&self) -> u64 {
         self.value.generation
     }
     #[getter]
+    #[doc = topology_doc!(Delta.added)]
     fn added(&self) -> usize {
         self.value.added
     }
     #[getter]
+    #[doc = topology_doc!(Delta.removed)]
     fn removed(&self) -> usize {
         self.value.removed
     }
     #[getter]
+    #[doc = topology_doc!(Delta.changes)]
     fn changes(&self) -> Vec<Change> {
         self.value
             .changes
@@ -129,10 +148,12 @@ impl Delta {
             .collect()
     }
     #[getter]
+    #[doc = topology_doc!(Delta.omitted_changes)]
     fn omitted_changes(&self) -> usize {
         self.value.omitted_changes
     }
 }
+#[doc = topology_doc!(Report)]
 #[pyclass(frozen, module = "middy.topology")]
 pub(crate) struct Report {
     pub(crate) value: topology::Report,
@@ -140,14 +161,17 @@ pub(crate) struct Report {
 #[pymethods]
 impl Report {
     #[getter]
+    #[doc = topology_doc!(Report.generation)]
     fn generation(&self) -> u64 {
         self.value.generation
     }
     #[getter]
+    #[doc = topology_doc!(Report.port_count)]
     fn port_count(&self) -> usize {
         self.value.port_count
     }
     #[getter]
+    #[doc = topology_doc!(Report.ports)]
     fn ports(&self) -> Vec<PortCount> {
         self.value
             .ports
@@ -156,10 +180,12 @@ impl Report {
             .collect()
     }
     #[getter]
+    #[doc = topology_doc!(Report.last)]
     fn last(&self) -> Option<Delta> {
         self.value.last.clone().map(|value| Delta { value })
     }
     #[getter]
+    #[doc = topology_doc!(Report.history)]
     fn history(&self) -> Vec<Delta> {
         self.value
             .history
@@ -168,18 +194,22 @@ impl Report {
             .collect()
     }
     #[getter]
+    #[doc = topology_doc!(Report.omitted_history)]
     fn omitted_history(&self) -> u64 {
         self.value.omitted_history
     }
     #[getter]
+    #[doc = topology_doc!(Report.stopped)]
     fn stopped(&self) -> bool {
         self.value.stopped
     }
     #[getter]
+    #[doc = topology_doc!(Report.reason)]
     fn reason(&self) -> Option<&str> {
         self.value.reason.as_deref()
     }
 }
+#[doc = topology_doc!(Tracker)]
 #[pyclass(module = "middy.topology")]
 struct Tracker {
     value: topology::Tracker,
@@ -198,6 +228,7 @@ impl Tracker {
                 .map_err(error)?,
         })
     }
+    #[doc = topology_doc!(Tracker.observe)]
     fn observe(&mut self, ports: Vec<PyRef<'_, Endpoint>>) -> PyResult<Report> {
         Ok(Report {
             value: self
@@ -206,9 +237,11 @@ impl Tracker {
                 .map_err(error)?,
         })
     }
+    #[doc = topology_doc!(Tracker.stop)]
     fn stop(&mut self, reason: &str) {
         self.value.stop(reason);
     }
+    #[doc = topology_doc!(Tracker.snapshot)]
     fn snapshot(&self) -> Report {
         Report {
             value: self.value.snapshot(),

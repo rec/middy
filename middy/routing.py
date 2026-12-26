@@ -1,4 +1,6 @@
-"""Caller-driven, bounded routing with explicit delivery confirmation."""
+"""Match incoming messages to named destinations. A queued delivery stays
+pending until the caller confirms it or reports failure.
+"""
 
 import sys
 

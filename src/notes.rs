@@ -1,5 +1,4 @@
 //! Python pitches, spellings and note observations.
-include!("../crates/middy/src/notes/docs.rs");
 use crate::messages::value_error;
 use pyo3::basic::CompareOp;
 use pyo3::exceptions::PyValueError;

@@ -6,6 +6,7 @@ use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use std::collections::BTreeMap;
 
+#[doc = routing_doc!(Route)]
 #[pyclass(frozen, module = "middy.routing")]
 struct Route {
     value: routing::Route,
@@ -42,43 +43,53 @@ impl Route {
         })
     }
     #[getter]
+    #[doc = routing_doc!(Route.name)]
     fn name(&self) -> &str {
         self.value.name()
     }
     #[getter]
+    #[doc = routing_doc!(Route.source)]
     fn source(&self) -> &str {
         self.value.source()
     }
     #[getter]
+    #[doc = routing_doc!(Route.destination)]
     fn destination(&self) -> &str {
         self.value.destination()
     }
     #[getter]
+    #[doc = routing_doc!(Route.encoding)]
     fn encoding(&self) -> Encoding {
         self.value.encoding().into()
     }
     #[getter]
+    #[doc = routing_doc!(Route.channel)]
     fn channel(&self) -> Option<u8> {
         self.value.channel()
     }
     #[getter]
+    #[doc = routing_doc!(Route.group)]
     fn group(&self) -> Option<u8> {
         self.value.group()
     }
     #[getter]
+    #[doc = routing_doc!(Route.remap_channel)]
     fn remap_channel(&self) -> Option<u8> {
         self.value.remap_channel()
     }
     #[getter]
+    #[doc = routing_doc!(Route.remap_group)]
     fn remap_group(&self) -> Option<u8> {
         self.value.remap_group()
     }
     #[getter]
+    #[doc = routing_doc!(Route.include_nonchannel)]
     fn include_nonchannel(&self) -> bool {
         self.value.include_nonchannel()
     }
 }
 
+#[doc = routing_doc!(Router)]
 #[pyclass(module = "middy.routing")]
 pub(crate) struct Router {
     pub(crate) value: routing::Router,
@@ -101,6 +112,7 @@ impl Router {
             .map_err(error)?,
         })
     }
+    #[doc = routing_doc!(Router.feed)]
     fn feed(&mut self, item: &Bound<'_, PyAny>) -> PyResult<()> {
         if let Ok(e) = crate::event_values::extract_with_profiles(item) {
             self.value.feed(&e).map_err(error)
@@ -110,18 +122,23 @@ impl Router {
             Err(PyTypeError::new_err("expected Message or StreamDiagnostic"))
         }
     }
+    #[doc = routing_doc!(Router.peek)]
     fn peek(&self) -> Option<Delivery> {
         self.value.peek().cloned().map(|value| Delivery { value })
     }
+    #[doc = routing_doc!(Router.confirm)]
     fn confirm(&mut self, id: u64) -> PyResult<()> {
         self.value.confirm(id).map_err(error)
     }
+    #[doc = routing_doc!(Router.fail)]
     fn fail(&mut self, id: u64, reason: &str) -> PyResult<()> {
         self.value.fail(id, reason).map_err(error)
     }
+    #[doc = routing_doc!(Router.stop)]
     fn stop(&mut self, reason: &str) {
         self.value.stop(reason);
     }
+    #[doc = routing_doc!(Router.snapshot)]
     fn snapshot(&self) -> Report {
         Report {
             value: self.value.snapshot(),
@@ -129,6 +146,7 @@ impl Router {
     }
 }
 
+#[doc = routing_doc!(Delivery)]
 #[pyclass(frozen, module = "middy.routing")]
 struct Delivery {
     value: routing::Delivery,
@@ -136,26 +154,32 @@ struct Delivery {
 #[pymethods]
 impl Delivery {
     #[getter]
+    #[doc = routing_doc!(Delivery.id)]
     fn id(&self) -> u64 {
         self.value.id
     }
     #[getter]
+    #[doc = routing_doc!(Delivery.route)]
     fn route(&self) -> &str {
         &self.value.route
     }
     #[getter]
+    #[doc = routing_doc!(Delivery.destination)]
     fn destination(&self) -> &str {
         &self.value.destination
     }
     #[getter]
+    #[doc = routing_doc!(Delivery.message)]
     fn message(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
         crate::event_values::to_python(py, self.value.event.clone())
     }
     #[getter]
+    #[doc = routing_doc!(Delivery.wire_bytes)]
     fn wire_bytes(&self) -> usize {
         self.value.wire_bytes
     }
 }
+#[doc = routing_doc!(RouteReport)]
 #[pyclass(frozen, module = "middy.routing")]
 struct RouteReport {
     value: routing::RouteReport,
@@ -163,18 +187,22 @@ struct RouteReport {
 #[pymethods]
 impl RouteReport {
     #[getter]
+    #[doc = routing_doc!(RouteReport.admitted)]
     fn admitted(&self) -> u64 {
         self.value.admitted
     }
     #[getter]
+    #[doc = routing_doc!(RouteReport.confirmed)]
     fn confirmed(&self) -> u64 {
         self.value.confirmed
     }
     #[getter]
+    #[doc = routing_doc!(RouteReport.capacity_rejections)]
     fn capacity_rejections(&self) -> u64 {
         self.value.capacity_rejections
     }
 }
+#[doc = routing_doc!(Report)]
 #[pyclass(frozen, module = "middy.routing")]
 pub(crate) struct Report {
     pub(crate) value: routing::Report,
@@ -182,54 +210,67 @@ pub(crate) struct Report {
 #[pymethods]
 impl Report {
     #[getter]
+    #[doc = routing_doc!(Report.received)]
     fn received(&self) -> u64 {
         self.value.received
     }
     #[getter]
+    #[doc = routing_doc!(Report.filtered)]
     fn filtered(&self) -> u64 {
         self.value.filtered
     }
     #[getter]
+    #[doc = routing_doc!(Report.admitted)]
     fn admitted(&self) -> u64 {
         self.value.admitted
     }
     #[getter]
+    #[doc = routing_doc!(Report.confirmed)]
     fn confirmed(&self) -> u64 {
         self.value.confirmed
     }
     #[getter]
+    #[doc = routing_doc!(Report.capacity_rejections)]
     fn capacity_rejections(&self) -> u64 {
         self.value.capacity_rejections
     }
     #[getter]
+    #[doc = routing_doc!(Report.pending)]
     fn pending(&self) -> usize {
         self.value.pending
     }
     #[getter]
+    #[doc = routing_doc!(Report.queued_bytes)]
     fn queued_bytes(&self) -> usize {
         self.value.queued_bytes
     }
     #[getter]
+    #[doc = routing_doc!(Report.stopped)]
     fn stopped(&self) -> bool {
         self.value.stopped
     }
     #[getter]
+    #[doc = routing_doc!(Report.reason)]
     fn reason(&self) -> Option<&str> {
         self.value.reason.as_deref()
     }
     #[getter]
+    #[doc = routing_doc!(Report.uncertain_delivery)]
     fn uncertain_delivery(&self) -> Option<u64> {
         self.value.uncertain_delivery
     }
     #[getter]
+    #[doc = routing_doc!(Report.uncertain_route)]
     fn uncertain_route(&self) -> Option<&str> {
         self.value.uncertain_route.as_deref()
     }
     #[getter]
+    #[doc = routing_doc!(Report.uncertain_destination)]
     fn uncertain_destination(&self) -> Option<&str> {
         self.value.uncertain_destination.as_deref()
     }
     #[getter]
+    #[doc = routing_doc!(Report.routes)]
     fn routes(&self) -> BTreeMap<String, RouteReport> {
         self.value
             .routes
@@ -238,6 +279,7 @@ impl Report {
             .collect()
     }
 }
+#[doc = routing_doc!(Preview)]
 #[pyclass(frozen, module = "middy.routing")]
 struct Preview {
     value: routing::Preview,
@@ -245,24 +287,29 @@ struct Preview {
 #[pymethods]
 impl Preview {
     #[getter]
+    #[doc = routing_doc!(Preview.complete)]
     fn complete(&self) -> bool {
         self.value.complete
     }
     #[getter]
+    #[doc = routing_doc!(Preview.failure)]
     fn failure(&self) -> Option<&str> {
         self.value.failure.as_deref()
     }
     #[getter]
+    #[doc = routing_doc!(Preview.records)]
     fn records(&self) -> u64 {
         self.value.records
     }
     #[getter]
+    #[doc = routing_doc!(Preview.routing)]
     fn routing(&self) -> Report {
         Report {
             value: self.value.routing.clone(),
         }
     }
     #[getter]
+    #[doc = routing_doc!(Preview.examples)]
     fn examples(&self) -> Vec<Delivery> {
         self.value
             .examples
@@ -271,6 +318,7 @@ impl Preview {
             .collect()
     }
     #[getter]
+    #[doc = routing_doc!(Preview.omitted_examples)]
     fn omitted_examples(&self) -> u64 {
         self.value.omitted_examples
     }
@@ -279,6 +327,7 @@ impl Preview {
 #[pyfunction]
 #[allow(clippy::too_many_arguments)]
 #[pyo3(signature=(source,*,routes,event_limit=128,byte_limit=8_388_608,payload_limit=1_048_576,detail_limit=128))]
+#[doc = routing_doc!(preview_file)]
 fn preview_file(
     py: Python<'_>,
     source: &Bound<'_, PyAny>,

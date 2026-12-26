@@ -1,10 +1,10 @@
-//! Complete discovery observations, not persistent physical device identities.
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io;
 
 use crate::transport::Encoding;
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[doc = topology_doc!(Endpoint)]
 pub struct Endpoint {
     backend: String,
     encoding: Encoding,
@@ -13,7 +13,7 @@ pub struct Endpoint {
     name: String,
 }
 impl Endpoint {
-    /// Describe a discovery handle without retaining its owner or snapshot.
+    #[doc = topology_doc!(Endpoint.from_port)]
     pub fn from_port(port: &crate::transport::Port) -> io::Result<Self> {
         Self::new(
             format!("{:?}", port.backend()),
@@ -24,6 +24,7 @@ impl Endpoint {
         )
     }
 
+    #[doc = topology_doc!(Endpoint.new)]
     pub fn new(
         backend: String,
         encoding: Encoding,
@@ -44,54 +45,82 @@ impl Endpoint {
             name,
         })
     }
+    #[doc = topology_doc!(Endpoint.backend)]
     pub fn backend(&self) -> &str {
         &self.backend
     }
+    #[doc = topology_doc!(Endpoint.encoding)]
     pub fn encoding(&self) -> Encoding {
         self.encoding
     }
+    #[doc = topology_doc!(Endpoint.direction)]
     pub fn direction(&self) -> &str {
         &self.direction
     }
+    #[doc = topology_doc!(Endpoint.backend_id)]
     pub fn backend_id(&self) -> u64 {
         self.backend_id
     }
+    #[doc = topology_doc!(Endpoint.name)]
     pub fn name(&self) -> &str {
         &self.name
     }
 }
 
 #[derive(Clone, Debug)]
+#[doc = topology_doc!(PortCount)]
 pub struct PortCount {
+    #[doc = topology_doc!(PortCount.endpoint)]
     pub endpoint: Endpoint,
+    #[doc = topology_doc!(PortCount.count)]
     pub count: usize,
 }
 #[derive(Clone, Debug)]
+#[doc = topology_doc!(Change)]
 pub struct Change {
+    #[doc = topology_doc!(Change.kind)]
     pub kind: &'static str,
+    #[doc = topology_doc!(Change.endpoint)]
     pub endpoint: Endpoint,
+    #[doc = topology_doc!(Change.count)]
     pub count: usize,
 }
 #[derive(Clone, Debug)]
+#[doc = topology_doc!(Delta)]
 pub struct Delta {
+    #[doc = topology_doc!(Delta.generation)]
     pub generation: u64,
+    #[doc = topology_doc!(Delta.added)]
     pub added: usize,
+    #[doc = topology_doc!(Delta.removed)]
     pub removed: usize,
+    #[doc = topology_doc!(Delta.changes)]
     pub changes: Vec<Change>,
+    #[doc = topology_doc!(Delta.omitted_changes)]
     pub omitted_changes: usize,
 }
 #[derive(Clone, Debug)]
+#[doc = topology_doc!(Report)]
 pub struct Report {
+    #[doc = topology_doc!(Report.generation)]
     pub generation: u64,
+    #[doc = topology_doc!(Report.port_count)]
     pub port_count: usize,
+    #[doc = topology_doc!(Report.ports)]
     pub ports: Vec<PortCount>,
+    #[doc = topology_doc!(Report.last)]
     pub last: Option<Delta>,
+    #[doc = topology_doc!(Report.history)]
     pub history: Vec<Delta>,
+    #[doc = topology_doc!(Report.omitted_history)]
     pub omitted_history: u64,
+    #[doc = topology_doc!(Report.stopped)]
     pub stopped: bool,
+    #[doc = topology_doc!(Report.reason)]
     pub reason: Option<String>,
 }
 
+#[doc = topology_doc!(Tracker)]
 pub struct Tracker {
     ports: BTreeMap<Endpoint, usize>,
     port_limit: usize,
@@ -104,6 +133,7 @@ pub struct Tracker {
     reason: Option<String>,
 }
 impl Tracker {
+    #[doc = topology_doc!(Tracker.new)]
     pub fn new(port_limit: usize, detail_limit: usize, history_limit: usize) -> io::Result<Self> {
         if port_limit == 0 || detail_limit == 0 || history_limit == 0 {
             return Err(invalid("positive topology limits required"));
@@ -120,7 +150,7 @@ impl Tracker {
             reason: None,
         })
     }
-    /// A rejected scan never replaces the last complete observation.
+    #[doc = topology_doc!(Tracker.observe)]
     pub fn observe(&mut self, ports: Vec<Endpoint>) -> io::Result<Report> {
         if self.reason.is_some() {
             return Err(invalid("topology tracker is stopped"));
@@ -182,11 +212,13 @@ impl Tracker {
         self.last = Some(delta);
         Ok(self.snapshot())
     }
+    #[doc = topology_doc!(Tracker.stop)]
     pub fn stop(&mut self, reason: &str) {
         if self.reason.is_none() {
             self.reason = Some(reason.chars().take(1024).collect());
         }
     }
+    #[doc = topology_doc!(Tracker.snapshot)]
     pub fn snapshot(&self) -> Report {
         Report {
             generation: self.generation,

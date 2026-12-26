@@ -1,11 +1,3 @@
-//! Low-level native byte/UMP transport. Rust use never initializes Python.
-//!
-//! Each client owns a native thread, including destruction. Native calls can
-//! block indefinitely in-process. new_subprocess selects a shared deadline-bounded
-//! worker instead. Callbacks must return promptly and must not call transport APIs.
-//! Input is raw transport data; byte packets can contain partial SysEx and need
-//! a bounded stream decoder before being treated as complete musical messages.
-
 #[doc(hidden)]
 pub mod all;
 mod ffi;
@@ -24,22 +16,37 @@ use native::{Native, Receiver};
 use worker::Worker;
 pub(crate) use worker::{ensure_control_thread, CallbackScope};
 
+#[doc = transport_doc!(Result)]
 pub type Result<T> = std::result::Result<T, Error>;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[doc = transport_doc!(Error)]
 pub enum Error {
+    #[doc = transport_doc!(Capability)]
     Capability(String),
+    #[doc = transport_doc!(Invalid)]
     Invalid(String),
+    #[doc = transport_doc!(Native)]
     Native(String),
+    #[doc = transport_doc!(Busy)]
     Busy,
+    #[doc = transport_doc!(Closed)]
     Closed,
+    #[doc = transport_doc!(CallbackThread)]
     CallbackThread,
+    #[doc = transport_doc!(Worker)]
     Worker(String),
+    #[doc = transport_doc!(Timeout)]
     Timeout(String),
+    #[doc = transport_doc!(Resource)]
     Resource(String),
+    #[doc = transport_doc!(CompoundSend)]
     CompoundSend {
+        #[doc = transport_doc!(completed_messages)]
         completed_messages: Option<usize>,
+        #[doc = transport_doc!(total_messages)]
         total_messages: usize,
+        #[doc = fields_doc!(cause)]
         cause: Box<Error>,
     },
 }
@@ -77,22 +84,34 @@ impl StdError for Error {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[doc = midi_doc!(Encoding)]
 pub enum Encoding {
     #[default]
+    #[doc = transport_doc!(Midi1Bytes)]
     Midi1Bytes,
+    #[doc = transport_doc!(Ump)]
     Ump,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[repr(i32)]
+#[doc = midi_doc!(Backend)]
 pub enum Backend {
+    #[doc = transport_doc!(CoreMidi)]
     CoreMidi = 1,
+    #[doc = transport_doc!(AlsaSeq)]
     AlsaSeq = 2,
+    #[doc = transport_doc!(AlsaRaw)]
     AlsaRaw = 3,
+    #[doc = transport_doc!(WinMm)]
     WinMm = 5,
+    #[doc = transport_doc!(AlsaRawUmp)]
     AlsaRawUmp = 0x1000,
+    #[doc = transport_doc!(AlsaSeqUmp)]
     AlsaSeqUmp = 0x1001,
+    #[doc = transport_doc!(CoreMidiUmp)]
     CoreMidiUmp = 0x1002,
+    #[doc = transport_doc!(WindowsMidiServices)]
     WindowsMidiServices = 0x1003,
 }
 
@@ -101,6 +120,7 @@ impl Backend {
         BACKENDS.into_iter().find(|backend| *backend as i32 == id)
     }
 
+    #[doc = fields_doc!(encoding)]
     pub fn encoding(self) -> Encoding {
         match self {
             Self::CoreMidi | Self::AlsaSeq | Self::AlsaRaw | Self::WinMm => Encoding::Midi1Bytes,
@@ -110,13 +130,16 @@ impl Backend {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[doc = midi_doc!(TimestampMode)]
 pub enum TimestampMode {
     #[default]
+    #[doc = transport_doc!(Absolute)]
     Absolute,
+    #[doc = transport_doc!(Off)]
     Off,
 }
 
-/// Compiled support is not proof of a working driver, service or endpoint.
+#[doc = midi_doc!(compiled_backends)]
 pub fn compiled_backends() -> Result<Vec<Backend>> {
     let mut mask = 0;
     // SAFETY: the bridge writes one u32 and does not retain its address.
@@ -129,9 +152,13 @@ pub fn compiled_backends() -> Result<Vec<Backend>> {
 }
 
 #[derive(Clone, Copy, Debug)]
+#[doc = transport_doc!(InputOptions)]
 pub struct InputOptions {
+    #[doc = fields_doc!(encoding)]
     pub encoding: Encoding,
+    #[doc = fields_doc!(backend)]
     pub backend: Option<Backend>,
+    #[doc = transport_doc!(timestamps)]
     pub timestamps: TimestampMode,
     /// Bounds library-owned packets, including a running receive callback.
     pub packet_limit: usize,
@@ -179,8 +206,11 @@ impl Default for InputOptions {
 }
 
 #[derive(Clone, Copy, Debug, Default)]
+#[doc = transport_doc!(OutputOptions)]
 pub struct OutputOptions {
+    #[doc = fields_doc!(encoding)]
     pub encoding: Encoding,
+    #[doc = fields_doc!(backend)]
     pub backend: Option<Backend>,
 }
 
@@ -199,8 +229,8 @@ fn resolve_backend(encoding: Encoding, selected: Option<Backend>) -> Result<Back
     Ok(backend)
 }
 
-/// Immutable discovery metadata. Does not keep its originating client alive.
 #[derive(Clone, Debug)]
+#[doc = midi_doc!(Port)]
 pub struct Port {
     pub(crate) input: bool,
     owner: Weak<()>,
@@ -245,15 +275,15 @@ pub(crate) fn port_keys(ports: &[Port]) -> Vec<PortKey> {
 }
 
 impl Port {
-    /// UTF-8 name, with invalid native byte sequences replaced by U+FFFD.
-    /// Names are not Unicode-normalized and need not be unique.
+    #[doc = midi_doc!(Port.name)]
     pub fn name(&self) -> &str {
         &self.name
     }
+    #[doc = midi_doc!(Port.backend)]
     pub fn backend(&self) -> Backend {
         self.backend
     }
-    /// Backend-supplied number, which is not necessarily unique or persistent.
+    #[doc = midi_doc!(Port.backend_id)]
     pub fn backend_id(&self) -> u64 {
         self.backend_id
     }
@@ -269,8 +299,11 @@ impl PartialEq for Port {
 impl Eq for Port {}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[doc = transport_doc!(Packet)]
 pub enum Packet {
+    #[doc = transport_doc!(Bytes)]
     Bytes(Vec<u8>),
+    #[doc = transport_doc!(Ump)]
     Ump(Vec<u32>),
 }
 
@@ -280,15 +313,21 @@ pub enum Packet {
 pub struct ReceivedPacket {
     /// Admission order, including packets subsequently dropped by a bounded stage.
     pub sequence: u64,
+    #[doc = transport_doc!(timestamp_ns)]
     pub timestamp_ns: Option<i64>,
+    #[doc = fields_doc!(clock)]
     pub clock: Clock,
+    #[doc = transport_doc!(packet)]
     pub packet: Packet,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[doc = transport_doc!(Clock)]
 pub struct Clock {
     id: u64,
+    #[doc = fields_doc!(backend)]
     pub backend: Backend,
+    #[doc = transport_doc!(mode)]
     pub mode: TimestampMode,
 }
 
@@ -297,12 +336,14 @@ pub(super) struct FailureState {
     pub error: Mutex<Option<Error>>,
     pub operation: Mutex<String>,
 }
+#[doc = transport_doc!(Input)]
 pub struct Input {
     failure: Arc<FailureState>,
     worker: Worker<Native>,
     clock: Clock,
     limits: ReceiveLimits,
 }
+#[doc = transport_doc!(Output)]
 pub struct Output {
     failure: Arc<FailureState>,
     worker: Worker<Native>,
@@ -319,6 +360,7 @@ pub struct InputConnection {
     clock: Clock,
     limits: ReceiveLimits,
 }
+#[doc = transport_doc!(OutputConnection)]
 pub struct OutputConnection {
     failure: Arc<FailureState>,
     worker: Worker<Native>,
@@ -332,6 +374,7 @@ pub struct WorkerDiagnostics {
     failure: Arc<FailureState>,
 }
 impl WorkerDiagnostics {
+    #[doc = transport_doc!(operation)]
     pub fn operation(&self) -> String {
         self.failure
             .operation
@@ -339,6 +382,7 @@ impl WorkerDiagnostics {
             .unwrap_or_else(|p| p.into_inner())
             .clone()
     }
+    #[doc = fields_doc!(failure)]
     pub fn failure(&self) -> Option<Error> {
         self.failure
             .error
@@ -354,27 +398,32 @@ pub struct InputDiagnostics {
     receiver: Arc<Receiver>,
 }
 impl InputDiagnostics {
+    #[doc = transport_doc!(worker_failure)]
     pub fn worker_failure(&self) -> Option<Error> {
         self.failure.failure()
     }
+    #[doc = fields_doc!(dropped_packets)]
     pub fn dropped_packets(&self) -> u64 {
         self.receiver
             .dropped
             .load(Ordering::Relaxed)
             .saturating_add(self.receiver.transport_dropped.load(Ordering::Relaxed))
     }
+    #[doc = transport_doc!(callback_panicked)]
     pub fn callback_panicked(&self) -> bool {
         self.receiver.panicked.load(Ordering::Acquire)
     }
 }
 
 impl Input {
+    #[doc = transport_doc!(worker_diagnostics)]
     pub fn worker_diagnostics(&self) -> WorkerDiagnostics {
         WorkerDiagnostics {
             failure: Arc::clone(&self.failure),
         }
     }
 
+    #[doc = midi_doc!(Input.worker_failure)]
     pub fn worker_failure(&self) -> Option<Error> {
         self.failure
             .error
@@ -383,6 +432,7 @@ impl Input {
             .clone()
     }
 
+    #[doc = transport_doc!(Input.new)]
     pub fn new(options: InputOptions) -> Result<Self> {
         let limits = options.receive_limits()?;
         let backend = resolve_backend(options.encoding, options.backend)?;
@@ -400,6 +450,7 @@ impl Input {
         })
     }
 
+    #[doc = transport_doc!(new_subprocess)]
     pub fn new_subprocess(
         options: InputOptions,
         subprocess: subprocess::SubprocessOptions,
@@ -439,11 +490,12 @@ impl Input {
             limits,
         })
     }
-    /// Refreshing discovery invalidates older port snapshots for this client.
+    #[doc = midi_doc!(Input.ports)]
     pub fn ports(&self) -> Result<Vec<Port>> {
         self.worker.call(Native::ports)
     }
 
+    #[doc = midi_doc!(Input.connect)]
     pub fn connect(
         self,
         port: &Port,
@@ -452,6 +504,7 @@ impl Input {
         self.open(Some(port.clone()), "", callback)
     }
 
+    #[doc = midi_doc!(Input.create_virtual)]
     pub fn create_virtual(
         self,
         name: &str,
@@ -460,6 +513,7 @@ impl Input {
         self.open(None, name, callback)
     }
 
+    #[doc = transport_doc!(connect_typed)]
     pub fn connect_typed(
         self,
         port: &Port,
@@ -469,6 +523,7 @@ impl Input {
     ) -> Result<InputConnection> {
         self.open_typed(Some(port.clone()), "", stream, sysex_limit, callback)
     }
+    #[doc = transport_doc!(create_virtual_typed)]
     pub fn create_virtual_typed(
         self,
         name: &str,
@@ -557,12 +612,14 @@ impl Input {
 }
 
 impl Output {
+    #[doc = transport_doc!(worker_diagnostics)]
     pub fn worker_diagnostics(&self) -> WorkerDiagnostics {
         WorkerDiagnostics {
             failure: Arc::clone(&self.failure),
         }
     }
 
+    #[doc = midi_doc!(Output.worker_failure)]
     pub fn worker_failure(&self) -> Option<Error> {
         self.failure
             .error
@@ -571,6 +628,7 @@ impl Output {
             .clone()
     }
 
+    #[doc = transport_doc!(Output.new)]
     pub fn new(options: OutputOptions) -> Result<Self> {
         let backend = resolve_backend(options.encoding, options.backend)?;
         let worker = Worker::spawn(move || Native::new(false, backend), Native::initialize)?;
@@ -581,6 +639,7 @@ impl Output {
             backend,
         })
     }
+    #[doc = transport_doc!(new_subprocess)]
     pub fn new_subprocess(
         options: OutputOptions,
         subprocess: subprocess::SubprocessOptions,
@@ -615,12 +674,15 @@ impl Output {
             backend,
         })
     }
+    #[doc = midi_doc!(Output.ports)]
     pub fn ports(&self) -> Result<Vec<Port>> {
         self.worker.call(Native::ports)
     }
+    #[doc = midi_doc!(Output.connect)]
     pub fn connect(self, port: &Port) -> Result<OutputConnection> {
         self.open(Some(port.clone()), "")
     }
+    #[doc = midi_doc!(Output.create_virtual)]
     pub fn create_virtual(self, name: &str) -> Result<OutputConnection> {
         self.open(None, name)
     }
@@ -638,12 +700,14 @@ impl Output {
 }
 
 impl InputConnection {
+    #[doc = transport_doc!(worker_diagnostics)]
     pub fn worker_diagnostics(&self) -> WorkerDiagnostics {
         WorkerDiagnostics {
             failure: Arc::clone(&self.failure),
         }
     }
 
+    #[doc = transport_doc!(worker_failure)]
     pub fn worker_failure(&self) -> Option<Error> {
         self.failure
             .error
@@ -658,6 +722,7 @@ impl InputConnection {
             .ok_or(Error::Closed)?
             .call(|native| native.check_health())
     }
+    #[doc = transport_doc!(diagnostics)]
     pub fn diagnostics(&self) -> InputDiagnostics {
         InputDiagnostics {
             failure: WorkerDiagnostics {
@@ -666,18 +731,22 @@ impl InputConnection {
             receiver: Arc::clone(&self.receiver),
         }
     }
+    #[doc = fields_doc!(clock)]
     pub fn clock(&self) -> Clock {
         self.clock
     }
+    #[doc = fields_doc!(dropped_packets)]
     pub fn dropped_packets(&self) -> u64 {
         self.receiver
             .dropped
             .load(Ordering::Relaxed)
             .saturating_add(self.receiver.transport_dropped.load(Ordering::Relaxed))
     }
+    #[doc = transport_doc!(callback_panicked)]
     pub fn callback_panicked(&self) -> bool {
         self.receiver.panicked.load(Ordering::Acquire)
     }
+    #[doc = transport_doc!(close)]
     pub fn close(mut self) -> Result<Input> {
         self.receiver.retired.store(true, Ordering::SeqCst);
         let worker = self.worker.take().expect("live connection worker");
@@ -701,12 +770,14 @@ impl Drop for InputConnection {
 }
 
 impl OutputConnection {
+    #[doc = transport_doc!(worker_diagnostics)]
     pub fn worker_diagnostics(&self) -> WorkerDiagnostics {
         WorkerDiagnostics {
             failure: Arc::clone(&self.failure),
         }
     }
 
+    #[doc = transport_doc!(worker_failure)]
     pub fn worker_failure(&self) -> Option<Error> {
         self.failure
             .error
@@ -789,6 +860,7 @@ impl OutputConnection {
         };
         self.worker.call(move |native| native.send(&owned))
     }
+    #[doc = transport_doc!(close)]
     pub fn close(self) -> Result<Output> {
         self.worker.call(|native| {
             native.close_output()?;

@@ -7,6 +7,7 @@ use pyo3::exceptions::{PyTimeoutError, PyValueError};
 use pyo3::prelude::*;
 use std::path::PathBuf;
 use std::time::Duration;
+#[doc = archive_doc!(RecordingReport)]
 #[pyclass(frozen, module = "middy.archive")]
 struct RecordingReport {
     value: model::RecordingReport,
@@ -14,6 +15,7 @@ struct RecordingReport {
 #[pymethods]
 impl RecordingReport {
     #[getter]
+    #[doc = archive_doc!(RecordingReport.pressure)]
     fn pressure(&self) -> Option<crate::metrics::Pressure> {
         self.value
             .pressure
@@ -21,22 +23,27 @@ impl RecordingReport {
             .map(|value| crate::metrics::Pressure { value })
     }
     #[getter]
+    #[doc = archive_doc!(RecordingReport.complete)]
     fn complete(&self) -> bool {
         self.value.complete
     }
     #[getter]
+    #[doc = archive_doc!(RecordingReport.gap_records)]
     fn gap_records(&self) -> u64 {
         self.value.gap_records
     }
     #[getter]
+    #[doc = archive_doc!(RecordingReport.records)]
     fn records(&self) -> u64 {
         self.value.records
     }
     #[getter]
+    #[doc = archive_doc!(RecordingReport.failure)]
     fn failure(&self) -> Option<&str> {
         self.value.failure.as_deref()
     }
 }
+#[doc = archive_doc!(Recorder)]
 #[pyclass(frozen, module = "middy.archive")]
 pub struct Recorder {
     pub value: model::Recorder,
@@ -113,13 +120,16 @@ impl Recorder {
         })
     }
     #[getter]
+    #[doc = archive_doc!(Recorder.records)]
     fn records(&self, py: Python<'_>) -> PyResult<Option<Vec<Py<PyAny>>>> {
         python_records(py, self.value.records())
     }
+    #[doc = archive_doc!(Recorder.take_records)]
     fn take_records(&self, py: Python<'_>) -> PyResult<Option<Vec<Py<PyAny>>>> {
         python_records(py, self.value.take_records())
     }
     #[getter]
+    #[doc = archive_doc!(Recorder.pressure)]
     fn pressure(&self) -> Option<crate::metrics::Pressure> {
         self.value
             .pressure()
@@ -140,6 +150,7 @@ impl Recorder {
             .record(&self.value, &item);
         Ok(())
     }
+    #[doc = archive_doc!(Recorder.record)]
     fn record(&self, record: &Bound<'_, PyAny>) -> PyResult<bool> {
         if let Ok(d) = record.extract::<PyRef<'_, crate::live::StreamDiagnostic>>() {
             if d.value.kind == middy::events::StreamDiagnosticKind::ClockChange {
@@ -168,14 +179,17 @@ impl Recorder {
         }
         Ok(self.value.record(r))
     }
+    #[doc = archive_doc!(Recorder.fail)]
     fn fail(&self, reason: String) {
         self.value.fail(reason);
     }
     #[getter]
+    #[doc = archive_doc!(Recorder.failure)]
     fn failure(&self) -> Option<String> {
         self.value.failure()
     }
     #[pyo3(signature=(*,timeout=Duration::from_secs(5)), text_signature="($self, *, timeout=5.0)")]
+    #[doc = archive_doc!(Recorder.stop)]
     fn stop(
         &self,
         py: Python<'_>,

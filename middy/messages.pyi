@@ -1,4 +1,9 @@
-"""Immutable values backed by the shared Rust MIDI toolkit."""
+"""Build immutable MIDI messages and timed sequences. Channel numbers run
+from 1 through 16. An output can supply a missing channel. A message's
+timestamp, port, stream and packet span describe its origin and do not
+affect its wire encoding, equality or hashing. Transposition and builders
+preserve that information. Assign a channel before encoding directly.
+"""
 
 from enum import Enum
 from typing import Literal, Self
@@ -7,11 +12,22 @@ from . import controls, events
 from .notes import Note
 
 class ControllerFamily(Enum):
+    """Choose the registered or assignable MIDI 2 controller namespace."""
+
     Registered = ...
     Assignable = ...
 
 class NoteOnOff:
-    """An attack and release separated by a duration, resolved during playback."""
+    """Play one note for a duration. Numeric durations and start offsets in
+    Python are always seconds. Beat durations use the output tempo.
+    Live input delivers separate attacks and releases.
+
+    >>> import middy as md
+
+    >>> note = md.NoteOnOff(0.5, "Db4")
+    >>> beat = md.NoteOnOff("1 beat", md.notes.Cs4)
+    >>> assert note.note == beat.note
+    """
     def __init__(
         self,
         duration: int | float | str,
@@ -22,47 +38,64 @@ class NoteOnOff:
         start: int | float | str | None = None,
     ) -> None: ...
     @property
-    def duration(self) -> int | float | str: ...
+    def duration(self) -> int | float | str:
+        """Length in seconds or explicitly specified beats."""
     @property
-    def start(self) -> int | float | str: ...
+    def start(self) -> int | float | str:
+        """Delay from the sequence or chord origin to the attack."""
     @property
-    def note(self) -> Note: ...
+    def note(self) -> Note:
+        """Pitch addressed by the message, with middle C at MIDI number 60."""
     @property
-    def velocity(self) -> int: ...
+    def velocity(self) -> int:
+        """Attack or release velocity in the message's native resolution."""
     @property
-    def channel(self) -> int | None: ...
+    def channel(self) -> int | None:
+        """MIDI channel from 1 to 16 when assigned."""
     def bend(self, at: int | float | str, semitones: float) -> NoteOnOff:
-        """Return a note with a pitch change relative to its attack."""
+        """Return a note with a pitch change in semitones at an offset from its
+        attack.
+        """
         ...
 
 class Chord:
-    """Notes whose start offsets share a common origin."""
+    """Play notes relative to a common start. Each note keeps its own offset
+    and duration.
+    """
     def __init__(self, *notes: NoteOnOff) -> None: ...
     @property
-    def notes(self) -> tuple[NoteOnOff, ...]: ...
+    def notes(self) -> tuple[NoteOnOff, ...]:
+        """Notes sharing this chord's time origin."""
 
 class Rest:
     """Advance playback by a duration without sending a message."""
     def __init__(self, duration: int | float | str) -> None: ...
     @property
-    def duration(self) -> int | float | str: ...
+    def duration(self) -> int | float | str:
+        """Length in seconds or explicitly specified beats."""
 
 class Message:
-    """Abstract native base. Direct construction is rejected."""
+    """Common interface for MIDI messages. Construct a concrete message such as
+    NoteOn. Messages compare by their musical content, ignoring provenance.
+    Use replace on a concrete message to copy it with changed fields.
+    """
     def transpose(self, semitones: int | str) -> Self:
-        """Shift note addresses and return other messages unchanged.
-
-        Raise ValueError if the resulting note is outside 0 through 127.
+        """Shift note addresses by semitones. Reject pitches outside MIDI numbers
+        0 through 127. Leave other messages unchanged.
         """
         ...
     @property
-    def timestamp(self) -> events.Timestamp | None: ...
+    def timestamp(self) -> events.Timestamp | None:
+        """Time of the event on its source clock, when known."""
     @property
-    def port(self) -> events.PortInfo | None: ...
+    def port(self) -> events.PortInfo | None:
+        """Description of the port that supplied this message, if known."""
     @property
-    def stream(self) -> str | None: ...
+    def stream(self) -> str | None:
+        """Identifier linking observations from the same source."""
     @property
-    def span(self) -> events.SourceSpan | None: ...
+    def span(self) -> events.SourceSpan | None:
+        """First and last packets contributing to the message."""
     def replace(
         self,
         *,
@@ -70,9 +103,13 @@ class Message:
         stream: str | None = ...,
         span: events.SourceSpan | None = ...,
         port: events.PortInfo | None = ...,
-    ) -> Self: ...
+    ) -> Self:
+        """Return a validated copy with the specified fields changed."""
 
 class NoteOn(Message):
+    """Start a note with an attack velocity. MIDI 1 receivers interpret
+    velocity zero as a release.
+    """
     def __init__(
         self,
         note: int | str | Note,
@@ -84,21 +121,31 @@ class NoteOn(Message):
         attribute_type: int | None = None,
         attribute_data: int | None = None,
     ) -> None: ...
-    def transpose(self, semitones: int | str) -> NoteOn: ...
+    def transpose(self, semitones: int | str) -> NoteOn:
+        """Shift note addresses by semitones. Reject pitches outside MIDI numbers
+        0 through 127. Leave other messages unchanged.
+        """
     @property
-    def version(self) -> Literal[1, 2]: ...
+    def version(self) -> Literal[1, 2]:
+        """MIDI protocol version, either 1 or 2."""
     @property
-    def group(self) -> int | None: ...
+    def group(self) -> int | None:
+        """UMP group from 1 to 16 when present. Ungrouped MIDI has no group."""
     @property
-    def attribute_type(self) -> int | None: ...
+    def attribute_type(self) -> int | None:
+        """MIDI 2 code specifying how to interpret the note attribute."""
     @property
-    def attribute_data(self) -> int | None: ...
+    def attribute_data(self) -> int | None:
+        """Sixteen bits of MIDI 2 note attribute data."""
     @property
-    def channel(self) -> int | None: ...
+    def channel(self) -> int | None:
+        """MIDI channel from 1 to 16 when assigned."""
     @property
-    def note(self) -> Note: ...
+    def note(self) -> Note:
+        """Pitch addressed by the message, with middle C at MIDI number 60."""
     @property
-    def velocity(self) -> int: ...
+    def velocity(self) -> int:
+        """Attack or release velocity in the message's native resolution."""
     def replace(
         self,
         *,
@@ -113,16 +160,20 @@ class NoteOn(Message):
         stream: str | None = ...,
         span: events.SourceSpan | None = ...,
         port: events.PortInfo | None = ...,
-    ) -> NoteOn: ...
+    ) -> NoteOn:
+        """Return a validated copy with the specified fields changed."""
 
 class SysEx(Message):
+    """Seven-bit System Exclusive data without the F0 and F7 framing bytes."""
     def __init__(
         self, data: bytes | bytearray | memoryview, *, group: int | None = None
     ) -> None: ...
     @property
-    def group(self) -> int | None: ...
+    def group(self) -> int | None:
+        """UMP group from 1 to 16 when present. Ungrouped MIDI has no group."""
     @property
-    def data(self) -> bytes: ...
+    def data(self) -> bytes:
+        """Payload bytes in transmission order."""
     def replace(
         self,
         data: bytes | bytearray | memoryview = ...,
@@ -132,9 +183,13 @@ class SysEx(Message):
         stream: str | None = ...,
         span: events.SourceSpan | None = ...,
         port: events.PortInfo | None = ...,
-    ) -> SysEx: ...
+    ) -> SysEx:
+        """Return a validated copy with the specified fields changed."""
 
 class NoteOff(Message):
+    """Release a note on its original channel, optionally specifying release
+    velocity.
+    """
     def __init__(
         self,
         note: int | str | Note,
@@ -146,21 +201,31 @@ class NoteOff(Message):
         attribute_type: int | None = None,
         attribute_data: int | None = None,
     ) -> None: ...
-    def transpose(self, semitones: int | str) -> NoteOff: ...
+    def transpose(self, semitones: int | str) -> NoteOff:
+        """Shift note addresses by semitones. Reject pitches outside MIDI numbers
+        0 through 127. Leave other messages unchanged.
+        """
     @property
-    def version(self) -> Literal[1, 2]: ...
+    def version(self) -> Literal[1, 2]:
+        """MIDI protocol version, either 1 or 2."""
     @property
-    def group(self) -> int | None: ...
+    def group(self) -> int | None:
+        """UMP group from 1 to 16 when present. Ungrouped MIDI has no group."""
     @property
-    def attribute_type(self) -> int | None: ...
+    def attribute_type(self) -> int | None:
+        """MIDI 2 code specifying how to interpret the note attribute."""
     @property
-    def attribute_data(self) -> int | None: ...
+    def attribute_data(self) -> int | None:
+        """Sixteen bits of MIDI 2 note attribute data."""
     @property
-    def channel(self) -> int | None: ...
+    def channel(self) -> int | None:
+        """MIDI channel from 1 to 16 when assigned."""
     @property
-    def note(self) -> Note: ...
+    def note(self) -> Note:
+        """Pitch addressed by the message, with middle C at MIDI number 60."""
     @property
-    def velocity(self) -> int: ...
+    def velocity(self) -> int:
+        """Attack or release velocity in the message's native resolution."""
     def replace(
         self,
         *,
@@ -175,9 +240,11 @@ class NoteOff(Message):
         stream: str | None = ...,
         span: events.SourceSpan | None = ...,
         port: events.PortInfo | None = ...,
-    ) -> NoteOff: ...
+    ) -> NoteOff:
+        """Return a validated copy with the specified fields changed."""
 
 class PolyPressure(Message):
+    """Change aftertouch for one note on a channel."""
     def __init__(
         self,
         note: int | str | Note,
@@ -188,15 +255,20 @@ class PolyPressure(Message):
         group: int | None = None,
     ) -> None: ...
     @property
-    def version(self) -> Literal[1, 2]: ...
+    def version(self) -> Literal[1, 2]:
+        """MIDI protocol version, either 1 or 2."""
     @property
-    def group(self) -> int | None: ...
+    def group(self) -> int | None:
+        """UMP group from 1 to 16 when present. Ungrouped MIDI has no group."""
     @property
-    def channel(self) -> int | None: ...
+    def channel(self) -> int | None:
+        """MIDI channel from 1 to 16 when assigned."""
     @property
-    def note(self) -> Note: ...
+    def note(self) -> Note:
+        """Pitch addressed by the message, with middle C at MIDI number 60."""
     @property
-    def pressure(self) -> int: ...
+    def pressure(self) -> int:
+        """Aftertouch value in the message's native resolution."""
     def replace(
         self,
         *,
@@ -209,9 +281,11 @@ class PolyPressure(Message):
         stream: str | None = ...,
         span: events.SourceSpan | None = ...,
         port: events.PortInfo | None = ...,
-    ) -> PolyPressure: ...
+    ) -> PolyPressure:
+        """Return a validated copy with the specified fields changed."""
 
 class ControlChange(Message):
+    """Set a numbered controller on one channel."""
     def __init__(
         self,
         controller: int,
@@ -223,17 +297,23 @@ class ControlChange(Message):
         resolution: Literal[7, 14, 32] | None = None,
     ) -> None: ...
     @property
-    def version(self) -> Literal[1, 2]: ...
+    def version(self) -> Literal[1, 2]:
+        """MIDI protocol version, either 1 or 2."""
     @property
-    def group(self) -> int | None: ...
+    def group(self) -> int | None:
+        """UMP group from 1 to 16 when present. Ungrouped MIDI has no group."""
     @property
-    def channel(self) -> int | None: ...
+    def channel(self) -> int | None:
+        """MIDI channel from 1 to 16 when assigned."""
     @property
-    def controller(self) -> int: ...
+    def controller(self) -> int:
+        """MIDI controller number."""
     @property
-    def value(self) -> int: ...
+    def value(self) -> int:
+        """Numeric payload in the message's native resolution."""
     @property
-    def resolution(self) -> Literal[7, 14, 32]: ...
+    def resolution(self) -> Literal[7, 14, 32]:
+        """Number of bits used to represent the value."""
     def replace(
         self,
         *,
@@ -247,9 +327,11 @@ class ControlChange(Message):
         stream: str | None = ...,
         span: events.SourceSpan | None = ...,
         port: events.PortInfo | None = ...,
-    ) -> ControlChange: ...
+    ) -> ControlChange:
+        """Return a validated copy with the specified fields changed."""
 
 class ProgramChange(Message):
+    """Select a program, optionally specifying the bank."""
     def __init__(
         self,
         program: int,
@@ -261,17 +343,23 @@ class ProgramChange(Message):
         bank_lsb: int | None = None,
     ) -> None: ...
     @property
-    def version(self) -> Literal[1, 2]: ...
+    def version(self) -> Literal[1, 2]:
+        """MIDI protocol version, either 1 or 2."""
     @property
-    def group(self) -> int | None: ...
+    def group(self) -> int | None:
+        """UMP group from 1 to 16 when present. Ungrouped MIDI has no group."""
     @property
-    def bank_msb(self) -> int | None: ...
+    def bank_msb(self) -> int | None:
+        """Most significant seven bits of the bank selection."""
     @property
-    def bank_lsb(self) -> int | None: ...
+    def bank_lsb(self) -> int | None:
+        """Least significant seven bits of the bank selection."""
     @property
-    def channel(self) -> int | None: ...
+    def channel(self) -> int | None:
+        """MIDI channel from 1 to 16 when assigned."""
     @property
-    def program(self) -> int: ...
+    def program(self) -> int:
+        """Zero-based program number from 0 to 127."""
     def replace(
         self,
         *,
@@ -285,9 +373,11 @@ class ProgramChange(Message):
         stream: str | None = ...,
         span: events.SourceSpan | None = ...,
         port: events.PortInfo | None = ...,
-    ) -> ProgramChange: ...
+    ) -> ProgramChange:
+        """Return a validated copy with the specified fields changed."""
 
 class ChannelPressure(Message):
+    """Set aftertouch for the whole channel."""
     def __init__(
         self,
         pressure: int | None = None,
@@ -297,13 +387,17 @@ class ChannelPressure(Message):
         group: int | None = None,
     ) -> None: ...
     @property
-    def version(self) -> Literal[1, 2]: ...
+    def version(self) -> Literal[1, 2]:
+        """MIDI protocol version, either 1 or 2."""
     @property
-    def group(self) -> int | None: ...
+    def group(self) -> int | None:
+        """UMP group from 1 to 16 when present. Ungrouped MIDI has no group."""
     @property
-    def channel(self) -> int | None: ...
+    def channel(self) -> int | None:
+        """MIDI channel from 1 to 16 when assigned."""
     @property
-    def pressure(self) -> int: ...
+    def pressure(self) -> int:
+        """Aftertouch value in the message's native resolution."""
     def replace(
         self,
         *,
@@ -315,9 +409,13 @@ class ChannelPressure(Message):
         stream: str | None = ...,
         span: events.SourceSpan | None = ...,
         port: events.PortInfo | None = ...,
-    ) -> ChannelPressure: ...
+    ) -> ChannelPressure:
+        """Return a validated copy with the specified fields changed."""
 
 class PitchBend(Message):
+    """Move pitch relative to the channel's current tuning. The receiver sets
+    the bend range.
+    """
     def __init__(
         self,
         value: int | None = None,
@@ -327,13 +425,17 @@ class PitchBend(Message):
         group: int | None = None,
     ) -> None: ...
     @property
-    def version(self) -> Literal[1, 2]: ...
+    def version(self) -> Literal[1, 2]:
+        """MIDI protocol version, either 1 or 2."""
     @property
-    def group(self) -> int | None: ...
+    def group(self) -> int | None:
+        """UMP group from 1 to 16 when present. Ungrouped MIDI has no group."""
     @property
-    def channel(self) -> int | None: ...
+    def channel(self) -> int | None:
+        """MIDI channel from 1 to 16 when assigned."""
     @property
-    def value(self) -> int: ...
+    def value(self) -> int:
+        """Numeric payload in the message's native resolution."""
     def replace(
         self,
         *,
@@ -345,18 +447,23 @@ class PitchBend(Message):
         stream: str | None = ...,
         span: events.SourceSpan | None = ...,
         port: events.PortInfo | None = ...,
-    ) -> PitchBend: ...
+    ) -> PitchBend:
+        """Return a validated copy with the specified fields changed."""
 
 class QuarterFrame(Message):
+    """Carry one of eight pieces of a MIDI Time Code position."""
     def __init__(
         self, message_type: int, value: int, *, group: int | None = None
     ) -> None: ...
     @property
-    def group(self) -> int | None: ...
+    def group(self) -> int | None:
+        """UMP group from 1 to 16 when present. Ungrouped MIDI has no group."""
     @property
-    def message_type(self) -> int: ...
+    def message_type(self) -> int:
+        """Quarter-frame piece number from 0 to 7."""
     @property
-    def value(self) -> int: ...
+    def value(self) -> int:
+        """Numeric payload in the message's native resolution."""
     def replace(
         self,
         message_type: int = ...,
@@ -367,14 +474,18 @@ class QuarterFrame(Message):
         stream: str | None = ...,
         span: events.SourceSpan | None = ...,
         port: events.PortInfo | None = ...,
-    ) -> QuarterFrame: ...
+    ) -> QuarterFrame:
+        """Return a validated copy with the specified fields changed."""
 
 class SongPosition(Message):
+    """Set the playback position in units of six MIDI clocks."""
     def __init__(self, position: int, *, group: int | None = None) -> None: ...
     @property
-    def group(self) -> int | None: ...
+    def group(self) -> int | None:
+        """UMP group from 1 to 16 when present. Ungrouped MIDI has no group."""
     @property
-    def position(self) -> int: ...
+    def position(self) -> int:
+        """Number of six-clock units since the start of the song."""
     def replace(
         self,
         position: int = ...,
@@ -384,14 +495,18 @@ class SongPosition(Message):
         stream: str | None = ...,
         span: events.SourceSpan | None = ...,
         port: events.PortInfo | None = ...,
-    ) -> SongPosition: ...
+    ) -> SongPosition:
+        """Return a validated copy with the specified fields changed."""
 
 class SongSelect(Message):
+    """Select a song by its seven-bit number."""
     def __init__(self, song: int, *, group: int | None = None) -> None: ...
     @property
-    def group(self) -> int | None: ...
+    def group(self) -> int | None:
+        """UMP group from 1 to 16 when present. Ungrouped MIDI has no group."""
     @property
-    def song(self) -> int: ...
+    def song(self) -> int:
+        """Song number from 0 to 127."""
     def replace(
         self,
         song: int = ...,
@@ -401,12 +516,15 @@ class SongSelect(Message):
         stream: str | None = ...,
         span: events.SourceSpan | None = ...,
         port: events.PortInfo | None = ...,
-    ) -> SongSelect: ...
+    ) -> SongSelect:
+        """Return a validated copy with the specified fields changed."""
 
 class TuneRequest(Message):
+    """Ask the receiving instrument to tune its oscillators."""
     def __init__(self, *, group: int | None = None) -> None: ...
     @property
-    def group(self) -> int | None: ...
+    def group(self) -> int | None:
+        """UMP group from 1 to 16 when present. Ungrouped MIDI has no group."""
     def replace(
         self,
         *,
@@ -415,12 +533,15 @@ class TuneRequest(Message):
         stream: str | None = ...,
         span: events.SourceSpan | None = ...,
         port: events.PortInfo | None = ...,
-    ) -> TuneRequest: ...
+    ) -> TuneRequest:
+        """Return a validated copy with the specified fields changed."""
 
 class TimingClock(Message):
+    """Advance the MIDI clock by one twenty-fourth of a quarter note."""
     def __init__(self, *, group: int | None = None) -> None: ...
     @property
-    def group(self) -> int | None: ...
+    def group(self) -> int | None:
+        """UMP group from 1 to 16 when present. Ungrouped MIDI has no group."""
     def replace(
         self,
         *,
@@ -429,12 +550,15 @@ class TimingClock(Message):
         stream: str | None = ...,
         span: events.SourceSpan | None = ...,
         port: events.PortInfo | None = ...,
-    ) -> TimingClock: ...
+    ) -> TimingClock:
+        """Return a validated copy with the specified fields changed."""
 
 class Start(Message):
+    """Start playback from the beginning."""
     def __init__(self, *, group: int | None = None) -> None: ...
     @property
-    def group(self) -> int | None: ...
+    def group(self) -> int | None:
+        """UMP group from 1 to 16 when present. Ungrouped MIDI has no group."""
     def replace(
         self,
         *,
@@ -443,12 +567,15 @@ class Start(Message):
         stream: str | None = ...,
         span: events.SourceSpan | None = ...,
         port: events.PortInfo | None = ...,
-    ) -> Start: ...
+    ) -> Start:
+        """Return a validated copy with the specified fields changed."""
 
 class Continue(Message):
+    """Resume playback at the current song position."""
     def __init__(self, *, group: int | None = None) -> None: ...
     @property
-    def group(self) -> int | None: ...
+    def group(self) -> int | None:
+        """UMP group from 1 to 16 when present. Ungrouped MIDI has no group."""
     def replace(
         self,
         *,
@@ -457,12 +584,15 @@ class Continue(Message):
         stream: str | None = ...,
         span: events.SourceSpan | None = ...,
         port: events.PortInfo | None = ...,
-    ) -> Continue: ...
+    ) -> Continue:
+        """Return a validated copy with the specified fields changed."""
 
 class Stop(Message):
+    """Stop playback while retaining the current song position."""
     def __init__(self, *, group: int | None = None) -> None: ...
     @property
-    def group(self) -> int | None: ...
+    def group(self) -> int | None:
+        """UMP group from 1 to 16 when present. Ungrouped MIDI has no group."""
     def replace(
         self,
         *,
@@ -471,12 +601,15 @@ class Stop(Message):
         stream: str | None = ...,
         span: events.SourceSpan | None = ...,
         port: events.PortInfo | None = ...,
-    ) -> Stop: ...
+    ) -> Stop:
+        """Return a validated copy with the specified fields changed."""
 
 class ActiveSensing(Message):
+    """Signal that the MIDI connection is still active."""
     def __init__(self, *, group: int | None = None) -> None: ...
     @property
-    def group(self) -> int | None: ...
+    def group(self) -> int | None:
+        """UMP group from 1 to 16 when present. Ungrouped MIDI has no group."""
     def replace(
         self,
         *,
@@ -485,12 +618,15 @@ class ActiveSensing(Message):
         stream: str | None = ...,
         span: events.SourceSpan | None = ...,
         port: events.PortInfo | None = ...,
-    ) -> ActiveSensing: ...
+    ) -> ActiveSensing:
+        """Return a validated copy with the specified fields changed."""
 
 class SystemReset(Message):
+    """Ask the receiver to return to its initial state."""
     def __init__(self, *, group: int | None = None) -> None: ...
     @property
-    def group(self) -> int | None: ...
+    def group(self) -> int | None:
+        """UMP group from 1 to 16 when present. Ungrouped MIDI has no group."""
     def replace(
         self,
         *,
@@ -499,9 +635,11 @@ class SystemReset(Message):
         stream: str | None = ...,
         span: events.SourceSpan | None = ...,
         port: events.PortInfo | None = ...,
-    ) -> SystemReset: ...
+    ) -> SystemReset:
+        """Return a validated copy with the specified fields changed."""
 
 class ParameterSet(Message):
+    """Select a registered or nonregistered parameter and set its value."""
     def __init__(
         self,
         parameter: int,
@@ -513,17 +651,23 @@ class ParameterSet(Message):
         group: int | None = None,
     ) -> None: ...
     @property
-    def channel(self) -> int | None: ...
+    def channel(self) -> int | None:
+        """MIDI channel from 1 to 16 when assigned."""
     @property
-    def parameter(self) -> int: ...
+    def parameter(self) -> int:
+        """Parameter number within the selected family."""
     @property
-    def value(self) -> int: ...
+    def value(self) -> int:
+        """Numeric payload in the message's native resolution."""
     @property
-    def resolution(self) -> int: ...
+    def resolution(self) -> int:
+        """Number of bits used to represent the value."""
     @property
-    def family(self) -> controls.ParameterFamily: ...
+    def family(self) -> controls.ParameterFamily:
+        """Namespace in which to interpret the parameter or controller."""
     @property
-    def group(self) -> int | None: ...
+    def group(self) -> int | None:
+        """UMP group from 1 to 16 when present. Ungrouped MIDI has no group."""
     def replace(
         self,
         *,
@@ -537,9 +681,11 @@ class ParameterSet(Message):
         stream: str | None = ...,
         span: events.SourceSpan | None = ...,
         port: events.PortInfo | None = ...,
-    ) -> ParameterSet: ...
+    ) -> ParameterSet:
+        """Return a validated copy with the specified fields changed."""
 
 class ParameterStep(Message):
+    """Select a parameter and request an increment or decrement."""
     def __init__(
         self,
         parameter: int,
@@ -550,15 +696,20 @@ class ParameterStep(Message):
         group: int | None = None,
     ) -> None: ...
     @property
-    def parameter(self) -> int: ...
+    def parameter(self) -> int:
+        """Parameter number within the selected family."""
     @property
-    def direction(self) -> controls.StepDirection: ...
+    def direction(self) -> controls.StepDirection:
+        """Whether to increment or decrement the selected parameter."""
     @property
-    def channel(self) -> int | None: ...
+    def channel(self) -> int | None:
+        """MIDI channel from 1 to 16 when assigned."""
     @property
-    def family(self) -> controls.ParameterFamily: ...
+    def family(self) -> controls.ParameterFamily:
+        """Namespace in which to interpret the parameter or controller."""
     @property
-    def group(self) -> int | None: ...
+    def group(self) -> int | None:
+        """UMP group from 1 to 16 when present. Ungrouped MIDI has no group."""
     def replace(
         self,
         *,
@@ -571,11 +722,14 @@ class ParameterStep(Message):
         stream: str | None = ...,
         span: events.SourceSpan | None = ...,
         port: events.PortInfo | None = ...,
-    ) -> ParameterStep: ...
+    ) -> ParameterStep:
+        """Return a validated copy with the specified fields changed."""
 
 class PerNoteController(Message):
+    """Set a MIDI 2 controller for one note."""
     @property
-    def version(self) -> Literal[2]: ...
+    def version(self) -> Literal[2]:
+        """MIDI protocol version, either 1 or 2."""
     def __init__(
         self,
         *,
@@ -587,38 +741,54 @@ class PerNoteController(Message):
         family: ControllerFamily = ControllerFamily.Registered,
     ) -> None: ...
     @property
-    def group(self) -> int: ...
+    def group(self) -> int:
+        """UMP group from 1 to 16 when present. Ungrouped MIDI has no group."""
     @property
-    def channel(self) -> int: ...
+    def channel(self) -> int:
+        """MIDI channel from 1 to 16 when assigned."""
     @property
-    def note(self) -> Note: ...
+    def note(self) -> Note:
+        """Pitch addressed by the message, with middle C at MIDI number 60."""
     @property
-    def controller(self) -> int: ...
+    def controller(self) -> int:
+        """MIDI controller number."""
     @property
-    def value(self) -> int: ...
+    def value(self) -> int:
+        """Numeric payload in the message's native resolution."""
     @property
-    def family(self) -> ControllerFamily: ...
-    def replace(self, **changes: object) -> PerNoteController: ...
+    def family(self) -> ControllerFamily:
+        """Namespace in which to interpret the parameter or controller."""
+    def replace(self, **changes: object) -> PerNoteController:
+        """Return a validated copy with the specified fields changed."""
 
 class PerNoteManagement(Message):
+    """Detach or reset MIDI 2 per-note controllers."""
     @property
-    def version(self) -> Literal[2]: ...
+    def version(self) -> Literal[2]:
+        """MIDI protocol version, either 1 or 2."""
     def __init__(
         self, *, group: int, channel: int, note: int | str | Note, flags: int
     ) -> None: ...
     @property
-    def group(self) -> int: ...
+    def group(self) -> int:
+        """UMP group from 1 to 16 when present. Ungrouped MIDI has no group."""
     @property
-    def channel(self) -> int: ...
+    def channel(self) -> int:
+        """MIDI channel from 1 to 16 when assigned."""
     @property
-    def note(self) -> Note: ...
+    def note(self) -> Note:
+        """Pitch addressed by the message, with middle C at MIDI number 60."""
     @property
-    def flags(self) -> int: ...
-    def replace(self, **changes: object) -> PerNoteManagement: ...
+    def flags(self) -> int:
+        """Per-note controller reset and detach bits."""
+    def replace(self, **changes: object) -> PerNoteManagement:
+        """Return a validated copy with the specified fields changed."""
 
 class ParameterController(Message):
+    """Set a MIDI 2 registered or assignable controller to an absolute value."""
     @property
-    def version(self) -> Literal[2]: ...
+    def version(self) -> Literal[2]:
+        """MIDI protocol version, either 1 or 2."""
     def __init__(
         self,
         *,
@@ -630,22 +800,31 @@ class ParameterController(Message):
         family: ControllerFamily = ControllerFamily.Registered,
     ) -> None: ...
     @property
-    def group(self) -> int: ...
+    def group(self) -> int:
+        """UMP group from 1 to 16 when present. Ungrouped MIDI has no group."""
     @property
-    def channel(self) -> int: ...
+    def channel(self) -> int:
+        """MIDI channel from 1 to 16 when assigned."""
     @property
-    def bank(self) -> int: ...
+    def bank(self) -> int:
+        """Bank containing the addressed controller."""
     @property
-    def index(self) -> int: ...
+    def index(self) -> int:
+        """Controller index within its bank."""
     @property
-    def value(self) -> int: ...
+    def value(self) -> int:
+        """Numeric payload in the message's native resolution."""
     @property
-    def family(self) -> ControllerFamily: ...
-    def replace(self, **changes: object) -> ParameterController: ...
+    def family(self) -> ControllerFamily:
+        """Namespace in which to interpret the parameter or controller."""
+    def replace(self, **changes: object) -> ParameterController:
+        """Return a validated copy with the specified fields changed."""
 
 class RelativeParameterController(Message):
+    """Apply a signed change to a MIDI 2 controller."""
     @property
-    def version(self) -> Literal[2]: ...
+    def version(self) -> Literal[2]:
+        """MIDI protocol version, either 1 or 2."""
     def __init__(
         self,
         *,
@@ -657,31 +836,45 @@ class RelativeParameterController(Message):
         family: ControllerFamily = ControllerFamily.Registered,
     ) -> None: ...
     @property
-    def group(self) -> int: ...
+    def group(self) -> int:
+        """UMP group from 1 to 16 when present. Ungrouped MIDI has no group."""
     @property
-    def channel(self) -> int: ...
+    def channel(self) -> int:
+        """MIDI channel from 1 to 16 when assigned."""
     @property
-    def bank(self) -> int: ...
+    def bank(self) -> int:
+        """Bank containing the addressed controller."""
     @property
-    def index(self) -> int: ...
+    def index(self) -> int:
+        """Controller index within its bank."""
     @property
-    def value(self) -> int: ...
+    def value(self) -> int:
+        """Numeric payload in the message's native resolution."""
     @property
-    def family(self) -> ControllerFamily: ...
-    def replace(self, **changes: object) -> RelativeParameterController: ...
+    def family(self) -> ControllerFamily:
+        """Namespace in which to interpret the parameter or controller."""
+    def replace(self, **changes: object) -> RelativeParameterController:
+        """Return a validated copy with the specified fields changed."""
 
 class PerNotePitchBend(Message):
+    """Bend one MIDI 2 note independently of other notes on its channel."""
     @property
-    def version(self) -> Literal[2]: ...
+    def version(self) -> Literal[2]:
+        """MIDI protocol version, either 1 or 2."""
     def __init__(
         self, *, group: int, channel: int, note: int | str | Note, value: int
     ) -> None: ...
     @property
-    def group(self) -> int: ...
+    def group(self) -> int:
+        """UMP group from 1 to 16 when present. Ungrouped MIDI has no group."""
     @property
-    def channel(self) -> int: ...
+    def channel(self) -> int:
+        """MIDI channel from 1 to 16 when assigned."""
     @property
-    def note(self) -> Note: ...
+    def note(self) -> Note:
+        """Pitch addressed by the message, with middle C at MIDI number 60."""
     @property
-    def value(self) -> int: ...
-    def replace(self, **changes: object) -> PerNotePitchBend: ...
+    def value(self) -> int:
+        """Numeric payload in the message's native resolution."""
+    def replace(self, **changes: object) -> PerNotePitchBend:
+        """Return a validated copy with the specified fields changed."""

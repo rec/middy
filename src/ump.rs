@@ -41,6 +41,7 @@ macro_rules! value_methods_impl {
             fn __hash__(&self)->u64{hash(&self.value)}
             fn __repr__(slf:PyRef<'_,Self>)->PyResult<String>{let py=slf.py();render(slf.into_pyobject(py)?.as_any(),stringify!($name),&[$(stringify!($field)),*])}
             #[pyo3(signature=(**changes))]
+            #[doc = fields_doc!(replace)]
             fn replace<'py>(slf:PyRef<'py,Self>,changes:Option<&Bound<'py,PyDict>>)->PyResult<Bound<'py,PyAny>>{let py=slf.py();replacement(slf.into_pyobject(py)?.as_any(),&[$(stringify!($field)),*],changes)}
             #[classattr]fn __match_args__(py:Python<'_>)->PyResult<Bound<'_,PyTuple>>{let fields:&[&str]=&[$(stringify!($field)),*];PyTuple::new(py,fields)}
         }
@@ -48,16 +49,17 @@ macro_rules! value_methods_impl {
 }
 macro_rules! scalar {
     (Noop [$first:expr,$second:expr] {}; $($name:ident [$a:expr,$b:expr] {$($field:ident:$ty:ty = $lo:literal ..= $hi:literal => [$word:literal,$shift:literal,$mask:literal,$bias:literal]),*};)*)=>{
+        #[doc = ump_doc!(Noop)]
         #[pyclass(frozen,extends=Message,module="middy.ump")]
         struct Noop {value:model::Noop}
         value_methods!(Noop;;{#[new]fn new()->crate::messages::MessageInitializer<Self>{crate::messages::MessageInitializer(Self{value:model::Noop::new().expect("constant Noop")})}});
-        $(#[pyclass(frozen,extends=Message,module="middy.ump")]
+        $(#[doc = ump_doc!($name)] #[pyclass(frozen,extends=Message,module="middy.ump")]
         struct $name{value:model::$name}
         value_methods!($name;$($field),*;{
             #[new]#[pyo3(signature=(*,$($field),*))]
             #[allow(clippy::too_many_arguments)]
             fn new($($field:&Bound<'_,PyAny>),*)->PyResult<crate::messages::MessageInitializer<Self>>{Ok(crate::messages::MessageInitializer(Self{value:model::$name::new($(integer($field,stringify!($field))?),*).map_err(error)?}))}
-            $(#[getter]fn $field(&self)->$ty{self.value.$field()})*
+            $(#[getter]#[doc = ump_doc!($name.$field)] fn $field(&self)->$ty{self.value.$field()})*
             #[classattr]fn __annotations__(py:Python<'_>)->PyResult<Bound<'_,PyDict>>{let d=PyDict::new(py);$(d.set_item(stringify!($field),py.get_type::<PyInt>())?;)*Ok(d)}
         });)*
         pub(crate) fn extract(value:&Bound<'_,PyAny>)->PyResult<model::PacketValue>{
@@ -92,6 +94,7 @@ macro_rules! scalar {
     };
 }
 scalar_values!(scalar);
+#[doc = ump_doc!(SysEx7Packet)]
 #[pyclass(frozen,extends=Message,module="middy.ump")]
 struct SysEx7Packet {
     value: model::SysEx7Packet,
@@ -99,9 +102,10 @@ struct SysEx7Packet {
 value_methods!(SysEx7Packet;group,format,data;{
     #[new]#[pyo3(signature=(*,group,format,data))]
     fn new(py:Python<'_>,group:&Bound<'_,PyAny>,format:&Bound<'_,PyAny>,data:&Bound<'_,PyAny>)->PyResult<crate::messages::MessageInitializer<Self>>{Ok(crate::messages::MessageInitializer(Self{value:model::SysEx7Packet::new(int(group)?,int(format)?,buffer(py,data,6)?).map_err(error)?}))}
-    #[getter]fn group(&self)->u8{self.value.group()}#[getter]fn format(&self)->u8{self.value.format()}
-    #[getter]fn data<'py>(&self,py:Python<'py>)->Bound<'py,PyBytes>{PyBytes::new(py,self.value.data())}
+    #[getter]#[doc = ump_doc!(SysEx7Packet.group)] fn group(&self)->u8{self.value.group()}#[getter]#[doc = ump_doc!(SysEx7Packet.format)] fn format(&self)->u8{self.value.format()}
+    #[getter]#[doc = ump_doc!(SysEx7Packet.data)] fn data<'py>(&self,py:Python<'py>)->Bound<'py,PyBytes>{PyBytes::new(py,self.value.data())}
 });
+#[doc = ump_doc!(SysEx8Packet)]
 #[pyclass(frozen,extends=Message,module="middy.ump")]
 struct SysEx8Packet {
     value: model::SysEx8Packet,
@@ -109,9 +113,10 @@ struct SysEx8Packet {
 value_methods!(SysEx8Packet;group,format,stream_id,data,aborted;{
     #[new]#[pyo3(signature=(*,group,format,stream_id,data,aborted=false))]
     fn new(py:Python<'_>,group:&Bound<'_,PyAny>,format:&Bound<'_,PyAny>,stream_id:&Bound<'_,PyAny>,data:&Bound<'_,PyAny>,#[pyo3(from_py_with=boolean)] aborted:bool)->PyResult<crate::messages::MessageInitializer<Self>>{Ok(crate::messages::MessageInitializer(Self{value:model::SysEx8Packet::new(int(group)?,int(format)?,int(stream_id)?,buffer(py,data,13)?,aborted).map_err(error)?}))}
-    #[getter]fn group(&self)->u8{self.value.group()}#[getter]fn format(&self)->u8{self.value.format()}#[getter]fn stream_id(&self)->u8{self.value.stream_id()}#[getter]fn aborted(&self)->bool{self.value.aborted()}
-    #[getter]fn data<'py>(&self,py:Python<'py>)->Bound<'py,PyBytes>{PyBytes::new(py,self.value.data())}
+    #[getter]#[doc = ump_doc!(SysEx8Packet.group)] fn group(&self)->u8{self.value.group()}#[getter]#[doc = ump_doc!(SysEx8Packet.format)] fn format(&self)->u8{self.value.format()}#[getter]#[doc = ump_doc!(SysEx8Packet.stream_id)] fn stream_id(&self)->u8{self.value.stream_id()}#[getter]#[doc = ump_doc!(SysEx8Packet.aborted)] fn aborted(&self)->bool{self.value.aborted()}
+    #[getter]#[doc = ump_doc!(SysEx8Packet.data)] fn data<'py>(&self,py:Python<'py>)->Bound<'py,PyBytes>{PyBytes::new(py,self.value.data())}
 });
+#[doc = ump_doc!(MixedDataSet)]
 #[pyclass(frozen,extends=Message,module="middy.ump")]
 struct MixedDataSet {
     value: model::MixedDataSet,
@@ -119,9 +124,10 @@ struct MixedDataSet {
 value_methods!(MixedDataSet;group,header,mds_id,data;{
     #[new]#[pyo3(signature=(*,group,header,mds_id,data))]
     fn new(py:Python<'_>,group:&Bound<'_,PyAny>,header:&Bound<'_,PyAny>,mds_id:&Bound<'_,PyAny>,data:&Bound<'_,PyAny>)->PyResult<crate::messages::MessageInitializer<Self>>{Ok(crate::messages::MessageInitializer(Self{value:model::MixedDataSet::new(int(group)?,boolean(header)?,int(mds_id)?,buffer(py,data,14)?).map_err(error)?}))}
-    #[getter]fn group(&self)->u8{self.value.group()}#[getter]fn header(&self)->bool{self.value.header()}#[getter]fn mds_id(&self)->u8{self.value.mds_id()}
-    #[getter]fn data<'py>(&self,py:Python<'py>)->Bound<'py,PyBytes>{PyBytes::new(py,self.value.data())}
+    #[getter]#[doc = ump_doc!(MixedDataSet.group)] fn group(&self)->u8{self.value.group()}#[getter]#[doc = ump_doc!(MixedDataSet.header)] fn header(&self)->bool{self.value.header()}#[getter]#[doc = ump_doc!(MixedDataSet.mds_id)] fn mds_id(&self)->u8{self.value.mds_id()}
+    #[getter]#[doc = ump_doc!(MixedDataSet.data)] fn data<'py>(&self,py:Python<'py>)->Bound<'py,PyBytes>{PyBytes::new(py,self.value.data())}
 });
+#[doc = ump_doc!(FlexData)]
 #[pyclass(frozen,extends=Message,module="middy.ump")]
 struct FlexData {
     value: model::FlexData,
@@ -129,9 +135,10 @@ struct FlexData {
 value_methods!(FlexData;group,format,channel,status_bank,status,data;{
     #[new]#[pyo3(signature=(*,group,format,channel,status_bank,status,data))]
     fn new(group:&Bound<'_,PyAny>,format:&Bound<'_,PyAny>,channel:&Bound<'_,PyAny>,status_bank:&Bound<'_,PyAny>,status:&Bound<'_,PyAny>,data:&Bound<'_,PyAny>)->PyResult<crate::messages::MessageInitializer<Self>>{Ok(crate::messages::MessageInitializer(Self{value:model::FlexData::new(int(group)?,int(format)?,optional_int(channel)?,int(status_bank)?,int(status)?,words(data,3)?).map_err(error)?}))}
-    #[getter]fn group(&self)->u8{self.value.group()}#[getter]fn format(&self)->u8{self.value.format()}#[getter]fn channel(&self)->Option<u8>{self.value.channel()}#[getter]fn status_bank(&self)->u8{self.value.status_bank()}#[getter]fn status(&self)->u8{self.value.status()}
-    #[getter]fn data<'py>(&self,py:Python<'py>)->PyResult<Bound<'py,PyTuple>>{tuple(py,self.value.data())}
+    #[getter]#[doc = ump_doc!(FlexData.group)] fn group(&self)->u8{self.value.group()}#[getter]#[doc = ump_doc!(FlexData.format)] fn format(&self)->u8{self.value.format()}#[getter]#[doc = ump_doc!(FlexData.channel)] fn channel(&self)->Option<u8>{self.value.channel()}#[getter]#[doc = ump_doc!(FlexData.status_bank)] fn status_bank(&self)->u8{self.value.status_bank()}#[getter]#[doc = ump_doc!(FlexData.status)] fn status(&self)->u8{self.value.status()}
+    #[getter]#[doc = ump_doc!(FlexData.data)] fn data<'py>(&self,py:Python<'py>)->PyResult<Bound<'py,PyTuple>>{tuple(py,self.value.data())}
 });
+#[doc = ump_doc!(StreamMessage)]
 #[pyclass(frozen,extends=Message,module="middy.ump")]
 struct StreamMessage {
     value: model::StreamMessage,
@@ -139,9 +146,10 @@ struct StreamMessage {
 value_methods!(StreamMessage;format,status,data;{
     #[new]#[pyo3(signature=(*,format,status,data))]
     fn new(py:Python<'_>,format:&Bound<'_,PyAny>,status:&Bound<'_,PyAny>,data:&Bound<'_,PyAny>)->PyResult<crate::messages::MessageInitializer<Self>>{Ok(crate::messages::MessageInitializer(Self{value:model::StreamMessage::new(int(format)?,int(status)?,buffer(py,data,14)?).map_err(error)?}))}
-    #[getter]fn format(&self)->u8{self.value.format()}#[getter]fn status(&self)->u16{self.value.status()}
-    #[getter]fn data<'py>(&self,py:Python<'py>)->Bound<'py,PyBytes>{PyBytes::new(py,self.value.data())}
+    #[getter]#[doc = ump_doc!(StreamMessage.format)] fn format(&self)->u8{self.value.format()}#[getter]#[doc = ump_doc!(StreamMessage.status)] fn status(&self)->u16{self.value.status()}
+    #[getter]#[doc = ump_doc!(StreamMessage.data)] fn data<'py>(&self,py:Python<'py>)->Bound<'py,PyBytes>{PyBytes::new(py,self.value.data())}
 });
+#[doc = ump_doc!(OpaquePacket)]
 #[pyclass(frozen,extends=Message,module="middy.ump")]
 struct OpaquePacket {
     value: model::OpaquePacket,
@@ -149,7 +157,7 @@ struct OpaquePacket {
 value_methods!(OpaquePacket;words;{
     #[new]#[pyo3(signature=(*,words))]
     fn new(words:&Bound<'_,PyAny>)->PyResult<crate::messages::MessageInitializer<Self>>{Ok(crate::messages::MessageInitializer(Self{value:model::OpaquePacket::new(self::words(words,4)?).map_err(error)?}))}
-    #[getter]fn words<'py>(&self,py:Python<'py>)->PyResult<Bound<'py,PyTuple>>{tuple(py,self.value.words())}
+    #[getter]#[doc = ump_doc!(OpaquePacket.words)] fn words<'py>(&self,py:Python<'py>)->PyResult<Bound<'py,PyTuple>>{tuple(py,self.value.words())}
 });
 fn extract_packet(value: &Bound<'_, PyAny>) -> PyResult<model::PacketValue> {
     if let Ok(v) = value.extract::<PyRef<'_, SysEx7Packet>>() {
@@ -173,6 +181,7 @@ fn extract_packet(value: &Bound<'_, PyAny>) -> PyResult<model::PacketValue> {
     Err(PyTypeError::new_err("expected a middy.ump message"))
 }
 #[pyfunction]
+#[doc = ump_doc!(encode)]
 fn encode<'py>(py: Python<'py>, message: &Bound<'_, PyAny>) -> PyResult<Bound<'py, PyTuple>> {
     tuple(
         py,
@@ -181,6 +190,7 @@ fn encode<'py>(py: Python<'py>, message: &Bound<'_, PyAny>) -> PyResult<Bound<'p
 }
 #[pyfunction]
 #[pyo3(signature=(words,*,preserve_unknown=false))]
+#[doc = ump_doc!(decode)]
 fn decode(
     py: Python<'_>,
     words: &Bound<'_, PyAny>,
@@ -193,6 +203,7 @@ fn decode(
 }
 #[pyfunction]
 #[pyo3(signature=(data,*,byteorder))]
+#[doc = ump_doc!(bytes_to_words)]
 fn bytes_to_words<'py>(
     py: Python<'py>,
     data: &Bound<'_, PyAny>,
@@ -206,6 +217,7 @@ fn bytes_to_words<'py>(
 }
 #[pyfunction]
 #[pyo3(signature=(words,*,byteorder))]
+#[doc = ump_doc!(words_to_bytes)]
 fn words_to_bytes<'py>(
     py: Python<'py>,
     words: &Bound<'_, PyAny>,
@@ -218,6 +230,7 @@ fn words_to_bytes<'py>(
 }
 #[pyfunction]
 #[pyo3(signature=(message,*,payload_limit=model::DEFAULT_SYSEX_PAYLOAD_LIMIT))]
+#[doc = ump_doc!(packetize_sysex7)]
 fn packetize_sysex7(
     py: Python<'_>,
     message: PyRef<'_, messages::SysEx>,
@@ -231,6 +244,7 @@ fn packetize_sysex7(
 }
 #[pyfunction]
 #[pyo3(signature=(*,group,stream_id,data,payload_limit=model::DEFAULT_SYSEX_PAYLOAD_LIMIT))]
+#[doc = ump_doc!(packetize_sysex8)]
 fn packetize_sysex8(
     py: Python<'_>,
     group: &Bound<'_, PyAny>,
@@ -251,6 +265,7 @@ fn packetize_sysex8(
 }
 #[pyfunction]
 #[pyo3(signature=(*,group,channel,status_bank,status,text))]
+#[doc = ump_doc!(packetize_flex_text)]
 fn packetize_flex_text(
     py: Python<'_>,
     group: &Bound<'_, PyAny>,
@@ -273,6 +288,7 @@ fn packetize_flex_text(
 }
 #[pyfunction]
 #[pyo3(signature=(*,status,function_block,text))]
+#[doc = ump_doc!(packetize_stream_text)]
 fn packetize_stream_text(
     py: Python<'_>,
     status: &Bound<'_, PyAny>,
@@ -286,6 +302,7 @@ fn packetize_stream_text(
         .collect()
 }
 
+#[doc = ump_doc!(DecodeDiagnostic)]
 #[pyclass(frozen, module = "middy.ump")]
 struct DecodeDiagnostic {
     value: model::DecodeDiagnostic,
@@ -293,10 +310,12 @@ struct DecodeDiagnostic {
 #[pymethods]
 impl DecodeDiagnostic {
     #[getter]
+    #[doc = ump_doc!(DecodeDiagnostic.word_offset)]
     fn word_offset(&self) -> usize {
         self.value.word_offset
     }
     #[getter]
+    #[doc = ump_doc!(DecodeDiagnostic.reason)]
     fn reason(&self) -> &str {
         &self.value.reason
     }
@@ -309,6 +328,7 @@ impl DecodeDiagnostic {
         hash(&self.value)
     }
 }
+#[doc = ump_doc!(Decoder)]
 #[pyclass(module = "middy.ump")]
 struct Decoder {
     value: model::Decoder,
@@ -322,12 +342,15 @@ impl Decoder {
             value: model::Decoder::new(preserve_unknown),
         }
     }
+    #[doc = ump_doc!(Decoder.feed)]
     fn feed(&mut self, py: Python<'_>, words: &Bound<'_, PyAny>) -> PyResult<Vec<Py<PyAny>>> {
         decode_outputs(py, self.value.feed(&self::words(words, usize::MAX)?))
     }
+    #[doc = ump_doc!(Decoder.finish)]
     fn finish(&mut self, py: Python<'_>) -> PyResult<Vec<Py<PyAny>>> {
         decode_outputs(py, self.value.finish())
     }
+    #[doc = ump_doc!(Decoder.reset)]
     fn reset(&mut self) {
         self.value.reset();
     }
@@ -345,6 +368,7 @@ fn decode_outputs(py: Python<'_>, values: Vec<model::DecodeOutput>) -> PyResult<
 }
 macro_rules! enums {
     ($($name:ident{$($variant:ident),*};)*)=>{$(
+        #[doc = ump_doc!($name)]
         #[pyclass(eq,frozen,from_py_object,module="middy.ump")]
         #[derive(Clone,Copy,PartialEq,Eq)]
         enum $name{$($variant),*}
@@ -352,6 +376,7 @@ macro_rules! enums {
     )*};
 }
 enums! {DataKind{SysEx7,SysEx8,FlexData,StreamText};AssemblyDiagnostic{Interrupted,UnexpectedContinuation,Aborted,PayloadLimit,StreamLimit,MalformedText,TooManyPackets,Truncated};}
+#[doc = ump_doc!(AssembledData)]
 #[pyclass(frozen, module = "middy.ump")]
 struct AssembledData {
     value: model::AssembledData,
@@ -359,38 +384,47 @@ struct AssembledData {
 #[pymethods]
 impl AssembledData {
     #[getter]
+    #[doc = ump_doc!(AssembledData.kind)]
     fn kind(&self) -> DataKind {
         self.value.kind.into()
     }
     #[getter]
+    #[doc = ump_doc!(AssembledData.group)]
     fn group(&self) -> Option<u8> {
         self.value.group
     }
     #[getter]
+    #[doc = ump_doc!(AssembledData.channel)]
     fn channel(&self) -> Option<u8> {
         self.value.channel
     }
     #[getter]
+    #[doc = ump_doc!(AssembledData.stream_id)]
     fn stream_id(&self) -> Option<u8> {
         self.value.stream_id
     }
     #[getter]
+    #[doc = ump_doc!(AssembledData.function_block)]
     fn function_block(&self) -> Option<u8> {
         self.value.function_block
     }
     #[getter]
+    #[doc = ump_doc!(AssembledData.status_bank)]
     fn status_bank(&self) -> Option<u8> {
         self.value.status_bank
     }
     #[getter]
+    #[doc = ump_doc!(AssembledData.status)]
     fn status(&self) -> Option<u16> {
         self.value.status
     }
     #[getter]
+    #[doc = ump_doc!(AssembledData.data)]
     fn data<'py>(&self, py: Python<'py>) -> Bound<'py, PyBytes> {
         PyBytes::new(py, &self.value.data)
     }
     #[getter]
+    #[doc = ump_doc!(AssembledData.text)]
     fn text(&self) -> Option<&str> {
         self.value.text()
     }
@@ -419,6 +453,7 @@ pub(crate) fn assembly_outputs(
         })
         .collect()
 }
+#[doc = ump_doc!(Capabilities)]
 #[pyclass(frozen, module = "middy.ump")]
 struct Capabilities {
     value: model::Capabilities,
@@ -426,7 +461,8 @@ struct Capabilities {
 value_methods!(Capabilities;midi1,midi2,sysex8_streams;{
     #[new]#[pyo3(signature=(*,midi1,midi2,sysex8_streams))]
     fn new(midi1:&Bound<'_,PyAny>,midi2:&Bound<'_,PyAny>,sysex8_streams:&Bound<'_,PyAny>)->PyResult<Self>{Ok(Self{value:model::Capabilities::new(boolean(midi1)?,boolean(midi2)?,int(sysex8_streams)?).map_err(error)?})}
-    #[getter]fn midi1(&self)->bool{self.value.midi1}#[getter]fn midi2(&self)->bool{self.value.midi2}#[getter]fn sysex8_streams(&self)->u8{self.value.sysex8_streams}
+    #[getter]#[doc = ump_doc!(Capabilities.midi1)] fn midi1(&self)->bool{self.value.midi1}#[getter]#[doc = ump_doc!(Capabilities.midi2)] fn midi2(&self)->bool{self.value.midi2}#[getter]#[doc = ump_doc!(Capabilities.sysex8_streams)] fn sysex8_streams(&self)->u8{self.value.sysex8_streams}
+    #[doc = ump_doc!(Capabilities.supports)]
     fn supports(&self,message:&Bound<'_,PyAny>)->PyResult<Option<bool>>{Ok(self.value.supports(&crate::event_values::extract(message)?))}
 });
 fn register_packets(module: &Bound<'_, PyModule>) -> PyResult<()> {
@@ -528,6 +564,7 @@ macro_rules! helpers {
     ($class:ident; $($name:ident($($field:ident:$read:ident),*);)*)=>{
         $(#[pyfunction]#[pyo3(signature=(*,$($field),*))]
         #[allow(clippy::too_many_arguments)]
+        #[doc = ump_doc!($name)]
         fn $name(py:Python<'_>,$($field:&Bound<'_,PyAny>),*)->PyResult<Py<PyAny>>{object(py,$class{value:model::$name($($read($field)?),*).map_err(error)?})})*
     };
 }
@@ -546,6 +583,7 @@ helpers! {StreamMessage;
 }
 #[pyfunction]
 #[pyo3(signature=(*,manufacturer,family,model,revision))]
+#[doc = ump_doc!(device_identity)]
 fn device_identity(
     py: Python<'_>,
     manufacturer: &Bound<'_, PyAny>,
@@ -567,6 +605,7 @@ fn device_identity(
     )
 }
 #[pyfunction]
+#[doc = ump_doc!(start_of_clip)]
 fn start_of_clip(py: Python<'_>) -> PyResult<Py<PyAny>> {
     object(
         py,
@@ -576,6 +615,7 @@ fn start_of_clip(py: Python<'_>) -> PyResult<Py<PyAny>> {
     )
 }
 #[pyfunction]
+#[doc = ump_doc!(end_of_clip)]
 fn end_of_clip(py: Python<'_>) -> PyResult<Py<PyAny>> {
     object(
         py,
@@ -585,6 +625,7 @@ fn end_of_clip(py: Python<'_>) -> PyResult<Py<PyAny>> {
     )
 }
 #[pyfunction]
+#[doc = ump_doc!(word_count)]
 fn word_count(first: &Bound<'_, PyAny>) -> PyResult<usize> {
     let first = u32::try_from(crate::files::uint(first)?)
         .map_err(|_| PyValueError::new_err("first exceeds u32"))?;

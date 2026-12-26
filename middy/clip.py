@@ -1,4 +1,6 @@
-"""Rust-owned streaming CLIP file codecs."""
+"""Read and write MIDI Clip 1.0 files. The packet stream includes clock
+and configuration messages explicitly.
+"""
 
 import sys
 

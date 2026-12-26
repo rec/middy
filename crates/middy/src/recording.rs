@@ -11,11 +11,17 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[doc = archive_doc!(RecordingReport)]
 pub struct RecordingReport {
+    #[doc = archive_doc!(RecordingReport.complete)]
     pub complete: bool,
+    #[doc = archive_doc!(RecordingReport.records)]
     pub records: u64,
+    #[doc = archive_doc!(RecordingReport.gap_records)]
     pub gap_records: u64,
+    #[doc = archive_doc!(RecordingReport.failure)]
     pub failure: Option<String>,
+    #[doc = archive_doc!(RecordingReport.pressure)]
     pub pressure: Option<crate::metrics::Pressure>,
 }
 struct Admission {
@@ -53,6 +59,7 @@ struct Shared {
     state: Mutex<Admission>,
     changed: Condvar,
 }
+#[doc = archive_doc!(Recorder)]
 pub struct Recorder {
     shared: Arc<Shared>,
     memory: bool,
@@ -73,6 +80,7 @@ impl Recorder {
             collect_metrics,
         )
     }
+    #[doc = archive_doc!(memory_with_limits)]
     pub fn memory_with_limits(
         descriptors: Vec<Record>,
         payload_limit: usize,
@@ -127,7 +135,7 @@ impl Recorder {
             best_effort: true,
         })
     }
-    /// Owned memory records after stopping; None for file or active recorders.
+    #[doc = archive_doc!(Recorder.records)]
     pub fn records(&self) -> Option<Vec<Record>> {
         let s = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
         s.result.as_ref()?;
@@ -188,6 +196,7 @@ impl Recorder {
         Ok(writer)
     }
 
+    #[doc = archive_doc!(Recorder.new)]
     pub fn new(
         writer: impl Write + Send + 'static,
         descriptors: Vec<Record>,
@@ -287,6 +296,7 @@ impl Recorder {
             best_effort,
         })
     }
+    #[doc = archive_doc!(Recorder.record)]
     pub fn record(&self, record: Record) -> bool {
         match &record {
             Record::Gap { reason, .. } if !self.best_effort => {
@@ -347,6 +357,7 @@ impl Recorder {
         }
         true
     }
+    #[doc = archive_doc!(Recorder.fail)]
     pub fn fail(&self, reason: String) {
         let mut s = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
         if !s.finalizing && s.result.is_none() {
@@ -354,15 +365,18 @@ impl Recorder {
         }
         self.shared.changed.notify_all();
     }
+    #[doc = archive_doc!(Recorder.take_records)]
     pub fn take_records(&self) -> Option<Vec<Record>> {
         let mut s = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
         s.result.as_ref()?;
         s.captured.take()
     }
+    #[doc = archive_doc!(Recorder.failure)]
     pub fn failure(&self) -> Option<String> {
         let s = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
         s.failure.clone().or_else(|| s.diagnostic_failure.clone())
     }
+    #[doc = archive_doc!(Recorder.pressure)]
     pub fn pressure(&self) -> Option<crate::metrics::Pressure> {
         self.shared
             .state
@@ -371,6 +385,7 @@ impl Recorder {
             .pressure
             .clone()
     }
+    #[doc = archive_doc!(Recorder.stop)]
     pub fn stop(&self, timeout: Duration) -> io::Result<RecordingReport> {
         let deadline = Instant::now()
             .checked_add(timeout)

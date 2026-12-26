@@ -31,7 +31,7 @@ macro_rules! field_value {
 
 macro_rules! values {
     ($($name:ident [$first:expr,$second:expr] {$($field:ident:$ty:ty = $lo:literal ..= $hi:literal => [$word:literal,$shift:literal,$mask:literal,$bias:literal]),*};)*) => {
-        $(#[pyclass(frozen, extends=Message, module="middy.messages")]
+        $(#[doc = messages_doc!($name)] #[pyclass(frozen, extends=Message, module="middy.messages")]
         struct $name { value: model::$name }
         #[pymethods]
         impl $name {
@@ -43,8 +43,9 @@ macro_rules! values {
                     value: model::$name::new($(read_field!($field,$field)),*).map_err(crate::ump::error)?,
                 }))
             }
-            $(#[getter] fn $field(&self,py:Python<'_>)->PyResult<Py<PyAny>>{field_value!($field,py,self.value.$field())})*
-            #[getter] fn version(&self) -> u8 { self.value.version() }
+            $(#[getter] #[doc = messages_doc!($name.$field)] fn $field(&self,py:Python<'_>)->PyResult<Py<PyAny>>{field_value!($field,py,self.value.$field())})*
+            #[getter] #[doc = messages_doc!($name.version)] fn version(&self) -> u8 { self.value.version() }
+            #[doc = messages_doc!($name.transpose)]
             fn transpose(slf: PyRef<'_, Self>, #[pyo3(from_py_with=crate::units::semitones)] semitones: i64) -> PyResult<Py<PyAny>> {
                 let py = slf.py();
                 let fields: &[&str] = &[$(stringify!($field)),*];
@@ -60,6 +61,7 @@ macro_rules! values {
                 crate::tuning::render(slf.into_pyobject(py)?.as_any(), stringify!($name), &[$(stringify!($field)),*])
             }
             #[pyo3(signature=(**changes))]
+            #[doc = fields_doc!(replace)]
             fn replace<'py>(slf: PyRef<'py, Self>, changes: Option<&Bound<'py, PyDict>>) -> PyResult<Bound<'py, PyAny>> {
                 let py = slf.py();
                 crate::tuning::replacement(slf.into_pyobject(py)?.as_any(), &[$(stringify!($field)),*], changes)
@@ -96,6 +98,7 @@ macro_rules! values {
 }
 midi2_values!(values);
 
+#[doc = messages_doc!(ControllerFamily)]
 #[pyclass(eq, frozen, from_py_object, module = "middy.messages")]
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ControllerFamily {
@@ -120,7 +123,7 @@ impl From<model::ControllerFamily> for ControllerFamily {
 }
 macro_rules! family_values {
     ($($name:ident [$first:expr,$second:expr] {$($field:ident:$ty:ty = $lo:literal ..= $hi:literal => [$word:literal,$shift:literal,$mask:literal,$bias:literal]),*};)*) => {
-        $(#[pyclass(frozen, extends=Message, module="middy.messages")]
+        $(#[doc = messages_doc!($name)] #[pyclass(frozen, extends=Message, module="middy.messages")]
         struct $name { value:model::$name }
         #[pymethods]
         impl $name {
@@ -129,9 +132,10 @@ macro_rules! family_values {
                 let value=model::$name::new_with_family($(read_field!($field,$field),)*family.into()).map_err(crate::ump::error)?;
                 Ok(crate::messages::MessageInitializer(Self{value}))
             }
-            $(#[getter] fn $field(&self,py:Python<'_>)->PyResult<Py<PyAny>>{field_value!($field,py,self.value.$field())})*
-            #[getter] fn version(&self)->u8 { 2 }
-            #[getter] fn family(&self)->ControllerFamily {self.value.family().into()}
+            $(#[getter] #[doc = messages_doc!($name.$field)] fn $field(&self,py:Python<'_>)->PyResult<Py<PyAny>>{field_value!($field,py,self.value.$field())})*
+            #[getter] #[doc = messages_doc!($name.version)] fn version(&self)->u8 { 2 }
+            #[getter] #[doc = messages_doc!($name.family)] fn family(&self)->ControllerFamily {self.value.family().into()}
+            #[doc = messages_doc!($name.transpose)]
             fn transpose(slf:PyRef<'_,Self>,#[pyo3(from_py_with=crate::units::semitones)] semitones:i64)->PyResult<Py<PyAny>> {
                 let py=slf.py(); let fields:&[&str]=&[$(stringify!($field)),*];
                 if fields.contains(&"note") {crate::messages::transpose_note(slf.into_pyobject(py)?.as_any(),semitones)} else {Ok(slf.into_pyobject(py)?.into_any().unbind())}
@@ -140,6 +144,7 @@ macro_rules! family_values {
             fn __hash__(&self)->u64 {crate::messages::value_hash(&self.value)}
             fn __repr__(slf:PyRef<'_,Self>)->PyResult<String> {let py=slf.py(); crate::tuning::render(slf.into_pyobject(py)?.as_any(),stringify!($name),&[$(stringify!($field),)*"family"])}
             #[pyo3(signature=(**changes))]
+            #[doc = fields_doc!(replace)]
             fn replace<'py>(slf:PyRef<'py,Self>,changes:Option<&Bound<'py,PyDict>>)->PyResult<Bound<'py,PyAny>> {let py=slf.py();crate::tuning::replacement(slf.into_pyobject(py)?.as_any(),&[$(stringify!($field),)*"family"],changes)}
             #[classattr] fn __match_args__(py:Python<'_>)->PyResult<Bound<'_,PyTuple>> {PyTuple::new(py,[$(stringify!($field)),*])}
             #[classattr] fn __annotations__(py:Python<'_>)->PyResult<Bound<'_,PyDict>> {

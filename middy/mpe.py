@@ -1,4 +1,6 @@
-"""Pure mpe values and helpers, without MIDI runtime initialization."""
+"""Use MIDI Polyphonic Expression to control individual voices on separate
+member channels. The zone manager carries controls shared by the zone.
+"""
 
 import sys
 

@@ -9,6 +9,7 @@ use pyo3::types::PyTuple;
 macro_rules! enums {
     ($($name:ident { $($variant:ident),* };)*) => {
         $(
+            #[doc = controls_doc!($name)]
             #[pyclass(eq, frozen, from_py_object, module = "middy.controls")]
             #[derive(Clone, Copy, Debug, PartialEq, Eq)]
             pub(crate) enum $name { $($variant),* }
@@ -39,11 +40,12 @@ enums! {
 macro_rules! observations {
     ($($name:ident { $($field:ident: $ty:ty),* };)*) => {
         $(
+            #[doc = controls_doc!($name)]
             #[pyclass(frozen, module = "middy.controls")]
             struct $name { value: controls::$name }
             #[pymethods]
             impl $name {
-                $(#[getter] fn $field(&self) -> $ty { self.value.$field.into() })*
+                $(#[getter] #[doc = controls_doc!($name.$field)] fn $field(&self) -> $ty { self.value.$field.into() })*
                 fn __repr__(&self, py: Python<'_>) -> PyResult<String> {
                     let fields = vec![$(format!("{}={}", stringify!($field), self.$field().into_pyobject(py)?.as_any().repr()?)),*];
                     Ok(format!("{}({})", stringify!($name), fields.join(", ")))
@@ -113,6 +115,7 @@ pub(crate) fn to_python(
 
 #[pyfunction]
 #[pyo3(signature=(*,value))]
+#[doc = controls_doc!(normalize_pitch_bend)]
 fn normalize_pitch_bend(value: &Bound<'_, PyAny>) -> PyResult<f64> {
     controls::normalize_pitch_bend(crate::messages::integer(value, "value")?)
         .map_err(pyo3::exceptions::PyValueError::new_err)
@@ -120,6 +123,7 @@ fn normalize_pitch_bend(value: &Bound<'_, PyAny>) -> PyResult<f64> {
 
 #[pyfunction]
 #[pyo3(signature=(*,value))]
+#[doc = controls_doc!(pitch_bend_from_normalized)]
 fn pitch_bend_from_normalized(value: &Bound<'_, PyAny>) -> PyResult<i16> {
     if value.is_instance_of::<pyo3::types::PyBool>() {
         return Err(pyo3::exceptions::PyTypeError::new_err(
@@ -132,6 +136,7 @@ fn pitch_bend_from_normalized(value: &Bound<'_, PyAny>) -> PyResult<i16> {
 
 #[pyfunction]
 #[pyo3(signature=(*,numerator,denominator))]
+#[doc = controls_doc!(pitch_bend_from_ratio)]
 fn pitch_bend_from_ratio(
     numerator: &Bound<'_, PyAny>,
     denominator: &Bound<'_, PyAny>,
@@ -155,14 +160,17 @@ pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
 
 macro_rules! controllers {
     ($($name:ident),*) => {
+        #[doc = controls_doc!(Controller)]
         #[pyclass(eq,frozen,from_py_object,module="middy.controls")]
         #[derive(Clone,Copy,PartialEq,Eq)]
         enum Controller {$($name),*}
         #[pymethods]
         impl Controller {
             #[getter]
+            #[doc = controls_doc!(Controller.number)]
             fn number(&self)->u8 {match self {$(Self::$name=>controls::Controller::$name.number()),*}}
             #[pyo3(signature=(*,channel,value))]
+            #[doc = controls_doc!(Controller.message)]
             fn message(&self,py:Python<'_>,channel:&Bound<'_,PyAny>,value:&Bound<'_,PyAny>)->PyResult<Py<PyAny>> {
                 let channel = crate::messages::integer(channel,"channel")?;
                 let value=middy::messages::ControlChange::new(self.number().into(), crate::messages::integer(value,"value")?).and_then(|m| m.with_channel(channel)).map_err(|error|pyo3::exceptions::PyValueError::new_err(error.to_string()))?;
@@ -224,6 +232,7 @@ macro_rules! helpers {
     (rpn: {$($rpn:ident($($field:ident),*));*}; cc: {$($cc:ident($($arg:ident),*));*})=>{
         $(#[pyfunction]
         #[pyo3(signature=(*,$($field),*))]
+        #[doc = controls_doc!($rpn)]
         fn $rpn(py:Python<'_>,$($field:&Bound<'_,PyAny>),*)->PyResult<Py<PyAny>> {
             let value=controls::$rpn($(crate::messages::integer($field,stringify!($field))?),*)
                 .map_err(|error|pyo3::exceptions::PyValueError::new_err(error.to_string()))?;
@@ -231,6 +240,7 @@ macro_rules! helpers {
         })*
         $(#[pyfunction]
         #[pyo3(signature=(*,$($arg),*))]
+        #[doc = controls_doc!($cc)]
         fn $cc(py:Python<'_>,$($arg:&Bound<'_,PyAny>),*)->PyResult<Py<PyAny>> {
             let value=controls::$cc($(crate::messages::integer($arg,stringify!($arg))?),*)
                 .map_err(|error|pyo3::exceptions::PyValueError::new_err(error.to_string()))?;
@@ -253,6 +263,7 @@ helpers! {
 }
 #[pyfunction]
 #[pyo3(signature=(*,channel,program=0))]
+#[doc = controls_doc!(tuning_program)]
 fn tuning_program(
     py: Python<'_>,
     channel: &Bound<'_, PyAny>,
@@ -265,6 +276,7 @@ fn tuning_program(
 
 #[pyfunction]
 #[pyo3(signature=(*,channel,enabled))]
+#[doc = controls_doc!(local_control)]
 fn local_control(
     py: Python<'_>,
     channel: &Bound<'_, PyAny>,

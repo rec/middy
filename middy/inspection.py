@@ -1,4 +1,7 @@
-"""Read-only file summaries and capture validation, without MIDI initialization."""
+"""Inspect recorded or live MIDI traffic. If reading fails, counts cover
+the verified prefix. Check completion before comparing totals.
+Completion alone says nothing about lost traffic or whether replay is safe.
+"""
 
 from __future__ import annotations
 
@@ -22,11 +25,12 @@ def run(
     cancel: events.Cancellation | None = None,
     metrics: bool = False,
 ) -> inspection.MonitorReport:
-    """Run a fresh monitor without closing its input.
+    """Run a fresh monitor without closing its input. Use a single connected
+    input. The optional callback receives typed entries including loss
+    notifications. Callbacks must not reenter the monitor.
 
-    The optional callback receives typed entries, including loss notifications.
-    Known loss resets interpretation and continues; terminal failures raise.
-    snapshot() preserves progress on failure. Callbacks must not reenter monitor.
+    Known loss resets interpretation and monitoring continues. Terminal
+    failures raise an error. Take a snapshot to inspect progress afterward.
     """
     from ._clients import Input
 

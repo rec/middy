@@ -5,6 +5,7 @@ use crate::live::StreamDiagnostic;
 use middy::events::{ObservationValue as Value, View};
 use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
+#[doc = events_doc!(Observation)]
 #[pyclass(frozen, module = "middy.events")]
 pub struct Observation {
     pub(crate) value: middy::events::Observation,
@@ -12,22 +13,27 @@ pub struct Observation {
 #[pymethods]
 impl Observation {
     #[getter]
+    #[doc = events_doc!(Observation.stream)]
     fn stream(&self) -> Option<&str> {
         self.value.stream.as_deref()
     }
     #[getter]
+    #[doc = events_doc!(Observation.group)]
     fn group(&self) -> Option<u8> {
         self.value.group
     }
     #[getter]
+    #[doc = events_doc!(Observation.first_index)]
     fn first_index(&self) -> Option<usize> {
         self.value.first_index
     }
     #[getter]
+    #[doc = events_doc!(Observation.last_index)]
     fn last_index(&self) -> Option<usize> {
         self.value.last_index
     }
     #[getter]
+    #[doc = events_doc!(Observation.first_timestamp)]
     fn first_timestamp(&self) -> Option<Timestamp> {
         self.value
             .first_timestamp
@@ -35,6 +41,7 @@ impl Observation {
             .map(|value| Timestamp { value })
     }
     #[getter]
+    #[doc = events_doc!(Observation.last_timestamp)]
     fn last_timestamp(&self) -> Option<Timestamp> {
         self.value
             .last_timestamp
@@ -42,6 +49,7 @@ impl Observation {
             .map(|value| Timestamp { value })
     }
     #[getter]
+    #[doc = events_doc!(Observation.value)]
     fn value(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
         value_object(py, self.value.value.clone())
     }
@@ -105,8 +113,9 @@ fn feed(
     Ok(output(values.map_err(error)?))
 }
 macro_rules! view_methods{($name:ident;{$($ctor:item)*})=>{
-#[pymethods]impl $name{$($ctor)* fn feed(&mut self,item:&Bound<'_,PyAny>)->PyResult<Vec<Observation>>{feed(&mut self.value,item,None)}fn reset(&mut self){self.value.reset();}}
+#[pymethods]impl $name{$($ctor)* #[doc = events_doc!($name.feed)] fn feed(&mut self,item:&Bound<'_,PyAny>)->PyResult<Vec<Observation>>{feed(&mut self.value,item,None)}#[doc = events_doc!($name.reset)] fn reset(&mut self){self.value.reset();}}
 };}
+#[doc = controls_doc!(ControlInterpreter)]
 #[pyclass(name = "ControlInterpreter", module = "middy.controls")]
 struct Controls {
     value: middy::controls::ControlInterpreter,
@@ -116,6 +125,7 @@ view_methods!(Controls;{
     #[pyo3(signature=(*,group=None))]
     fn new(group:Option<&Bound<'_,PyAny>>)->PyResult<Self>{Ok(Self{value:middy::controls::ControlInterpreter::new(selected(group)?).map_err(error)?})}
 
+    #[doc = controls_doc!(ControlInterpreter.parameter_state)]
     fn parameter_state(
         &self,
         py: Python<'_>,
@@ -136,38 +146,45 @@ view_methods!(Controls;{
             .transpose()
     }
 });
+#[doc = controls_doc!(VelocityInterpreter)]
 #[pyclass(name = "VelocityInterpreter", module = "middy.controls")]
 struct Velocity {
     value: middy::controls::VelocityInterpreter,
 }
 view_methods!(Velocity;{#[new]#[pyo3(signature=(*,group=None))]fn new(group:Option<&Bound<'_,PyAny>>)->PyResult<Self>{Ok(Self{value:middy::controls::VelocityInterpreter::new(selected(group)?).map_err(error)?})}});
+#[doc = mpe_doc!(Tracker)]
 #[pyclass(name = "Tracker", module = "middy.mpe")]
 struct Mpe {
     value: middy::mpe::Tracker,
 }
 view_methods!(Mpe;{
-#[pyo3(signature=(*,zone))] fn configure(&mut self, zone: &Bound<'_,PyAny>) -> PyResult<()> { let middy::messages::AnyCommand::ZoneConfiguration(zone)=crate::messages::extract_command(zone)? else { return Err(PyTypeError::new_err("ZoneConfiguration required")); }; self.value.configure(zone); Ok(()) }
+#[pyo3(signature=(*,zone))] #[doc = mpe_doc!(Tracker.configure)] fn configure(&mut self, zone: &Bound<'_,PyAny>) -> PyResult<()> { let middy::messages::AnyCommand::ZoneConfiguration(zone)=crate::messages::extract_command(zone)? else { return Err(PyTypeError::new_err("ZoneConfiguration required")); }; self.value.configure(zone); Ok(()) }
 
 #[new]#[pyo3(signature=(*,zone,group=None))]fn new(zone:&Bound<'_,PyAny>,group:Option<&Bound<'_,PyAny>>)->PyResult<Self>{let middy::messages::AnyCommand::ZoneConfiguration(zone)=crate::messages::extract_command(zone)?else{return Err(PyTypeError::new_err("ZoneConfiguration required"));};Ok(Self{value:middy::mpe::Tracker::new(zone,selected(group)?).map_err(error)?})}
-#[pyo3(signature=(*,channel))]fn snapshot(&self,py:Python<'_>,channel:&Bound<'_,PyAny>)->PyResult<Py<PyAny>>{value_object(py,Value::Mpe(self.value.snapshot(crate::messages::integer(channel,"channel")?).map_err(|e|PyValueError::new_err(e.to_string()))?))}
+#[pyo3(signature=(*,channel))]#[doc = mpe_doc!(Tracker.snapshot)] fn snapshot(&self,py:Python<'_>,channel:&Bound<'_,PyAny>)->PyResult<Py<PyAny>>{value_object(py,Value::Mpe(self.value.snapshot(crate::messages::integer(channel,"channel")?).map_err(|e|PyValueError::new_err(e.to_string()))?))}
 });
+#[doc = ump_doc!(Assembler)]
 #[pyclass(name = "Assembler", module = "middy.ump")]
 struct Ump {
     value: middy::ump::Assembler,
 }
 view_methods!(Ump;{
-#[getter] fn retained_bytes(&self)->usize {self.value.retained_bytes()}
-#[getter] fn active_streams(&self)->usize {self.value.active_streams()}
+#[getter] #[doc = ump_doc!(Assembler.retained_bytes)] fn retained_bytes(&self)->usize {self.value.retained_bytes()}
+#[getter] #[doc = ump_doc!(Assembler.active_streams)] fn active_streams(&self)->usize {self.value.active_streams()}
+#[doc = ump_doc!(Assembler.finish)]
 fn finish(&mut self)->Vec<Observation> {output(self.value.finish())}
 #[new]#[pyo3(signature=(*,payload_limit=1_048_576,byte_limit=8_388_608,stream_limit=64))]fn new(#[pyo3(from_py_with=crate::units::bytes)]payload_limit:usize,#[pyo3(from_py_with=crate::units::bytes)]byte_limit:usize,#[pyo3(from_py_with=limit)]stream_limit:usize)->PyResult<Self>{Ok(Self{value:middy::ump::Assembler::new(payload_limit,byte_limit,stream_limit).map_err(error)?})}});
+#[doc = tuning_doc!(Decoder)]
 #[pyclass(name = "Decoder", module = "middy.tuning")]
 struct Tuning {
     value: middy::tuning::Decoder,
 }
 view_methods!(Tuning;{
 #[new]#[pyo3(signature=(*,group=None))]fn new(group:Option<&Bound<'_,PyAny>>)->PyResult<Self>{Ok(Self{value:middy::tuning::Decoder::new(selected(group)?).map_err(error)?})}
+#[doc = tuning_doc!(Decoder.feed_assembled)]
 fn feed_assembled(&mut self,observation:PyRef<'_,Observation>)->PyResult<Vec<Observation>>{Ok(output(self.value.feed_assembled(&observation.value).map_err(error)?))}
 });
+#[doc = timecode_doc!(Assembler)]
 #[pyclass(name = "Assembler", module = "middy.timecode")]
 struct Timecode {
     value: middy::timecode::Assembler,
@@ -175,6 +192,7 @@ struct Timecode {
 #[pymethods]
 impl Timecode {
     #[getter]
+    #[doc = timecode_doc!(Assembler.locked)]
     fn locked(&self) -> bool {
         self.value.locked()
     }
@@ -190,6 +208,7 @@ impl Timecode {
         })
     }
     #[pyo3(signature=(item,*,now_ns))]
+    #[doc = timecode_doc!(Assembler.feed)]
     fn feed(
         &mut self,
         item: &Bound<'_, PyAny>,
@@ -202,6 +221,7 @@ impl Timecode {
         )
     }
     #[pyo3(signature=(*,now_ns))]
+    #[doc = timecode_doc!(Assembler.poll)]
     fn poll(&mut self, now_ns: &Bound<'_, PyAny>) -> PyResult<Vec<Observation>> {
         Ok(output(
             self.value
@@ -209,6 +229,7 @@ impl Timecode {
                 .map_err(error)?,
         ))
     }
+    #[doc = timecode_doc!(Assembler.reset)]
     fn reset(&mut self) {
         self.value.reset();
     }

@@ -1,4 +1,8 @@
-"""MIDI-CI management codecs, caller-driven sessions and live browsing."""
+"""Discover MIDI-CI peers and exchange management messages. A MUID identifies
+one participant during a session. This module covers discovery and
+endpoint management in MIDI-CI 1.2.1. Profiles and Property Exchange
+are outside its scope.
+"""
 
 from __future__ import annotations
 
@@ -25,10 +29,10 @@ def browse(
     payload_limit: int | str = 1_048_576,
     byte_limit: int | str = 8_388_608,
 ) -> ci.BrowseReport:
-    """Run a fresh browser; callers own connections and serialize all access.
-
-    A group-less route uses MIDI 1 bytes; an explicit group uses UMP SysEx7.
-    Full-action handoffs are counted, and a partial/interrupted action is uncertain.
+    """Run a fresh browser. The caller owns the connections and serializes
+    access. An ungrouped route uses MIDI 1 bytes. A route with an explicit
+    group uses UMP SysEx7. The report counts complete action handoffs and
+    identifies a partial or interrupted send as uncertain.
     """
     return _core.run_ci(
         browser,

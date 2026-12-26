@@ -1,4 +1,7 @@
-"""Versioned lossless binary event archives."""
+"""Preserve MIDI messages, clocks, stream declarations and gaps in a middy
+archive. Check the completion status before treating a capture as complete.
+Archive version 2 uses big-endian fields and CRC-32/ISO-HDLC frames.
+"""
 
 import sys
 

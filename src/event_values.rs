@@ -6,6 +6,7 @@ use middy::messages::Message;
 use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyInt, PyTuple};
+#[doc = events_doc!(Timestamp)]
 #[pyclass(frozen, module = "middy.events")]
 #[derive(Clone)]
 pub struct Timestamp {
@@ -13,8 +14,9 @@ pub struct Timestamp {
 }
 frozen!(Timestamp;ticks,clock;{
 #[new]#[pyo3(signature=(*,ticks,clock))]fn new(ticks:&Bound<'_,PyAny>,clock:PyRef<'_,Clock>)->PyResult<Self>{let value=model::Timestamp{ticks:crate::messages::integer(&crate::units::normalize(ticks,"tick","integer")?,"ticks")?,clock:clock.value.clone()};if value.clock.mode()==Some(middy::transport::TimestampMode::Off){return Err(PyValueError::new_err("disabled clock has no timestamps"));}Ok(Self{value})}
-#[getter]fn ticks(&self)->i64{self.value.ticks}#[getter]fn clock(&self)->Clock{Clock{value:self.value.clock.clone()}}#[getter]fn seconds(&self)->PyResult<Rational>{Ok(Rational{value:self.value.seconds().map_err(value_error)?})}
+#[getter]#[doc = events_doc!(Timestamp.ticks)] fn ticks(&self)->i64{self.value.ticks}#[getter]#[doc = events_doc!(Timestamp.clock)] fn clock(&self)->Clock{Clock{value:self.value.clock.clone()}}#[getter]#[doc = events_doc!(Timestamp.seconds)] fn seconds(&self)->PyResult<Rational>{Ok(Rational{value:self.value.seconds().map_err(value_error)?})}
 });
+#[doc = events_doc!(SourceSpan)]
 #[pyclass(frozen, module = "middy.events")]
 #[derive(Clone)]
 pub struct SourceSpan {
@@ -23,7 +25,7 @@ pub struct SourceSpan {
 frozen!(SourceSpan;first_packet,last_packet,first_timestamp,last_timestamp;{
 #[new]#[pyo3(signature=(*,first_packet,last_packet,first_timestamp=None,last_timestamp=None))]fn new(first_packet:&Bound<'_,PyAny>,last_packet:&Bound<'_,PyAny>,first_timestamp:Option<PyRef<'_,Timestamp>>,last_timestamp:Option<PyRef<'_,Timestamp>>)->PyResult<Self>{let value=model::SourceSpan{first_packet:uint(first_packet)?,last_packet:uint(last_packet)?,first_timestamp:first_timestamp.map(|v|v.value.clone()),last_timestamp:last_timestamp.map(|v|v.value.clone())};if value.first_packet>value.last_packet{return Err(PyValueError::new_err("reversed packet span"));}
 if let(Some(a),Some(b))=(&value.first_timestamp,&value.last_timestamp){if a.clock!=b.clock{return Err(PyValueError::new_err("a span cannot combine clock generations"));}}Ok(Self{value})}
-#[getter]fn first_packet(&self)->u64{self.value.first_packet}#[getter]fn last_packet(&self)->u64{self.value.last_packet}#[getter]fn first_timestamp(&self)->Option<Timestamp>{self.value.first_timestamp.clone().map(|value|Timestamp{value})}#[getter]fn last_timestamp(&self)->Option<Timestamp>{self.value.last_timestamp.clone().map(|value|Timestamp{value})}
+#[getter]#[doc = events_doc!(SourceSpan.first_packet)] fn first_packet(&self)->u64{self.value.first_packet}#[getter]#[doc = events_doc!(SourceSpan.last_packet)] fn last_packet(&self)->u64{self.value.last_packet}#[getter]#[doc = events_doc!(SourceSpan.first_timestamp)] fn first_timestamp(&self)->Option<Timestamp>{self.value.first_timestamp.clone().map(|value|Timestamp{value})}#[getter]#[doc = events_doc!(SourceSpan.last_timestamp)] fn last_timestamp(&self)->Option<Timestamp>{self.value.last_timestamp.clone().map(|value|Timestamp{value})}
 });
 pub fn extract(object: &Bound<'_, PyAny>) -> PyResult<model::Payload> {
     with_metadata(object, payload(object)?)
@@ -84,14 +86,15 @@ pub fn to_python(py: Python<'_>, v: model::Payload) -> PyResult<Py<PyAny>> {
         model::Payload::Command(v) => crate::messages::command_to_python(py, v, base),
     }
 }
+#[doc = events_doc!(Rational)]
 #[pyclass(frozen, module = "middy.events")]
 pub struct Rational {
     pub value: model::Rational,
 }
 frozen!(Rational;numerator,denominator;{
 #[new]#[pyo3(signature=(*,numerator,denominator))]fn new(numerator:&Bound<'_,PyAny>,denominator:&Bound<'_,PyAny>)->PyResult<Self>{Ok(Self{value:model::Rational::new(int128(numerator)?,int128(denominator)?).map_err(value_error)?})}
-#[getter]fn numerator(&self)->i128{self.value.numerator()}#[getter]fn denominator(&self)->i128{self.value.denominator()}
-#[pyo3(signature=(*,allow_rounding=false))]fn round(&self,#[pyo3(from_py_with=crate::ump::boolean)]allow_rounding:bool)->PyResult<(i128,Rational)>{let(n,error)=self.value.round(allow_rounding).map_err(value_error)?;Ok((n,Rational{value:error}))}
+#[getter]#[doc = events_doc!(Rational.numerator)] fn numerator(&self)->i128{self.value.numerator()}#[getter]#[doc = events_doc!(Rational.denominator)] fn denominator(&self)->i128{self.value.denominator()}
+#[pyo3(signature=(*,allow_rounding=false))]#[doc = events_doc!(Rational.round)] fn round(&self,#[pyo3(from_py_with=crate::ump::boolean)]allow_rounding:bool)->PyResult<(i128,Rational)>{let(n,error)=self.value.round(allow_rounding).map_err(value_error)?;Ok((n,Rational{value:error}))}
 });
 fn int128(v: &Bound<'_, PyAny>) -> PyResult<i128> {
     if !v.is_exact_instance_of::<PyInt>() {

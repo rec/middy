@@ -1,5 +1,6 @@
 //! Named factories for setup and endpoint packets; no discovery transaction/I/O.
 use super::*;
+#[doc = ump_doc!(tempo)]
 pub fn tempo(group: i64, ten_nanoseconds_per_quarter: i64) -> Result<FlexData, ValueError> {
     let value = bounded(
         ten_nanoseconds_per_quarter,
@@ -9,6 +10,7 @@ pub fn tempo(group: i64, ten_nanoseconds_per_quarter: i64) -> Result<FlexData, V
     )? as u32;
     FlexData::new(group, 0, None, 0, 0, vec![value, 0, 0])
 }
+#[doc = ump_doc!(time_signature)]
 pub fn time_signature(
     group: i64,
     numerator: i64,
@@ -26,6 +28,7 @@ pub fn time_signature(
     FlexData::new(group, 0, None, 0, 1, vec![n << 24 | d << 16 | b << 8, 0, 0])
 }
 #[allow(clippy::too_many_arguments)]
+#[doc = ump_doc!(metronome)]
 pub fn metronome(
     group: i64,
     clocks_per_primary: i64,
@@ -51,6 +54,7 @@ pub fn metronome(
     }
     FlexData::new(group, 0, None, 0, 2, bytes_words(&b))
 }
+#[doc = ump_doc!(key_signature)]
 pub fn key_signature(
     group: i64,
     channel: Option<i64>,
@@ -61,6 +65,7 @@ pub fn key_signature(
     let tonic = bounded(tonic, 0, 7, "tonic")? as u32;
     FlexData::new(group, 0, channel, 0, 5, vec![(sf << 4 | tonic) << 24, 0, 0])
 }
+#[doc = ump_doc!(endpoint_discovery)]
 pub fn endpoint_discovery(
     major: i64,
     minor: i64,
@@ -73,6 +78,7 @@ pub fn endpoint_discovery(
     StreamMessage::new(0, 0, d)
 }
 #[allow(clippy::too_many_arguments)]
+#[doc = ump_doc!(endpoint_info)]
 pub fn endpoint_info(
     major: i64,
     minor: i64,
@@ -91,6 +97,7 @@ pub fn endpoint_info(
     d[5] = u8::from(rx_jr) << 1 | u8::from(tx_jr);
     StreamMessage::new(0, 1, d)
 }
+#[doc = ump_doc!(device_identity)]
 pub fn device_identity(
     manufacturer: Vec<u8>,
     family: i64,
@@ -117,6 +124,7 @@ pub fn device_identity(
     d[10..].copy_from_slice(&revision);
     StreamMessage::new(0, 2, d)
 }
+#[doc = ump_doc!(stream_configuration)]
 pub fn stream_configuration(
     request: bool,
     protocol: i64,
@@ -128,6 +136,7 @@ pub fn stream_configuration(
     d[1] = u8::from(rx_jr) << 1 | u8::from(tx_jr);
     StreamMessage::new(0, if request { 5 } else { 6 }, d)
 }
+#[doc = ump_doc!(function_block_discovery)]
 pub fn function_block_discovery(block: i64, filter: i64) -> Result<StreamMessage, ValueError> {
     let mut d = vec![0; 14];
     d[0] = bounded(block, 0, 255, "block")? as u8;
@@ -135,6 +144,7 @@ pub fn function_block_discovery(block: i64, filter: i64) -> Result<StreamMessage
     StreamMessage::new(0, 16, d)
 }
 #[allow(clippy::too_many_arguments)]
+#[doc = ump_doc!(function_block_info)]
 pub fn function_block_info(
     active: bool,
     block: i64,
@@ -157,9 +167,11 @@ pub fn function_block_info(
     d[5] = bounded(sysex8_streams, 0, 255, "sysex8_streams")? as u8;
     StreamMessage::new(0, 17, d)
 }
+#[doc = ump_doc!(start_of_clip)]
 pub fn start_of_clip() -> StreamMessage {
     StreamMessage::new(0, 32, vec![0; 14]).expect("constant clip marker")
 }
+#[doc = ump_doc!(end_of_clip)]
 pub fn end_of_clip() -> StreamMessage {
     StreamMessage::new(0, 33, vec![0; 14]).expect("constant clip marker")
 }

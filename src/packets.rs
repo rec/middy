@@ -9,6 +9,7 @@ use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyInt, PyList, PyTuple};
 
+#[doc = midi_doc!(Encoding)]
 #[pyclass(eq, frozen, from_py_object, module = "middy.midi")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Encoding {
@@ -16,6 +17,7 @@ pub enum Encoding {
     Ump,
 }
 
+#[doc = midi_doc!(Backend)]
 #[pyclass(eq, frozen, from_py_object, module = "middy.midi")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Backend {
@@ -29,6 +31,7 @@ pub enum Backend {
     WindowsMidiServices,
 }
 
+#[doc = midi_doc!(TimestampMode)]
 #[pyclass(eq, frozen, from_py_object, module = "middy.midi")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum TimestampMode {
@@ -36,6 +39,7 @@ pub enum TimestampMode {
     Off,
 }
 
+#[doc = midi_doc!(UmpPacket)]
 #[pyclass(frozen, module = "middy.midi")]
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub struct UmpPacket {
@@ -66,6 +70,7 @@ impl UmpPacket {
         Ok(Self { words: owned })
     }
     #[getter]
+    #[doc = midi_doc!(UmpPacket.words)]
     fn words<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         PyTuple::new(py, &self.words)
     }
@@ -82,6 +87,7 @@ impl UmpPacket {
     }
 }
 
+#[doc = events_doc!(python Clock)]
 #[pyclass(frozen, module = "middy.events")]
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub struct Clock {
@@ -152,10 +158,12 @@ impl Clock {
         Ok(Self { value })
     }
     #[getter]
+    #[doc = events_doc!(Clock.identity)]
     fn identity(&self) -> &str {
         self.value.identity()
     }
     #[getter]
+    #[doc = events_doc!(Clock.backend)]
     fn backend(&self) -> PyResult<Option<Backend>> {
         self.value
             .backend()
@@ -163,6 +171,7 @@ impl Clock {
             .map_err(|e| PyValueError::new_err(e.to_string()))
     }
     #[getter]
+    #[doc = events_doc!(Clock.mode)]
     fn mode(&self) -> Option<TimestampMode> {
         self.value.mode().map(|m| {
             if m == transport::TimestampMode::Absolute {
@@ -173,22 +182,27 @@ impl Clock {
         })
     }
     #[getter]
+    #[doc = events_doc!(Clock.tick_numerator)]
     fn tick_numerator(&self) -> u64 {
         self.value.tick_numerator()
     }
     #[getter]
+    #[doc = events_doc!(Clock.tick_denominator)]
     fn tick_denominator(&self) -> u64 {
         self.value.tick_denominator()
     }
     #[getter]
+    #[doc = events_doc!(Clock.origin)]
     fn origin(&self) -> &str {
         self.value.origin()
     }
     #[getter]
+    #[doc = events_doc!(Clock.resolution_ticks)]
     fn resolution_ticks(&self) -> Option<u64> {
         self.value.resolution_ticks()
     }
     #[getter]
+    #[doc = events_doc!(Clock.resolution_ns)]
     fn resolution_ns(&self) -> Option<u64> {
         self.value.resolution_ns()
     }
@@ -205,11 +219,14 @@ impl Clock {
     }
 }
 
+#[doc = events_doc!(ReceivedPacket)]
 #[pyclass(frozen, module = "middy.events")]
 #[derive(Clone)]
 pub struct ReceivedPacket {
+    #[doc = events_doc!(ReceivedPacket.sequence)]
     #[pyo3(get)]
     pub sequence: Option<u64>,
+    #[doc = events_doc!(ReceivedPacket.timestamp_ns)]
     #[pyo3(get)]
     pub timestamp_ns: Option<i64>,
     pub clock: Clock,
@@ -251,10 +268,12 @@ impl ReceivedPacket {
         })
     }
     #[getter]
+    #[doc = events_doc!(ReceivedPacket.clock)]
     fn clock(&self) -> Clock {
         self.clock.clone()
     }
     #[getter]
+    #[doc = events_doc!(ReceivedPacket.packet)]
     fn packet(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
         match &self.packet {
             transport::Packet::Bytes(bytes) => Ok(PyBytes::new(py, bytes).into_any().unbind()),
@@ -376,6 +395,7 @@ pub fn register_transport(module: &Bound<'_, PyModule>) -> PyResult<()> {
 }
 
 #[pyfunction]
+#[doc = midi_doc!(compiled_backends)]
 fn compiled_backends() -> PyResult<Vec<Backend>> {
     Ok(transport::compiled_backends()
         .map_err(|e| crate::errors::transport_error(e, "init"))?

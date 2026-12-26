@@ -28,23 +28,13 @@ pub fn report_failure(message: &str) {
     let _ = writeln!(io::stderr().lock(), "middy: {message}");
 }
 
-create_exception!(
-    middy.midi,
-    MidiError,
-    PyRuntimeError,
-    "A native MIDI operation failed."
-);
-create_exception!(
-    middy.midi,
-    InitError,
-    MidiError,
-    "The MIDI backend could not initialize."
-);
+create_exception!(middy.midi, MidiError, PyRuntimeError, midi_doc!(MidiError));
+create_exception!(middy.midi, InitError, MidiError, midi_doc!(InitError));
 create_exception!(
     middy.midi,
     CapabilityError,
     MidiError,
-    "The requested transport capability is unavailable."
+    midi_doc!(CapabilityError)
 );
 
 pub fn transport_error(error: middy::transport::Error, operation: &str) -> pyo3::PyErr {
@@ -150,49 +140,29 @@ create_exception!(
     middy.midi,
     PortInfoError,
     MidiError,
-    "Port information could not be retrieved."
+    midi_doc!(PortInfoError)
 );
-create_exception!(
-    middy.midi,
-    ConnectError,
-    MidiError,
-    "A MIDI connection could not be opened."
-);
-create_exception!(
-    middy.midi,
-    SendError,
-    MidiError,
-    "A MIDI message could not be sent."
-);
+create_exception!(middy.midi, ConnectError, MidiError, midi_doc!(ConnectError));
+create_exception!(middy.midi, SendError, MidiError, midi_doc!(SendError));
 
-create_exception!(
-    middy.midi,
-    StateError,
-    MidiError,
-    "MIDI ownership state prevents this operation."
-);
+create_exception!(middy.midi, StateError, MidiError, midi_doc!(StateError));
 create_exception!(
     middy.midi,
     CallbackThreadError,
     MidiError,
-    "A blocking MIDI operation was attempted from a callback."
+    midi_doc!(CallbackThreadError)
 );
 create_exception!(
     middy.midi,
     NativePanicError,
     MidiError,
-    "A recoverable native MIDI panic occurred."
+    midi_doc!(NativePanicError)
 );
 create_exception!(
     middy.midi,
     ResourceError,
     MidiError,
-    "MIDI lifecycle resources could not be allocated."
+    midi_doc!(ResourceError)
 );
-create_exception!(
-    middy.midi,
-    WorkerError,
-    MidiError,
-    "The MIDI worker exited or communication failed."
-);
+create_exception!(middy.midi, WorkerError, MidiError, midi_doc!(WorkerError));
 pyo3::import_exception!(middy.midi, WorkerTimeoutError);

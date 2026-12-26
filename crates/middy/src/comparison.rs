@@ -5,14 +5,21 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, BufReader, Read};
 
 #[derive(Debug)]
+#[doc = inspection_doc!(ComparisonOptions)]
 pub struct Options {
+    #[doc = fields_doc!(payload_limit)]
     pub payload_limit: usize,
+    #[doc = fields_doc!(detail_limit)]
     pub detail_limit: usize,
+    #[doc = fields_doc!(preserve_unknown)]
     pub preserve_unknown: bool,
+    #[doc = inspection_doc!(ignore_timestamps)]
     pub ignore_timestamps: bool,
+    #[doc = inspection_doc!(tick_tolerance)]
     pub tick_tolerance: u64,
     /// Explicit left-to-right archive identity mappings; values must be unique.
     pub source_map: BTreeMap<String, String>,
+    #[doc = inspection_doc!(clock_map)]
     pub clock_map: BTreeMap<String, String>,
 }
 impl Default for Options {
@@ -30,24 +37,37 @@ impl Default for Options {
 }
 
 #[derive(Clone, Debug)]
+#[doc = inspection_doc!(Difference)]
 pub struct Difference {
-    /// None identifies the SMF header; records otherwise use zero-based order.
+    #[doc = inspection_doc!(Difference.record)]
     pub record: Option<u64>,
+    #[doc = inspection_doc!(Difference.reason)]
     pub reason: &'static str,
 }
 #[derive(Debug, Default)]
+#[doc = inspection_doc!(ComparisonReport)]
 pub struct Report {
+    #[doc = inspection_doc!(equal)]
     pub equal: bool,
+    #[doc = inspection_doc!(left_complete)]
     pub left_complete: bool,
+    #[doc = inspection_doc!(right_complete)]
     pub right_complete: bool,
+    #[doc = inspection_doc!(left_failure)]
     pub left_failure: Option<String>,
+    #[doc = inspection_doc!(right_failure)]
     pub right_failure: Option<String>,
+    #[doc = inspection_doc!(left_records)]
     pub left_records: u64,
+    #[doc = inspection_doc!(right_records)]
     pub right_records: u64,
+    #[doc = inspection_doc!(differences)]
     pub differences: u64,
+    #[doc = inspection_doc!(examples)]
     pub examples: Vec<Difference>,
 }
 
+#[doc = inspection_doc!(compare)]
 pub fn compare<L: Read, R: Read>(
     left: L,
     right: R,

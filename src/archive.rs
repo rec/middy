@@ -5,31 +5,35 @@ use middy::archive as model;
 use pyo3::exceptions::PyTypeError;
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyDict, PyTuple};
+#[doc = archive_doc!(Stream)]
 #[pyclass(frozen, module = "middy.archive")]
 pub struct Stream {
     value: (String, String, Option<String>),
 }
 frozen!(Stream;id,label,clock_identity;{
 #[new]#[pyo3(signature=(*,id,label,clock_identity=None))]fn new(id:String,label:String,clock_identity:Option<String>)->PyResult<Self>{if id.is_empty(){return Err(pyo3::exceptions::PyValueError::new_err("empty stream identity"));}Ok(Self{value:(id,label,clock_identity)})}
-#[getter]fn id(&self)->&str{&self.value.0}#[getter]fn label(&self)->&str{&self.value.1}
-#[getter]fn clock_identity(&self)->Option<&str>{self.value.2.as_deref()}
+#[getter]#[doc = archive_doc!(Stream.id)] fn id(&self)->&str{&self.value.0}#[getter]#[doc = archive_doc!(Stream.label)] fn label(&self)->&str{&self.value.1}
+#[getter]#[doc = archive_doc!(Stream.clock_identity)] fn clock_identity(&self)->Option<&str>{self.value.2.as_deref()}
 });
+#[doc = archive_doc!(Gap)]
 #[pyclass(frozen, module = "middy.archive")]
 pub struct Gap {
     pub value: (String, u64, String),
 }
 frozen!(Gap;stream,lost,reason;{
 #[new]#[pyo3(signature=(*,stream,lost,reason))]fn new(stream:String,lost:&Bound<'_,PyAny>,reason:String)->PyResult<Self>{Ok(Self{value:(stream,uint(lost)?,reason)})}
-#[getter]fn stream(&self)->&str{&self.value.0}#[getter]fn lost(&self)->u64{self.value.1}#[getter]fn reason(&self)->&str{&self.value.2}
+#[getter]#[doc = archive_doc!(Gap.stream)] fn stream(&self)->&str{&self.value.0}#[getter]#[doc = archive_doc!(Gap.lost)] fn lost(&self)->u64{self.value.1}#[getter]#[doc = archive_doc!(Gap.reason)] fn reason(&self)->&str{&self.value.2}
 });
+#[doc = archive_doc!(Discontinuity)]
 #[pyclass(frozen, module = "middy.archive")]
 pub struct Discontinuity {
     value: (String, String),
 }
 frozen!(Discontinuity;stream,reason;{
 #[new]#[pyo3(signature=(*,stream,reason))]fn new(stream:String,reason:String)->Self{Self{value:(stream,reason)}}
-#[getter]fn stream(&self)->&str{&self.value.0}#[getter]fn reason(&self)->&str{&self.value.1}
+#[getter]#[doc = archive_doc!(Discontinuity.stream)] fn stream(&self)->&str{&self.value.0}#[getter]#[doc = archive_doc!(Discontinuity.reason)] fn reason(&self)->&str{&self.value.1}
 });
+#[doc = archive_doc!(Metadata)]
 #[pyclass(frozen, module = "middy.archive")]
 pub struct Metadata {
     value: (
@@ -41,17 +45,18 @@ pub struct Metadata {
 }
 frozen!(Metadata;key,data,stream,timestamp;{
 #[new]#[pyo3(signature=(*,key,data,stream=None,timestamp=None))]fn new(key:String,data:&Bound<'_,PyAny>,stream:Option<String>,timestamp:Option<PyRef<'_,crate::event_values::Timestamp>>)->PyResult<Self>{Ok(Self{value:(key,bytes(data,usize::MAX)?,stream,timestamp.map(|t|t.value.clone()))})}
-#[getter]fn key(&self)->&str{&self.value.0}#[getter]fn data<'py>(&self,py:Python<'py>)->Bound<'py,PyBytes>{PyBytes::new(py,&self.value.1)}
-#[getter]fn stream(&self)->Option<&str>{self.value.2.as_deref()}
-#[getter]fn timestamp(&self)->Option<crate::event_values::Timestamp>{self.value.3.clone().map(|value|crate::event_values::Timestamp{value})}
+#[getter]#[doc = archive_doc!(Metadata.key)] fn key(&self)->&str{&self.value.0}#[getter]#[doc = archive_doc!(Metadata.data)] fn data<'py>(&self,py:Python<'py>)->Bound<'py,PyBytes>{PyBytes::new(py,&self.value.1)}
+#[getter]#[doc = archive_doc!(Metadata.stream)] fn stream(&self)->Option<&str>{self.value.2.as_deref()}
+#[getter]#[doc = archive_doc!(Metadata.timestamp)] fn timestamp(&self)->Option<crate::event_values::Timestamp>{self.value.3.clone().map(|value|crate::event_values::Timestamp{value})}
 });
+#[doc = archive_doc!(Opaque)]
 #[pyclass(frozen, module = "middy.archive")]
 pub struct Opaque {
     value: (u16, Vec<u8>),
 }
 frozen!(Opaque;kind,data;{
 #[new]#[pyo3(signature=(*,kind,data))]fn new(kind:&Bound<'_,PyAny>,data:&Bound<'_,PyAny>)->PyResult<Self>{let kind=uint(kind)?.try_into().map_err(|_|pyo3::exceptions::PyValueError::new_err("kind exceeds u16"))?;if matches!(kind,0..=6|65535){return Err(pyo3::exceptions::PyValueError::new_err("reserved record ID"));}Ok(Self{value:(kind,bytes(data,usize::MAX)?)})}
-#[getter]fn kind(&self)->u16{self.value.0}#[getter]fn data<'py>(&self,py:Python<'py>)->Bound<'py,PyBytes>{PyBytes::new(py,&self.value.1)}
+#[getter]#[doc = archive_doc!(Opaque.kind)] fn kind(&self)->u16{self.value.0}#[getter]#[doc = archive_doc!(Opaque.data)] fn data<'py>(&self,py:Python<'py>)->Bound<'py,PyBytes>{PyBytes::new(py,&self.value.1)}
 });
 pub fn extract(v: &Bound<'_, PyAny>) -> PyResult<model::Record> {
     if let Ok(v) = v.extract::<PyRef<'_, Clock>>() {
@@ -153,6 +158,7 @@ pub fn to_python(py: Python<'_>, r: model::Record) -> PyResult<Py<PyAny>> {
         .into_any()),
     }
 }
+#[doc = archive_doc!(Reader)]
 #[pyclass(module = "middy.archive")]
 pub(crate) struct Reader {
     value: Option<model::Reader<IoStream>>,
@@ -210,18 +216,22 @@ impl Reader {
     ) {
         self.close();
     }
+    #[doc = archive_doc!(Reader.close)]
     fn close(&mut self) {
         self.value = None;
     }
     #[getter]
+    #[doc = archive_doc!(Reader.complete)]
     fn complete(&self) -> bool {
         self.complete
     }
     #[getter]
+    #[doc = archive_doc!(Reader.failure)]
     fn failure(&self) -> Option<&str> {
         self.failure.as_deref()
     }
 }
+#[doc = archive_doc!(Writer)]
 #[pyclass(module = "middy.archive")]
 struct Writer {
     value: Option<model::Writer<IoStream>>,
@@ -249,12 +259,14 @@ impl Writer {
             ),
         })
     }
+    #[doc = archive_doc!(Writer.write)]
     fn write(&mut self, py: Python<'_>, record: &Bound<'_, PyAny>) -> PyResult<()> {
         let record = extract(record)?;
         let value = self.value.as_mut().ok_or_else(closed)?;
         py.detach(|| value.write(&record)).map_err(os_error)
     }
     #[pyo3(signature=(*,complete=true,reason=""))]
+    #[doc = archive_doc!(Writer.finish)]
     fn finish(
         &mut self,
         py: Python<'_>,

@@ -1,0 +1,82 @@
+# testing
+
+Exercise input and playback in memory without MIDI devices, threads or
+real-time waits. The caller supplies packets and controls the clock.
+
+```python
+import middy as md
+
+clock = md.testing.ManualClock()
+clock.advance(500)
+assert clock.now_ns == 500
+```
+
+- `ManualClock` A clock that advances without sleeping and records successful waits. Clones share time and wait history.
+
+```rust
+use middy::events::{play, Cancellation, Payload, PlaybackPlan};
+use middy::messages::{Message, ValueError};
+use middy::testing::ManualClock;
+use middy::events::{Clock, Timestamp};
+use middy::messages::NoteOn;
+use std::io;
+
+let source_clock = Clock::new("test".into(), 1, 1_000_000_000, "manual".into(), None)?;
+let timestamp = |ticks| Timestamp { ticks, clock: source_clock.clone() };
+let plan = PlaybackPlan::new(timestamp(100), vec![], false)?;
+let event = |note, ticks| -> Result<Payload, ValueError> {
+    let note = NoteOn::new(note)?.with_channel(1)?.with_timestamp(timestamp(ticks))?;
+    Ok(note.into())
+};
+let expected = [event(60, 100)?, event(62, 100)?, event(64, 120)?];
+let input = expected.iter().cloned().map(Ok);
+let mut clock = ManualClock::new(7);
+let mut sent = Vec::new();
+let report = play(input, plan, &mut clock, &Cancellation::default(), |item| {
+    sent.push(item.clone());
+    Ok::<_, io::Error>(())
+}, false)?;
+assert_eq!(sent, expected);
+assert_eq!(clock.deadlines_ns(), &[0, 0, 20]);
+assert_eq!(report.max_lateness_ns, 7);
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+- `Input` A bounded input queue with packet injection and simulated loss.
+- `InputReport` Current queue usage, loss counters and terminal state of a test input.
+- `Output` Run normal playback with manual time and an in-memory packet sink.
+- `OutputReport` Send attempts, accepted packets and remaining output queue usage.
+- `now_ns` Current value of the manual clock in nanoseconds.
+- `deadlines_ns` Requested playback deadlines in nanoseconds, in call order.
+- `advance` Move forward by the given nanoseconds. Overflow leaves the clock unchanged.
+- `inject` Offer a raw packet in the configured encoding and report acceptance. Malformed or partial messages are allowed.
+- `receive` Poll immediately, even for a positive timeout. Cancellation consumes nothing. On overflow, the accepted prefix precedes a terminal resource error.
+- `lose` Simulate a gap of the given number of packets.
+- `fail` Simulate a terminal input failure with the supplied reason.
+- `clock` Manual clock used to schedule test playback.
+- `fail_next_send` Make the next send fail, optionally simulating acceptance before failure.
+- `take_packet` Remove the oldest retained packet, if any.
+- `drain_packets` Remove and return all retained packets in send order, even after close.
+- `queued_bytes` Bytes currently held in the queue.
+- `queued_events` Decoded events waiting to be received.
+- `queued_packets` Raw packets currently retained.
+- `dropped_events` Decoded events lost before delivery.
+- `next_sequence` Sequence number to assign to the next packet.
+- `attempts` Number of attempted sends, including failures.
+- `accepted` Packets accepted by the sink, including those accepted before a simulated failure.
+- `Input.close` Stop accepting new traffic and retain the final report.
+
+## Rust API
+
+- `Output.new` Create an in-memory MIDI 1 sink with default queue limits.
+- `with_limits` Bound queue capacity and memory use.
+- `with_clock` Select the manual clock used for playback.
+- `send` Run normal scheduling and capture the resulting packets in memory.
+- `send_with` Capture playback using options specific to this call.
+- `silence` Send All Sound Off for all channels.
+- `silence_with` Send All Sound Off for the supplied channels.
+- `set_bpm` Change the tempo for subsequent beat durations.
+- `clear_bpm` Clear the tempo used for beat-based playback.
+- `with_sequence_limit` Limit the number of playback items.
+- `with_sequence_byte_limit` Limit the bytes retained for playback.
+- `fail_next_send_with` Configure how the simulated send should fail.

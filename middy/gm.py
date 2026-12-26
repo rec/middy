@@ -1,4 +1,8 @@
-"""Pure gm values and helpers, without MIDI runtime initialization."""
+"""Look up General MIDI patches and percussion by name or MIDI number.
+Program numbers use the wire convention from 0 to 127.
+Opening a port never selects a mode or bank. GM1 programs have no
+standardized bank address.
+"""
 
 import sys
 

@@ -1,4 +1,6 @@
-"""Pure, bounded discovery snapshots; no physical identity or health inference."""
+"""Compare successive port lists. Identical endpoint descriptions can occur
+more than once, so changes retain counts.
+"""
 
 import sys
 

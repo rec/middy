@@ -1,4 +1,8 @@
-"""Pure gm values backed by the shared Rust toolkit."""
+"""Look up General MIDI patches and percussion by name or MIDI number.
+Program numbers use the wire convention from 0 to 127.
+Opening a port never selects a mode or bank. GM1 programs have no
+standardized bank address.
+"""
 
 from typing import Literal, overload
 
@@ -6,13 +10,16 @@ from . import events, messages
 from .notes import Note
 
 class GmMode(messages.Message):
+    """Request GM1, GM2 or deactivation of General MIDI mode."""
     def __init__(
         self, mode: Literal["gm1", "gm2", "off"], *, device_id: int
     ) -> None: ...
     @property
-    def mode(self) -> Literal["gm1", "gm2", "off"]: ...
+    def mode(self) -> Literal["gm1", "gm2", "off"]:
+        """Requested General MIDI mode."""
     @property
-    def device_id(self) -> int: ...
+    def device_id(self) -> int:
+        """Universal SysEx device address. Value 127 addresses all devices."""
     def replace(
         self,
         *,
@@ -22,63 +29,92 @@ class GmMode(messages.Message):
         stream: str | None = ...,
         span: events.SourceSpan | None = ...,
         port: events.PortInfo | None = ...,
-    ) -> GmMode: ...
+    ) -> GmMode:
+        """Return a validated copy with the specified fields changed."""
 
 class Program:
+    """Melodic patch with its instrument family and bank selection."""
     @property
-    def bank_msb(self) -> int | None: ...
+    def bank_msb(self) -> int | None:
+        """Most significant seven bits of the bank selection."""
     @property
-    def bank_lsb(self) -> int | None: ...
+    def bank_lsb(self) -> int | None:
+        """Least significant seven bits of the bank selection."""
     @property
-    def program(self) -> int: ...
+    def program(self) -> int:
+        """Program Change number for this patch."""
     @property
-    def name(self) -> str: ...
+    def name(self) -> str:
+        """General MIDI instrument or kit name."""
     @property
-    def family(self) -> str: ...
+    def family(self) -> str:
+        """Instrument family for this patch."""
     def __eq__(self, other: object) -> bool: ...
     def __hash__(self) -> int: ...
 
 class DrumKit:
+    """Drum kit identified by bank and program."""
     @property
-    def program(self) -> int: ...
+    def program(self) -> int:
+        """Program Change number for this kit."""
     @property
-    def bank_msb(self) -> int: ...
+    def bank_msb(self) -> int:
+        """Most significant seven bits of the bank selection."""
     @property
-    def bank_lsb(self) -> int: ...
+    def bank_lsb(self) -> int:
+        """Least significant seven bits of the bank selection."""
     @property
-    def name(self) -> str: ...
+    def name(self) -> str:
+        """General MIDI instrument or kit name."""
     def __eq__(self, other: object) -> bool: ...
     def __hash__(self) -> int: ...
 
 class Percussion:
+    """Percussion instrument assigned to a MIDI note."""
     @property
-    def note(self) -> Note: ...
+    def note(self) -> Note:
+        """Pitch addressed by the message, with middle C at MIDI number 60."""
     @property
-    def name(self) -> str: ...
+    def name(self) -> str:
+        """General MIDI instrument or kit name."""
     def __eq__(self, other: object) -> bool: ...
     def __hash__(self) -> int: ...
 
 GM1_DRUM_CHANNEL: int
 GM2_ON_SETTLING_NS: int
 
-def programs(*, version: Literal[1, 2] = 1) -> list[Program]: ...
+def programs(*, version: Literal[1, 2] = 1) -> list[Program]:
+    """List the melodic programs defined for the selected GM version."""
+
 @overload
-def program(*, program: int, bank_lsb: None = None) -> Program: ...
+def program(*, program: int, bank_lsb: None = None) -> Program:
+    """Look up a melodic program, optionally selecting a bank variation."""
+
 @overload
-def program(*, program: int, bank_lsb: int) -> Program | None: ...
-def find_programs(name: str) -> list[Program]: ...
-def drum_kits() -> list[DrumKit]: ...
-def find_drum_kits(name: str) -> list[DrumKit]: ...
+def program(*, program: int, bank_lsb: int) -> Program | None:
+    """Look up a melodic program, optionally selecting a bank variation."""
+
+def find_programs(name: str) -> list[Program]:
+    """Search the melodic program names."""
+
+def drum_kits() -> list[DrumKit]:
+    """List the available GM drum kits."""
+
+def find_drum_kits(name: str) -> list[DrumKit]:
+    """Search the drum kit names."""
+
 def percussion(
     *, note: int | str | Note, program: int | None = None
-) -> Percussion | None: ...
+) -> Percussion | None:
+    """Look up the percussion sound assigned to a note."""
+
 def decode(
     message: messages.SysEx, *, max_entries: int = 1024
-) -> (
-    GmMode | ControllerDestination | KeyBasedControl | GlobalParameterControl | None
-): ...
+) -> GmMode | ControllerDestination | KeyBasedControl | GlobalParameterControl | None:
+    """Recognize a General MIDI System Exclusive message."""
 
 class ControllerDestination(messages.Message):
+    """Assign a controller source to sound parameters."""
     def __init__(
         self,
         *,
@@ -90,20 +126,28 @@ class ControllerDestination(messages.Message):
         max_entries: int = 1024,
     ) -> None: ...
     @property
-    def device_id(self) -> int: ...
+    def device_id(self) -> int:
+        """Universal SysEx device address. Value 127 addresses all devices."""
     @property
-    def channel(self) -> int | None: ...
+    def channel(self) -> int | None:
+        """MIDI channel from 1 to 16 when assigned."""
     @property
-    def source(self) -> int: ...
+    def source(self) -> int:
+        """Controller source selected for assignment."""
     @property
-    def controller(self) -> int | None: ...
+    def controller(self) -> int | None:
+        """MIDI controller number."""
     @property
-    def entries(self) -> tuple[tuple[int, int], ...]: ...
+    def entries(self) -> tuple[tuple[int, int], ...]:
+        """Parameter and value pairs in message order."""
     @property
-    def max_entries(self) -> int: ...
-    def replace(self, **changes: object) -> ControllerDestination: ...
+    def max_entries(self) -> int:
+        """Maximum number of entries for this message layout."""
+    def replace(self, **changes: object) -> ControllerDestination:
+        """Return a validated copy with the specified fields changed."""
 
 class KeyBasedControl(messages.Message):
+    """Apply control values to one key on a channel."""
     def __init__(
         self,
         *,
@@ -114,18 +158,28 @@ class KeyBasedControl(messages.Message):
         max_entries: int = 1024,
     ) -> None: ...
     @property
-    def device_id(self) -> int: ...
+    def device_id(self) -> int:
+        """Universal SysEx device address. Value 127 addresses all devices."""
     @property
-    def channel(self) -> int | None: ...
+    def channel(self) -> int | None:
+        """MIDI channel from 1 to 16 when assigned."""
     @property
-    def note(self) -> Note: ...
+    def note(self) -> Note:
+        """Pitch addressed by the message, with middle C at MIDI number 60."""
     @property
-    def entries(self) -> tuple[tuple[int, int], ...]: ...
+    def entries(self) -> tuple[tuple[int, int], ...]:
+        """Parameter and value pairs in message order."""
     @property
-    def max_entries(self) -> int: ...
-    def replace(self, **changes: object) -> KeyBasedControl: ...
+    def max_entries(self) -> int:
+        """Maximum number of entries for this message layout."""
+    def replace(self, **changes: object) -> KeyBasedControl:
+        """Return a validated copy with the specified fields changed."""
 
 class GlobalParameterControl(messages.Message):
+    """Address global effects through a slot path. IDs use big-endian base
+    128 and values use little-endian base 128. Byte tuples preserve all
+    protocol widths.
+    """
     def __init__(
         self,
         *,
@@ -138,22 +192,32 @@ class GlobalParameterControl(messages.Message):
         max_entries: int = 1024,
     ) -> None: ...
     @property
-    def device_id(self) -> int: ...
+    def device_id(self) -> int:
+        """Universal SysEx device address. Value 127 addresses all devices."""
     @property
-    def slot_path(self) -> tuple[int, ...]: ...
+    def slot_path(self) -> tuple[int, ...]:
+        """Ordered effect slot identifiers."""
     @property
-    def parameter_width(self) -> int: ...
+    def parameter_width(self) -> int:
+        """Number of data bytes in each parameter identifier."""
     @property
-    def value_width(self) -> int: ...
+    def value_width(self) -> int:
+        """Number of data bytes in each parameter value."""
     @property
-    def entries(self) -> tuple[tuple[tuple[int, ...], tuple[int, ...]], ...]: ...
+    def entries(self) -> tuple[tuple[tuple[int, ...], tuple[int, ...]], ...]:
+        """Parameter and value pairs in message order."""
     @property
-    def max_entries(self) -> int: ...
-    def replace(self, **changes: object) -> GlobalParameterControl: ...
+    def max_entries(self) -> int:
+        """Maximum number of entries for this message layout."""
+    def replace(self, **changes: object) -> GlobalParameterControl:
+        """Return a validated copy with the specified fields changed."""
 
 def reverb_parameter(
     *, device_id: int, parameter: int, value: int
-) -> GlobalParameterControl: ...
+) -> GlobalParameterControl:
+    """Construct a reverb command for GM2 effect slot 257."""
+
 def chorus_parameter(
     *, device_id: int, parameter: int, value: int
-) -> GlobalParameterControl: ...
+) -> GlobalParameterControl:
+    """Construct a chorus command for GM2 effect slot 258."""

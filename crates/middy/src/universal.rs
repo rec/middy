@@ -1,4 +1,3 @@
-//! Universal MIDI 1.0 values, codecs and bounded identity inquiry.
 use crate::messages::{PrimitiveMessage, SysEx, ValueError};
 mod identity;
 pub use identity::{identify, identify_with, IdentityOptions, IdentityReport};
@@ -10,14 +9,17 @@ pub(crate) fn is_identity_reply(data: &[u8]) -> bool {
 macro_rules! device_messages {
     ($($name:ident { $($field:ident : $ty:ty = $low:literal ..= $high:literal),* };)*) => {$(
         #[derive(Clone,Debug)]
+        #[doc = universal_doc!($name)]
         pub struct $name {metadata: Option<std::sync::Arc<crate::messages::Metadata>>, device_id:u8,$($field:$ty),*}
         impl $name {
+            #[doc = universal_doc!(create)]
             pub fn new(device_id:i64,$($field:i64),*)->Result<Self,ValueError> {
                 Ok(Self {metadata: None, device_id:bounded(device_id,"device_id",0,127)? as u8,
                     $($field:bounded($field,stringify!($field),$low,$high)? as $ty),*})
             }
+            #[doc = fields_doc!(device_id)]
             pub fn device_id(&self)->u8 {self.device_id}
-            $(pub fn $field(&self)->$ty {self.$field})*
+            $(#[doc = universal_doc!($field)] pub fn $field(&self)->$ty {self.$field})*
         }
         crate::messages::value_metadata!($name { device_id, $($field),* });
     )*};
@@ -58,6 +60,7 @@ impl PrimitiveMessage for MasterCoarseTuning {
 }
 
 #[derive(Clone, Debug)]
+#[doc = universal_doc!(IdentityReply)]
 pub struct IdentityReply {
     metadata: Option<std::sync::Arc<crate::messages::Metadata>>,
     device_id: u8,
@@ -67,6 +70,7 @@ pub struct IdentityReply {
     revision: [u8; 4],
 }
 impl IdentityReply {
+    #[doc = universal_doc!(IdentityReply.new)]
     pub fn new(
         device_id: i64,
         manufacturer: Vec<i64>,
@@ -99,18 +103,23 @@ impl IdentityReply {
             revision,
         })
     }
+    #[doc = universal_doc!(IdentityReply.device_id)]
     pub fn device_id(&self) -> u8 {
         self.device_id
     }
+    #[doc = universal_doc!(IdentityReply.manufacturer)]
     pub fn manufacturer(&self) -> &[u8] {
         &self.manufacturer
     }
+    #[doc = universal_doc!(IdentityReply.family)]
     pub fn family(&self) -> u16 {
         self.family
     }
+    #[doc = universal_doc!(IdentityReply.model)]
     pub fn model(&self) -> u16 {
         self.model
     }
+    #[doc = universal_doc!(IdentityReply.revision)]
     pub fn revision(&self) -> &[u8; 4] {
         &self.revision
     }
@@ -138,13 +147,20 @@ impl PrimitiveMessage for IdentityReply {
     }
 }
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[doc = universal_doc!(UniversalMessage)]
 pub enum UniversalMessage {
+    #[doc = universal_doc!(IdentityRequest)]
     IdentityRequest(IdentityRequest),
+    #[doc = universal_doc!(IdentityReply)]
     IdentityReply(IdentityReply),
+    #[doc = universal_doc!(MasterVolume)]
     MasterVolume(MasterVolume),
+    #[doc = universal_doc!(MasterFineTuning)]
     MasterFineTuning(MasterFineTuning),
+    #[doc = universal_doc!(MasterCoarseTuning)]
     MasterCoarseTuning(MasterCoarseTuning),
 }
+#[doc = universal_doc!(decode)]
 pub fn decode(message: &SysEx) -> Result<Option<UniversalMessage>, ValueError> {
     let data = message.data();
     if data.len() < 3 || !matches!((data[0], data[2]), (126, 6) | (127, 4)) {

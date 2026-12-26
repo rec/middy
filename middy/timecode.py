@@ -1,4 +1,6 @@
-"""Pure timecode values and helpers, without MIDI runtime initialization."""
+"""Decode MIDI Time Code positions from full-frame messages or a sequence
+of quarter frames.
+"""
 
 import sys
 

@@ -1,25 +1,35 @@
-//! Explicit stateless translation. Compound MIDI 1 input needs caller context;
-//! no bank, selector, profile, source or routing state is guessed.
 use crate::events::Payload;
 use crate::messages as m;
 use crate::messages::{AnyMessage, ValueError};
 use crate::ump::PacketValue;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[doc = translation_doc!(TranslationStatus)]
 pub enum TranslationStatus {
+    #[doc = translation_doc!(Exact)]
     Exact,
+    #[doc = translation_doc!(Quantized)]
     Quantized,
+    #[doc = translation_doc!(Unsupported)]
     Unsupported,
+    #[doc = translation_doc!(ProfileDependent)]
     ProfileDependent,
+    #[doc = translation_doc!(ContextRequired)]
     ContextRequired,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[doc = translation_doc!(Translation)]
 pub struct Translation<T> {
+    #[doc = translation_doc!(Translation.status)]
     pub status: TranslationStatus,
+    #[doc = translation_doc!(Translation.reason)]
     pub reason: &'static str,
+    #[doc = translation_doc!(Translation.group)]
     pub group: Option<u8>,
+    #[doc = translation_doc!(Translation.messages)]
     pub messages: Vec<T>,
 }
 impl<T> Translation<T> {
+    #[doc = translation_doc!(Translation.converted)]
     pub fn converted(&self) -> bool {
         !self.messages.is_empty()
     }
@@ -42,7 +52,7 @@ fn report<T>(
         },
     }
 }
-/// Min-Center-Max scaling, M2-115-U 1.0.2. No floating-point approximation.
+#[doc = translation_doc!(scale_up)]
 pub fn scale_up(value: u32, source_bits: u8, destination_bits: u8) -> Result<u32, ValueError> {
     if !(2..=31).contains(&source_bits)
         || destination_bits <= source_bits
@@ -72,6 +82,7 @@ pub fn scale_up(value: u32, source_bits: u8, destination_bits: u8) -> Result<u32
 fn up(value: u32, src: u8, dst: u8) -> u32 {
     scale_up(value, src, dst).expect("validated field and constant bit widths")
 }
+#[doc = translation_doc!(to_midi2)]
 pub fn to_midi2(message: &AnyMessage, group: i64) -> Result<Translation<AnyMessage>, ValueError> {
     if message.version() != 1 {
         return Err(ValueError("to_midi2 requires MIDI 1 input".into()));
@@ -178,6 +189,7 @@ pub fn to_midi2(message: &AnyMessage, group: i64) -> Result<Translation<AnyMessa
         false,
     ))
 }
+#[doc = translation_doc!(to_midi1)]
 pub fn to_midi1(
     message: &Payload,
     allow_loss: bool,

@@ -11,6 +11,7 @@ use pyo3::types::PyBytes;
 
 use crate::messages;
 
+#[doc = midi1_doc!(DiagnosticKind)]
 #[pyclass(eq, frozen, from_py_object, module = "middy.midi1")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum DiagnosticKind {
@@ -24,6 +25,7 @@ enum DiagnosticKind {
     TruncatedSysEx,
 }
 
+#[doc = midi1_doc!(Diagnostic)]
 #[pyclass(frozen, module = "middy.midi1")]
 struct Diagnostic {
     value: midi1::Diagnostic,
@@ -32,6 +34,7 @@ struct Diagnostic {
 #[pymethods]
 impl Diagnostic {
     #[getter]
+    #[doc = midi1_doc!(Diagnostic.kind)]
     fn kind(&self) -> DiagnosticKind {
         match self.value.kind {
             midi1::DiagnosticKind::UnexpectedData => DiagnosticKind::UnexpectedData,
@@ -45,10 +48,12 @@ impl Diagnostic {
         }
     }
     #[getter]
+    #[doc = midi1_doc!(Diagnostic.offset)]
     fn offset(&self) -> usize {
         self.value.offset
     }
     #[getter]
+    #[doc = midi1_doc!(Diagnostic.byte)]
     fn byte(&self) -> Option<u8> {
         self.value.byte
     }
@@ -73,6 +78,7 @@ impl Diagnostic {
     }
 }
 
+#[doc = midi1_doc!(Decoder)]
 #[pyclass(module = "middy.midi1")]
 struct Decoder {
     value: midi1::Decoder,
@@ -89,9 +95,11 @@ impl Decoder {
         })
     }
     #[getter]
+    #[doc = midi1_doc!(Decoder.sysex_limit)]
     fn sysex_limit(&self) -> usize {
         self.value.sysex_limit()
     }
+    #[doc = midi1_doc!(Decoder.feed)]
     fn feed(&mut self, py: Python<'_>, data: &Bound<'_, PyAny>) -> PyResult<Vec<Py<PyAny>>> {
         let buffer = PyBuffer::<u8>::get(data)?;
         if buffer.dimensions() != 1 {
@@ -102,9 +110,11 @@ impl Decoder {
         let data = buffer.to_vec(py)?;
         items_to_python(py, self.value.feed(&data))
     }
+    #[doc = midi1_doc!(Decoder.finish)]
     fn finish(&mut self, py: Python<'_>) -> PyResult<Vec<Py<PyAny>>> {
         items_to_python(py, self.value.finish())
     }
+    #[doc = midi1_doc!(Decoder.reset)]
     fn reset(&mut self) {
         self.value.reset();
     }
@@ -119,11 +129,13 @@ fn strict_limit(value: &Bound<'_, PyAny>) -> PyResult<usize> {
 }
 
 #[pyfunction]
+#[doc = midi1_doc!(encode)]
 fn encode<'py>(py: Python<'py>, message: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyBytes>> {
     Ok(PyBytes::new(py, &messages::encode_message(message)?))
 }
 
 #[pyfunction]
+#[doc = midi1_doc!(expand)]
 fn expand(py: Python<'_>, command: &Bound<'_, PyAny>) -> PyResult<Vec<Py<PyAny>>> {
     let payload = crate::event_values::with_metadata(
         command,

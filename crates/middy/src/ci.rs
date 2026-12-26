@@ -1,5 +1,3 @@
-//! MIDI-CI 1.2.1 management, caller-driven sessions and live browsing.
-//! Profiles and Property Exchange remain deferred.
 use crate::{
     ci,
     drivers::{self, Receiver, Sender},
@@ -15,17 +13,24 @@ use std::{
     time::Duration,
 };
 
+#[doc = ci_doc!(BROADCAST_MUID)]
 pub const BROADCAST_MUID: u32 = 0x0fff_ffff;
+#[doc = ci_doc!(MAX_MUID)]
 pub const MAX_MUID: u32 = 0x0fff_feff;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[doc = ci_doc!(Address)]
 pub struct Address(u8);
 impl Address {
+    #[doc = ci_doc!(GROUP)]
     pub const GROUP: Self = Self(126);
+    #[doc = ci_doc!(FUNCTION_BLOCK)]
     pub const FUNCTION_BLOCK: Self = Self(127);
+    #[doc = ci_doc!(Address.channel)]
     pub fn channel(channel: i64) -> Result<Self, ValueError> {
         Ok(Self(range(channel, 1, 16, "channel")? as u8 - 1))
     }
+    #[doc = ci_doc!(Address.channel_number)]
     pub fn channel_number(self) -> Option<u8> {
         (self.0 < 16).then_some(self.0 + 1)
     }
@@ -38,6 +43,7 @@ impl Address {
     }
 }
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[doc = ci_doc!(Header)]
 pub struct Header {
     source_muid: u32,
     destination_muid: u32,
@@ -45,6 +51,7 @@ pub struct Header {
     address: Address,
 }
 impl Header {
+    #[doc = ci_doc!(Header.new)]
     pub fn new(
         source_muid: i64,
         destination_muid: i64,
@@ -64,20 +71,25 @@ impl Header {
             address,
         })
     }
+    #[doc = ci_doc!(Header.source_muid)]
     pub fn source_muid(&self) -> u32 {
         self.source_muid
     }
+    #[doc = ci_doc!(Header.destination_muid)]
     pub fn destination_muid(&self) -> u32 {
         self.destination_muid
     }
+    #[doc = ci_doc!(Header.version)]
     pub fn version(&self) -> u8 {
         self.version
     }
+    #[doc = ci_doc!(Header.address)]
     pub fn address(&self) -> Address {
         self.address
     }
 }
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[doc = ci_doc!(Identity)]
 pub struct Identity {
     manufacturer: [u8; 3],
     family: u16,
@@ -85,6 +97,7 @@ pub struct Identity {
     revision: [u8; 4],
 }
 impl Identity {
+    #[doc = ci_doc!(Identity.new)]
     pub fn new(
         manufacturer: Vec<u8>,
         family: i64,
@@ -108,20 +121,25 @@ impl Identity {
                 .map_err(|_| error("revision requires four bytes"))?,
         })
     }
+    #[doc = ci_doc!(Identity.manufacturer)]
     pub fn manufacturer(&self) -> &[u8] {
         &self.manufacturer
     }
+    #[doc = ci_doc!(Identity.family)]
     pub fn family(&self) -> u16 {
         self.family
     }
+    #[doc = ci_doc!(Identity.model)]
     pub fn model(&self) -> u16 {
         self.model
     }
+    #[doc = ci_doc!(Identity.revision)]
     pub fn revision(&self) -> &[u8] {
         &self.revision
     }
 }
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[doc = ci_doc!(DiscoveryInfo)]
 pub struct DiscoveryInfo {
     identity: Identity,
     capabilities: u8,
@@ -129,6 +147,7 @@ pub struct DiscoveryInfo {
     output_path: Option<u8>,
 }
 impl DiscoveryInfo {
+    #[doc = ci_doc!(DiscoveryInfo.new)]
     pub fn new(
         identity: Identity,
         capabilities: i64,
@@ -144,20 +163,25 @@ impl DiscoveryInfo {
                 .transpose()?,
         })
     }
+    #[doc = ci_doc!(DiscoveryInfo.identity)]
     pub fn identity(&self) -> &Identity {
         &self.identity
     }
+    #[doc = ci_doc!(DiscoveryInfo.capabilities)]
     pub fn capabilities(&self) -> u8 {
         self.capabilities
     }
+    #[doc = ci_doc!(DiscoveryInfo.max_sysex)]
     pub fn max_sysex(&self) -> u32 {
         self.max_sysex
     }
+    #[doc = ci_doc!(DiscoveryInfo.output_path)]
     pub fn output_path(&self) -> Option<u8> {
         self.output_path
     }
 }
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[doc = ci_doc!(Notice)]
 pub struct Notice {
     original: u8,
     status: u8,
@@ -166,6 +190,7 @@ pub struct Notice {
     message_text: Vec<u8>,
 }
 impl Notice {
+    #[doc = ci_doc!(Notice.new)]
     pub fn new(
         original: i64,
         status: i64,
@@ -187,41 +212,58 @@ impl Notice {
             message_text,
         })
     }
+    #[doc = ci_doc!(Notice.original)]
     pub fn original(&self) -> u8 {
         self.original
     }
+    #[doc = ci_doc!(Notice.status)]
     pub fn status(&self) -> u8 {
         self.status
     }
+    #[doc = ci_doc!(Notice.status_data)]
     pub fn status_data(&self) -> u8 {
         self.status_data
     }
+    #[doc = ci_doc!(Notice.details)]
     pub fn details(&self) -> &[u8] {
         &self.details
     }
-    /// Raw seven-bit message text, including any JSON-style escapes. Not interpreted.
+    #[doc = ci_doc!(Notice.message_text)]
     pub fn message_text(&self) -> &[u8] {
         &self.message_text
     }
 }
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[doc = ci_doc!(Body)]
 pub enum Body {
+    #[doc = ci_doc!(Discovery)]
     Discovery(DiscoveryInfo),
+    #[doc = ci_doc!(DiscoveryReply)]
     DiscoveryReply {
+        #[doc = ci_doc!(info)]
         info: DiscoveryInfo,
+        #[doc = ci_doc!(function_block)]
         function_block: Option<u8>,
     },
+    #[doc = ci_doc!(EndpointInquiry)]
     EndpointInquiry,
+    #[doc = ci_doc!(EndpointReply)]
     EndpointReply {
+        #[doc = ci_doc!(product_instance_id)]
         product_instance_id: String,
     },
+    #[doc = ci_doc!(InvalidateMuid)]
     InvalidateMuid {
+        #[doc = ci_doc!(target)]
         target: u32,
     },
+    #[doc = ci_doc!(Ack)]
     Ack(Notice),
+    #[doc = ci_doc!(Nak)]
     Nak(Option<Notice>),
 }
 #[derive(Clone, Debug)]
+#[doc = ci_doc!(Management)]
 pub struct Management {
     metadata: Option<std::sync::Arc<crate::messages::Metadata>>,
     header: Header,
@@ -229,6 +271,7 @@ pub struct Management {
     extensions: Vec<u8>,
 }
 impl Management {
+    #[doc = ci_doc!(Management.new)]
     pub fn new(header: Header, body: Body, extensions: Vec<u8>) -> Result<Self, ValueError> {
         let broadcast = matches!(body, Body::Discovery(_) | Body::InvalidateMuid { .. });
         if (header.destination_muid == BROADCAST_MUID) != broadcast {
@@ -307,15 +350,19 @@ impl Management {
             extensions,
         })
     }
+    #[doc = ci_doc!(header)]
     pub fn header(&self) -> &Header {
         &self.header
     }
+    #[doc = ci_doc!(body)]
     pub fn body(&self) -> &Body {
         &self.body
     }
+    #[doc = ci_doc!(extensions)]
     pub fn extensions(&self) -> &[u8] {
         &self.extensions
     }
+    #[doc = ci_doc!(Management.kind)]
     pub fn kind(&self) -> u8 {
         match self.body {
             Body::Discovery(_) => 0x70,
@@ -327,6 +374,7 @@ impl Management {
             Body::Nak(_) => 0x7f,
         }
     }
+    #[doc = ci_doc!(sysex)]
     pub fn sysex(&self) -> SysEx {
         let bytes = self.encode().expect("validated system message");
         SysEx::new(bytes[1..bytes.len() - 1].to_vec()).expect("validated CI message")
@@ -388,8 +436,7 @@ impl PrimitiveMessage for Management {
         Ok(b)
     }
 }
-/// None means non-CI or an unsupported CI message family/endpoint selector.
-/// Malformed supported messages fail; callers retain the original SysEx.
+#[doc = ci_doc!(decode)]
 pub fn decode(sysex: &SysEx) -> Result<Option<Management>, ValueError> {
     let b = sysex.data();
     if b.first() != Some(&126) || b.get(2) != Some(&13) {
@@ -550,12 +597,14 @@ impl<'a> Fields<'a> {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[doc = ci_doc!(Route)]
 pub struct Route {
     input: String,
     output: String,
     group: Option<u8>,
 }
 impl Route {
+    #[doc = ci_doc!(Route.new)]
     pub fn new(input: String, output: String, group: Option<i64>) -> Result<Self, ValueError> {
         if input.is_empty() || output.is_empty() {
             return Err(error("route identities must be nonempty"));
@@ -572,41 +621,63 @@ impl Route {
             group: group.map(|n| n as u8),
         })
     }
+    #[doc = ci_doc!(Route.input)]
     pub fn input(&self) -> &str {
         &self.input
     }
+    #[doc = ci_doc!(Route.output)]
     pub fn output(&self) -> &str {
         &self.output
     }
+    #[doc = ci_doc!(Route.group)]
     pub fn group(&self) -> Option<u8> {
         self.group
     }
 }
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[doc = ci_doc!(Peer)]
 pub struct Peer {
+    #[doc = ci_doc!(Peer.muid)]
     pub muid: u32,
+    #[doc = ci_doc!(Peer.version)]
     pub version: u8,
+    #[doc = ci_doc!(Peer.info)]
     pub info: DiscoveryInfo,
+    #[doc = ci_doc!(Peer.function_block)]
     pub function_block: Option<u8>,
+    #[doc = ci_doc!(Peer.product_instance_id)]
     pub product_instance_id: Option<String>,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[doc = ci_doc!(Action)]
 pub struct Action {
+    #[doc = ci_doc!(Action.token)]
     pub token: u64,
+    #[doc = ci_doc!(Action.route)]
     pub route: Route,
+    #[doc = ci_doc!(Action.message)]
     pub message: Management,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[doc = ci_doc!(Observation)]
 pub struct Observation {
+    #[doc = ci_doc!(Observation.kind)]
     pub kind: String,
+    #[doc = ci_doc!(Observation.peer_muid)]
     pub peer_muid: Option<u32>,
+    #[doc = ci_doc!(Observation.token)]
     pub token: Option<u64>,
+    #[doc = ci_doc!(Observation.message)]
     pub message: Option<Management>,
+    #[doc = ci_doc!(Observation.reason)]
     pub reason: String,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[doc = ci_doc!(Update)]
 pub enum Update {
+    #[doc = ci_doc!(Send)]
     Send(Action),
+    #[doc = ci_doc!(Observe)]
     Observe(Observation),
 }
 struct Pending {
@@ -616,6 +687,7 @@ struct Pending {
     timeout: u64,
     provisional: Vec<(Management, usize)>,
 }
+#[doc = ci_doc!(Session)]
 pub struct Session {
     local: u32,
     identity: Identity,
@@ -634,6 +706,7 @@ pub struct Session {
 }
 impl Session {
     #[allow(clippy::too_many_arguments)]
+    #[doc = ci_doc!(Session.new)]
     pub fn new(
         local_muid: i64,
         identity: Identity,
@@ -679,18 +752,23 @@ impl Session {
             active: true,
         })
     }
+    #[doc = ci_doc!(Session.local_muid)]
     pub fn local_muid(&self) -> u32 {
         self.local
     }
+    #[doc = ci_doc!(Session.route)]
     pub fn route(&self) -> &Route {
         &self.route
     }
+    #[doc = ci_doc!(Session.active)]
     pub fn active(&self) -> bool {
         self.active
     }
+    #[doc = ci_doc!(Session.peers)]
     pub fn peers(&self) -> &[Peer] {
         &self.peers
     }
+    #[doc = ci_doc!(Session.pending_count)]
     pub fn pending_count(&self) -> usize {
         self.pending.len()
     }
@@ -755,6 +833,7 @@ impl Session {
         });
         Ok(action)
     }
+    #[doc = ci_doc!(Session.discover)]
     pub fn discover(&mut self, now: u64, timeout: u64) -> Result<Action, ValueError> {
         self.running()?;
         self.time(now)?;
@@ -775,6 +854,7 @@ impl Session {
         )?;
         self.enqueue(message, timeout)
     }
+    #[doc = ci_doc!(Session.inquire_endpoint)]
     pub fn inquire_endpoint(
         &mut self,
         peer: u32,
@@ -797,6 +877,7 @@ impl Session {
         let message = Management::new(self.header(peer)?, Body::EndpointInquiry, vec![])?;
         self.enqueue(message, timeout)
     }
+    #[doc = ci_doc!(Session.report_send)]
     pub fn report_send(
         &mut self,
         token: u64,
@@ -866,6 +947,7 @@ impl Session {
         Ok(out)
     }
 
+    #[doc = ci_doc!(Session.poll)]
     pub fn poll(&mut self, now: u64) -> Result<Vec<Update>, ValueError> {
         self.time(now)?;
         let mut out = vec![];
@@ -893,12 +975,14 @@ impl Session {
         }
         Ok(out)
     }
+    #[doc = ci_doc!(Session.reset)]
     pub fn reset(&mut self, reason: String) -> Vec<Update> {
         self.active = false;
         self.peers.clear();
         self.pending.clear();
         vec![observe("restart_required", None, None, None, &reason)]
     }
+    #[doc = ci_doc!(Session.restart)]
     pub fn restart(&mut self, local_muid: i64, now: u64) -> Result<(), ValueError> {
         self.time(now)?;
         let local = Header::new(
@@ -1021,7 +1105,7 @@ impl Session {
         ));
         Ok(true)
     }
-    /// Feed complete SysEx from exactly this input route/group. Assemble UMP SysEx7 first.
+    #[doc = ci_doc!(Session.feed)]
     pub fn feed(
         &mut self,
         sysex: &SysEx,
@@ -1342,6 +1426,7 @@ impl Session {
         }
         Ok(out)
     }
+    #[doc = ci_doc!(Session.respond)]
     pub fn respond(
         &mut self,
         message: Management,
@@ -1397,25 +1482,42 @@ fn observe(
 }
 
 #[derive(Clone, Debug)]
+#[doc = ci_doc!(BrowseDiagnostic)]
 pub struct BrowseDiagnostic {
+    #[doc = ci_doc!(BrowseDiagnostic.kind)]
     pub kind: String,
+    #[doc = ci_doc!(BrowseDiagnostic.peer_muid)]
     pub peer_muid: Option<u32>,
+    #[doc = ci_doc!(BrowseDiagnostic.token)]
     pub token: Option<u64>,
+    #[doc = ci_doc!(BrowseDiagnostic.reason)]
     pub reason: String,
 }
 #[derive(Clone, Debug)]
+#[doc = ci_doc!(BrowseReport)]
 pub struct BrowseReport {
+    #[doc = ci_doc!(BrowseReport.status)]
     pub status: &'static str,
+    #[doc = ci_doc!(BrowseReport.local_muid)]
     pub local_muid: u32,
+    #[doc = ci_doc!(BrowseReport.peers)]
     pub peers: Vec<Peer>,
+    #[doc = ci_doc!(BrowseReport.confirmed_actions)]
     pub confirmed_actions: u64,
+    #[doc = ci_doc!(BrowseReport.uncertain_token)]
     pub uncertain_token: Option<u64>,
+    #[doc = ci_doc!(BrowseReport.pending_tokens)]
     pub pending_tokens: Vec<u64>,
+    #[doc = ci_doc!(BrowseReport.diagnostics)]
     pub diagnostics: Vec<BrowseDiagnostic>,
+    #[doc = ci_doc!(BrowseReport.omitted_diagnostics)]
     pub omitted_diagnostics: u64,
+    #[doc = ci_doc!(BrowseReport.problems)]
     pub problems: u64,
+    #[doc = ci_doc!(BrowseReport.reason)]
     pub reason: Option<String>,
 }
+#[doc = ci_doc!(Browser)]
 pub struct Browser {
     session: Session,
     discovery_ns: u64,
@@ -1428,9 +1530,11 @@ pub struct Browser {
     targets: VecDeque<u32>,
 }
 impl Browser {
+    #[doc = ci_doc!(Browser.route)]
     pub fn route(&self) -> &crate::ci::Route {
         self.session.route()
     }
+    #[doc = ci_doc!(Browser.new)]
     pub fn new(
         session: Session,
         discovery_ns: u64,
@@ -1472,6 +1576,7 @@ impl Browser {
             targets: VecDeque::new(),
         })
     }
+    #[doc = ci_doc!(Browser.start)]
     pub fn start(&mut self, now: u64) -> Result<Vec<Action>, ValueError> {
         if self.report.status != "ready" {
             return Err(error("browser scan has already started"));
@@ -1485,6 +1590,7 @@ impl Browser {
         self.outstanding.insert(action.token);
         Ok(vec![action])
     }
+    #[doc = ci_doc!(Browser.feed)]
     pub fn feed(
         &mut self,
         message: &SysEx,
@@ -1499,6 +1605,7 @@ impl Browser {
         let updates = self.session.feed(message, input, group, now)?;
         self.process(updates, now)
     }
+    #[doc = ci_doc!(Browser.poll)]
     pub fn poll(&mut self, now: u64) -> Result<Vec<Action>, ValueError> {
         self.running()?;
         if self.expired(now) {
@@ -1507,6 +1614,7 @@ impl Browser {
         let updates = self.session.poll(now)?;
         self.process(updates, now)
     }
+    #[doc = ci_doc!(Browser.report_send)]
     pub fn report_send(
         &mut self,
         token: u64,
@@ -1527,6 +1635,7 @@ impl Browser {
         }
         self.process(updates, now)
     }
+    #[doc = ci_doc!(Browser.stop)]
     pub fn stop(&mut self, reason: &str) {
         if matches!(
             self.report.status,
@@ -1540,6 +1649,7 @@ impl Browser {
             self.targets.clear();
         }
     }
+    #[doc = ci_doc!(Browser.snapshot)]
     pub fn snapshot(&self) -> BrowseReport {
         let mut report = self.report.clone();
         report.pending_tokens = self.outstanding.iter().copied().collect();
@@ -1679,8 +1789,11 @@ impl Browser {
 /// Controls shared with Python's keyword options; drivers own their clock.
 #[derive(Clone)]
 pub struct Options {
+    #[doc = ci_doc!(Options.cancel)]
     pub cancel: Cancellation,
+    #[doc = fields_doc!(payload_limit)]
     pub payload_limit: usize,
+    #[doc = fields_doc!(byte_limit)]
     pub byte_limit: usize,
 }
 impl Default for Options {
@@ -1693,6 +1806,7 @@ impl Default for Options {
     }
 }
 
+#[doc = ci_doc!(browse)]
 pub fn browse(
     browser: &mut Browser,
     receiver: &mut impl crate::drivers::StreamReceiver,

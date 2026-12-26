@@ -6,6 +6,7 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use std::path::PathBuf;
 
+#[doc = files_doc!(Reader)]
 #[pyclass(module = "middy.files")]
 struct Reader {
     value: Option<ReaderState>,
@@ -103,6 +104,7 @@ impl Reader {
     }
 }
 
+#[doc = files_doc!(MergedEvents)]
 #[pyclass(module = "middy.files")]
 struct MergedEvents {
     owner: Py<Reader>,
@@ -116,6 +118,7 @@ impl MergedEvents {
         self.owner.try_borrow_mut(py)?.next_item(py)
     }
     #[getter]
+    #[doc = files_doc!(MergedEvents.header)]
     fn header(&self, py: Python<'_>) -> PyResult<crate::files::Header> {
         let owner = self.owner.try_borrow(py)?;
         let Some(ReaderState::Merged(reader)) = &owner.value else {
@@ -126,15 +129,18 @@ impl MergedEvents {
         })
     }
     #[getter]
+    #[doc = files_doc!(MergedEvents.complete)]
     fn complete(&self, py: Python<'_>) -> PyResult<bool> {
         Ok(self.owner.try_borrow(py)?.complete)
     }
     #[getter]
+    #[doc = files_doc!(MergedEvents.failure)]
     fn failure(&self, py: Python<'_>) -> PyResult<Option<String>> {
         Ok(self.owner.try_borrow(py)?.failure.clone())
     }
 }
 
+#[doc = files_doc!(TimedMessages)]
 #[pyclass(module = "middy.files")]
 struct TimedMessages {
     owner: Py<Reader>,
@@ -148,6 +154,7 @@ impl TimedMessages {
         self.owner.try_borrow_mut(py)?.next_item(py)
     }
     #[getter]
+    #[doc = files_doc!(TimedMessages.header)]
     fn header(&self, py: Python<'_>) -> PyResult<Option<crate::files::Header>> {
         let owner = self.owner.try_borrow(py)?;
         let Some(ReaderState::Timed(reader)) = &owner.value else {
@@ -159,6 +166,7 @@ impl TimedMessages {
             .map(|value| crate::files::Header { value }))
     }
     #[getter]
+    #[doc = files_doc!(TimedMessages.clock)]
     fn clock(&self, py: Python<'_>) -> PyResult<crate::packets::Clock> {
         let owner = self.owner.try_borrow(py)?;
         let Some(ReaderState::Timed(reader)) = &owner.value else {
@@ -169,6 +177,7 @@ impl TimedMessages {
         })
     }
     #[getter]
+    #[doc = files_doc!(TimedMessages.origin)]
     fn origin(&self, py: Python<'_>) -> PyResult<crate::event_values::Timestamp> {
         let owner = self.owner.try_borrow(py)?;
         let Some(ReaderState::Timed(reader)) = &owner.value else {
@@ -179,10 +188,12 @@ impl TimedMessages {
         })
     }
     #[getter]
+    #[doc = files_doc!(TimedMessages.complete)]
     fn complete(&self, py: Python<'_>) -> PyResult<bool> {
         Ok(self.owner.try_borrow(py)?.complete)
     }
     #[getter]
+    #[doc = files_doc!(TimedMessages.failure)]
     fn failure(&self, py: Python<'_>) -> PyResult<Option<String>> {
         Ok(self.owner.try_borrow(py)?.failure.clone())
     }
@@ -240,6 +251,7 @@ impl Reader {
         self.next_item(py)
     }
     #[pyo3(signature=(*,sequence=None,track_limit=128,buffer_limit=8_388_608))]
+    #[doc = files_doc!(Reader.merged)]
     fn merged(
         mut slf: PyRefMut<'_, Self>,
         py: Python<'_>,
@@ -257,6 +269,7 @@ impl Reader {
     }
     #[pyo3(signature=(*,stream,sequence=None,track_limit=128,buffer_limit=8_388_608,include_configuration=false))]
     #[allow(clippy::too_many_arguments)]
+    #[doc = files_doc!(Reader.timed)]
     fn timed(
         mut slf: PyRefMut<'_, Self>,
         py: Python<'_>,
@@ -300,19 +313,23 @@ impl Reader {
     ) {
         self.close();
     }
+    #[doc = files_doc!(Reader.close)]
     fn close(&mut self) {
         self.value = None;
     }
     #[getter]
+    #[doc = files_doc!(Reader.complete)]
     fn complete(&self) -> bool {
         self.complete
     }
     #[getter]
+    #[doc = files_doc!(Reader.failure)]
     fn failure(&self) -> Option<&str> {
         self.failure.as_deref()
     }
 }
 
+#[doc = files_doc!(Writer)]
 #[pyclass(module = "middy.files")]
 struct Writer {
     value: Option<model::Writer<Stream>>,
@@ -371,12 +388,14 @@ impl Writer {
             },
         )
     }
+    #[doc = files_doc!(Writer.write)]
     fn write(&mut self, py: Python<'_>, record: &Bound<'_, PyAny>) -> PyResult<()> {
         let record = record_value(record)?;
         let writer = self.value.as_mut().ok_or_else(closed)?;
         py.detach(|| writer.write(&record)).map_err(os_error)
     }
     #[pyo3(signature=(*,complete=true,reason=""))]
+    #[doc = files_doc!(Writer.finish)]
     fn finish(
         &mut self,
         py: Python<'_>,
@@ -432,12 +451,9 @@ pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(write, module)?)
 }
 
-/// Write an iterable of records using the filename's format and finish on success.
-/// With overwrite enabled, replace the destination only after successful completion.
-/// SYX output selects SysEx messages, discards timing and other MIDI traffic,
-/// and rejects empty selections, recorded gaps and discontinuities.
 #[pyfunction]
 #[pyo3(signature=(records,filename,overwrite=false,*,payload_limit=1_048_576,descriptor_limit=DEFAULT_DESCRIPTOR_LIMIT))]
+#[doc = files_doc!(write)]
 fn write(
     py: Python<'_>,
     records: &Bound<'_, PyAny>,

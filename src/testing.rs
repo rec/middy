@@ -7,6 +7,7 @@ use pyo3::exceptions::{PyInterruptedError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyInt, PyTuple};
 
+#[doc = testing_doc!(python ManualClock)]
 #[pyclass(module = "middy.testing")]
 pub(crate) struct ManualClock {
     pub(crate) value: testing::ManualClock,
@@ -21,13 +22,16 @@ impl ManualClock {
         }
     }
     #[getter]
+    #[doc = testing_doc!(ManualClock.now_ns)]
     fn now_ns(&self) -> u64 {
         self.value.now_ns()
     }
     #[getter]
+    #[doc = testing_doc!(ManualClock.deadlines_ns)]
     fn deadlines_ns(&self) -> Vec<u64> {
         self.value.deadlines_ns()
     }
+    #[doc = testing_doc!(ManualClock.advance)]
     fn advance(
         &mut self,
         #[pyo3(from_py_with=crate::units::nanoseconds)] nanoseconds: u64,
@@ -35,6 +39,7 @@ impl ManualClock {
         self.value.advance(nanoseconds).map_err(error)
     }
 }
+#[doc = testing_doc!(Input)]
 #[pyclass(module = "middy.testing")]
 pub(crate) struct Input {
     value: testing::Input,
@@ -64,6 +69,7 @@ impl Input {
         })
     }
     #[pyo3(signature=(packet, *, clock, timestamp_ns=None))]
+    #[doc = testing_doc!(Input.inject)]
     fn inject(
         &mut self,
         packet: &Bound<'_, PyAny>,
@@ -84,8 +90,8 @@ impl Input {
             .inject(extract_packet(packet)?, clock.value.clone(), timestamp)
             .map_err(error)
     }
-    /// Validate the timeout and poll immediately without advancing time.
     #[pyo3(signature=(*,timeout=None,cancel=None))]
+    #[doc = testing_doc!(Input.receive)]
     fn receive(
         &mut self,
         py: Python<'_>,
@@ -104,33 +110,41 @@ impl Input {
             .map(|v| crate::live::item(py, v))
             .transpose()
     }
+    #[doc = testing_doc!(Input.lose)]
     fn lose(&mut self, #[pyo3(from_py_with=uint)] count: u64) -> PyResult<()> {
         self.value.lose(count).map_err(error)
     }
+    #[doc = testing_doc!(Input.fail)]
     fn fail(&mut self, reason: &str) {
         self.value.fail(reason);
     }
+    #[doc = testing_doc!(Input.close)]
     fn close(&mut self) {
         self.value.close();
     }
     #[getter]
+    #[doc = testing_doc!(Input.stream)]
     fn stream(&self) -> &str {
         self.value.stream()
     }
     #[getter]
+    #[doc = testing_doc!(Input.dropped_packets)]
     fn dropped_packets(&self) -> u64 {
         self.value.snapshot().dropped_packets
     }
     #[getter]
+    #[doc = testing_doc!(Input.closed)]
     fn closed(&self) -> bool {
         self.value.snapshot().closed
     }
     #[getter]
+    #[doc = testing_doc!(Input.failure)]
     fn failure(&self, py: Python<'_>) -> Option<Py<PyAny>> {
         self.value
             .failure()
             .map(|r| error(r.clone()).value(py).clone().into_any().unbind())
     }
+    #[doc = testing_doc!(Input.snapshot)]
     fn snapshot(&self) -> InputReport {
         InputReport {
             value: self.value.snapshot(),
@@ -153,6 +167,7 @@ impl Input {
         self.value.close();
     }
 }
+#[doc = testing_doc!(InputReport)]
 #[pyclass(frozen, module = "middy.testing")]
 struct InputReport {
     value: testing::InputReport,
@@ -160,34 +175,42 @@ struct InputReport {
 #[pymethods]
 impl InputReport {
     #[getter]
+    #[doc = testing_doc!(InputReport.next_sequence)]
     fn next_sequence(&self) -> u64 {
         self.value.next_sequence
     }
     #[getter]
+    #[doc = testing_doc!(InputReport.dropped_packets)]
     fn dropped_packets(&self) -> u64 {
         self.value.dropped_packets
     }
     #[getter]
+    #[doc = testing_doc!(InputReport.dropped_events)]
     fn dropped_events(&self) -> u64 {
         self.value.dropped_events
     }
     #[getter]
+    #[doc = testing_doc!(InputReport.queued_packets)]
     fn queued_packets(&self) -> usize {
         self.value.queued_packets
     }
     #[getter]
+    #[doc = testing_doc!(InputReport.queued_events)]
     fn queued_events(&self) -> usize {
         self.value.queued_events
     }
     #[getter]
+    #[doc = testing_doc!(InputReport.queued_bytes)]
     fn queued_bytes(&self) -> usize {
         self.value.queued_bytes
     }
     #[getter]
+    #[doc = testing_doc!(InputReport.closed)]
     fn closed(&self) -> bool {
         self.value.closed
     }
     #[getter]
+    #[doc = testing_doc!(InputReport.failure)]
     fn failure(&self) -> Option<&str> {
         self.value.failure.as_deref()
     }
@@ -315,6 +338,7 @@ pub(crate) fn packet_object(py: Python<'_>, packet: transport::Packet) -> PyResu
         transport::Packet::Ump(words) => Ok(Py::new(py, UmpPacket { words })?.into_any()),
     }
 }
+#[doc = testing_doc!(OutputReport)]
 #[pyclass(frozen, module = "middy.testing")]
 struct OutputReport {
     value: testing::OutputReport,
@@ -322,26 +346,32 @@ struct OutputReport {
 #[pymethods]
 impl OutputReport {
     #[getter]
+    #[doc = testing_doc!(OutputReport.attempts)]
     fn attempts(&self) -> u64 {
         self.value.attempts
     }
     #[getter]
+    #[doc = testing_doc!(OutputReport.accepted)]
     fn accepted(&self) -> u64 {
         self.value.accepted
     }
     #[getter]
+    #[doc = testing_doc!(OutputReport.queued_packets)]
     fn queued_packets(&self) -> usize {
         self.value.queued_packets
     }
     #[getter]
+    #[doc = testing_doc!(OutputReport.queued_bytes)]
     fn queued_bytes(&self) -> usize {
         self.value.queued_bytes
     }
     #[getter]
+    #[doc = testing_doc!(OutputReport.closed)]
     fn closed(&self) -> bool {
         self.value.closed
     }
     #[getter]
+    #[doc = testing_doc!(OutputReport.failure)]
     fn failure(&self) -> Option<&str> {
         self.value.failure.as_deref()
     }

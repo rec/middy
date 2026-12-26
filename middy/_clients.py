@@ -127,9 +127,9 @@ type _Record = (
 
 
 class Recording(BaseModel, frozen=True):
-    """Records and final report from a timed input capture.
-
-    Iteration raises OSError after the retained records if capture is incomplete.
+    """Captured records and final report. Iteration raises an I/O error after
+    the retained records if capture is incomplete. Access records directly
+    to recover the retained prefix.
     """
 
     records: list[_Record]
@@ -152,25 +152,51 @@ class AttachedRecording:
 
     @property
     def records(self) -> list[_Record] | None:
+        """Records retained in memory after capture."""
         return self._recorder.records
 
     def take_records(self) -> list[_Record] | None:
+        """Transfer ownership of the stopped memory capture once."""
         return self._recorder.take_records()
 
     @property
     def failure(self) -> str | None:
+        """Failure that interrupted processing, if any."""
         return self._recorder.failure
 
     @property
     def pressure(self) -> metrics.Pressure | None:
+        """Admission statistics for the recorder when metrics are enabled."""
         return self._recorder.pressure
 
 
 class Input[T = events.InputItem](_Client, frozen=True):
     """Follow all inputs by default. A substring or glob follows every match.
-
     An empty list follows none. Empty strings are invalid. Unmatched patterns
-    can match later arrivals. Pass a ports() snapshot to connect() for one endpoint.
+    can match later arrivals. Use connect with a port from the current scan
+    to select a single endpoint.
+
+    Iteration yields messages. Use items to include stream diagnostics.
+    Callbacks and attached recording share a bounded dispatcher. Raw input
+    delivers packets and cannot filter channels or record decoded events.
+
+    raw  Deliver received packets before decoding them into messages.
+    channel  Channel selection for incoming messages. Diagnostics always
+        pass.
+    packet_limit  Maximum queued raw packets.
+    event_limit  Maximum queued events after decoding and filtering.
+    sysex_limit  Maximum SysEx payload size in bytes.
+    timestamps  Time base selected for incoming packets.
+    receive_byte_limit  Byte budget for incoming data.
+    port  Port selection patterns supplied when the connection was
+        configured.
+    encoding  Wire representation, either MIDI 1 bytes or UMP words.
+    backend  MIDI implementation used to communicate with the operating
+        system.
+    subprocess  Whether a separate worker process owns the native transport.
+    subprocess_worker  Implementation selected for the worker process.
+    subprocess_executable  Explicit worker executable, if configured.
+    timeout  Worker operation timeout in seconds.
     """
 
     raw: bool = False
@@ -235,6 +261,9 @@ class Input[T = events.InputItem](_Client, frozen=True):
         return self._native_client
 
     def ports(self) -> list[midi.Port]:
+        """Scan for available ports. A new scan invalidates this client's older
+        snapshots.
+        """
         _native.check_thread()
         with self._initialization:
             client = self._client_locked()
@@ -242,6 +271,7 @@ class Input[T = events.InputItem](_Client, frozen=True):
 
     @property
     def worker_failure(self) -> Exception | None:
+        """Terminal worker or broadcast failure, if any, including after close."""
         if self._native_client is not None and self.subprocess:
             return self._native_client.worker_failure
         return self._failure
@@ -251,19 +281,21 @@ class Input[T = events.InputItem](_Client, frozen=True):
         port: midi.Port,
         callback: Callable[[T], object] | None = None,
     ) -> Input[T]:
+        """Open one endpoint from the client's port snapshot."""
         if not isinstance(port, midi.Port):
             raise TypeError("port must be a discovery snapshot")
         self._open(port, None, callback)
         return self
 
     def open(self, callback: Callable[[T], object] | None = None) -> Input[T]:
-        """Follow inputs matching the configured port patterns."""
+        """Start following inputs that match the configured port patterns."""
         self._open(None, None, callback)
         return self
 
     def create_virtual(
         self, name: str, callback: Callable[[T], object] | None = None
     ) -> Input[T]:
+        """Create a named virtual endpoint on a backend that supports it."""
         validate_open(name, callback)
         self._open(None, name, callback)
         return self
@@ -323,7 +355,11 @@ class Input[T = events.InputItem](_Client, frozen=True):
         self,
         duration: float | str,
     ) -> Recording:
-        """Capture to memory and close the input; use middy.write to save records."""
+        """Capture to memory for a duration after opening, then close and drain
+        accepted packets. The 65,536-record and 8 MiB limits include clock and
+        stream declarations. Receive failures become discontinuities. Save the
+        result with write.
+        """
         seconds = _native.checked_input_seconds(duration, "recording duration")
         if self.raw:
             raise midi.StateError("recording requires decoded input (raw=False)")
@@ -373,7 +409,9 @@ class Input[T = events.InputItem](_Client, frozen=True):
                 yield item
 
     def items(self) -> Generator[T]:
-        """Yield messages or raw packets and stream diagnostics, raising on failure."""
+        """Yield messages or raw packets and stream diagnostics, raising on
+        terminal failure.
+        """
         if self._connection is None:
             if self._closed:
                 return
@@ -383,6 +421,7 @@ class Input[T = events.InputItem](_Client, frozen=True):
 
     @property
     def closed(self) -> bool:
+        """Whether the resource has been closed."""
         return (
             self._closed
             or self.worker_failure is not None
@@ -390,6 +429,7 @@ class Input[T = events.InputItem](_Client, frozen=True):
         )
 
     def close(self) -> None:
+        """Close the connection and release its transport resources."""
         _native.check_thread()
         with self._initialization:
             if self._closed:
@@ -410,6 +450,9 @@ class Input[T = events.InputItem](_Client, frozen=True):
         timeout: float | str | None = None,
         cancel: events.Cancellation | None = None,
     ) -> T | None:
+        """Wait for an input item. A timeout returns no item. Cancellation raises
+        an error without consuming input.
+        """
         seconds = (
             None
             if timeout is None
@@ -435,9 +478,9 @@ class Input[T = events.InputItem](_Client, frozen=True):
         byte_limit: int | str = 8_388_608,
         metrics: bool = False,
     ) -> AttachedRecording:
-        """Start recording in memory or to a file until stopped or closed.
-
-        best_effort, descriptor_limit, and overwrite apply to path destinations.
+        """Record independently of receive calls. Limits bound retained memory
+        records or the background file queue. Best-effort writing, descriptor
+        limits and overwrite apply to paths.
         """
         if self.raw:
             raise midi.StateError("recording requires decoded input (raw=False)")
@@ -461,7 +504,9 @@ class Input[T = events.InputItem](_Client, frozen=True):
         return AttachedRecording(recorder)
 
     def stop_recording(self, *, timeout: float | str = 5.0) -> archive.RecordingReport:
-        """Finalize the attached recording and leave the input open."""
+        """Finalize the attached recording and leave the input open. On timeout,
+        retry to obtain the final report.
+        """
         if self._connection is None:
             raise midi.StateError("no recording is attached")
         return self._connection.stop_recording(timeout=timeout)
@@ -471,6 +516,7 @@ class Input[T = events.InputItem](_Client, frozen=True):
 
     @property
     def stream(self) -> str:
+        """Identifier linking observations from the same source."""
         if self._connection is None:
             self.__enter__()
         assert self._connection is not None
@@ -478,6 +524,7 @@ class Input[T = events.InputItem](_Client, frozen=True):
 
     @property
     def clock(self) -> events.Clock:
+        """Clock that defines the origin and units of the timestamps."""
         if self._connection is None:
             self.__enter__()
         assert self._connection is not None
@@ -485,24 +532,30 @@ class Input[T = events.InputItem](_Client, frozen=True):
 
     @property
     def dropped_packets(self) -> int:
+        """Number of packets lost before delivery."""
         if self._connection is None:
             return 0
         return self._connection.dropped_packets
 
     @property
     def last_packet_time(self) -> float | None:
+        """Most recent packet arrival at the host, independent of filters or
+        consumption.
+        """
         if self._connection is None:
             return None
         return self._connection.last_packet_time
 
     @property
     def failure(self) -> BaseException | None:
+        """Failure that interrupted processing, if any."""
         if self._connection is None:
             return None
         return self._connection.failure
 
     @property
     def recording_report(self) -> archive.RecordingReport | None:
+        """Final status of the attached recording, when available."""
         if self._connection is None:
             return None
         return self._connection.recording_report
@@ -587,9 +640,12 @@ class _PlaybackOutput(ResourceModel, frozen=True):
     ) -> events.PlaybackReport:
         """Send values in sequence. PlaybackError retains the cause and progress.
 
-        Beat durations use the tempo at entry, even if a source changes bpm.
-        Cancellation during a source pull reports cancellation at normal
-        exhaustion. An error raised by the source still propagates.
+        Numeric durations are seconds. Beat durations use the tempo at entry,
+        even if a source changes the tempo. Cancellation during a source pull
+        reports cancellation at normal exhaustion. A source error still propagates.
+
+        Keep timestamped and untimestamped values in separate iterables. Each
+        timestamped source preserves relative timing. An empty send opens no ports.
         """
         with self._tempo_lock:
             beat_period = self._authored_beat_period
@@ -629,7 +685,10 @@ class _PlaybackOutput(ResourceModel, frozen=True):
                 self._send_lock.release()
 
     def silence(self, channels: Iterable[int] | None = None, *, group: int = 1) -> None:
-        """Send All Sound Off on channels 1 through 16 by default."""
+        """Send All Sound Off on all 16 channels in UMP group 1 by default.
+
+        Pass channels or group to change the selection.
+        """
         _native.check_thread()
         if not self._send_lock.acquire(blocking=False):
             raise midi.StateError("output is already sending")
@@ -687,6 +746,7 @@ class _PlaybackOutput(ResourceModel, frozen=True):
 
     @property
     def closed(self) -> bool:
+        """Whether the resource has been closed."""
         return (
             self._closed
             or self._worker_failure() is not None
@@ -694,6 +754,11 @@ class _PlaybackOutput(ResourceModel, frozen=True):
         )
 
     def close(self) -> None:
+        """Release held notes and restore pitch bend, pressure and CC 1, 64, 66
+        and 67 changed by confirmed sends, separately for each UMP group.
+        Leave other controls and programs alone. Close the transport even if
+        cleanup fails.
+        """
         _native.check_thread()
         with self._initialization:
             if self._closed:
@@ -715,9 +780,28 @@ class _PlaybackOutput(ResourceModel, frozen=True):
 
 class Output(_Client, _PlaybackOutput, frozen=True):
     """Open the first output by default. A substring or glob follows every match.
-
     An empty list selects none. Sending fails while no endpoint matches.
-    Empty strings are invalid. connect(port) opens one endpoint from ports().
+    Empty strings are invalid. Use connect for one endpoint from ports.
+
+    An explicit output channel overrides MIDI 1 message channels. Otherwise
+    assigned channels survive and unassigned channels use channel 1. Raw
+    packets and native UMP values keep their addresses. Call close explicitly
+    to detect cleanup errors.
+
+    channel  MIDI channel from 1 to 16 when assigned.
+    bpm  Tempo in beats per minute for durations expressed in beats.
+    sequence_limit  Maximum number of items allowed in a bounded playback
+        sequence.
+    sequence_byte_limit  Byte budget for a playback sequence.
+    port  Port selection patterns supplied when the connection was
+        configured.
+    encoding  Wire representation, either MIDI 1 bytes or UMP words.
+    backend  MIDI implementation used to communicate with the operating
+        system.
+    subprocess  Whether a separate worker process owns the native transport.
+    subprocess_worker  Implementation selected for the worker process.
+    subprocess_executable  Explicit worker executable, if configured.
+    timeout  Worker operation timeout in seconds.
     """
 
     _native_client: _native.Output | None = PrivateAttr(default=None)
@@ -737,12 +821,16 @@ class Output(_Client, _PlaybackOutput, frozen=True):
         return self._native_client
 
     def ports(self) -> list[midi.Port]:
+        """Scan for available ports. A new scan invalidates this client's older
+        snapshots.
+        """
         _native.check_thread()
         with self._initialization:
             return self._client_locked().ports()
 
     @property
     def worker_failure(self) -> Exception | None:
+        """Terminal worker or broadcast failure, if any, including after close."""
         return self._worker_failure()
 
     def _worker_failure(self) -> Exception | None:
@@ -753,6 +841,7 @@ class Output(_Client, _PlaybackOutput, frozen=True):
         return None
 
     def connect(self, port: midi.Port) -> Self:
+        """Open one endpoint from the client's port snapshot."""
         _native.check_thread()
         if not isinstance(port, midi.Port):
             raise TypeError("port must be a discovery snapshot")
@@ -783,6 +872,7 @@ class Output(_Client, _PlaybackOutput, frozen=True):
         self._connection = connection
 
     def create_virtual(self, name: str) -> Self:
+        """Create a named virtual endpoint on a backend that supports it."""
         _native.check_thread()
         validate_open(name)
         with self._initialization:
@@ -794,6 +884,11 @@ class Output(_Client, _PlaybackOutput, frozen=True):
         return self
 
     def close(self) -> None:
+        """Release held notes and restore pitch bend, pressure and CC 1, 64, 66
+        and 67 changed by confirmed sends, separately for each UMP group.
+        Leave other controls and programs alone. Close the transport even if
+        cleanup fails.
+        """
         try:
             super().close()
         finally:

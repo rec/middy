@@ -1,4 +1,7 @@
-"""Explicit MIDI protocol conversion with native values and loss reports."""
+"""Translate between MIDI 1 and MIDI 2. Check the status before using the
+result, especially when the destination has fewer bits of precision.
+The translator cannot infer earlier bank, selector, routing or profile state.
+"""
 
 import sys
 

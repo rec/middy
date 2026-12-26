@@ -37,11 +37,12 @@ macro_rules! frozen{($name:ident;$($field:ident),*;{$($method:item)*})=>{
 fn __eq__(&self,other:&Bound<'_,PyAny>)->bool{other.extract::<PyRef<'_,Self>>().is_ok_and(|v|self.value==v.value)}
 fn __hash__(&self)->u64{crate::tuning::hash(&self.value)}
 fn __repr__(slf:PyRef<'_,Self>)->PyResult<String>{let py=slf.py();crate::tuning::render(slf.into_pyobject(py)?.as_any(),stringify!($name),&[$(stringify!($field)),*])}
-#[pyo3(signature=(**changes))]fn replace<'py>(slf:PyRef<'py,Self>,changes:Option<&Bound<'py,PyDict>>)->PyResult<Bound<'py,PyAny>>{let py=slf.py();crate::tuning::replacement(slf.into_pyobject(py)?.as_any(),&[$(stringify!($field)),*],changes)}
+#[pyo3(signature=(**changes))]#[doc = fields_doc!(replace)] fn replace<'py>(slf:PyRef<'py,Self>,changes:Option<&Bound<'py,PyDict>>)->PyResult<Bound<'py,PyAny>>{let py=slf.py();crate::tuning::replacement(slf.into_pyobject(py)?.as_any(),&[$(stringify!($field)),*],changes)}
 #[classattr]fn __match_args__(py:Python<'_>)->PyResult<Bound<'_,PyTuple>>{let f:&[&str]=&[$(stringify!($field)),*];PyTuple::new(py,f)}
 }};}
 
 pub(crate) use frozen;
+#[doc = smf_doc!(Header)]
 #[pyclass(frozen, module = "middy.smf")]
 pub struct Header {
     pub(crate) value: smf::Header,
@@ -75,22 +76,27 @@ frozen!(Header; format,tracks,division,extra; {
         })
     }
     #[getter]
+    #[doc = smf_doc!(Header.format)]
     fn format(&self) -> u8 {
         self.value.format()
     }
     #[getter]
+    #[doc = smf_doc!(Header.tracks)]
     fn tracks(&self) -> u16 {
         self.value.tracks()
     }
     #[getter]
+    #[doc = smf_doc!(Header.division)]
     fn division(&self) -> u16 {
         self.value.division()
     }
     #[getter]
+    #[doc = smf_doc!(Header.extra)]
     fn extra<'py>(&self, py: Python<'py>) -> Bound<'py, PyBytes> {
         PyBytes::new(py, self.value.extra())
     }
 });
+#[doc = smf_doc!(Meta)]
 #[pyclass(frozen, module = "middy.smf")]
 pub struct Meta {
     value: (u8, Vec<u8>),
@@ -109,14 +115,17 @@ frozen!(Meta; kind,data; {
         })
     }
     #[getter]
+    #[doc = smf_doc!(Meta.kind)]
     fn kind(&self) -> u8 {
         self.value.0
     }
     #[getter]
+    #[doc = smf_doc!(Meta.data)]
     fn data<'py>(&self, py: Python<'py>) -> Bound<'py, PyBytes> {
         PyBytes::new(py, &self.value.1)
     }
 });
+#[doc = smf_doc!(SysExFragment)]
 #[pyclass(frozen, module = "middy.smf")]
 pub struct SysExFragment {
     value: (u8, Vec<u8>),
@@ -134,14 +143,17 @@ frozen!(SysExFragment; status,data; {
         })
     }
     #[getter]
+    #[doc = smf_doc!(SysExFragment.status)]
     fn status(&self) -> u8 {
         self.value.0
     }
     #[getter]
+    #[doc = smf_doc!(SysExFragment.data)]
     fn data<'py>(&self, py: Python<'py>) -> Bound<'py, PyBytes> {
         PyBytes::new(py, &self.value.1)
     }
 });
+#[doc = smf_doc!(UnknownChunk)]
 #[pyclass(frozen, module = "middy.smf")]
 pub struct UnknownChunk {
     value: ([u8; 4], Vec<u8>),
@@ -161,14 +173,17 @@ frozen!(UnknownChunk; id,data; {
         })
     }
     #[getter]
+    #[doc = smf_doc!(UnknownChunk.id)]
     fn id<'py>(&self, py: Python<'py>) -> Bound<'py, PyBytes> {
         PyBytes::new(py, &self.value.0)
     }
     #[getter]
+    #[doc = smf_doc!(UnknownChunk.data)]
     fn data<'py>(&self, py: Python<'py>) -> Bound<'py, PyBytes> {
         PyBytes::new(py, &self.value.1)
     }
 });
+#[doc = smf_doc!(Event)]
 #[pyclass(frozen, module = "middy.smf")]
 pub struct Event {
     pub value: smf::Event,
@@ -192,23 +207,26 @@ frozen!(Event; track,tick,record; {
         })
     }
     #[getter]
+    #[doc = smf_doc!(Event.track)]
     fn track(&self) -> u16 {
         self.value.track
     }
     #[getter]
+    #[doc = smf_doc!(Event.tick)]
     fn tick(&self) -> u64 {
         self.value.tick
     }
     #[getter]
+    #[doc = smf_doc!(Event.record)]
     fn record(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
         record_python(py, self.value.record.clone())
     }
     #[getter]
+    #[doc = smf_doc!(Event.channel)]
     fn channel(&self) -> Option<u8> {
         self.value.channel()
     }
-    /// Shift a note-bearing record, preserving its track and tick.
-    /// Raises ValueError if the resulting note is outside 0 through 127.
+    #[doc = smf_doc!(Event.transpose)]
     fn transpose(&self, #[pyo3(from_py_with=crate::units::semitones)] semitones: i64) -> PyResult<Self> {
         Ok(Self {
             value: self.value.clone().transpose(semitones).map_err(messages::value_error)?,
@@ -258,6 +276,7 @@ fn record_python(py: Python<'_>, r: smf::Record) -> PyResult<Py<PyAny>> {
         }
     }
 }
+#[doc = smf_doc!(Reader)]
 #[pyclass(module = "middy.smf")]
 struct Reader {
     value: Option<smf::Reader<Stream>>,
@@ -275,6 +294,7 @@ impl Reader {
         })
     }
     #[getter]
+    #[doc = smf_doc!(Reader.header)]
     fn header(&self) -> PyResult<Header> {
         Ok(Header {
             value: self.value.as_ref().ok_or_else(closed)?.header.clone(),
@@ -301,10 +321,12 @@ impl Reader {
     ) {
         self.close();
     }
+    #[doc = smf_doc!(Reader.close)]
     fn close(&mut self) {
         self.value = None;
     }
 }
+#[doc = smf_doc!(Writer)]
 #[pyclass(module = "middy.smf")]
 struct Writer {
     value: Option<smf::Writer<Stream>>,
@@ -334,11 +356,13 @@ impl Writer {
             ),
         })
     }
+    #[doc = smf_doc!(Writer.write)]
     fn write(&mut self, py: Python<'_>, event: PyRef<'_, Event>) -> PyResult<()> {
         let event = event.value.clone();
         let value = self.value.as_mut().ok_or_else(closed)?;
         py.detach(|| value.write(&event)).map_err(os_error)
     }
+    #[doc = smf_doc!(Writer.finish)]
     fn finish(&mut self, py: Python<'_>) -> PyResult<()> {
         let value = self.value.as_mut().ok_or_else(closed)?;
         py.detach(|| value.finish()).map_err(os_error)?;
@@ -350,6 +374,7 @@ pub fn closed() -> PyErr {
     PyValueError::new_err("file codec is closed")
 }
 
+#[doc = clip_doc!(Entry)]
 #[pyclass(name = "Entry", frozen, module = "middy.clip")]
 pub(crate) struct ClipEntry {
     pub(crate) value: clip::Entry,
@@ -373,18 +398,22 @@ impl ClipEntry {
         })
     }
     #[getter]
+    #[doc = clip_doc!(Entry.tick)]
     fn tick(&self) -> Option<u64> {
         self.value.tick()
     }
     #[getter]
+    #[doc = clip_doc!(Entry.in_sequence)]
     fn in_sequence(&self) -> bool {
         self.value.in_sequence()
     }
     #[getter]
+    #[doc = clip_doc!(Entry.message)]
     fn message(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
         crate::event_values::to_python(py, self.value.message().clone())
     }
 }
+#[doc = clip_doc!(Reader)]
 #[pyclass(name = "Reader", module = "middy.clip")]
 struct ClipReader {
     value: Option<clip::Reader<Stream>>,
@@ -424,10 +453,12 @@ impl ClipReader {
     ) {
         self.close();
     }
+    #[doc = clip_doc!(Reader.close)]
     fn close(&mut self) {
         self.value = None;
     }
 }
+#[doc = clip_doc!(Writer)]
 #[pyclass(name = "Writer", module = "middy.clip")]
 struct ClipWriter {
     value: Option<clip::Writer<Stream>>,
@@ -446,11 +477,13 @@ impl ClipWriter {
             ),
         })
     }
+    #[doc = clip_doc!(Writer.write)]
     fn write(&mut self, py: Python<'_>, message: &Bound<'_, PyAny>) -> PyResult<()> {
         let message = crate::event_values::extract(message)?;
         let value = self.value.as_mut().ok_or_else(closed)?;
         py.detach(|| value.write(&message)).map_err(os_error)
     }
+    #[doc = clip_doc!(Writer.finish)]
     fn finish(&mut self, py: Python<'_>) -> PyResult<()> {
         let value = self.value.as_mut().ok_or_else(closed)?;
         py.detach(|| value.finish()).map_err(os_error)?;
@@ -460,6 +493,7 @@ impl ClipWriter {
 }
 #[pyfunction]
 #[pyo3(signature=(kind,data,*,offset=0))]
+#[doc = smf_doc!(validate_meta)]
 fn validate_meta(
     kind: &Bound<'_, PyAny>,
     data: &Bound<'_, PyAny>,

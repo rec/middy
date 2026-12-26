@@ -46,33 +46,7 @@ where
     }
 }
 
-/// A lazy input yielding decoded messages or a terminal error.
-/// `raw()` selects unchanged packets. `items()` includes stream diagnostics.
-/// By default it follows all visible ports of the selected backend/encoding,
-/// including ports connected later. with_port filters names/patterns;
-/// connect selects one discovery snapshot.
-/// Callbacks and attached recording use the same bounded background dispatcher.
-/// Raw input has no decoded recording or channel-filtering methods.
-/// ```no_run
-/// use middy::midi::Input;
-/// for packet in Input::new().raw().unwrap() {
-///     let packet = packet.unwrap();
-///     println!("{:?}", packet.packet);
-/// }
-/// ```
-/// ```compile_fail
-/// use middy::midi::Input;
-/// Input::new().raw().unwrap().with_channel(1);
-/// ```
-/// ```compile_fail
-/// use middy::midi::Input;
-/// Input::new().raw().unwrap().record(std::time::Duration::ZERO);
-/// ```
-/// ```compile_fail
-/// use middy::midi::Input;
-/// use std::path::Path;
-/// Input::new().raw().unwrap().start_recording(Some(Path::new("rec.middy")), &Default::default());
-/// ```
+#[doc = midi_doc!(Input)]
 pub struct Input<T: Send + 'static = Payload> {
     core: Arc<Mutex<Core>>,
     next: Receive<T>,
@@ -115,18 +89,22 @@ pub struct InputItems<'a, T: Send + 'static = Payload> {
     input: &'a mut Input<T>,
     finished: bool,
 }
-/// Access to an attached recording's status and captured records.
+#[doc = midi_doc!(AttachedRecording)]
 pub struct AttachedRecording(Arc<Recorder>);
 impl AttachedRecording {
+    #[doc = midi_doc!(AttachedRecording.records)]
     pub fn records(&self) -> Option<Vec<Record>> {
         self.0.records()
     }
+    #[doc = midi_doc!(AttachedRecording.take_records)]
     pub fn take_records(&self) -> Option<Vec<Record>> {
         self.0.take_records()
     }
+    #[doc = midi_doc!(AttachedRecording.failure)]
     pub fn failure(&self) -> Option<String> {
         self.0.failure()
     }
+    #[doc = midi_doc!(AttachedRecording.pressure)]
     pub fn pressure(&self) -> Option<crate::metrics::Pressure> {
         self.0.pressure()
     }
@@ -134,13 +112,21 @@ impl AttachedRecording {
 /// Attached recording controls, corresponding to Python start keywords.
 #[derive(Clone, Debug)]
 pub struct RecordingOptions {
+    #[doc = midi_doc!(label)]
     pub label: String,
+    #[doc = midi_doc!(best_effort)]
     pub best_effort: bool,
+    #[doc = fields_doc!(overwrite)]
     pub overwrite: bool,
+    #[doc = fields_doc!(payload_limit)]
     pub payload_limit: usize,
+    #[doc = fields_doc!(descriptor_limit)]
     pub descriptor_limit: usize,
+    #[doc = midi_doc!(record_limit)]
     pub record_limit: usize,
+    #[doc = fields_doc!(byte_limit)]
     pub byte_limit: usize,
+    #[doc = midi_doc!(metrics)]
     pub metrics: bool,
 }
 impl Default for RecordingOptions {
@@ -183,6 +169,7 @@ impl Default for Input<Payload> {
     }
 }
 impl Input<Payload> {
+    #[doc = midi_doc!(Input.new)]
     pub fn new() -> Self {
         Self::decoded(Core::new())
     }
@@ -199,6 +186,7 @@ impl Input<Payload> {
             },
         )
     }
+    #[doc = midi_doc!(raw)]
     pub fn raw(mut self) -> midi::Result<Input<ReceivedPacket>> {
         let core = self.take_core()?;
         if core.decoder.is_some() || core.closed || self.callback.is_some() {
@@ -237,11 +225,7 @@ impl Input<Payload> {
         self.core = Arc::new(Mutex::new(core));
         Ok(self)
     }
-    /// Record independently of receive calls. None applies the record and byte limits to retained records;
-    /// Some(path) uses a bounded background archive writer. Stop through the input
-    /// to finalize diagnostics and detach while keeping the connection open.
-    /// `best_effort`, `descriptor_limit`, and `overwrite` apply to path destinations.
-    /// An existing file is replaced only if overwrite is enabled.
+    #[doc = midi_doc!(Input.start_recording)]
     pub fn start_recording(
         &mut self,
         path: Option<&Path>,
@@ -379,11 +363,13 @@ impl<T: Send + 'static> Input<T> {
         self.core = Arc::new(Mutex::new(core));
         Ok(self)
     }
+    #[doc = fields_doc!(with_subprocess)]
     pub fn with_subprocess(mut self, enabled: bool) -> midi::Result<Self> {
         let core = self.take_core()?.with_subprocess(enabled)?;
         self.core = Arc::new(Mutex::new(core));
         Ok(self)
     }
+    #[doc = fields_doc!(with_subprocess_options)]
     pub fn with_subprocess_options(
         mut self,
         options: transport::subprocess::SubprocessOptions,
@@ -392,6 +378,7 @@ impl<T: Send + 'static> Input<T> {
         self.core = Arc::new(Mutex::new(core));
         Ok(self)
     }
+    #[doc = midi_doc!(with_transport)]
     pub fn with_transport(mut self, options: transport::InputOptions) -> midi::Result<Self> {
         let core = self.take_core()?.with_transport(options)?;
         self.core = Arc::new(Mutex::new(core));
@@ -431,11 +418,12 @@ impl<T: Send + 'static> Input<T> {
         self.callback = Some(Box::new(callback));
         Ok(self)
     }
+    #[doc = midi_doc!(Input.ports)]
     pub fn ports(&mut self) -> midi::Result<Vec<Port>> {
         transport::ensure_control_thread().map_err(midi::Error::Transport)?;
         self.core.lock().unwrap_or_else(|p| p.into_inner()).ports()
     }
-    /// Begin following all inputs matching the configured port patterns.
+    #[doc = midi_doc!(Input.open)]
     pub fn open(mut self) -> midi::Result<Self> {
         transport::ensure_control_thread().map_err(midi::Error::Transport)?;
         self.configure_follow_callback();
@@ -448,6 +436,7 @@ impl<T: Send + 'static> Input<T> {
         Ok(self)
     }
 
+    #[doc = midi_doc!(Input.connect)]
     pub fn connect(mut self, port: &Port) -> midi::Result<Self> {
         transport::ensure_control_thread().map_err(midi::Error::Transport)?;
         self.core
@@ -458,6 +447,7 @@ impl<T: Send + 'static> Input<T> {
         self.start_dispatch()?;
         Ok(self)
     }
+    #[doc = midi_doc!(Input.create_virtual)]
     pub fn create_virtual(mut self, name: &str) -> midi::Result<Self> {
         transport::ensure_control_thread().map_err(midi::Error::Transport)?;
         self.core
@@ -488,6 +478,7 @@ impl<T: Send + 'static> Input<T> {
         let core = self.core.lock().unwrap_or_else(|p| p.into_inner());
         core.stream.is_none() || core.all_diagnostics.is_some()
     }
+    #[doc = midi_doc!(Input.closed)]
     pub fn closed(&self) -> bool {
         let closed = self
             .delivery
@@ -501,6 +492,7 @@ impl<T: Send + 'static> Input<T> {
         let core = self.core.lock().unwrap_or_else(|p| p.into_inner());
         core.closed || core.consumer_failure().is_some() || core.worker_failure().is_some()
     }
+    #[doc = midi_doc!(Input.failure)]
     pub fn failure(&self) -> Option<Arc<midi::Error>> {
         let failure = self
             .delivery
@@ -516,6 +508,7 @@ impl<T: Send + 'static> Input<T> {
                 .map(Arc::new)
         })
     }
+    #[doc = midi_doc!(Input.stream)]
     pub fn stream(&mut self) -> midi::Result<&str> {
         if self.stream.is_none() {
             self.configure_follow_callback();
@@ -533,17 +526,19 @@ impl<T: Send + 'static> Input<T> {
         }
         Ok(self.stream.as_deref().expect("opened stream"))
     }
+    #[doc = midi_doc!(Input.clock)]
     pub fn clock(&mut self) -> midi::Result<&Clock> {
         self.stream()?;
         Ok(self.clock.as_ref().expect("opened clock"))
     }
+    #[doc = midi_doc!(Input.dropped_packets)]
     pub fn dropped_packets(&self) -> u64 {
         self.core
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .dropped_packets()
     }
-    /// Host ingress activity, independent of channel filters and consumers.
+    #[doc = midi_doc!(Input.last_packet_time)]
     pub fn last_packet_time(&self) -> Option<Instant> {
         let core = self.core.lock().unwrap_or_else(|p| p.into_inner());
         if let Some(connection) = &core.all_connection {
@@ -557,6 +552,7 @@ impl<T: Send + 'static> Input<T> {
             .last_packet_time;
         value
     }
+    #[doc = midi_doc!(Input.recording_report)]
     pub fn recording_report(&self) -> Option<RecordingReport> {
         self.core
             .lock()
@@ -564,12 +560,13 @@ impl<T: Send + 'static> Input<T> {
             .recording_report
             .clone()
     }
-    /// Timeout retains the stopping handle; retry to obtain the final report.
+    #[doc = midi_doc!(Input.stop_recording)]
     pub fn stop_recording(&mut self, timeout: Duration) -> midi::Result<RecordingReport> {
         transport::ensure_control_thread().map_err(midi::Error::Transport)?;
         finish_recording(&self.core, timeout)?
             .ok_or_else(|| invalid("no recording is attached").into())
     }
+    #[doc = midi_doc!(check_health)]
     pub fn check_health(&self) -> midi::Result<()> {
         if let Some(error) = self.failure() {
             return Err(midi::Error::Shared(error));
@@ -582,7 +579,7 @@ impl<T: Send + 'static> Input<T> {
             .unwrap_or_else(|p| p.into_inner())
             .check_health()
     }
-    /// None denotes timeout only. Cancellation consumes nothing and leaves input usable.
+    #[doc = midi_doc!(Input.receive)]
     pub fn receive(
         &mut self,
         timeout: Option<Duration>,
@@ -695,13 +692,14 @@ impl<T: Send + 'static> Input<T> {
         self.delivery.changed.notify_all();
         error
     }
-    /// Iterate over messages and stream diagnostics, ending after a terminal error.
+    #[doc = midi_doc!(Input.items)]
     pub fn items(&mut self) -> InputItems<'_, T> {
         InputItems {
             input: self,
             finished: false,
         }
     }
+    #[doc = midi_doc!(Input.close)]
     pub fn close(&mut self) -> midi::Result<()> {
         transport::ensure_control_thread().map_err(midi::Error::Transport)?;
         self.delivery

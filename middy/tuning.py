@@ -1,4 +1,6 @@
-"""MIDI Tuning Standard values, note conversion and message construction."""
+"""Represent pitches and exchange MIDI Tuning Standard (MTS) messages.
+Device IDs, tuning banks and program numbers run from 0 to 127.
+"""
 
 from __future__ import annotations
 
@@ -29,9 +31,11 @@ def bulk_dump[T: int | str | Note](
     name: str,
     bank: int | None = None,
 ) -> tuning.BulkDump:
-    """Build a bulk dump from Tuning; preserve omitted and unmapped MIDI keys.
+    """Build a 128-key tuning dump without opening ports. Omitted keys retain
+    their tuning.
 
-    Invalid frequencies and source evaluation errors propagate. No ports are opened.
+    Unmapped uFor keys also keep their tuning. Invalid frequencies and
+    evaluation errors propagate.
     """
     if not isinstance(source, _ufor_tuning_type()):
         raise TypeError("source must be a Tuning")
@@ -52,7 +56,9 @@ def bulk_dump[T: int | str | Note](
 
 
 def convert(source: Tuning, note: int | str | Note) -> tuning.NoteTuning:
-    """Convert one source note to MTS; raise KeyError outside finite coverage."""
+    """Convert one uFor tuning key to MTS. Keys outside finite coverage raise
+    KeyError.
+    """
     if not isinstance(source, _ufor_tuning_type()):
         raise TypeError("source must be a Tuning")
     pitch_note = Note(note)
@@ -80,13 +86,13 @@ def query(
     *,
     cancel: events.Cancellation | None = None,
 ) -> tuning.QueryReport:
-    """Send once, then receive until terminal. Never close connections or retry.
+    """Send once and receive until the query ends. The caller retains both MIDI 1
+    connections. The queued receiver's stream must match the query's stream
+    or be a slash-delimited ancestor or descendant. A stream mismatch leaves
+    the query ready to use.
 
-    The caller supplies one MIDI 1 queued input and output. The receiver's stream
-    must match the query's stream or be a slash-delimited ancestor or descendant.
-    A stream mismatch raises ValueError and leaves the query ready to use.
-    Existing queued input is eligible because MTS has no transaction ID to
-    disambiguate an identical old dump.
+    Previously queued input is eligible. MTS has no transaction ID to
+    distinguish an identical old dump from a new reply.
     """
     return _core.run_tuning(
         query,

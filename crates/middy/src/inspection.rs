@@ -1,4 +1,3 @@
-//! Read-only file inspection using the canonical streaming readers.
 pub use crate::comparison::{
     compare, Difference, Options as ComparisonOptions, Report as ComparisonReport,
 };
@@ -9,16 +8,20 @@ use std::collections::BTreeMap;
 use std::io::{self, BufReader, Read};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[doc = inspection_doc!(Format)]
 pub enum Format {
+    #[doc = inspection_doc!(Archive)]
     Archive,
+    #[doc = inspection_doc!(Smf)]
     Smf,
+    #[doc = inspection_doc!(Syx)]
     Syx,
+    #[doc = inspection_doc!(Clip)]
     Clip,
 }
 
-/// Counts describe successfully decoded records before the first failure.
-/// Completion does not certify lossless capture, device support or safe replay.
 #[derive(Clone, Debug, Default)]
+#[doc = inspection_doc!(Report)]
 pub struct Report {
     timing: crate::inspection_timing::Timing,
     notes: crate::notes::Tracker,
@@ -40,70 +43,89 @@ pub struct Report {
 }
 
 impl Report {
+    #[doc = inspection_doc!(Report.complete)]
     pub fn complete(&self) -> bool {
         self.complete
     }
+    #[doc = inspection_doc!(Report.failure)]
     pub fn failure(&self) -> &Option<String> {
         &self.failure
     }
+    #[doc = inspection_doc!(Report.records)]
     pub fn records(&self) -> u64 {
         self.records
     }
+    #[doc = inspection_doc!(Report.message_counts)]
     pub fn message_counts(&self) -> &BTreeMap<&'static str, u64> {
         &self.message_counts
     }
+    #[doc = inspection_doc!(Report.clocks)]
     pub fn clocks(&self) -> &Vec<events::Clock> {
         &self.clocks
     }
+    #[doc = inspection_doc!(Report.streams)]
     pub fn streams(&self) -> &Vec<archive::Record> {
         &self.streams
     }
+    #[doc = inspection_doc!(Report.smf_header)]
     pub fn smf_header(&self) -> &Option<smf::Header> {
         &self.smf_header
     }
+    #[doc = inspection_doc!(Report.track_records)]
     pub fn track_records(&self) -> &BTreeMap<u16, u64> {
         &self.track_records
     }
+    #[doc = inspection_doc!(Report.gap_records)]
     pub fn gap_records(&self) -> u64 {
         self.gap_records
     }
+    #[doc = inspection_doc!(Report.lost_events)]
     pub fn lost_events(&self) -> u128 {
         self.lost_events
     }
+    #[doc = inspection_doc!(Report.discontinuities)]
     pub fn discontinuities(&self) -> u64 {
         self.discontinuities
     }
+    #[doc = inspection_doc!(Report.untimed_events)]
     pub fn untimed_events(&self) -> u64 {
         self.untimed_events
     }
+    #[doc = inspection_doc!(Report.opaque_records)]
     pub fn opaque_records(&self) -> u64 {
         self.opaque_records
     }
+    #[doc = inspection_doc!(Report.note_state)]
     pub fn note_state(&self) -> crate::notes::Report {
         self.notes.snapshot()
     }
+    #[doc = inspection_doc!(Report.source_counts)]
     pub fn source_counts(&self) -> &BTreeMap<String, u64> {
         &self.timing.source_counts
     }
+    #[doc = inspection_doc!(Report.timing_segments)]
     pub fn timing_segments(&self) -> &[TimingSegment] {
         &self.timing.segments
     }
+    #[doc = inspection_doc!(Report.timing_diagnostics)]
     pub fn timing_diagnostics(&self) -> &[TimingDiagnostic] {
         &self.timing.diagnostics
     }
+    #[doc = inspection_doc!(Report.timestamp_regressions)]
     pub fn timestamp_regressions(&self) -> u64 {
         self.timing.regressions
     }
+    #[doc = inspection_doc!(Report.omitted_segments)]
     pub fn omitted_segments(&self) -> u64 {
         self.timing.omitted_segments
     }
+    #[doc = inspection_doc!(Report.omitted_diagnostics)]
     pub fn omitted_diagnostics(&self) -> u64 {
         self.timing.omitted_diagnostics
     }
 }
 
-/// Caller-driven inspection of one live source. It owns no transport or thread.
-/// Snapshots are ongoing observations, never certificates of file completion.
+#[doc = inspection_doc!(Observer)]
 pub struct Observer {
     report: Report,
     stream: String,
@@ -111,7 +133,7 @@ pub struct Observer {
     detail_limit: usize,
 }
 impl Observer {
-    /// A bounded projection for live rows; avoids copying unrelated history.
+    #[doc = inspection_doc!(Observer.channel_states)]
     pub fn channel_states(
         &self,
         group: Option<u8>,
@@ -121,9 +143,11 @@ impl Observer {
             .notes
             .channel_states(&self.stream, group, channel)
     }
+    #[doc = inspection_doc!(Observer.snapshot)]
     pub fn snapshot(&self) -> Report {
         self.report.clone()
     }
+    #[doc = inspection_doc!(Observer.new)]
     pub fn new(stream: String, clock: events::Clock, detail_limit: usize) -> io::Result<Self> {
         if stream.is_empty() || detail_limit == 0 {
             return Err(io::Error::new(
@@ -148,6 +172,7 @@ impl Observer {
             detail_limit,
         })
     }
+    #[doc = inspection_doc!(Observer.feed)]
     pub fn feed<'a>(&mut self, item: impl Into<events::InputItemRef<'a>>) -> io::Result<()> {
         let item = item.into();
         if let events::InputItemRef::Message(e) = item {
@@ -199,8 +224,7 @@ impl Observer {
         }
         Ok(())
     }
-    /// Asynchronous counters can overlap sequence gaps. Reset without adding
-    /// their counts to sequence-derived lost_events a second time.
+    #[doc = inspection_doc!(Observer.loss_counter_changed)]
     pub fn loss_counter_changed(&mut self) {
         self.report.notes.invalidate(&self.stream);
         self.report.timing.boundary(
@@ -434,8 +458,11 @@ fn command_kind(value: &messages::AnyCommand) -> &'static str {
 /// File inspection with the same limits and preservation defaults as Python.
 #[derive(Clone, Debug)]
 pub struct Options {
+    #[doc = fields_doc!(payload_limit)]
     pub payload_limit: usize,
+    #[doc = fields_doc!(preserve_unknown)]
     pub preserve_unknown: bool,
+    #[doc = fields_doc!(detail_limit)]
     pub detail_limit: usize,
 }
 impl Default for Options {
@@ -447,6 +474,7 @@ impl Default for Options {
         }
     }
 }
+#[doc = inspection_doc!(inspect_file)]
 pub fn inspect_file(
     path: impl AsRef<std::path::Path>,
     format: Format,
@@ -460,6 +488,7 @@ pub fn inspect_file(
         options.detail_limit,
     )
 }
+#[doc = inspection_doc!(compare_files)]
 pub fn compare_files(
     left: impl AsRef<std::path::Path>,
     right: impl AsRef<std::path::Path>,
@@ -477,10 +506,15 @@ pub fn compare_files(
 /// Selection applies after interpretation. Diagnostics and loss are never filtered.
 #[derive(Clone, Debug)]
 pub struct MonitorOptions {
+    #[doc = fields_doc!(encoding)]
     pub encoding: crate::transport::Encoding,
+    #[doc = inspection_doc!(types)]
     pub types: Vec<String>,
+    #[doc = fields_doc!(channel)]
     pub channel: Option<u8>,
+    #[doc = fields_doc!(group)]
     pub group: Option<u8>,
+    #[doc = fields_doc!(detail_limit)]
     pub detail_limit: usize,
 }
 impl Default for MonitorOptions {
@@ -495,28 +529,41 @@ impl Default for MonitorOptions {
     }
 }
 
-/// An ephemeral observation. The monitor retains no message payload history.
 #[derive(Clone, Debug)]
+#[doc = inspection_doc!(MonitorEntry)]
 pub enum MonitorEntry {
+    #[doc = fields_doc!(Message)]
     Message {
+        #[doc = inspection_doc!(message)]
         message: Box<events::Payload>,
+        #[doc = inspection_doc!(observations)]
         observations: Vec<events::Observation>,
+        #[doc = inspection_doc!(note_state)]
         note_state: Vec<crate::notes::ChannelState>,
     },
+    #[doc = fields_doc!(Diagnostic)]
     Diagnostic(crate::live::Diagnostic),
+    #[doc = inspection_doc!(LossCounter)]
     LossCounter(u64),
 }
 #[derive(Clone, Debug)]
+#[doc = inspection_doc!(MonitorReport)]
 pub struct MonitorReport {
+    #[doc = inspection_doc!(MonitorReport.inspection)]
     pub inspection: Report,
+    #[doc = inspection_doc!(MonitorReport.filtered)]
     pub filtered: u64,
+    #[doc = inspection_doc!(MonitorReport.diagnostics)]
     pub diagnostics: u64,
+    #[doc = inspection_doc!(MonitorReport.transport_drops)]
     pub transport_drops: u64,
+    #[doc = inspection_doc!(MonitorReport.interrupted)]
     pub interrupted: bool,
+    #[doc = inspection_doc!(MonitorReport.delivery)]
     pub delivery: Option<crate::metrics::DeliveryReport>,
 }
 
-/// Passive interpretation of one source, shared by live drivers and offline callers.
+#[doc = inspection_doc!(Monitor)]
 pub struct Monitor {
     observer: Observer,
     options: MonitorOptions,
@@ -530,6 +577,7 @@ pub struct Monitor {
     delivery: Option<crate::metrics::DeliveryReport>,
 }
 impl Monitor {
+    #[doc = inspection_doc!(Monitor.new)]
     pub fn new(stream: String, clock: events::Clock, options: MonitorOptions) -> io::Result<Self> {
         if [options.channel, options.group]
             .into_iter()
@@ -561,6 +609,7 @@ impl Monitor {
             delivery: None,
         })
     }
+    #[doc = inspection_doc!(Monitor.snapshot)]
     pub fn snapshot(&self) -> MonitorReport {
         MonitorReport {
             inspection: self.observer.snapshot(),
@@ -571,6 +620,7 @@ impl Monitor {
             delivery: self.delivery.clone(),
         }
     }
+    #[doc = inspection_doc!(Monitor.feed)]
     pub fn feed<'a>(
         &mut self,
         item: impl Into<events::InputItemRef<'a>>,
@@ -627,6 +677,7 @@ impl Monitor {
             }
         }
     }
+    #[doc = inspection_doc!(Monitor.observe_drops)]
     pub fn observe_drops(&mut self, total: u64) -> Option<MonitorEntry> {
         if total <= self.transport_drops {
             return None;
@@ -646,8 +697,7 @@ impl Monitor {
     }
 }
 
-/// Observe through a caller-owned connection. Known loss resets interpretation;
-/// terminal failures return an error, with progress retained in monitor.snapshot().
+#[doc = inspection_doc!(run)]
 pub fn run(
     monitor: &mut Monitor,
     receiver: &mut impl crate::drivers::Receiver,

@@ -1,3 +1,9 @@
+#[macro_use]
+#[rustfmt::skip]
+#[allow(unused_macros)]
+#[path = "../crates/middy/src/api_docs.rs"]
+mod api_docs;
+
 // Compile the user guides with the same middy dependency as the bindings.
 #[cfg(doctest)]
 #[doc = include_str!("../doc/rust-examples.md")]

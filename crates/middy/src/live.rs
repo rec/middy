@@ -9,23 +9,37 @@ use crate::{
 };
 use std::io;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[doc = events_doc!(StreamDiagnosticKind)]
 pub enum DiagnosticKind {
+    #[doc = events_doc!(Loss)]
     Loss,
+    #[doc = events_doc!(Malformed)]
     Malformed,
+    #[doc = events_doc!(ClockChange)]
     ClockChange,
+    #[doc = events_doc!(Truncated)]
     Truncated,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[doc = events_doc!(StreamDiagnostic)]
 pub struct Diagnostic {
+    #[doc = fields_doc!(stream)]
     pub stream: String,
+    #[doc = events_doc!(StreamDiagnostic.packet)]
     pub packet: u64,
+    #[doc = events_doc!(kind)]
     pub kind: DiagnosticKind,
+    #[doc = fields_doc!(lost)]
     pub lost: u64,
+    #[doc = fields_doc!(reason)]
     pub reason: String,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[doc = events_doc!(InputItem)]
 pub enum Item<T = Payload> {
+    #[doc = fields_doc!(Message)]
     Message(Box<T>),
+    #[doc = fields_doc!(Diagnostic)]
     Diagnostic(Diagnostic),
 }
 #[derive(Clone)]
@@ -33,6 +47,7 @@ struct Marker {
     index: u64,
     time: Option<Timestamp>,
 }
+#[doc = events_doc!(PacketDecoder)]
 pub struct Decoder {
     port: Option<std::sync::Arc<crate::events::PortInfo>>,
     stream: std::sync::Arc<str>,
@@ -45,6 +60,7 @@ pub struct Decoder {
     stopped: bool,
 }
 impl Decoder {
+    #[doc = events_doc!(PacketDecoder.new)]
     pub fn new(stream: String, encoding: Encoding, limit: usize) -> io::Result<Self> {
         if stream.is_empty() {
             return Err(invalid(0, "empty source identity"));
@@ -73,18 +89,22 @@ impl Decoder {
     pub(crate) fn begin_at(&mut self, index: u64) {
         self.expected = index;
     }
+    #[doc = events_doc!(with_port)]
     pub fn with_port(mut self, port: crate::events::PortInfo) -> Self {
         self.port = Some(port.into());
         self
     }
+    #[doc = events_doc!(pending)]
     pub fn pending(&self) -> bool {
         self.bytes.pending_start().is_some() || self.words.pending_start().is_some()
     }
+    #[doc = fields_doc!(reset)]
     pub fn reset(&mut self) {
         self.bytes.reset();
         self.words.reset();
         self.pending = None;
     }
+    #[doc = events_doc!(loss)]
     pub fn loss(&mut self, lost: u64, reason: String) -> Item {
         self.reset();
         self.diagnostic(DiagnosticKind::Loss, lost, reason, self.expected)
@@ -95,6 +115,7 @@ impl Decoder {
         self.expected = self.expected.saturating_add(lost);
         item
     }
+    #[doc = fields_doc!(feed)]
     pub fn feed(&mut self, packet: &crate::events::ReceivedPacket) -> io::Result<Vec<Item>> {
         packet.clock.validate_packet_time(packet.timestamp_ns)?;
         self.feed_parts(
@@ -246,6 +267,7 @@ impl Decoder {
         });
         Ok(out)
     }
+    #[doc = events_doc!(finish)]
     pub fn finish(&mut self) -> Vec<Item> {
         if self.stopped {
             return vec![];

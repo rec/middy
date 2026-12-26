@@ -7,15 +7,17 @@ use std::cmp::Ordering;
 use std::io;
 use std::time::Duration;
 
-/// Quarter-note beats, retained as an exact nonnegative fraction.
+#[doc = messages_doc!(Beats)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Beats(Rational);
 
 impl Beats {
+    #[doc = messages_doc!(Beats.new)]
     pub fn new(numerator: u64, denominator: u64) -> io::Result<Self> {
         Ok(Self(Rational::new(numerator.into(), denominator.into())?))
     }
 
+    #[doc = messages_doc!(Beats.value)]
     pub fn value(self) -> Rational {
         self.0
     }
@@ -41,7 +43,9 @@ impl TryFrom<Rational> for Beats {
 /// Internal scheduling retains fractions until cumulative deadlines are rounded.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum NoteDuration {
+    #[doc = messages_doc!(Time)]
     Time(Duration),
+    #[doc = messages_doc!(Beats)]
     Beats(Beats),
 }
 
@@ -81,8 +85,8 @@ impl From<Beats> for NoteDuration {
     }
 }
 
-/// An attack and release separated by its duration. Never synthesized by input.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[doc = messages_doc!(NoteOnOff)]
 pub struct NoteOnOff {
     duration: NoteDuration,
     attack: NoteOn,
@@ -91,6 +95,7 @@ pub struct NoteOnOff {
 }
 
 impl NoteOnOff {
+    #[doc = messages_doc!(NoteOnOff.new)]
     pub fn new(
         duration: impl Into<NoteDuration>,
         note: impl crate::notes::IntoNote,
@@ -102,14 +107,17 @@ impl NoteOnOff {
             bends: Vec::new(),
         })
     }
+    #[doc = messages_doc!(with_velocity)]
     pub fn with_velocity(mut self, velocity: i64) -> Result<Self, ValueError> {
         self.attack = self.attack.with_velocity(velocity)?;
         Ok(self)
     }
+    #[doc = fields_doc!(with_channel)]
     pub fn with_channel(mut self, channel: i64) -> Result<Self, ValueError> {
         self.attack = self.attack.with_channel(channel)?;
         Ok(self)
     }
+    #[doc = messages_doc!(NoteOnOff.duration)]
     pub fn duration(&self) -> NoteDuration {
         self.duration
     }
@@ -120,24 +128,28 @@ impl NoteOnOff {
         self
     }
 
+    #[doc = messages_doc!(NoteOnOff.start)]
     pub fn start(&self) -> NoteDuration {
         self.start
     }
 
-    /// Set pitch relative to the original note at an offset from its attack.
+    #[doc = messages_doc!(NoteOnOff.bend)]
     pub fn bend(mut self, at: impl Into<NoteDuration>, semitones: f64) -> Result<Self, ValueError> {
         self.bends.push((at.into(), bend_value(semitones)?));
         Ok(self)
     }
 
+    #[doc = messages_doc!(NoteOnOff.note)]
     pub fn note(&self) -> crate::Note {
         self.attack.note()
     }
 
+    #[doc = messages_doc!(NoteOnOff.velocity)]
     pub fn velocity(&self) -> u8 {
         self.attack.velocity() as u8
     }
 
+    #[doc = messages_doc!(NoteOnOff.channel)]
     pub fn channel(&self) -> Option<u8> {
         self.attack.channel()
     }
@@ -196,19 +208,21 @@ impl ResolvedNote {
     }
 }
 
-/// Notes whose start offsets share a common origin.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[doc = messages_doc!(Chord)]
 pub struct Chord {
     notes: Vec<NoteOnOff>,
 }
 
 impl Chord {
+    #[doc = messages_doc!(Chord.new)]
     pub fn new(notes: impl IntoIterator<Item = NoteOnOff>) -> Self {
         Self {
             notes: notes.into_iter().collect(),
         }
     }
 
+    #[doc = messages_doc!(Chord.notes)]
     pub fn notes(&self) -> &[NoteOnOff] {
         &self.notes
     }
@@ -392,19 +406,21 @@ fn compare_time(a: Rational, b: Rational) -> Ordering {
     }
 }
 
-/// Advance a sequence without sending a message.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[doc = messages_doc!(Rest)]
 pub struct Rest {
     duration: NoteDuration,
 }
 
 impl Rest {
+    #[doc = messages_doc!(Rest.new)]
     pub fn new(duration: impl Into<NoteDuration>) -> Self {
         Self {
             duration: duration.into(),
         }
     }
 
+    #[doc = messages_doc!(Rest.duration)]
     pub fn duration(self) -> NoteDuration {
         self.duration
     }

@@ -1,4 +1,3 @@
-//! MIDI Tuning Standard values, codecs, caller-driven tracking and live queries.
 pub use crate::event_views::Tuning as Decoder;
 use crate::{
     drivers::{self, Receiver, Sender},
@@ -14,8 +13,7 @@ use std::io::{self, Write};
 const STEPS: f64 = 16384.0;
 const MAX_PITCH: u32 = 2_097_150; // 7F 7F 7F is not a frequency.
 
-/// Build an ordinary or banked 128-key dump. Omitted keys use NoChange;
-/// explicit NoChange entries are preserved. Does not send anything.
+#[doc = tuning_doc!(bulk_dump)]
 pub fn bulk_dump(
     result: &[NoteTuning],
     device_id: i64,
@@ -36,8 +34,7 @@ pub fn bulk_dump(
     Ok(value.into())
 }
 
-/// Build ordered messages of at most 127 keys each. Unbanked changes must
-/// be real-time. Omitted keys are unchanged; explicit NoChange entries are preserved.
+#[doc = tuning_doc!(note_changes)]
 pub fn note_changes(
     result: &[NoteTuning],
     device_id: i64,
@@ -63,10 +60,11 @@ pub fn note_changes(
         .collect()
 }
 
-/// Exact absolute pitch in 1/16384-semitone units above MIDI note zero.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[doc = tuning_doc!(Pitch)]
 pub struct Pitch(u32);
 impl Pitch {
+    #[doc = tuning_doc!(Pitch.new)]
     pub fn new(semitone: i64, fraction: i64) -> Result<Self, ValueError> {
         let semitone = range(semitone, 127, "semitone")?;
         let fraction = range(fraction, 16383, "fraction")?;
@@ -76,15 +74,19 @@ impl Pitch {
         }
         Ok(Self(units))
     }
+    #[doc = tuning_doc!(Pitch.semitone)]
     pub fn semitone(self) -> u8 {
         (self.0 / 16384) as u8
     }
+    #[doc = tuning_doc!(Pitch.fraction)]
     pub fn fraction(self) -> u16 {
         (self.0 % 16384) as u16
     }
+    #[doc = tuning_doc!(Pitch.frequency_hz)]
     pub fn frequency_hz(self) -> f64 {
         440.0 * 2.0_f64.powf((self.0 as f64 / STEPS - 69.0) / 12.0)
     }
+    #[doc = tuning_doc!(Pitch.from_frequency)]
     pub fn from_frequency(frequency_hz: f64) -> Result<PitchConversion, ValueError> {
         if !frequency_hz.is_finite() || frequency_hz <= 0.0 {
             return Err(error("frequency_hz must be finite and positive"));
@@ -96,7 +98,7 @@ impl Pitch {
         }
         Self::quantize(69.0 + 12.0 * (frequency_hz / 440.0).log2())
     }
-    /// Offset in cents from the given equal-tempered MIDI note (A4 = 440 Hz).
+    #[doc = tuning_doc!(Pitch.from_cents)]
     pub fn from_cents(
         note: impl crate::notes::IntoNote,
         cents: f64,
@@ -124,15 +126,20 @@ impl Pitch {
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[doc = tuning_doc!(PitchConversion)]
 pub struct PitchConversion {
+    #[doc = tuning_doc!(PitchConversion.pitch)]
     pub pitch: Pitch,
+    #[doc = tuning_doc!(PitchConversion.error_cents)]
     pub error_cents: f64,
 }
 
 /// The reserved triplet is preserved rather than converted to a frequency.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum TuningValue {
+    #[doc = tuning_doc!(Pitch)]
     Pitch(Pitch),
+    #[doc = tuning_doc!(NoChange)]
     NoChange,
 }
 impl TuningValue {
@@ -152,46 +159,52 @@ impl TuningValue {
         }
     }
 }
-/// Immutable table indexed by all 128 MIDI note numbers.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[doc = tuning_doc!(TuningTable)]
 pub struct TuningTable([TuningValue; 128]);
 impl TuningTable {
+    #[doc = tuning_doc!(TuningTable.new)]
     pub fn new(values: Vec<TuningValue>) -> Result<Self, ValueError> {
         Ok(Self(values.try_into().map_err(|_| {
             error("table must contain exactly 128 pitches or NoChange values")
         })?))
     }
+    #[doc = tuning_doc!(TuningTable.values)]
     pub fn values(&self) -> &[TuningValue; 128] {
         &self.0
     }
 }
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[doc = tuning_doc!(NoteTuning)]
 pub struct NoteTuning {
     note: crate::Note,
     pitch: TuningValue,
 }
 impl NoteTuning {
+    #[doc = tuning_doc!(NoteTuning.new)]
     pub fn new(note: impl crate::notes::IntoNote, pitch: TuningValue) -> Result<Self, ValueError> {
         Ok(Self {
             note: crate::Note::new(note)?,
             pitch,
         })
     }
+    #[doc = tuning_doc!(NoteTuning.note)]
     pub fn note(&self) -> crate::Note {
         self.note.clone()
     }
+    #[doc = tuning_doc!(NoteTuning.pitch)]
     pub fn pitch(&self) -> TuningValue {
         self.pitch
     }
 }
-/// Exact signed offsets C through B. Seven-bit units are cents; fourteen-bit
-/// units are 100/8192 cents. The positive fourteen-bit limit is below 100 cents.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[doc = tuning_doc!(ScaleOffsets)]
 pub struct ScaleOffsets {
     resolution: u8,
     values: [i16; 12],
 }
 impl ScaleOffsets {
+    #[doc = tuning_doc!(ScaleOffsets.new)]
     pub fn new(resolution: i64, values: Vec<i64>) -> Result<Self, ValueError> {
         let bound = match resolution {
             7 => 64,
@@ -212,12 +225,15 @@ impl ScaleOffsets {
             values: values.map(|value| value as i16),
         })
     }
+    #[doc = tuning_doc!(ScaleOffsets.resolution)]
     pub fn resolution(&self) -> u8 {
         self.resolution
     }
+    #[doc = tuning_doc!(ScaleOffsets.values)]
     pub fn values(&self) -> &[i16; 12] {
         &self.values
     }
+    #[doc = tuning_doc!(ScaleOffsets.from_cents)]
     pub fn from_cents(resolution: i64, cents: Vec<f64>) -> Result<ScaleConversion, ValueError> {
         let (step, bound) = match resolution {
             7 => (1.0, 64.0),
@@ -267,12 +283,16 @@ impl ScaleOffsets {
     }
 }
 #[derive(Clone, Debug, PartialEq)]
+#[doc = tuning_doc!(ScaleConversion)]
 pub struct ScaleConversion {
+    #[doc = tuning_doc!(ScaleConversion.offsets)]
     pub offsets: ScaleOffsets,
+    #[doc = tuning_doc!(ScaleConversion.error_cents)]
     pub error_cents: [f64; 12],
 }
 
 #[derive(Clone, Debug)]
+#[doc = tuning_doc!(BulkDumpRequest)]
 pub struct BulkDumpRequest {
     metadata: Option<std::sync::Arc<crate::messages::Metadata>>,
     device_id: u8,
@@ -285,6 +305,7 @@ crate::messages::value_metadata!(BulkDumpRequest {
     bank
 });
 impl BulkDumpRequest {
+    #[doc = tuning_doc!(BulkDumpRequest.new)]
     pub fn new(device_id: i64, program: i64) -> Result<Self, ValueError> {
         Ok(Self {
             metadata: None,
@@ -293,19 +314,24 @@ impl BulkDumpRequest {
             bank: None,
         })
     }
+    #[doc = tuning_doc!(BulkDumpRequest.device_id)]
     pub fn device_id(&self) -> u8 {
         self.device_id
     }
+    #[doc = tuning_doc!(BulkDumpRequest.program)]
     pub fn program(&self) -> u8 {
         self.program
     }
+    #[doc = tuning_doc!(BulkDumpRequest.bank)]
     pub fn bank(&self) -> Option<u8> {
         self.bank
     }
+    #[doc = tuning_doc!(with_bank)]
     pub fn with_bank(mut self, bank: i64) -> Result<Self, ValueError> {
         self.bank = Some(range(bank, 127, "bank")? as u8);
         Ok(self)
     }
+    #[doc = tuning_doc!(without_bank)]
     pub fn without_bank(mut self) -> Self {
         self.bank = None;
         self
@@ -313,6 +339,7 @@ impl BulkDumpRequest {
 }
 
 #[derive(Clone, Debug)]
+#[doc = tuning_doc!(BulkDump)]
 pub struct BulkDump {
     metadata: Option<std::sync::Arc<crate::messages::Metadata>>,
     device_id: u8,
@@ -329,6 +356,7 @@ crate::messages::value_metadata!(BulkDump {
     table
 });
 impl BulkDump {
+    #[doc = tuning_doc!(BulkDump.new)]
     pub fn new(
         device_id: i64,
         program: i64,
@@ -347,25 +375,32 @@ impl BulkDump {
             table: Box::new(table),
         })
     }
+    #[doc = tuning_doc!(BulkDump.device_id)]
     pub fn device_id(&self) -> u8 {
         self.device_id
     }
+    #[doc = tuning_doc!(BulkDump.program)]
     pub fn program(&self) -> u8 {
         self.program
     }
+    #[doc = tuning_doc!(BulkDump.bank)]
     pub fn bank(&self) -> Option<u8> {
         self.bank
     }
+    #[doc = tuning_doc!(BulkDump.name)]
     pub fn name(&self) -> &str {
         &self.name
     }
+    #[doc = tuning_doc!(BulkDump.table)]
     pub fn table(&self) -> &TuningTable {
         &self.table
     }
+    #[doc = tuning_doc!(with_bank)]
     pub fn with_bank(mut self, bank: i64) -> Result<Self, ValueError> {
         self.bank = Some(range(bank, 127, "bank")? as u8);
         Ok(self)
     }
+    #[doc = tuning_doc!(without_bank)]
     pub fn without_bank(mut self) -> Self {
         self.bank = None;
         self
@@ -375,17 +410,23 @@ impl BulkDump {
 macro_rules! dumps {
     ($($name:ident {$($extra:ident),*} $value:ident : $ty:ty;)*) => { $(
         #[derive(Clone, Debug)]
+        #[doc = tuning_doc!($name)]
         pub struct $name {metadata: Option<std::sync::Arc<crate::messages::Metadata>>, device_id:u8, $($extra:u8,)* program:u8, name:String, $value:$ty}
         crate::messages::value_metadata!($name { device_id, $($extra,)* program, name, $value });
         impl $name {
+            #[doc = tuning_doc!(create)]
             pub fn new(device_id:i64, $($extra:i64,)* program:i64, name:String, $value:$ty)->Result<Self,ValueError> {
                 if !name.is_ascii() || name.len()>16 {return Err(error("tuning name must be at most 16 ASCII characters"));}
                 Ok(Self {metadata: None, device_id:range(device_id,127,"device_id")? as u8,$($extra:range($extra,127,stringify!($extra))? as u8,)* program:range(program,127,"program")? as u8,name:format!("{name:<16}"),$value})
             }
+            #[doc = fields_doc!(device_id)]
             pub fn device_id(&self)->u8 {self.device_id}
-            $(pub fn $extra(&self)->u8 {self.$extra})*
+            $(#[doc = tuning_doc!($extra)] pub fn $extra(&self)->u8 {self.$extra})*
+            #[doc = tuning_doc!(program)]
             pub fn program(&self)->u8 {self.program}
+            #[doc = tuning_doc!(name)]
             pub fn name(&self)->&str {&self.name}
+            #[doc = tuning_doc!($value)]
             pub fn $value(&self)->&$ty {&self.$value}
         }
     )* };
@@ -394,6 +435,7 @@ dumps! {
     ScaleOctaveDump {bank} offsets:ScaleOffsets;
 }
 #[derive(Clone, Debug)]
+#[doc = tuning_doc!(NoteChange)]
 pub struct NoteChange {
     metadata: Option<std::sync::Arc<crate::messages::Metadata>>,
     device_id: u8,
@@ -403,6 +445,7 @@ pub struct NoteChange {
     changes: Box<[NoteTuning]>,
 }
 impl NoteChange {
+    #[doc = tuning_doc!(NoteChange.new)]
     pub fn new(device_id: i64, program: i64, changes: Vec<NoteTuning>) -> Result<Self, ValueError> {
         check_changes(&changes)?;
         Ok(Self {
@@ -414,25 +457,32 @@ impl NoteChange {
             changes: changes.into_boxed_slice(),
         })
     }
+    #[doc = tuning_doc!(NoteChange.device_id)]
     pub fn device_id(&self) -> u8 {
         self.device_id
     }
+    #[doc = tuning_doc!(NoteChange.program)]
     pub fn program(&self) -> u8 {
         self.program
     }
+    #[doc = tuning_doc!(NoteChange.changes)]
     pub fn changes(&self) -> &[NoteTuning] {
         &self.changes
     }
+    #[doc = tuning_doc!(NoteChange.bank)]
     pub fn bank(&self) -> Option<u8> {
         self.bank
     }
+    #[doc = tuning_doc!(NoteChange.realtime)]
     pub fn realtime(&self) -> bool {
         self.realtime
     }
+    #[doc = tuning_doc!(with_bank)]
     pub fn with_bank(mut self, bank: i64) -> Result<Self, ValueError> {
         self.bank = Some(range(bank, 127, "bank")? as u8);
         Ok(self)
     }
+    #[doc = tuning_doc!(without_bank)]
     pub fn without_bank(mut self) -> Result<Self, ValueError> {
         if !self.realtime {
             return Err(error("unbanked note changes must be real-time"));
@@ -440,6 +490,7 @@ impl NoteChange {
         self.bank = None;
         Ok(self)
     }
+    #[doc = tuning_doc!(with_realtime)]
     pub fn with_realtime(mut self, realtime: bool) -> Result<Self, ValueError> {
         if self.bank.is_none() && !realtime {
             return Err(error("unbanked note changes must be real-time"));
@@ -449,6 +500,7 @@ impl NoteChange {
     }
 }
 #[derive(Clone, Debug)]
+#[doc = tuning_doc!(ScaleOctaveChange)]
 pub struct ScaleOctaveChange {
     metadata: Option<std::sync::Arc<crate::messages::Metadata>>,
     device_id: u8,
@@ -457,6 +509,7 @@ pub struct ScaleOctaveChange {
     offsets: ScaleOffsets,
 }
 impl ScaleOctaveChange {
+    #[doc = tuning_doc!(ScaleOctaveChange.new)]
     pub fn new(
         device_id: i64,
         realtime: bool,
@@ -487,15 +540,19 @@ impl ScaleOctaveChange {
             offsets,
         })
     }
+    #[doc = tuning_doc!(ScaleOctaveChange.device_id)]
     pub fn device_id(&self) -> u8 {
         self.device_id
     }
+    #[doc = tuning_doc!(ScaleOctaveChange.realtime)]
     pub fn realtime(&self) -> bool {
         self.realtime
     }
+    #[doc = tuning_doc!(ScaleOctaveChange.channels)]
     pub fn channels(&self) -> &[u8] {
         &self.channels
     }
+    #[doc = tuning_doc!(ScaleOctaveChange.offsets)]
     pub fn offsets(&self) -> &ScaleOffsets {
         &self.offsets
     }
@@ -504,7 +561,8 @@ impl ScaleOctaveChange {
 macro_rules! message_types {
     ($($name:ident),*) => {
         #[derive(Clone,Debug,PartialEq,Eq,Hash)]
-        pub enum TuningMessage {$($name($name)),*}
+        #[doc = tuning_doc!(TuningMessage)]
+        pub enum TuningMessage {$(#[doc = tuning_doc!($name)] $name($name)),*}
         crate::messages::enum_metadata!(TuningMessage { $($name),* });
         $(
         impl From<$name> for TuningMessage {fn from(value:$name)->Self {Self::$name(value)}}
@@ -607,19 +665,24 @@ impl PrimitiveMessage for TuningMessage {
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[doc = tuning_doc!(ChecksumStatus)]
 pub enum ChecksumStatus {
+    #[doc = tuning_doc!(NotPresent)]
     NotPresent,
+    #[doc = tuning_doc!(Matches)]
     Matches,
+    #[doc = tuning_doc!(LegacyMismatch)]
     LegacyMismatch,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[doc = tuning_doc!(Decoded)]
 pub struct Decoded {
+    #[doc = tuning_doc!(Decoded.message)]
     pub message: TuningMessage,
+    #[doc = tuning_doc!(Decoded.checksum)]
     pub checksum: ChecksumStatus,
 }
-/// Interpret a complete SysEx. Unrecognized (including future MTS) forms return
-/// None; recognized malformed forms return an error. Legacy checksum mismatches
-/// remain visible but do not discard a structurally valid original bulk dump.
+#[doc = tuning_doc!(decode)]
 pub fn decode(message: &SysEx) -> Result<Option<Decoded>, ValueError> {
     let p = message.data();
     if p.len() < 3 || !matches!(p[0], 126 | 127) || p[2] != 8 {
@@ -721,16 +784,19 @@ pub fn decode(message: &SysEx) -> Result<Option<Decoded>, ValueError> {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[doc = tuning_doc!(RequestStatus)]
 pub enum RequestStatus {
+    #[doc = tuning_doc!(Pending)]
     Pending,
+    #[doc = tuning_doc!(Completed)]
     Completed,
+    #[doc = tuning_doc!(TimedOut)]
     TimedOut,
+    #[doc = tuning_doc!(Cancelled)]
     Cancelled,
 }
-/// One outstanding unicast dump request. Caller supplies monotonic integer ns
-/// from one clock and retains unrelated messages. MTS has no transaction ID:
-/// identical unsolicited/late replies cannot be distinguished from a response.
 #[derive(Clone, Debug)]
+#[doc = tuning_doc!(ReplyTracker)]
 pub struct ReplyTracker {
     device_id: u8,
     bank: Option<u8>,
@@ -740,6 +806,7 @@ pub struct ReplyTracker {
     status: RequestStatus,
 }
 impl ReplyTracker {
+    #[doc = tuning_doc!(ReplyTracker.new)]
     pub fn new(request: &TuningMessage, now_ns: u64, timeout_ns: u64) -> Result<Self, ValueError> {
         let (device_id, bank, program) = match request {
             TuningMessage::BulkDumpRequest(value) => (value.device_id, value.bank, value.program),
@@ -765,12 +832,15 @@ impl ReplyTracker {
             status: RequestStatus::Pending,
         })
     }
+    #[doc = tuning_doc!(ReplyTracker.status)]
     pub fn status(&self) -> RequestStatus {
         self.status
     }
+    #[doc = tuning_doc!(ReplyTracker.deadline_ns)]
     pub fn deadline_ns(&self) -> u64 {
         self.deadline_ns
     }
+    #[doc = tuning_doc!(ReplyTracker.poll)]
     pub fn poll(&mut self, now_ns: u64) -> Result<RequestStatus, ValueError> {
         if now_ns < self.last_ns {
             return Err(error("now_ns must not move backwards"));
@@ -781,12 +851,14 @@ impl ReplyTracker {
         }
         Ok(self.status)
     }
+    #[doc = tuning_doc!(ReplyTracker.cancel)]
     pub fn cancel(&mut self) -> RequestStatus {
         if self.status == RequestStatus::Pending {
             self.status = RequestStatus::Cancelled;
         }
         self.status
     }
+    #[doc = tuning_doc!(ReplyTracker.observe)]
     pub fn observe(&mut self, message: &TuningMessage, now_ns: u64) -> Result<bool, ValueError> {
         if self.poll(now_ns)? != RequestStatus::Pending {
             return Ok(false);
@@ -884,16 +956,26 @@ crate::messages::value_metadata!(ScaleOctaveChange {
 });
 
 #[derive(Clone, Debug)]
+#[doc = tuning_doc!(QueryReport)]
 pub struct QueryReport {
+    #[doc = tuning_doc!(QueryReport.status)]
     pub status: &'static str,
+    #[doc = tuning_doc!(QueryReport.request_sent)]
     pub request_sent: bool,
+    #[doc = tuning_doc!(QueryReport.uncertain_send)]
     pub uncertain_send: bool,
+    #[doc = tuning_doc!(QueryReport.ignored_events)]
     pub ignored_events: u64,
+    #[doc = tuning_doc!(QueryReport.deadline_ns)]
     pub deadline_ns: Option<u64>,
+    #[doc = tuning_doc!(QueryReport.reply)]
     pub reply: Option<SysEx>,
+    #[doc = tuning_doc!(QueryReport.decoded)]
     pub decoded: Option<Decoded>,
+    #[doc = tuning_doc!(QueryReport.reason)]
     pub reason: Option<String>,
 }
+#[doc = tuning_doc!(Query)]
 pub struct Query {
     request: TuningMessage,
     stream: String,
@@ -902,6 +984,7 @@ pub struct Query {
     report: QueryReport,
 }
 impl Query {
+    #[doc = tuning_doc!(Query.new)]
     pub fn new(
         request: TuningMessage,
         stream: String,
@@ -928,6 +1011,7 @@ impl Query {
             },
         })
     }
+    #[doc = tuning_doc!(Query.prepare)]
     pub fn prepare(&mut self, now_ns: u64) -> Result<SysEx, ValueError> {
         if self.report.status != "ready" {
             return Err(invalid("query must be fresh"));
@@ -939,6 +1023,7 @@ impl Query {
         let wire = self.request.encode().expect("validated system message");
         SysEx::new(wire[1..wire.len() - 1].to_vec())
     }
+    #[doc = tuning_doc!(Query.confirm)]
     pub fn confirm(&mut self, now_ns: u64) -> Result<(), ValueError> {
         if self.report.status != "sending" {
             return Err(invalid("no query send is pending"));
@@ -952,6 +1037,7 @@ impl Query {
         }
         Ok(())
     }
+    #[doc = tuning_doc!(Query.poll)]
     pub fn poll(&mut self, now_ns: u64) -> Result<(), ValueError> {
         if !matches!(self.report.status, "sending" | "waiting") {
             return Err(invalid("query is not active"));
@@ -961,6 +1047,7 @@ impl Query {
         }
         Ok(())
     }
+    #[doc = tuning_doc!(Query.feed)]
     pub fn feed<'a>(
         &mut self,
         item: impl Into<InputItemRef<'a>>,
@@ -1020,16 +1107,19 @@ impl Query {
             .ok_or_else(|| invalid("query ignored-event count exhausted"))?;
         Ok(())
     }
+    #[doc = tuning_doc!(Query.fail)]
     pub fn fail(&mut self, reason: &str) {
         if matches!(self.report.status, "ready" | "sending" | "waiting") {
             self.finish("failed", reason);
         }
     }
+    #[doc = tuning_doc!(Query.cancel)]
     pub fn cancel(&mut self, reason: &str) {
         if matches!(self.report.status, "ready" | "sending" | "waiting") {
             self.finish("cancelled", reason);
         }
     }
+    #[doc = tuning_doc!(Query.snapshot)]
     pub fn snapshot(&self) -> QueryReport {
         self.report.clone()
     }
@@ -1047,6 +1137,7 @@ impl Query {
         }
         Ok(())
     }
+    #[doc = tuning_doc!(Query.write)]
     pub fn write(&self, writer: &mut impl Write) -> io::Result<()> {
         let reply = self
             .report
@@ -1072,9 +1163,7 @@ fn invalid(reason: &str) -> ValueError {
     ValueError(reason.into())
 }
 
-/// Send a fresh query once, then wait for a matching tuning dump.
-/// The receiver's stream must match the query's stream or be a slash-delimited
-/// ancestor or descendant. A stream mismatch leaves the query ready to use.
+#[doc = tuning_doc!(query)]
 pub fn query(
     query: &mut Query,
     receiver: &mut impl crate::drivers::StreamReceiver,

@@ -1,15 +1,20 @@
-//! MTC wire values, SMPTE labels and caller-driven quarter-frame sequence lock.
 pub use crate::event_views::Timecode as Assembler;
 use crate::messages::{PrimitiveMessage, SysEx, ValueError};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[repr(u8)]
+#[doc = timecode_doc!(FrameRate)]
 pub enum FrameRate {
+    #[doc = timecode_doc!(Fps24)]
     Fps24 = 0,
+    #[doc = timecode_doc!(Fps25)]
     Fps25 = 1,
+    #[doc = timecode_doc!(DropFrame30)]
     DropFrame30 = 2,
+    #[doc = timecode_doc!(Fps30)]
     Fps30 = 3,
 }
 #[derive(Clone, Debug)]
+#[doc = timecode_doc!(FullFrame)]
 pub struct FullFrame {
     metadata: Option<std::sync::Arc<crate::messages::Metadata>>,
     device_id: u8,
@@ -20,6 +25,7 @@ pub struct FullFrame {
     frames: u8,
 }
 impl FullFrame {
+    #[doc = timecode_doc!(FullFrame.new)]
     pub fn new(
         device_id: i64,
         rate: FrameRate,
@@ -61,21 +67,27 @@ impl FullFrame {
             frames: frames as u8,
         })
     }
+    #[doc = timecode_doc!(FullFrame.device_id)]
     pub fn device_id(&self) -> u8 {
         self.device_id
     }
+    #[doc = timecode_doc!(FullFrame.rate)]
     pub fn rate(&self) -> FrameRate {
         self.rate
     }
+    #[doc = timecode_doc!(FullFrame.hours)]
     pub fn hours(&self) -> u8 {
         self.hours
     }
+    #[doc = timecode_doc!(FullFrame.minutes)]
     pub fn minutes(&self) -> u8 {
         self.minutes
     }
+    #[doc = timecode_doc!(FullFrame.seconds)]
     pub fn seconds(&self) -> u8 {
         self.seconds
     }
+    #[doc = timecode_doc!(FullFrame.frames)]
     pub fn frames(&self) -> u8 {
         self.frames
     }
@@ -104,6 +116,7 @@ impl PrimitiveMessage for FullFrame {
         ])
     }
 }
+#[doc = timecode_doc!(decode)]
 pub fn decode(message: &SysEx) -> Result<Option<FullFrame>, ValueError> {
     let data = message.data();
     if data.len() < 3 || data[0] != 127 || data[2] != 1 {
@@ -136,8 +149,8 @@ pub fn decode(message: &SysEx) -> Result<Option<FullFrame>, ValueError> {
     )?))
 }
 
-/// A validated SMPTE label, including skipped drop-frame labels.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[doc = timecode_doc!(Position)]
 pub struct Position {
     rate: FrameRate,
     hours: u8,
@@ -146,21 +159,27 @@ pub struct Position {
     frames: u8,
 }
 impl Position {
+    #[doc = timecode_doc!(Position.rate)]
     pub fn rate(&self) -> FrameRate {
         self.rate
     }
+    #[doc = timecode_doc!(Position.hours)]
     pub fn hours(&self) -> u8 {
         self.hours
     }
+    #[doc = timecode_doc!(Position.minutes)]
     pub fn minutes(&self) -> u8 {
         self.minutes
     }
+    #[doc = timecode_doc!(Position.seconds)]
     pub fn seconds(&self) -> u8 {
         self.seconds
     }
+    #[doc = timecode_doc!(Position.frames)]
     pub fn frames(&self) -> u8 {
         self.frames
     }
+    #[doc = timecode_doc!(Position.new)]
     pub fn new(
         rate: FrameRate,
         hours: i64,
@@ -180,6 +199,7 @@ impl Position {
             frames: frames as u8,
         })
     }
+    #[doc = timecode_doc!(Position.advance)]
     pub fn advance(&self, frames: i64) -> Self {
         let fps = match self.rate {
             FrameRate::Fps24 => 24,
@@ -210,23 +230,37 @@ impl Position {
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[doc = timecode_doc!(AssemblyDiagnostic)]
 pub enum AssemblyDiagnostic {
+    #[doc = timecode_doc!(Discontinuity)]
     Discontinuity,
+    #[doc = timecode_doc!(Malformed)]
     Malformed,
+    #[doc = timecode_doc!(Timeout)]
     Timeout,
+    #[doc = timecode_doc!(Relocated)]
     Relocated,
+    #[doc = timecode_doc!(Reset)]
     Reset,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[doc = timecode_doc!(TimecodeObservation)]
 pub struct TimecodeObservation {
+    #[doc = timecode_doc!(TimecodeObservation.encoded)]
     pub encoded: Position,
+    #[doc = timecode_doc!(TimecodeObservation.compensated)]
     pub compensated: Position,
+    #[doc = timecode_doc!(TimecodeObservation.direction)]
     pub direction: i8,
+    #[doc = timecode_doc!(TimecodeObservation.locked)]
     pub locked: bool,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[doc = timecode_doc!(AssemblyResult)]
 pub struct AssemblyResult {
+    #[doc = timecode_doc!(AssemblyResult.observation)]
     pub observation: Option<TimecodeObservation>,
+    #[doc = timecode_doc!(AssemblyResult.diagnostic)]
     pub diagnostic: Option<AssemblyDiagnostic>,
 }
 #[derive(Clone, Debug)]

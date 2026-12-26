@@ -1,4 +1,3 @@
-//! Deterministic, caller-driven transport doubles. No devices, threads or sleeps.
 use crate::events::{Cancellation, Clock, PlaybackClock, PlaybackError, PlaybackReport};
 use crate::input::decoded_size;
 use crate::live::{Decoder, Item};
@@ -8,41 +7,8 @@ use std::collections::VecDeque;
 use std::io;
 use std::sync::{Arc, Mutex};
 
-/// A playback clock that records successful waits and advances without sleeping.
-/// Clones share time and wait history.
-///
-/// Pass the clock and a send closure to [`crate::events::play`] to exercise a
-/// timestamped sequence without opening a MIDI port.
-///
-/// ```
-/// use middy::events::{play, Cancellation, Payload, PlaybackPlan};
-/// use middy::messages::{Message, ValueError};
-/// use middy::testing::ManualClock;
-/// use middy::events::{Clock, Timestamp};
-/// use middy::messages::NoteOn;
-/// use std::io;
-///
-/// let source_clock = Clock::new("test".into(), 1, 1_000_000_000, "manual".into(), None)?;
-/// let timestamp = |ticks| Timestamp { ticks, clock: source_clock.clone() };
-/// let plan = PlaybackPlan::new(timestamp(100), vec![], false)?;
-/// let event = |note, ticks| -> Result<Payload, ValueError> {
-///     let note = NoteOn::new(note)?.with_channel(1)?.with_timestamp(timestamp(ticks))?;
-///     Ok(note.into())
-/// };
-/// let expected = [event(60, 100)?, event(62, 100)?, event(64, 120)?];
-/// let input = expected.iter().cloned().map(Ok);
-/// let mut clock = ManualClock::new(7);
-/// let mut sent = Vec::new();
-/// let report = play(input, plan, &mut clock, &Cancellation::default(), |item| {
-///     sent.push(item.clone());
-///     Ok::<_, io::Error>(())
-/// }, false)?;
-/// assert_eq!(sent, expected);
-/// assert_eq!(clock.deadlines_ns(), &[0, 0, 20]);
-/// assert_eq!(report.max_lateness_ns, 7);
-/// # Ok::<(), Box<dyn std::error::Error>>(())
-/// ```
 #[derive(Clone, Debug, Default)]
+#[doc = testing_doc!(ManualClock)]
 pub struct ManualClock(Arc<Mutex<ClockState>>);
 
 #[derive(Debug, Default)]
@@ -60,11 +26,12 @@ impl ManualClock {
         })))
     }
 
+    #[doc = testing_doc!(ManualClock.now_ns)]
     pub fn now_ns(&self) -> u64 {
         self.0.lock().unwrap().now_ns
     }
 
-    /// Advance the clock, returning an error without changing time on overflow.
+    #[doc = testing_doc!(ManualClock.advance)]
     pub fn advance(&self, nanoseconds: u64) -> Result<()> {
         let mut state = self.0.lock().unwrap();
         state.now_ns = state
@@ -74,7 +41,7 @@ impl ManualClock {
         Ok(())
     }
 
-    /// Deadlines of successful waits, in call order, including repeated deadlines.
+    #[doc = testing_doc!(ManualClock.deadlines_ns)]
     pub fn deadlines_ns(&self) -> Vec<u64> {
         self.0.lock().unwrap().deadlines_ns.clone()
     }
@@ -97,14 +64,23 @@ impl PlaybackClock for ManualClock {
 }
 
 #[derive(Clone, Debug)]
+#[doc = testing_doc!(InputReport)]
 pub struct InputReport {
+    #[doc = testing_doc!(InputReport.next_sequence)]
     pub next_sequence: u64,
+    #[doc = testing_doc!(InputReport.dropped_packets)]
     pub dropped_packets: u64,
+    #[doc = testing_doc!(InputReport.dropped_events)]
     pub dropped_events: u64,
+    #[doc = testing_doc!(InputReport.queued_packets)]
     pub queued_packets: usize,
+    #[doc = testing_doc!(InputReport.queued_events)]
     pub queued_events: usize,
+    #[doc = testing_doc!(InputReport.queued_bytes)]
     pub queued_bytes: usize,
+    #[doc = testing_doc!(InputReport.closed)]
     pub closed: bool,
+    #[doc = testing_doc!(InputReport.failure)]
     pub failure: Option<String>,
 }
 struct QueuedPacket {
@@ -114,6 +90,7 @@ struct QueuedPacket {
     sequence: u64,
     prior_drops: u64,
 }
+#[doc = testing_doc!(Input)]
 pub struct Input {
     stream: String,
     encoding: Encoding,
@@ -144,6 +121,7 @@ impl Input {
             crate::midi1::Decoder::DEFAULT_SYSEX_LIMIT,
         )
     }
+    #[doc = testing_doc!(with_limits)]
     pub fn with_limits(
         stream: String,
         encoding: Encoding,
@@ -183,10 +161,11 @@ impl Input {
             failure: None,
         })
     }
+    #[doc = testing_doc!(Input.stream)]
     pub fn stream(&self) -> &str {
         &self.stream
     }
-    /// Raw packets may contain fragments or malformed content; their encoding must match.
+    #[doc = testing_doc!(Input.inject)]
     pub fn inject(
         &mut self,
         packet: Packet,
@@ -229,7 +208,7 @@ impl Input {
         });
         Ok(true)
     }
-    /// Simulate missing raw packets even when no later packet arrives.
+    #[doc = testing_doc!(Input.lose)]
     pub fn lose(&mut self, count: u64) -> Result<()> {
         self.available()?;
         if count == 0 {
@@ -246,10 +225,7 @@ impl Input {
         self.sequence = next;
         Ok(())
     }
-    /// Poll immediately, even for a positive timeout. The timeout is validated
-    /// as for live input. No clock advances. Cancellation consumes nothing.
-    /// An event queue overflow
-    /// preserves the accepted prefix and then reports a terminal resource error.
+    #[doc = testing_doc!(Input.receive)]
     pub fn receive(
         &mut self,
         timeout: Option<std::time::Duration>,
@@ -315,14 +291,17 @@ impl Input {
             return Ok(None);
         }
     }
+    #[doc = testing_doc!(Input.fail)]
     pub fn fail(&mut self, reason: &str) {
         if !self.closed && self.failure.is_none() {
             self.failure = Some(Error::Worker(reason.chars().take(1024).collect()));
         }
     }
+    #[doc = testing_doc!(Input.failure)]
     pub fn failure(&self) -> Option<&Error> {
         self.failure.as_ref()
     }
+    #[doc = testing_doc!(Input.close)]
     pub fn close(&mut self) {
         self.closed = true;
         self.packets.clear();
@@ -331,6 +310,7 @@ impl Input {
         self.event_bytes = 0;
         self.decoder.reset();
     }
+    #[doc = testing_doc!(Input.snapshot)]
     pub fn snapshot(&self) -> InputReport {
         InputReport {
             next_sequence: self.sequence,
@@ -370,25 +350,34 @@ impl crate::drivers::StreamReceiver for Input {
     }
 }
 #[derive(Clone, Debug)]
+#[doc = testing_doc!(OutputReport)]
 pub struct OutputReport {
+    #[doc = testing_doc!(OutputReport.attempts)]
     pub attempts: u64,
+    #[doc = testing_doc!(OutputReport.accepted)]
     pub accepted: u64,
+    #[doc = testing_doc!(OutputReport.queued_packets)]
     pub queued_packets: usize,
+    #[doc = testing_doc!(OutputReport.queued_bytes)]
     pub queued_bytes: usize,
+    #[doc = testing_doc!(OutputReport.closed)]
     pub closed: bool,
+    #[doc = testing_doc!(OutputReport.failure)]
     pub failure: Option<String>,
 }
-/// A high-level output with a deterministic clock and bounded packet capture.
+#[doc = testing_doc!(Output)]
 pub struct Output {
     playback: crate::midi::Output,
     sink: Arc<Mutex<PacketOutput>>,
     clock: ManualClock,
 }
 impl Output {
+    #[doc = testing_doc!(Output.new)]
     pub fn new() -> Self {
         Self::with_limits(Encoding::Midi1Bytes, 128, 8_388_608).expect("positive defaults")
     }
 
+    #[doc = testing_doc!(with_limits)]
     pub fn with_limits(encoding: Encoding, packet_limit: usize, byte_limit: usize) -> Result<Self> {
         let sink = Arc::new(Mutex::new(PacketOutput::new(
             encoding,
@@ -404,16 +393,19 @@ impl Output {
         })
     }
 
+    #[doc = testing_doc!(Output.clock)]
     pub fn clock(&self) -> &ManualClock {
         &self.clock
     }
 
+    #[doc = testing_doc!(with_clock)]
     pub fn with_clock(mut self, clock: ManualClock) -> Self {
         self.playback.set_test_clock(clock.clone());
         self.clock = clock;
         self
     }
 
+    #[doc = testing_doc!(send)]
     pub fn send<K>(
         &mut self,
         source: impl OutputSource<K>,
@@ -421,6 +413,7 @@ impl Output {
         self.playback.send(source)
     }
 
+    #[doc = testing_doc!(send_with)]
     pub fn send_with<K>(
         &mut self,
         source: impl OutputSource<K>,
@@ -429,10 +422,12 @@ impl Output {
         self.playback.send_with(source, options)
     }
 
+    #[doc = testing_doc!(silence)]
     pub fn silence(&mut self) -> midi::Result<()> {
         self.playback.silence()
     }
 
+    #[doc = testing_doc!(silence_with)]
     pub fn silence_with(
         &mut self,
         channels: impl IntoIterator<Item = i64>,
@@ -441,19 +436,23 @@ impl Output {
         self.playback.silence_with(channels, group)
     }
 
+    #[doc = fields_doc!(Output.close)]
     pub fn close(&mut self) -> midi::Result<()> {
         self.playback.close()
     }
 
+    #[doc = testing_doc!(Output.closed)]
     pub fn closed(&self) -> bool {
         self.playback.closed()
     }
 
+    #[doc = fields_doc!(with_channel)]
     pub fn with_channel(mut self, channel: i64) -> crate::midi::Result<Self> {
         self.playback = self.playback.with_channel(channel)?;
         Ok(self)
     }
 
+    #[doc = fields_doc!(with_bpm)]
     pub fn with_bpm(
         mut self,
         bpm: impl Into<crate::events::Rational>,
@@ -462,40 +461,49 @@ impl Output {
         Ok(self)
     }
 
+    #[doc = testing_doc!(set_bpm)]
     pub fn set_bpm(&mut self, bpm: impl Into<crate::events::Rational>) -> midi::Result<()> {
         self.playback.set_bpm(bpm)
     }
 
+    #[doc = testing_doc!(clear_bpm)]
     pub fn clear_bpm(&mut self) {
         self.playback.clear_bpm();
     }
 
+    #[doc = testing_doc!(with_sequence_limit)]
     pub fn with_sequence_limit(mut self, limit: usize) -> crate::midi::Result<Self> {
         self.playback = self.playback.with_sequence_limit(limit)?;
         Ok(self)
     }
 
+    #[doc = testing_doc!(with_sequence_byte_limit)]
     pub fn with_sequence_byte_limit(mut self, limit: usize) -> crate::midi::Result<Self> {
         self.playback = self.playback.with_sequence_byte_limit(limit)?;
         Ok(self)
     }
 
+    #[doc = testing_doc!(Output.fail_next_send)]
     pub fn fail_next_send(&mut self) -> Result<()> {
         self.fail_next_send_with(false, "simulated send failure")
     }
 
+    #[doc = testing_doc!(fail_next_send_with)]
     pub fn fail_next_send_with(&mut self, accepted: bool, reason: &str) -> Result<()> {
         self.sink.lock().unwrap().fail_next_send(accepted, reason)
     }
 
+    #[doc = testing_doc!(Output.take_packet)]
     pub fn take_packet(&mut self) -> Option<Packet> {
         self.sink.lock().unwrap().take_packet()
     }
 
+    #[doc = testing_doc!(Output.drain_packets)]
     pub fn drain_packets(&mut self) -> Vec<Packet> {
         self.sink.lock().unwrap().drain_packets()
     }
 
+    #[doc = testing_doc!(Output.snapshot)]
     pub fn snapshot(&self) -> OutputReport {
         self.sink.lock().unwrap().snapshot()
     }

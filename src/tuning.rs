@@ -13,6 +13,7 @@ use pyo3::IntoPyObjectExt;
 use crate::files::{os_error, Stream};
 use crate::messages::{integer, Message};
 
+#[doc = tuning_doc!(NoChange)]
 #[pyclass(frozen, module = "middy.tuning")]
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct NoChange;
@@ -37,6 +38,7 @@ impl NoChange {
 // checked replacement, annotations and pattern matching for all frozen values.
 macro_rules! value_classes {
     ($($name:ident { $($field:ident : $read:ident => $write:ident : $annotation:ty),* } {$($method:item)*};)*) => {$(
+        #[doc = tuning_doc!($name)]
         #[pyclass(frozen, module = "middy.tuning")]
         struct $name { value: model::$name }
         #[pymethods]
@@ -48,6 +50,7 @@ macro_rules! value_classes {
                     .map_err(value_error)? })
             }
             $(#[getter]
+            #[doc = tuning_doc!($name.$field)]
             fn $field<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
                 $write(py, self.value.$field())
             })*
@@ -62,6 +65,7 @@ macro_rules! value_classes {
             }
             fn __hash__(&self) -> u64 { hash(&self.value) }
             #[pyo3(signature = (**changes))]
+            #[doc = fields_doc!(replace)]
             fn replace<'py>(slf: PyRef<'py, Self>, changes: Option<&Bound<'py, PyDict>>)
                 -> PyResult<Bound<'py, PyAny>> {
                 let py = slf.py();
@@ -85,15 +89,18 @@ macro_rules! value_classes {
 value_classes! {
     Pitch { semitone: int => number: PyInt, fraction: int => number: PyInt } {
         #[getter]
+        #[doc = tuning_doc!(Pitch.frequency_hz)]
         fn frequency_hz(&self) -> f64 { self.value.frequency_hz() }
         #[staticmethod]
         #[pyo3(signature = (*, frequency_hz))]
+        #[doc = tuning_doc!(Pitch.from_frequency)]
         fn from_frequency(frequency_hz: &Bound<'_, PyAny>) -> PyResult<PitchConversion> {
             Ok(PitchConversion { value: model::Pitch::from_frequency(real(&crate::units::normalize(frequency_hz, "hertz", "real")?)?)
                 .map_err(value_error)? })
         }
         #[staticmethod]
         #[pyo3(signature = (*, note, cents))]
+        #[doc = tuning_doc!(Pitch.from_cents)]
         fn from_cents(note: &Bound<'_, PyAny>, cents: &Bound<'_, PyAny>) -> PyResult<PitchConversion> {
             Ok(PitchConversion { value: model::Pitch::from_cents(note_value(note)?, real(&crate::units::normalize(cents, "cent", "real")?)?)
                 .map_err(value_error)? })
@@ -104,6 +111,7 @@ value_classes! {
     ScaleOffsets { resolution: int => number: PyInt, values: integers => integer_tuple: PyTuple } {
         #[staticmethod]
         #[pyo3(signature = (*, resolution, cents))]
+        #[doc = tuning_doc!(ScaleOffsets.from_cents)]
         fn from_cents(resolution: &Bound<'_, PyAny>, cents: &Bound<'_, PyAny>) -> PyResult<ScaleConversion> {
             let cents = sequence(cents, 12)?.into_iter()
                 .map(|value| real(&crate::units::normalize(&value, "cent", "real")?)).collect::<PyResult<Vec<_>>>()?;
@@ -112,6 +120,7 @@ value_classes! {
         }
     };
 }
+#[doc = tuning_doc!(PitchConversion)]
 #[pyclass(frozen, module = "middy.tuning")]
 struct PitchConversion {
     value: model::PitchConversion,
@@ -119,12 +128,14 @@ struct PitchConversion {
 #[pymethods]
 impl PitchConversion {
     #[getter]
+    #[doc = tuning_doc!(PitchConversion.pitch)]
     fn pitch(&self) -> Pitch {
         Pitch {
             value: self.value.pitch,
         }
     }
     #[getter]
+    #[doc = tuning_doc!(PitchConversion.error_cents)]
     fn error_cents(&self) -> f64 {
         self.value.error_cents
     }
@@ -156,6 +167,7 @@ impl PitchConversion {
         Ok(fields)
     }
 }
+#[doc = tuning_doc!(ScaleConversion)]
 #[pyclass(frozen, module = "middy.tuning")]
 struct ScaleConversion {
     value: model::ScaleConversion,
@@ -163,12 +175,14 @@ struct ScaleConversion {
 #[pymethods]
 impl ScaleConversion {
     #[getter]
+    #[doc = tuning_doc!(ScaleConversion.offsets)]
     fn offsets(&self) -> ScaleOffsets {
         ScaleOffsets {
             value: self.value.offsets.clone(),
         }
     }
     #[getter]
+    #[doc = tuning_doc!(ScaleConversion.error_cents)]
     fn error_cents<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         PyTuple::new(py, self.value.error_cents)
     }
@@ -217,12 +231,14 @@ fn optional_number(py: Python<'_>, value: Option<u8>) -> PyResult<Bound<'_, PyAn
 macro_rules! message_classes {
     ($($name:ident { $($field:ident : $read:ident => $write:ident : $annotation:ty),* } {$($constructor:item)*};)*) => {
         $(
+            #[doc = tuning_doc!($name)]
             #[pyclass(frozen, extends = Message, module = "middy.tuning")]
             struct $name { value: model::$name }
             #[pymethods]
             impl $name {
                 $($constructor)*
                 $(#[getter]
+                #[doc = tuning_doc!($name.$field)]
                 fn $field<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
                     $write(py, self.value.$field())
                 })*
@@ -237,6 +253,7 @@ macro_rules! message_classes {
                 }
                 fn __hash__(&self) -> u64 { hash(&self.value) }
                 #[pyo3(signature = (**changes))]
+                #[doc = fields_doc!(replace)]
                 fn replace<'py>(slf: PyRef<'py, Self>, changes: Option<&Bound<'py, PyDict>>)
                     -> PyResult<Bound<'py, PyAny>> {
                     let py = slf.py();
@@ -331,6 +348,7 @@ message_classes! {
         }
     };
 }
+#[doc = tuning_doc!(ChecksumStatus)]
 #[pyclass(eq, frozen, from_py_object, module = "middy.tuning")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ChecksumStatus {
@@ -338,6 +356,7 @@ enum ChecksumStatus {
     Matches,
     LegacyMismatch,
 }
+#[doc = tuning_doc!(Decoded)]
 #[pyclass(frozen, module = "middy.tuning")]
 struct Decoded {
     value: model::Decoded,
@@ -345,10 +364,12 @@ struct Decoded {
 #[pymethods]
 impl Decoded {
     #[getter]
+    #[doc = tuning_doc!(Decoded.message)]
     fn message(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
         message_object(py, self.value.message.clone())
     }
     #[getter]
+    #[doc = tuning_doc!(Decoded.checksum)]
     fn checksum(&self) -> ChecksumStatus {
         match self.value.checksum {
             model::ChecksumStatus::NotPresent => ChecksumStatus::NotPresent,
@@ -373,12 +394,14 @@ impl Decoded {
     }
 }
 #[pyfunction]
+#[doc = tuning_doc!(decode)]
 fn decode(message: &Bound<'_, PyAny>) -> PyResult<Option<Decoded>> {
     let message = message.extract::<PyRef<'_, crate::messages::SysEx>>()?;
     Ok(model::decode(&message.value)
         .map_err(value_error)?
         .map(|value| Decoded { value }))
 }
+#[doc = tuning_doc!(RequestStatus)]
 #[pyclass(eq, frozen, from_py_object, module = "middy.tuning")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum RequestStatus {
@@ -397,6 +420,7 @@ impl From<model::RequestStatus> for RequestStatus {
         }
     }
 }
+#[doc = tuning_doc!(ReplyTracker)]
 #[pyclass(module = "middy.tuning")]
 struct ReplyTracker {
     value: model::ReplyTracker,
@@ -420,14 +444,17 @@ impl ReplyTracker {
         })
     }
     #[getter]
+    #[doc = tuning_doc!(ReplyTracker.status)]
     fn status(&self) -> RequestStatus {
         self.value.status().into()
     }
     #[getter]
+    #[doc = tuning_doc!(ReplyTracker.deadline_ns)]
     fn deadline_ns(&self) -> u64 {
         self.value.deadline_ns()
     }
     #[pyo3(signature=(*,now_ns))]
+    #[doc = tuning_doc!(ReplyTracker.poll)]
     fn poll(&mut self, now_ns: &Bound<'_, PyAny>) -> PyResult<RequestStatus> {
         Ok(self
             .value
@@ -435,10 +462,12 @@ impl ReplyTracker {
             .map_err(value_error)?
             .into())
     }
+    #[doc = tuning_doc!(ReplyTracker.cancel)]
     fn cancel(&mut self) -> RequestStatus {
         self.value.cancel().into()
     }
     #[pyo3(signature=(message,*,now_ns))]
+    #[doc = tuning_doc!(ReplyTracker.observe)]
     fn observe(&mut self, message: &Bound<'_, PyAny>, now_ns: &Bound<'_, PyAny>) -> PyResult<bool> {
         self.value
             .observe(&extract_message(message)?, nanoseconds(now_ns)?)
@@ -465,9 +494,9 @@ pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     Ok(())
 }
 
-/// Build ordered batches of at most 127 keys, with explicit real-time intent.
 #[pyfunction]
 #[pyo3(signature=(result, *, device_id, program, realtime, bank=None))]
+#[doc = tuning_doc!(note_changes)]
 fn note_changes(
     py: Python<'_>,
     #[pyo3(from_py_with=selection)] result: Vec<model::NoteTuning>,
@@ -731,6 +760,7 @@ pub(crate) fn decoded_object(py: Python<'_>, value: model::Decoded) -> PyResult<
     Ok(Py::new(py, Decoded { value })?.into_any())
 }
 
+#[doc = tuning_doc!(QueryReport)]
 #[pyclass(frozen, module = "middy.tuning")]
 pub(crate) struct QueryReport {
     pub(crate) value: model::QueryReport,
@@ -738,30 +768,37 @@ pub(crate) struct QueryReport {
 #[pymethods]
 impl QueryReport {
     #[getter]
+    #[doc = tuning_doc!(QueryReport.status)]
     fn status(&self) -> &str {
         self.value.status
     }
     #[getter]
+    #[doc = tuning_doc!(QueryReport.request_sent)]
     fn request_sent(&self) -> bool {
         self.value.request_sent
     }
     #[getter]
+    #[doc = tuning_doc!(QueryReport.uncertain_send)]
     fn uncertain_send(&self) -> bool {
         self.value.uncertain_send
     }
     #[getter]
+    #[doc = tuning_doc!(QueryReport.ignored_events)]
     fn ignored_events(&self) -> u64 {
         self.value.ignored_events
     }
     #[getter]
+    #[doc = tuning_doc!(QueryReport.deadline_ns)]
     fn deadline_ns(&self) -> Option<u64> {
         self.value.deadline_ns
     }
     #[getter]
+    #[doc = tuning_doc!(QueryReport.reason)]
     fn reason(&self) -> Option<&str> {
         self.value.reason.as_deref()
     }
     #[getter]
+    #[doc = tuning_doc!(QueryReport.reply)]
     fn reply(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         self.value
             .reply
@@ -770,6 +807,7 @@ impl QueryReport {
             .transpose()
     }
     #[getter]
+    #[doc = tuning_doc!(QueryReport.decoded)]
     fn decoded(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         self.value
             .decoded
@@ -778,6 +816,7 @@ impl QueryReport {
             .transpose()
     }
 }
+#[doc = tuning_doc!(Query)]
 #[pyclass(module = "middy.tuning")]
 pub(crate) struct Query {
     pub(crate) value: model::Query,
@@ -796,6 +835,7 @@ impl Query {
                 .map_err(value_error)?,
         })
     }
+    #[doc = tuning_doc!(Query.prepare)]
     fn prepare(
         &mut self,
         py: Python<'_>,
@@ -806,18 +846,21 @@ impl Query {
             middy::messages::AnyMessage::SysEx(self.value.prepare(now_ns).map_err(value_error)?),
         )
     }
+    #[doc = tuning_doc!(Query.confirm)]
     fn confirm(
         &mut self,
         #[pyo3(from_py_with=crate::units::nanoseconds)] now_ns: u64,
     ) -> PyResult<()> {
         self.value.confirm(now_ns).map_err(value_error)
     }
+    #[doc = tuning_doc!(Query.poll)]
     fn poll(
         &mut self,
         #[pyo3(from_py_with=crate::units::nanoseconds)] now_ns: u64,
     ) -> PyResult<()> {
         self.value.poll(now_ns).map_err(value_error)
     }
+    #[doc = tuning_doc!(Query.feed)]
     fn feed(
         &mut self,
         item: &Bound<'_, PyAny>,
@@ -831,17 +874,21 @@ impl Query {
         }
         .map_err(value_error)
     }
+    #[doc = tuning_doc!(Query.fail)]
     fn fail(&mut self, reason: &str) {
         self.value.fail(reason);
     }
+    #[doc = tuning_doc!(Query.cancel)]
     fn cancel(&mut self, reason: &str) {
         self.value.cancel(reason);
     }
+    #[doc = tuning_doc!(Query.snapshot)]
     fn snapshot(&self) -> QueryReport {
         QueryReport {
             value: self.value.snapshot(),
         }
     }
+    #[doc = tuning_doc!(Query.write)]
     fn write(&self, py: Python<'_>, destination: &Bound<'_, PyAny>) -> PyResult<()> {
         if self.value.snapshot().status != "completed" {
             return Err(PyValueError::new_err(

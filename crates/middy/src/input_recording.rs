@@ -7,13 +7,12 @@ use std::io;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-/// A capture, including clock/source declarations and any receive diagnostics.
-/// `Input::record` accepts up to 65,536 records and 8 MiB including declarations.
-/// Iteration yields the retained records, then returns an error if the capture
-/// is incomplete. Use `records` to access the retained prefix directly.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[doc = midi_doc!(Recording)]
 pub struct Recording {
+    #[doc = midi_doc!(Recording.records)]
     pub records: Vec<Record>,
+    #[doc = midi_doc!(report)]
     pub report: RecordingReport,
 }
 impl IntoIterator for Recording {
@@ -42,21 +41,7 @@ impl IntoIterator for Recording {
     }
 }
 impl Input {
-    /// Record for elapsed time, closing input and preserving diagnostics in the
-    /// result. Setup errors return Err; receive failures become discontinuities.
-    /// The duration starts after opening. Closing drains already accepted packets.
-    ///
-    /// ```no_run
-    /// use middy::midi::{Input, Output};
-    /// use std::time::Duration;
-    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
-    /// let mut input = Input::new();
-    /// let ports = input.ports()?;
-    /// let [port] = ports.as_slice() else { return Err("select one input".into()) };
-    /// Output::new().send(input.connect(port)?.record(Duration::from_secs(10))?)?;
-    /// # Ok(())
-    /// # }
-    /// ```
+    #[doc = midi_doc!(Input.record)]
     pub fn record(mut self, duration: Duration) -> crate::midi::Result<Recording> {
         if self.callback_mode {
             return Err(super::invalid("recording is unavailable in callback mode").into());

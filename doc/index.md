@@ -84,5 +84,21 @@ Use the same client and the same list of ports to connect. Refreshing the
 list invalidates earlier port handles. A name pattern follows all matching
 ports, including new arrivals. Use `connect(port)` for a single endpoint.
 
+## API reference
+
+- [middy](api/middy.md), [notes](api/notes.md), [messages](api/messages.md)
+  and [shared fields](api/fields.md)
+- [Live MIDI](api/midi.md), [discovery](api/discovery.md),
+  [topology](api/topology.md), [routing](api/routing.md) and [events](api/events.md)
+- [Files](api/files.md), [SMF](api/smf.md), [clips](api/clip.md)
+  and [archives](api/archive.md)
+- [MIDI 1](api/midi1.md), [UMP](api/ump.md), [translation](api/translation.md),
+  [SysEx](api/sysex.md), [universal messages](api/universal.md) and [MIDI-CI](api/ci.md)
+- [Controls](api/controls.md), [state](api/state.md), [MPE](api/mpe.md),
+  [General MIDI](api/gm.md), [tuning](api/tuning.md) and [timecode](api/timecode.md)
+- [Testing](api/testing.md), [inspection](api/inspection.md),
+  [metrics](api/metrics.md) and [command line](api/cli.md)
+- [Drivers](api/drivers.md) and [transport](api/transport.md) in Rust
+
 For exact signatures, see the [Python type stubs](../middy/) or generate
 the Rust reference with `cargo doc -p middy --no-deps --open`.

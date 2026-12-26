@@ -9,14 +9,21 @@ use std::io;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[doc = events_doc!(ClockMapping)]
 pub struct Mapping {
+    #[doc = events_doc!(source)]
     pub source: Clock,
+    #[doc = events_doc!(target)]
     pub target: Clock,
+    #[doc = events_doc!(rate)]
     pub rate: Rational,
+    #[doc = events_doc!(offset)]
     pub offset: Rational,
+    #[doc = events_doc!(uncertainty)]
     pub uncertainty: Option<Rational>,
 }
 impl Mapping {
+    #[doc = events_doc!(ClockMapping.new)]
     pub fn new(
         source: Clock,
         target: Clock,
@@ -38,6 +45,7 @@ impl Mapping {
             uncertainty,
         })
     }
+    #[doc = events_doc!(map)]
     pub fn map(&self, t: &Timestamp) -> io::Result<Rational> {
         if t.clock != self.source {
             return Err(invalid(0, "mapping source clock differs"));
@@ -47,6 +55,7 @@ impl Mapping {
             .checked_add(self.offset)
     }
 }
+#[doc = events_doc!(PlaybackPlan)]
 pub struct Planner {
     clock: Clock,
     mappings: Vec<Mapping>,
@@ -89,11 +98,15 @@ impl SourceTiming {
     }
 }
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[doc = events_doc!(PlannedEvent)]
 pub struct Planned {
+    #[doc = events_doc!(delay_ns)]
     pub delay_ns: u64,
+    #[doc = events_doc!(rounding_error_ns)]
     pub rounding_error_ns: Rational,
 }
 impl Planner {
+    #[doc = events_doc!(PlaybackPlan.new)]
     pub fn new(
         origin: Timestamp,
         mappings: Vec<Mapping>,
@@ -128,6 +141,7 @@ impl Planner {
             allow_rounding,
         })
     }
+    #[doc = events_doc!(deadline)]
     pub fn deadline(&mut self, event: &Payload) -> io::Result<Planned> {
         let timestamp = event
             .timestamp()
@@ -167,18 +181,22 @@ impl Planner {
     }
 }
 #[derive(Clone, Default)]
+#[doc = events_doc!(Cancellation)]
 pub struct Cancellation {
     state: Arc<(Mutex<bool>, Condvar)>,
 }
 impl Cancellation {
+    #[doc = events_doc!(Cancellation.cancel)]
     pub fn cancel(&self) {
         let mut s = self.state.0.lock().unwrap_or_else(|p| p.into_inner());
         *s = true;
         self.state.1.notify_all();
     }
+    #[doc = events_doc!(Cancellation.cancelled)]
     pub fn cancelled(&self) -> bool {
         *self.state.0.lock().unwrap_or_else(|p| p.into_inner())
     }
+    #[doc = events_doc!(Cancellation.wait_for)]
     pub fn wait_for(&self, timeout: Duration) -> bool {
         let s = self.state.0.lock().unwrap_or_else(|p| p.into_inner());
         let (s, _) = self
@@ -189,10 +207,14 @@ impl Cancellation {
         !*s
     }
 }
+#[doc = events_doc!(PlaybackClock)]
 pub trait PlaybackClock {
+    #[doc = events_doc!(now_ns)]
     fn now_ns(&mut self) -> u64;
+    #[doc = events_doc!(wait_until)]
     fn wait_until(&mut self, deadline_ns: u64, cancel: &Cancellation) -> io::Result<bool>;
 }
+#[doc = events_doc!(MonotonicClock)]
 pub struct MonotonicClock {
     origin: Instant,
 }
@@ -221,11 +243,17 @@ impl PlaybackClock for MonotonicClock {
     }
 }
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[doc = events_doc!(PlaybackReport)]
 pub struct Report {
+    #[doc = events_doc!(sent_events)]
     pub sent_events: u64,
+    #[doc = fields_doc!(cancelled)]
     pub cancelled: bool,
+    #[doc = events_doc!(max_lateness_ns)]
     pub max_lateness_ns: u64,
+    #[doc = events_doc!(rounded_events)]
     pub rounded_events: u64,
+    #[doc = events_doc!(lateness)]
     pub lateness: Option<Box<crate::metrics::Distribution>>,
 }
 impl Report {
@@ -266,17 +294,26 @@ impl Report {
     }
 }
 #[derive(Debug)]
+#[doc = events_doc!(PlaybackCause)]
 pub enum Cause<E> {
+    #[doc = events_doc!(Source)]
     Source(io::Error),
+    #[doc = events_doc!(Send)]
     Send(E),
+    #[doc = events_doc!(Cleanup)]
     Cleanup {
+        #[doc = events_doc!(error)]
         error: E,
+        #[doc = events_doc!(trigger)]
         trigger: Option<Box<Cause<E>>>,
     },
 }
 #[derive(Debug)]
+#[doc = events_doc!(PlaybackError)]
 pub struct Failure<E> {
+    #[doc = events_doc!(report)]
     pub report: Report,
+    #[doc = fields_doc!(cause)]
     pub cause: Cause<E>,
 }
 impl<E: fmt::Display> fmt::Display for Failure<E> {
@@ -311,6 +348,7 @@ impl<E: std::error::Error + 'static> std::error::Error for Failure<E> {
         })
     }
 }
+#[doc = events_doc!(play)]
 pub fn play<E>(
     mut source: impl Iterator<Item = io::Result<Payload>>,
     mut planner: Planner,

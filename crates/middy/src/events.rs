@@ -1,4 +1,3 @@
-//! Immutable events and exact clock arithmetic, independent of native transport.
 pub use crate::event_views::{Observation, Value as ObservationValue, View};
 use crate::files::invalid;
 pub use crate::live::{
@@ -13,19 +12,25 @@ pub use crate::playback::{
     MonotonicClock, Planned as PlannedEvent, Planner as PlaybackPlan, PlaybackClock,
     Report as PlaybackReport,
 };
-/// A raw packet with the time base and admission order used by PacketDecoder.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[doc = events_doc!(ReceivedPacket)]
 pub struct ReceivedPacket {
+    #[doc = events_doc!(ReceivedPacket.packet)]
     pub packet: crate::transport::Packet,
+    #[doc = events_doc!(ReceivedPacket.clock)]
     pub clock: Clock,
+    #[doc = events_doc!(ReceivedPacket.timestamp_ns)]
     pub timestamp_ns: Option<i64>,
+    #[doc = events_doc!(ReceivedPacket.sequence)]
     pub sequence: Option<u64>,
 }
 
 /// Borrow an input item, or feed a message or diagnostic directly without boxing it.
 #[derive(Clone, Copy)]
 pub enum InputItemRef<'a> {
+    #[doc = fields_doc!(Message)]
     Message(&'a Payload),
+    #[doc = fields_doc!(Diagnostic)]
     Diagnostic(&'a StreamDiagnostic),
 }
 impl<'a> From<&'a InputItem> for InputItemRef<'a> {
@@ -54,12 +59,13 @@ use std::sync::Arc;
 /// A sequence item or an explicit wait, as produced by [`with_gap`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum GapItem<T> {
+    #[doc = events_doc!(Item)]
     Item(T),
+    #[doc = events_doc!(Rest)]
     Rest(crate::Rest),
 }
 
-/// Yield each item followed by a gap, including after the final item.
-/// Output rejects timestamped messages in a sequence produced by this adapter.
+#[doc = events_doc!(with_gap)]
 pub fn with_gap<T>(
     items: impl IntoIterator<Item = T>,
     gap: impl Into<crate::messages::NoteDuration>,
@@ -70,9 +76,8 @@ pub fn with_gap<T>(
         .flat_map(move |i| [GapItem::Item(i), GapItem::Rest(rest)])
 }
 
-/// Immutable clock value backed by a shared source and timing description.
-/// Cloning preserves value equality without copying the descriptor's strings.
 #[derive(Clone, PartialEq, Eq, Hash)]
+#[doc = events_doc!(Clock)]
 pub struct Clock {
     description: Arc<ClockDescription>,
 }
@@ -87,6 +92,7 @@ struct ClockDescription {
     mode: Option<TimestampMode>,
 }
 impl Clock {
+    #[doc = events_doc!(Clock.new)]
     pub fn new(
         identity: String,
         numerator: u64,
@@ -114,6 +120,7 @@ impl Clock {
             }),
         })
     }
+    #[doc = events_doc!(with_transport)]
     pub fn with_transport(self, backend: Backend, mode: TimestampMode) -> Self {
         self.with_backend_id(backend as i32, mode)
     }
@@ -123,22 +130,27 @@ impl Clock {
         description.mode = Some(mode);
         self
     }
+    #[doc = events_doc!(Clock.identity)]
     pub fn identity(&self) -> &str {
         &self.description.identity
     }
+    #[doc = events_doc!(Clock.tick_numerator)]
     pub fn tick_numerator(&self) -> u64 {
         self.description.numerator
     }
+    #[doc = events_doc!(Clock.tick_denominator)]
     pub fn tick_denominator(&self) -> u64 {
         self.description.denominator
     }
+    #[doc = events_doc!(Clock.origin)]
     pub fn origin(&self) -> &str {
         &self.description.origin
     }
+    #[doc = events_doc!(Clock.resolution_ticks)]
     pub fn resolution_ticks(&self) -> Option<u64> {
         self.description.resolution_ticks
     }
-    /// Resolution in whole nanoseconds, when exactly representable.
+    #[doc = events_doc!(Clock.resolution_ns)]
     pub fn resolution_ns(&self) -> Option<u64> {
         let n = u128::from(self.resolution_ticks()?)
             .checked_mul(u128::from(self.tick_numerator()))?
@@ -153,7 +165,7 @@ impl Clock {
     pub(crate) fn backend_id(&self) -> Option<i32> {
         self.description.backend
     }
-    /// A saved clock can refer to a backend introduced by a newer writer.
+    #[doc = events_doc!(Clock.backend)]
     pub fn backend(&self) -> io::Result<Option<Backend>> {
         self.backend_id()
             .map(|id| {
@@ -166,6 +178,7 @@ impl Clock {
             })
             .transpose()
     }
+    #[doc = events_doc!(Clock.mode)]
     pub fn mode(&self) -> Option<TimestampMode> {
         self.description.mode
     }
@@ -197,12 +210,15 @@ impl std::fmt::Debug for Clock {
     }
 }
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[doc = events_doc!(Timestamp)]
 pub struct Timestamp {
+    #[doc = events_doc!(Timestamp.ticks)]
     pub ticks: i64,
+    #[doc = events_doc!(Timestamp.clock)]
     pub clock: Clock,
 }
 impl Timestamp {
-    /// Exact elapsed seconds in this clock's tick units.
+    #[doc = events_doc!(Timestamp.seconds)]
     pub fn seconds(&self) -> io::Result<Rational> {
         if self.clock.mode() == Some(crate::transport::TimestampMode::Off) {
             return Err(io::Error::new(
@@ -217,13 +233,19 @@ impl Timestamp {
     }
 }
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[doc = events_doc!(SourceSpan)]
 pub struct SourceSpan {
+    #[doc = events_doc!(SourceSpan.first_packet)]
     pub first_packet: u64,
+    #[doc = events_doc!(SourceSpan.last_packet)]
     pub last_packet: u64,
+    #[doc = events_doc!(SourceSpan.first_timestamp)]
     pub first_timestamp: Option<Timestamp>,
+    #[doc = events_doc!(SourceSpan.last_timestamp)]
     pub last_timestamp: Option<Timestamp>,
 }
 impl SourceSpan {
+    #[doc = events_doc!(validate)]
     pub fn validate(&self, timestamp: Option<&Timestamp>) -> io::Result<()> {
         if self.first_packet > self.last_packet {
             return Err(invalid(0, "reversed packet span"));
@@ -247,9 +269,13 @@ impl SourceSpan {
     }
 }
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[doc = events_doc!(Payload)]
 pub enum Payload {
+    #[doc = fields_doc!(Message)]
     Message(AnyMessage),
+    #[doc = events_doc!(Ump)]
     Ump(PacketValue),
+    #[doc = events_doc!(Command)]
     Command(AnyCommand),
 }
 crate::messages::enum_metadata!(Payload {
@@ -376,6 +402,7 @@ impl Payload {
             v => Ok(v),
         }
     }
+    #[doc = events_doc!(validate)]
     pub fn validate(&self) -> Result<(), crate::messages::ValueError> {
         match self {
             Self::Message(AnyMessage::ProgramChange(v))
@@ -409,6 +436,7 @@ impl Payload {
             _ => Ok(()),
         }
     }
+    #[doc = fields_doc!(group)]
     pub fn group(&self) -> Option<u8> {
         match self {
             Self::Message(v) => v.group(),
@@ -417,8 +445,8 @@ impl Payload {
         }
     }
 }
-/// Checked rational seconds, reduced on construction. Floating point is never used.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[doc = events_doc!(Rational)]
 pub struct Rational {
     numerator: i128,
     denominator: i128,
@@ -432,6 +460,7 @@ impl From<i32> for Rational {
     }
 }
 impl Rational {
+    #[doc = events_doc!(Rational.new)]
     pub fn new(numerator: i128, denominator: i128) -> io::Result<Self> {
         if denominator <= 0 {
             return Err(invalid(0, "denominator must be positive"));
@@ -442,12 +471,15 @@ impl Rational {
             denominator: denominator / (g as i128),
         })
     }
+    #[doc = events_doc!(Rational.numerator)]
     pub fn numerator(&self) -> i128 {
         self.numerator
     }
+    #[doc = events_doc!(Rational.denominator)]
     pub fn denominator(&self) -> i128 {
         self.denominator
     }
+    #[doc = events_doc!(checked_add)]
     pub fn checked_add(self, rhs: Self) -> io::Result<Self> {
         let g = gcd(self.denominator as u128, rhs.denominator as u128) as i128;
         let a = self.denominator / g;
@@ -463,6 +495,7 @@ impl Rational {
                 .ok_or_else(|| invalid(0, "rational overflow"))?,
         )
     }
+    #[doc = events_doc!(checked_sub)]
     pub fn checked_sub(self, rhs: Self) -> io::Result<Self> {
         let g = gcd(self.denominator as u128, rhs.denominator as u128) as i128;
         let a = self.denominator / g;
@@ -478,6 +511,7 @@ impl Rational {
                 .ok_or_else(|| invalid(0, "rational overflow"))?,
         )
     }
+    #[doc = events_doc!(multiply)]
     pub fn multiply(self, n: i128, d: i128) -> io::Result<Self> {
         let rhs = Self::new(n, d)?;
         let a = gcd(self.numerator.unsigned_abs(), rhs.denominator as u128) as i128;
@@ -491,6 +525,7 @@ impl Rational {
                 .ok_or_else(|| invalid(0, "rational overflow"))?,
         )
     }
+    #[doc = events_doc!(Rational.round)]
     pub fn round(self, allow_rounding: bool) -> io::Result<(i128, Self)> {
         let q = self.numerator.div_euclid(self.denominator);
         let r = self.numerator.rem_euclid(self.denominator);
@@ -547,20 +582,25 @@ pub(crate) fn source_matches(input: &str, source: Option<&str>) -> bool {
                 .is_some_and(|s| s.starts_with('/'))
     })
 }
-/// Descriptive source identity, independent of discovery handles and clients.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[doc = events_doc!(PortInfo)]
 pub struct PortInfo {
+    #[doc = events_doc!(PortInfo.identity)]
     pub identity: String,
+    #[doc = events_doc!(PortInfo.name)]
     pub name: String,
+    #[doc = events_doc!(PortInfo.backend)]
     pub backend: crate::transport::Backend,
+    #[doc = events_doc!(PortInfo.backend_id)]
     pub backend_id: u64,
 }
 impl PortInfo {
-    /// Copy the descriptor and allocate a fresh identity for this use of the port.
+    #[doc = events_doc!(PortInfo.from_port)]
     pub fn from_port(port: &crate::transport::Port) -> io::Result<Self> {
         Self::new(port.name().into(), port.backend(), port.backend_id())
     }
 
+    #[doc = events_doc!(PortInfo.new)]
     pub fn new(
         name: String,
         backend: crate::transport::Backend,

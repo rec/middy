@@ -1,4 +1,6 @@
-"""Rust-owned streaming SMF file codecs."""
+"""Read and write Standard MIDI Files. Preserve track numbers and absolute
+ticks when editing events. Use Timeline to convert ticks to elapsed time.
+"""
 
 import sys
 

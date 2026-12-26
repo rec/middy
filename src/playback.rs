@@ -6,7 +6,13 @@ use middy::events as model;
 use pyo3::exceptions::PyException;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyTuple};
-pyo3::create_exception!(middy.events, PlaybackError, crate::errors::MidiError);
+pyo3::create_exception!(
+    middy.events,
+    PlaybackError,
+    crate::errors::MidiError,
+    events_doc!(PlaybackError)
+);
+#[doc = events_doc!(ClockMapping)]
 #[pyclass(frozen, module = "middy.events")]
 pub(crate) struct ClockMapping {
     pub(crate) value: model::ClockMapping,
@@ -29,9 +35,11 @@ fn new(
             .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))?,
     })
 }
-#[getter]fn source(&self)->Clock{Clock{value:self.value.source.clone()}}#[getter]fn target(&self)->Clock{Clock{value:self.value.target.clone()}}#[getter]fn rate(&self)->Rational{Rational{value:self.value.rate}}#[getter]fn offset(&self)->Rational{Rational{value:self.value.offset}}#[getter]fn uncertainty(&self)->Option<Rational>{self.value.uncertainty.map(|value|Rational{value})}
+#[getter]#[doc = events_doc!(ClockMapping.source)] fn source(&self)->Clock{Clock{value:self.value.source.clone()}}#[getter]#[doc = events_doc!(ClockMapping.target)] fn target(&self)->Clock{Clock{value:self.value.target.clone()}}#[getter]#[doc = events_doc!(ClockMapping.rate)] fn rate(&self)->Rational{Rational{value:self.value.rate}}#[getter]#[doc = events_doc!(ClockMapping.offset)] fn offset(&self)->Rational{Rational{value:self.value.offset}}#[getter]#[doc = events_doc!(ClockMapping.uncertainty)] fn uncertainty(&self)->Option<Rational>{self.value.uncertainty.map(|value|Rational{value})}
+#[doc = events_doc!(ClockMapping.map_time)]
 fn map_time(&self,timestamp:PyRef<'_,Timestamp>)->PyResult<Rational>{Ok(Rational{value:self.value.map(&timestamp.value).map_err(|e|pyo3::exceptions::PyValueError::new_err(e.to_string()))?})}
 });
+#[doc = events_doc!(PlannedEvent)]
 #[pyclass(frozen, module = "middy.events")]
 struct PlannedEvent {
     value: model::PlannedEvent,
@@ -39,16 +47,19 @@ struct PlannedEvent {
 #[pymethods]
 impl PlannedEvent {
     #[getter]
+    #[doc = events_doc!(PlannedEvent.delay_ns)]
     fn delay_ns(&self) -> u64 {
         self.value.delay_ns
     }
     #[getter]
+    #[doc = events_doc!(PlannedEvent.rounding_error_ns)]
     fn rounding_error_ns(&self) -> Rational {
         Rational {
             value: self.value.rounding_error_ns,
         }
     }
 }
+#[doc = events_doc!(PlaybackPlan)]
 #[pyclass(module = "middy.events")]
 struct PlaybackPlan {
     value: model::PlaybackPlan,
@@ -71,6 +82,7 @@ impl PlaybackPlan {
             .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))?,
         })
     }
+    #[doc = events_doc!(PlaybackPlan.deadline)]
     fn deadline(&mut self, event: &Bound<'_, PyAny>) -> PyResult<PlannedEvent> {
         let event = crate::event_values::extract_with_profiles(event)?;
         Ok(PlannedEvent {
@@ -81,6 +93,7 @@ impl PlaybackPlan {
         })
     }
 }
+#[doc = events_doc!(Cancellation)]
 #[pyclass(frozen, module = "middy.events")]
 pub(crate) struct Cancellation {
     pub(crate) value: model::Cancellation,
@@ -93,18 +106,22 @@ impl Cancellation {
             value: model::Cancellation::default(),
         }
     }
+    #[doc = events_doc!(Cancellation.wait_for)]
     fn wait_for(&self, py: Python<'_>, duration: &Bound<'_, PyAny>) -> PyResult<bool> {
         let duration = std::time::Duration::from_nanos(crate::units::duration(duration)?);
         Ok(py.detach(|| self.value.wait_for(duration)))
     }
+    #[doc = events_doc!(Cancellation.cancel)]
     fn cancel(&self) {
         self.value.cancel();
     }
     #[getter]
+    #[doc = events_doc!(Cancellation.cancelled)]
     fn cancelled(&self) -> bool {
         self.value.cancelled()
     }
 }
+#[doc = events_doc!(PlaybackReport)]
 #[pyclass(frozen, module = "middy.events")]
 pub(crate) struct PlaybackReport {
     pub(crate) value: model::PlaybackReport,
@@ -112,6 +129,7 @@ pub(crate) struct PlaybackReport {
 #[pymethods]
 impl PlaybackReport {
     #[getter]
+    #[doc = events_doc!(PlaybackReport.lateness)]
     fn lateness(&self) -> Option<crate::metrics::Distribution> {
         self.value
             .lateness
@@ -120,18 +138,22 @@ impl PlaybackReport {
             .map(|value| crate::metrics::Distribution { value })
     }
     #[getter]
+    #[doc = events_doc!(PlaybackReport.sent_events)]
     fn sent_events(&self) -> u64 {
         self.value.sent_events
     }
     #[getter]
+    #[doc = events_doc!(PlaybackReport.cancelled)]
     fn cancelled(&self) -> bool {
         self.value.cancelled
     }
     #[getter]
+    #[doc = events_doc!(PlaybackReport.max_lateness_ns)]
     fn max_lateness_ns(&self) -> u64 {
         self.value.max_lateness_ns
     }
     #[getter]
+    #[doc = events_doc!(PlaybackReport.rounded_events)]
     fn rounded_events(&self) -> u64 {
         self.value.rounded_events
     }

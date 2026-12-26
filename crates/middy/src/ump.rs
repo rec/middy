@@ -1,5 +1,3 @@
-//! M2-104-UM 1.1.2 values and pure codecs. Word order is explicit; byte order
-//! belongs to the selected transport/file format and must be specified by callers.
 pub use crate::event_views::Ump as Assembler;
 use crate::events::Payload;
 use crate::messages::{AnyMessage, Message, PrimitiveMessage, SysEx, ValueError};
@@ -20,20 +18,24 @@ pub use helpers::{
 };
 include!("ump_values.rs");
 
+#[doc = ump_doc!(UmpValue)]
 pub trait UmpValue: Message {
+    #[doc = ump_doc!(encode_words)]
     fn encode_words(&self) -> Result<Vec<u32>, ValueError>;
 }
 macro_rules! scalar {
     ($($name:ident [$first:expr,$second:expr] {$($field:ident:$ty:ty = $lo:literal ..= $hi:literal => [$word:literal,$shift:literal,$mask:literal,$bias:literal]),*};)*)=>{
         $(#[derive(Clone,Debug)]
+        #[doc = ump_doc!($name)]
         pub struct $name {metadata: Option<std::sync::Arc<crate::messages::Metadata>>, $($field:$ty),*}
         impl $name {
             #[allow(clippy::too_many_arguments)]
+            #[doc = ump_doc!(create)]
             pub fn new($($field:i64),*)->Result<Self,ValueError>{
                 $(let $field=bounded($field,$lo,$hi,stringify!($field))? as $ty;)*
                 let result=Self{metadata: None, $($field),*};validate_scalar(&result.encode_words()?)?;Ok(result)
             }
-            $(pub fn $field(&self)->$ty{self.$field})*
+            $(#[doc = ump_doc!($field)] pub fn $field(&self)->$ty{self.$field})*
         }
         crate::messages::value_metadata!($name { $($field),* });
         impl UmpValue for $name {fn encode_words(&self)->Result<Vec<u32>,ValueError>{
@@ -42,8 +44,10 @@ macro_rules! scalar {
             words.truncate(word_count(words[0]));Ok(words)
         }})*
         #[derive(Clone,Debug,PartialEq,Eq,Hash)]
-        pub enum PacketValue {$($name($name),)* SysEx7(SysEx7Packet),SysEx8(SysEx8Packet),MixedDataSet(MixedDataSet),FlexData(FlexData),Stream(StreamMessage),Opaque(OpaquePacket)}
+        #[doc = ump_doc!(PacketValue)]
+        pub enum PacketValue {$(#[doc = ump_doc!($name)] $name($name),)* #[doc = ump_doc!(SysEx7)] SysEx7(SysEx7Packet),#[doc = ump_doc!(SysEx8)] SysEx8(SysEx8Packet),#[doc = ump_doc!(MixedDataSet)] MixedDataSet(MixedDataSet),#[doc = ump_doc!(FlexData)] FlexData(FlexData),#[doc = ump_doc!(Stream)] Stream(StreamMessage),#[doc = ump_doc!(Opaque)] Opaque(OpaquePacket)}
         impl PacketValue {
+            #[doc = fields_doc!(with_group)]
             pub fn with_group(mut self, group: i64) -> Result<Self, ValueError> {
                 let group = crate::messages::checked_group(group)?;
                 match &mut self {
@@ -59,6 +63,7 @@ macro_rules! scalar {
                 Self::SysEx7(_) => 3, Self::SysEx8(_) | Self::MixedDataSet(_) => 5,
                 Self::FlexData(_) => 13, Self::Stream(_) => 15, Self::Opaque(v) => v.words()[0] >> 28,
             } }
+            #[doc = fields_doc!(group)]
             pub fn group(&self) -> Option<u8> { match self {
                 $(Self::$name(_) => None,)*
                 Self::SysEx7(v) => Some(v.group()),
@@ -101,6 +106,7 @@ pub(crate) fn validate_scalar(words: &[u32]) -> Result<(), ValueError> {
     }
     Ok(())
 }
+#[doc = ump_doc!(word_count)]
 pub fn word_count(first: u32) -> usize {
     match first >> 28 {
         0..=2 | 6 | 7 => 1,
@@ -109,11 +115,13 @@ pub fn word_count(first: u32) -> usize {
         _ => 4,
     }
 }
+#[doc = ump_doc!(encode)]
 pub fn encode(value: &(impl UmpValue + ?Sized)) -> Result<Vec<u32>, ValueError> {
     value.encode_words()
 }
 
 #[derive(Clone, Debug)]
+#[doc = ump_doc!(SysEx7Packet)]
 pub struct SysEx7Packet {
     metadata: Option<std::sync::Arc<crate::messages::Metadata>>,
     group: u8,
@@ -121,6 +129,7 @@ pub struct SysEx7Packet {
     data: Vec<u8>,
 }
 impl SysEx7Packet {
+    #[doc = ump_doc!(SysEx7Packet.new)]
     pub fn new(group: i64, format: i64, data: Vec<u8>) -> Result<Self, ValueError> {
         if data.len() > 6 || data.iter().any(|&b| b > 127) {
             return Err(ValueError(
@@ -134,12 +143,15 @@ impl SysEx7Packet {
             data,
         })
     }
+    #[doc = ump_doc!(SysEx7Packet.group)]
     pub fn group(&self) -> u8 {
         self.group
     }
+    #[doc = ump_doc!(SysEx7Packet.format)]
     pub fn format(&self) -> u8 {
         self.format
     }
+    #[doc = ump_doc!(SysEx7Packet.data)]
     pub fn data(&self) -> &[u8] {
         &self.data
     }
@@ -159,6 +171,7 @@ impl UmpValue for SysEx7Packet {
     }
 }
 #[derive(Clone, Debug)]
+#[doc = ump_doc!(SysEx8Packet)]
 pub struct SysEx8Packet {
     metadata: Option<std::sync::Arc<crate::messages::Metadata>>,
     group: u8,
@@ -168,6 +181,7 @@ pub struct SysEx8Packet {
     aborted: bool,
 }
 impl SysEx8Packet {
+    #[doc = ump_doc!(SysEx8Packet.new)]
     pub fn new(
         group: i64,
         format: i64,
@@ -190,18 +204,23 @@ impl SysEx8Packet {
             aborted,
         })
     }
+    #[doc = ump_doc!(SysEx8Packet.group)]
     pub fn group(&self) -> u8 {
         self.group
     }
+    #[doc = ump_doc!(SysEx8Packet.format)]
     pub fn format(&self) -> u8 {
         self.format
     }
+    #[doc = ump_doc!(SysEx8Packet.stream_id)]
     pub fn stream_id(&self) -> u8 {
         self.stream_id
     }
+    #[doc = ump_doc!(SysEx8Packet.data)]
     pub fn data(&self) -> &[u8] {
         &self.data
     }
+    #[doc = ump_doc!(SysEx8Packet.aborted)]
     pub fn aborted(&self) -> bool {
         self.aborted
     }
@@ -228,9 +247,8 @@ impl UmpValue for SysEx8Packet {
         Ok(bytes_words(&b))
     }
 }
-/// Header/payload data is retained exactly; dataset transfer/acknowledgment is
-/// not implied. Each packet has fourteen bytes after its MDS identifier.
 #[derive(Clone, Debug)]
+#[doc = ump_doc!(MixedDataSet)]
 pub struct MixedDataSet {
     metadata: Option<std::sync::Arc<crate::messages::Metadata>>,
     group: u8,
@@ -239,6 +257,7 @@ pub struct MixedDataSet {
     data: [u8; 14],
 }
 impl MixedDataSet {
+    #[doc = ump_doc!(MixedDataSet.new)]
     pub fn new(group: i64, header: bool, mds_id: i64, data: Vec<u8>) -> Result<Self, ValueError> {
         let data: [u8; 14] = data
             .try_into()
@@ -256,15 +275,19 @@ impl MixedDataSet {
             data,
         })
     }
+    #[doc = ump_doc!(MixedDataSet.group)]
     pub fn group(&self) -> u8 {
         self.group
     }
+    #[doc = ump_doc!(MixedDataSet.header)]
     pub fn header(&self) -> bool {
         self.header
     }
+    #[doc = ump_doc!(MixedDataSet.mds_id)]
     pub fn mds_id(&self) -> u8 {
         self.mds_id
     }
+    #[doc = ump_doc!(MixedDataSet.data)]
     pub fn data(&self) -> &[u8] {
         &self.data
     }
@@ -285,6 +308,7 @@ impl UmpValue for MixedDataSet {
     }
 }
 #[derive(Clone, Debug)]
+#[doc = ump_doc!(FlexData)]
 pub struct FlexData {
     metadata: Option<std::sync::Arc<crate::messages::Metadata>>,
     group: u8,
@@ -295,6 +319,7 @@ pub struct FlexData {
     data: [u32; 3],
 }
 impl FlexData {
+    #[doc = ump_doc!(FlexData.new)]
     pub fn new(
         group: i64,
         format: i64,
@@ -320,12 +345,15 @@ impl FlexData {
         validate_flex(&value)?;
         Ok(value)
     }
+    #[doc = ump_doc!(FlexData.group)]
     pub fn group(&self) -> u8 {
         self.group
     }
+    #[doc = ump_doc!(FlexData.format)]
     pub fn format(&self) -> u8 {
         self.format
     }
+    #[doc = ump_doc!(FlexData.channel)]
     pub fn channel(&self) -> Option<u8> {
         self.channel
     }
@@ -333,12 +361,15 @@ impl FlexData {
         self.channel = Some(bounded(channel, 1, 16, "channel")? as u8);
         Ok(())
     }
+    #[doc = ump_doc!(FlexData.status_bank)]
     pub fn status_bank(&self) -> u8 {
         self.status_bank
     }
+    #[doc = ump_doc!(FlexData.status)]
     pub fn status(&self) -> u8 {
         self.status
     }
+    #[doc = ump_doc!(FlexData.data)]
     pub fn data(&self) -> &[u32] {
         &self.data
     }
@@ -407,6 +438,7 @@ fn validate_flex(v: &FlexData) -> Result<(), ValueError> {
     Ok(())
 }
 #[derive(Clone, Debug)]
+#[doc = ump_doc!(StreamMessage)]
 pub struct StreamMessage {
     metadata: Option<std::sync::Arc<crate::messages::Metadata>>,
     format: u8,
@@ -430,12 +462,15 @@ impl StreamMessage {
         validate_stream(&value)?;
         Ok(value)
     }
+    #[doc = ump_doc!(StreamMessage.format)]
     pub fn format(&self) -> u8 {
         self.format
     }
+    #[doc = ump_doc!(StreamMessage.status)]
     pub fn status(&self) -> u16 {
         self.status
     }
+    #[doc = ump_doc!(StreamMessage.data)]
     pub fn data(&self) -> &[u8] {
         &self.data
     }
@@ -493,11 +528,13 @@ fn validate_stream(v: &StreamMessage) -> Result<(), ValueError> {
     Ok(())
 }
 #[derive(Clone, Debug)]
+#[doc = ump_doc!(OpaquePacket)]
 pub struct OpaquePacket {
     metadata: Option<std::sync::Arc<crate::messages::Metadata>>,
     words: Vec<u32>,
 }
 impl OpaquePacket {
+    #[doc = ump_doc!(OpaquePacket.new)]
     pub fn new(words: Vec<u32>) -> Result<Self, ValueError> {
         if words.is_empty() || words.len() != word_count(words[0]) {
             return Err(ValueError("invalid opaque UMP length".into()));
@@ -507,6 +544,7 @@ impl OpaquePacket {
             words,
         })
     }
+    #[doc = ump_doc!(OpaquePacket.words)]
     pub fn words(&self) -> &[u32] {
         &self.words
     }
@@ -518,6 +556,7 @@ impl UmpValue for OpaquePacket {
     }
 }
 
+#[doc = ump_doc!(decode)]
 pub fn decode(words: &[u32], preserve_unknown: bool) -> Result<Payload, ValueError> {
     if words.is_empty() || words.len() != word_count(words[0]) {
         return Err(ValueError("expected exactly one complete UMP".into()));
@@ -638,9 +677,10 @@ fn decode_packet(words: &[u32]) -> Result<Option<PacketValue>, ValueError> {
         _ => Ok(None),
     }
 }
+#[doc = ump_doc!(DEFAULT_SYSEX_PAYLOAD_LIMIT)]
 pub const DEFAULT_SYSEX_PAYLOAD_LIMIT: usize = 1_048_576;
 
-/// Split a SysEx7 message into UMP packets. None uses the 1 MiB payload limit.
+#[doc = ump_doc!(packetize_sysex7)]
 pub fn packetize_sysex7(
     message: &SysEx,
     payload_limit: Option<usize>,
@@ -667,7 +707,7 @@ pub fn packetize_sysex7(
         })
         .collect()
 }
-/// Split a SysEx8 payload into UMP packets. None uses the 1 MiB payload limit.
+#[doc = ump_doc!(packetize_sysex8)]
 pub fn packetize_sysex8(
     group: i64,
     stream_id: i64,
@@ -699,6 +739,7 @@ fn check_sysex_payload_limit(data: &[u8], limit: Option<usize>) -> Result<(), Va
     }
     Ok(())
 }
+#[doc = ump_doc!(segment_format)]
 pub fn segment_format(index: usize, count: usize) -> i64 {
     if count == 1 {
         0
@@ -710,6 +751,7 @@ pub fn segment_format(index: usize, count: usize) -> i64 {
         2
     }
 }
+#[doc = ump_doc!(words_to_bytes)]
 pub fn words_to_bytes(words: &[u32], little_endian: bool) -> Vec<u8> {
     words
         .iter()
@@ -722,6 +764,7 @@ pub fn words_to_bytes(words: &[u32], little_endian: bool) -> Vec<u8> {
         })
         .collect()
 }
+#[doc = ump_doc!(bytes_to_words)]
 pub fn bytes_to_words(bytes: &[u8], little_endian: bool) -> Result<Vec<u32>, ValueError> {
     if !bytes.chunks_exact(4).remainder().is_empty() {
         return Err(ValueError("byte length must be divisible by four".into()));
@@ -749,14 +792,18 @@ fn bounded(value: i64, lo: i64, hi: i64, name: &str) -> Result<i64, ValueError> 
     }
 }
 
-/// Explicitly declared endpoint facts, not inferred OS/device health.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[doc = ump_doc!(Capabilities)]
 pub struct Capabilities {
+    #[doc = ump_doc!(Capabilities.midi1)]
     pub midi1: bool,
+    #[doc = ump_doc!(Capabilities.midi2)]
     pub midi2: bool,
+    #[doc = ump_doc!(Capabilities.sysex8_streams)]
     pub sysex8_streams: u8,
 }
 impl Capabilities {
+    #[doc = ump_doc!(Capabilities.new)]
     pub fn new(midi1: bool, midi2: bool, sysex8_streams: i64) -> Result<Self, ValueError> {
         Ok(Self {
             midi1,
@@ -764,7 +811,7 @@ impl Capabilities {
             sysex8_streams: bounded(sysex8_streams, 0, 255, "sysex8_streams")? as u8,
         })
     }
-    /// None means these declarations do not establish support for this family.
+    #[doc = ump_doc!(Capabilities.supports)]
     pub fn supports(&self, message: &Payload) -> Option<bool> {
         match message {
             Payload::Message(v) => Some(if v.version() == 2 {

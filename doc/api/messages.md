@@ -1,0 +1,149 @@
+# messages
+
+Build immutable MIDI messages and timed sequences. Channel numbers run
+from 1 through 16. An output can supply a missing channel. A message's
+timestamp, port, stream and packet span describe its origin and do not
+affect its wire encoding, equality or hashing. Transposition and builders
+preserve that information. Assign a channel before encoding directly.
+
+```rust
+use middy::messages::{Message, NoteOn, PrimitiveMessage, ValueError};
+
+let note = NoteOn::new(60)?.with_velocity(70)?.with_channel(2)?
+    .with_stream("keyboard")?;
+println!("{:?}", note.transpose(12)?.encode()?);
+# Ok::<(), ValueError>(())
+```
+
+
+## NoteOnOff
+
+Play one note for a duration. Numeric durations and start offsets in
+Python are always seconds. Beat durations use the output tempo.
+Live input delivers separate attacks and releases.
+
+```python
+import middy as md
+
+note = md.NoteOnOff(0.5, "Db4")
+beat = md.NoteOnOff("1 beat", md.notes.Cs4)
+assert note.note == beat.note
+```
+
+## Chord
+
+Play notes relative to a common start. Each note keeps its own offset
+and duration.
+
+## Rest
+
+Advance playback by a duration without sending a message.
+
+## Message
+
+Common interface for MIDI messages. Construct a concrete message such as
+NoteOn. Messages compare by their musical content, ignoring provenance.
+Use replace on a concrete message to copy it with changed fields.
+
+## Channel messages
+
+- `NoteOn` Start a note with an attack velocity. MIDI 1 receivers interpret velocity zero as a release.
+- `NoteOff` Release a note on its original channel, optionally specifying release velocity.
+- `PolyPressure` Change aftertouch for one note on a channel.
+- `ControlChange` Set a numbered controller on one channel.
+- `ProgramChange` Select a program, optionally specifying the bank.
+- `ChannelPressure` Set aftertouch for the whole channel.
+- `PitchBend` Move pitch relative to the channel's current tuning. The receiver sets the bend range.
+- `ParameterSet` Select a registered or nonregistered parameter and set its value.
+- `ParameterStep` Select a parameter and request an increment or decrement.
+- `ControllerFamily` Choose the registered or assignable MIDI 2 controller namespace.
+- `PerNoteController` Set a MIDI 2 controller for one note.
+- `PerNoteManagement` Detach or reset MIDI 2 per-note controllers.
+- `ParameterController` Set a MIDI 2 registered or assignable controller to an absolute value.
+- `RelativeParameterController` Apply a signed change to a MIDI 2 controller.
+- `PerNotePitchBend` Bend one MIDI 2 note independently of other notes on its channel.
+
+## System messages
+
+- `SysEx` Seven-bit System Exclusive data without the F0 and F7 framing bytes.
+- `QuarterFrame` Carry one of eight pieces of a MIDI Time Code position.
+- `SongPosition` Set the playback position in units of six MIDI clocks.
+- `SongSelect` Select a song by its seven-bit number.
+- `TuneRequest` Ask the receiving instrument to tune its oscillators.
+- `TimingClock` Advance the MIDI clock by one twenty-fourth of a quarter note.
+- `Start` Start playback from the beginning.
+- `Continue` Resume playback at the current song position.
+- `Stop` Stop playback while retaining the current song position.
+- `ActiveSensing` Signal that the MIDI connection is still active.
+- `SystemReset` Ask the receiver to return to its initial state.
+
+## Message fields
+
+- `duration` Length in seconds or explicitly specified beats.
+- `start` Delay from the sequence or chord origin to the attack.
+- `bend` Return a note with a pitch change in semitones at an offset from its attack.
+- `notes` Notes sharing this chord's time origin.
+- `transpose` Shift note addresses by semitones. Reject pitches outside MIDI numbers 0 through 127. Leave other messages unchanged.
+- `port` Description of the port that supplied this message, if known.
+- `span` First and last packets contributing to the message.
+- `attribute_type` MIDI 2 code specifying how to interpret the note attribute.
+- `attribute_data` Sixteen bits of MIDI 2 note attribute data.
+- `direction` Whether to increment or decrement the selected parameter.
+- `family` Namespace in which to interpret the parameter or controller.
+- `bank` Bank containing the addressed controller.
+- `flags` Per-note controller reset and detach bits.
+- `index` Controller index within its bank.
+- `message_type` Quarter-frame piece number from 0 to 7.
+- `position` Number of six-clock units since the start of the song.
+- `program` Zero-based program number from 0 to 127.
+- `song` Song number from 0 to 127.
+- `value` Numeric payload in the message's native resolution.
+
+## Rust API
+
+- `PrimitiveMessage` A single message that can be encoded directly.
+- `Command` A musical operation that can expand into several primitive messages.
+- `AnyCommand` One of the supported compound or expandable channel commands.
+- `AnyMessage` One primitive message with its concrete type retained.
+- `ValueError` Invalid musical value or incompatible encoding request.
+- `kind` Name of the concrete message type.
+- `Registered` Controller assigned by the MIDI specification.
+- `Assignable` Controller assigned by a device or application.
+- `validate` Check the consistency of the optional message metadata.
+- `metadata` Source and timing information, when present.
+- `with_metadata` Attach validated metadata without changing the musical content.
+- `without_metadata` Clear the message's provenance.
+- `with_port` Attach a description of the source port.
+- `with_timestamp` Attach a timestamp on the supplied clock.
+- `with_stream` Assign a nonempty stream identity.
+- `with_span` Attach the range of packets that produced this message.
+- `without_channel` Leave the channel to be resolved by the output.
+- `without_group` Remove the group when the protocol permits ungrouped transmission.
+- `create` Construct a message with checked payload values and no source metadata.
+- `new_midi2` Construct a MIDI 2 message in group 1.
+- `new_with_family` Choose the controller namespace explicitly.
+- `new_with_resolution` Set the value and its bit depth together.
+- `with_parameter` Select the parameter number within its family.
+- `with_value` Replace the value within the selected resolution.
+- `with_resolution` Choose the number of bits for the controller or parameter.
+- `with_family` Select the parameter or controller namespace.
+- `with_direction` Select an increment or decrement.
+- `with_program` Select the zero-based program number.
+- `with_bank` Supply the bank to select before changing program.
+- `without_bank` Send only the program selection.
+- `with_controller` Change the addressed controller.
+- `with_field` Replace this field after checking the range for the current MIDI version.
+- `with_attribute` Set the MIDI 2 attribute after validating its range.
+- `with_velocity` Set the attack velocity of the performed note.
+- `ProgramChange.new` Construct a program change without an explicit bank.
+- `ControlChange.new` Construct a MIDI 1 controller change.
+- `ParameterSet.new` Select a parameter number and its absolute value.
+- `ParameterStep.new` Select a registered parameter by number.
+- `SysEx.new` Build a System Exclusive message from its data bytes.
+- `Beats` Musical duration expressed as an exact nonnegative fraction of a quarter note.
+- `Beats.new` Construct a beat count with a nonzero denominator.
+- `Beats.value` Reduced fraction of quarter notes.
+- `Time` Elapsed time independent of playback tempo.
+- `NoteOnOff.new` Pair a pitch with an elapsed duration or explicit beat count.
+- `Rest.new` Wait for the given elapsed duration or beat count.
+- `Chord.new` Combine notes without changing their relative offsets.

@@ -5,6 +5,7 @@ use middy::{events as model, events::Payload};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyTuple};
+#[doc = events_doc!(StreamDiagnostic)]
 #[pyclass(frozen, module = "middy.events")]
 pub struct StreamDiagnostic {
     pub value: model::StreamDiagnostic,
@@ -25,14 +26,17 @@ pub fn input_loss(stream: String, packet: u64, lost: u64) -> StreamDiagnostic {
 #[pymethods]
 impl StreamDiagnostic {
     #[getter]
+    #[doc = events_doc!(StreamDiagnostic.stream)]
     fn stream(&self) -> &str {
         &self.value.stream
     }
     #[getter]
+    #[doc = events_doc!(StreamDiagnostic.packet)]
     fn packet(&self) -> u64 {
         self.value.packet
     }
     #[getter]
+    #[doc = events_doc!(StreamDiagnostic.kind)]
     fn kind(&self) -> &'static str {
         match self.value.kind {
             model::StreamDiagnosticKind::Loss => "loss",
@@ -42,10 +46,12 @@ impl StreamDiagnostic {
         }
     }
     #[getter]
+    #[doc = events_doc!(StreamDiagnostic.lost)]
     fn lost(&self) -> u64 {
         self.value.lost
     }
     #[getter]
+    #[doc = events_doc!(StreamDiagnostic.reason)]
     fn reason(&self) -> &str {
         &self.value.reason
     }
@@ -60,6 +66,7 @@ impl StreamDiagnostic {
         )
     }
 }
+#[doc = events_doc!(PacketDecoder)]
 #[pyclass(module = "middy.events")]
 struct PacketDecoder {
     value: model::PacketDecoder,
@@ -78,6 +85,7 @@ impl PacketDecoder {
                 .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))?,
         })
     }
+    #[doc = events_doc!(PacketDecoder.feed)]
     fn feed(
         &mut self,
         py: Python<'_>,
@@ -96,6 +104,7 @@ impl PacketDecoder {
         )
     }
     #[pyo3(signature=(*,lost,reason))]
+    #[doc = events_doc!(PacketDecoder.loss)]
     fn loss(
         &mut self,
         py: Python<'_>,
@@ -111,12 +120,15 @@ impl PacketDecoder {
         StreamDiagnostic { value }
     }
     #[getter]
+    #[doc = events_doc!(PacketDecoder.pending)]
     fn pending(&self) -> bool {
         self.value.pending()
     }
+    #[doc = events_doc!(PacketDecoder.reset)]
     fn reset(&mut self) {
         self.value.reset();
     }
+    #[doc = events_doc!(PacketDecoder.finish)]
     fn finish(&mut self, py: Python<'_>) -> PyResult<Vec<Py<PyAny>>> {
         items(py, self.value.finish())
     }

@@ -1,51 +1,58 @@
-//! MIDI 1.0 live byte streams, not Standard MIDI Files or UMP.
-//!
-//! Wire baseline: MIDI 1.0 Detailed Specification 4.2.1, Channel Voice,
-//! System Common/Real-Time and appendix A Running Status/Undefined Status.
-//! Quarter-frame bit layout: MIDI Association, Summary of MIDI 1.0 Messages.
-
 use crate::messages::*;
 
-/// Encode exactly one primitive message without running-status compression.
+#[doc = midi1_doc!(encode)]
 pub fn encode(message: &(impl PrimitiveMessage + ?Sized)) -> Result<Vec<u8>, ValueError> {
     message.encode()
 }
 
-/// Expand a semantic command into ordered primitive MIDI 1.0 messages. No I/O occurs.
+#[doc = midi1_doc!(expand)]
 pub fn expand(command: &(impl Command + ?Sized)) -> Result<Vec<AnyMessage>, ValueError> {
     command.expand()
 }
 
-/// A malformed byte-stream condition. Offsets refer to bytes across all feeds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[doc = midi1_doc!(DiagnosticKind)]
 pub enum DiagnosticKind {
+    #[doc = midi1_doc!(UnexpectedData)]
     UnexpectedData,
+    #[doc = midi1_doc!(UndefinedStatus)]
     UndefinedStatus,
+    #[doc = midi1_doc!(UnexpectedEnd)]
     UnexpectedEnd,
+    #[doc = midi1_doc!(InterruptedMessage)]
     InterruptedMessage,
+    #[doc = midi1_doc!(InterruptedSysEx)]
     InterruptedSysEx,
+    #[doc = midi1_doc!(SysExTooLarge)]
     SysExTooLarge,
+    #[doc = midi1_doc!(TruncatedMessage)]
     TruncatedMessage,
+    #[doc = midi1_doc!(TruncatedSysEx)]
     TruncatedSysEx,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[doc = midi1_doc!(Diagnostic)]
 pub struct Diagnostic {
+    #[doc = midi1_doc!(Diagnostic.kind)]
     pub kind: DiagnosticKind,
+    #[doc = midi1_doc!(Diagnostic.offset)]
     pub offset: usize,
-    /// The offending byte, or None for an end-of-stream condition.
+    #[doc = midi1_doc!(Diagnostic.byte)]
     pub byte: Option<u8>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[doc = midi1_doc!(DecodeItem)]
 pub enum DecodeItem {
+    #[doc = fields_doc!(Message)]
     Message(AnyMessage),
+    #[doc = midi1_doc!(Diagnostic)]
     Diagnostic(Diagnostic),
 }
 
-/// One mutable decoder per independent byte stream. Never share running status
-/// between inputs. Retains at most `sysex_limit` payload bytes between feeds.
 #[derive(Clone, Debug)]
+#[doc = midi1_doc!(Decoder)]
 pub struct Decoder {
     sysex_limit: usize,
     offset: usize,
@@ -58,8 +65,10 @@ pub struct Decoder {
 }
 
 impl Decoder {
+    #[doc = midi1_doc!(DEFAULT_SYSEX_LIMIT)]
     pub const DEFAULT_SYSEX_LIMIT: usize = 1_048_576;
 
+    #[doc = midi1_doc!(Decoder.new)]
     pub fn new(sysex_limit: usize) -> Result<Self, ValueError> {
         if sysex_limit == 0 {
             return Err(ValueError("sysex_limit must be positive".into()));
@@ -76,13 +85,12 @@ impl Decoder {
         })
     }
 
+    #[doc = midi1_doc!(Decoder.sysex_limit)]
     pub fn sysex_limit(&self) -> usize {
         self.sysex_limit
     }
 
-    /// Output order is completion/detection order. Real-time messages can precede
-    /// a longer message that began earlier. Chunk boundaries have no semantics.
-    /// Returned storage is proportional to this feed's input, not the SysEx cap.
+    #[doc = midi1_doc!(Decoder.feed)]
     pub fn feed(&mut self, bytes: &[u8]) -> Vec<DecodeItem> {
         self.decode(bytes, |item, _, _| item)
     }
@@ -143,9 +151,11 @@ impl Decoder {
         }
         result
     }
+    #[doc = midi1_doc!(Decoder.offset)]
     pub fn offset(&self) -> usize {
         self.offset
     }
+    #[doc = fields_doc!(pending_start)]
     pub fn pending_start(&self) -> Option<usize> {
         if self.pending.is_some() || matches!(self.sysex, SysExState::Collecting(_)) {
             Some(self.message_start)
@@ -154,9 +164,7 @@ impl Decoder {
         }
     }
 
-    /// Signal end of stream, diagnose unfinished messages and clear running
-    /// status. Previously reported oversized SysEx is not reported a second time.
-    /// A later feed starts a fresh stream at the existing cumulative offset.
+    #[doc = midi1_doc!(Decoder.finish)]
     pub fn finish(&mut self) -> Vec<DecodeItem> {
         let mut output = Vec::new();
         if matches!(self.sysex, SysExState::Collecting(_)) {
@@ -168,8 +176,7 @@ impl Decoder {
         output
     }
 
-    /// Discard parser state after known transport loss or a deliberate stream
-    /// boundary. Does not reset byte offsets or emit a synthetic wire message.
+    #[doc = midi1_doc!(Decoder.reset)]
     pub fn reset(&mut self) {
         self.running = None;
         self.pending = None;

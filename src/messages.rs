@@ -12,6 +12,7 @@ use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyDict, PyInt, PyTuple};
 
+#[doc = messages_doc!(Message)]
 #[pyclass(frozen, subclass, module = "middy.messages")]
 #[derive(Clone, Default)]
 pub(crate) struct Message {
@@ -107,14 +108,13 @@ pub(crate) fn converted_field<T>(
 #[pymethods]
 impl Message {
     #[getter]
+    #[doc = messages_doc!(Message.port)]
     fn port(&self) -> Option<crate::ports::PortInfo> {
         self.metadata()
             .and_then(|m| m.port.clone())
             .map(|value| crate::ports::PortInfo { value })
     }
-    /// Shift note-number addresses. Other messages are returned unchanged.
-    ///
-    /// Raises ValueError if the resulting note is outside 0 through 127.
+    #[doc = messages_doc!(Message.transpose)]
     fn transpose(
         slf: PyRef<'_, Self>,
         #[pyo3(from_py_with = crate::units::semitones)] semitones: i64,
@@ -124,16 +124,19 @@ impl Message {
         Ok(slf.into_pyobject(py)?.into_any().unbind())
     }
     #[getter]
+    #[doc = messages_doc!(Message.timestamp)]
     fn timestamp(&self) -> Option<crate::event_values::Timestamp> {
         self.metadata()
             .and_then(|m| m.timestamp.clone())
             .map(|value| crate::event_values::Timestamp { value })
     }
     #[getter]
+    #[doc = messages_doc!(Message.stream)]
     fn stream(&self) -> Option<&str> {
         self.metadata().and_then(|m| m.stream.as_deref())
     }
     #[getter]
+    #[doc = messages_doc!(Message.span)]
     fn span(&self) -> Option<crate::event_values::SourceSpan> {
         self.metadata()
             .and_then(|m| m.span.clone())
@@ -145,6 +148,7 @@ impl Message {
     }
 }
 
+#[doc = messages_doc!(SysEx)]
 #[pyclass(frozen, extends = Message, module = "middy.messages")]
 pub(crate) struct SysEx {
     pub(crate) value: messages::SysEx,
@@ -168,10 +172,12 @@ impl SysEx {
     }
 
     #[getter]
+    #[doc = messages_doc!(SysEx.data)]
     fn data<'py>(&self, py: Python<'py>) -> Bound<'py, PyBytes> {
         PyBytes::new(py, self.value.data())
     }
     #[getter]
+    #[doc = messages_doc!(SysEx.group)]
     fn group(&self) -> Option<u8> {
         self.value.group()
     }
@@ -195,6 +201,7 @@ impl SysEx {
     }
 
     #[pyo3(signature = (**changes))]
+    #[doc = fields_doc!(replace)]
     fn replace<'py>(
         slf: PyRef<'py, Self>,
         changes: Option<&Bound<'py, PyDict>>,
@@ -224,6 +231,7 @@ impl SysEx {
 
 macro_rules! versioned_message {
     ($name:ident $signature:tt { $($required:ident),* } { $($optional:ident => $setter:ident),* } { $($extra:ident => $extra_setter:ident),* } $(; $($method:item)*)?) => {
+        #[doc = messages_doc!($name)]
         #[pyclass(frozen, extends=Message, module="middy.messages")]
         struct $name { value: messages::$name }
         impl $name {
@@ -258,12 +266,12 @@ macro_rules! versioned_message {
                 $(if let Some(v) = $extra { value = value.$extra_setter(integer(v,stringify!($extra))?).map_err(value_error)?; })*
                 Ok(MessageInitializer(Self { value }))
             }
-            #[getter] fn channel(&self) -> Option<u8> { self.value.channel() }
-            #[getter] fn version(&self) -> u8 { self.value.version() }
-            #[getter] fn group(&self) -> Option<u8> { self.value.group() }
-            $(#[getter] fn $required(&self,py:Python<'_>) -> PyResult<Py<crate::notes::Note>> {crate::notes::intern(py,self.value.$required())})*
-            $(#[getter] fn $optional(&self) -> i64 { i64::from(self.value.$optional()) })*
-            $(#[getter] fn $extra(&self) -> Option<i64> { self.value.$extra().map(i64::from) })*
+            #[getter] #[doc = messages_doc!($name.channel)] fn channel(&self) -> Option<u8> { self.value.channel() }
+            #[getter] #[doc = messages_doc!($name.version)] fn version(&self) -> u8 { self.value.version() }
+            #[getter] #[doc = messages_doc!($name.group)] fn group(&self) -> Option<u8> { self.value.group() }
+            $(#[getter] #[doc = messages_doc!($name.$required)] fn $required(&self,py:Python<'_>) -> PyResult<Py<crate::notes::Note>> {crate::notes::intern(py,self.value.$required())})*
+            $(#[getter] #[doc = messages_doc!($name.$optional)] fn $optional(&self) -> i64 { i64::from(self.value.$optional()) })*
+            $(#[getter] #[doc = messages_doc!($name.$extra)] fn $extra(&self) -> Option<i64> { self.value.$extra().map(i64::from) })*
             fn __eq__(&self, other:&Bound<'_,PyAny>) -> bool { other.extract::<PyRef<'_,Self>>().is_ok_and(|v| self.value==v.value) }
             fn __hash__(&self) -> u64 { value_hash(&self.value) }
             fn __repr__(slf:PyRef<'_,Self>) -> PyResult<String> {
@@ -273,6 +281,7 @@ macro_rules! versioned_message {
                 crate::tuning::render(slf.into_pyobject(py)?.as_any(), stringify!($name), &fields)
             }
             #[pyo3(signature=(**changes))]
+            #[doc = fields_doc!(replace)]
             fn replace<'py>(slf:PyRef<'py,Self>, changes:Option<&Bound<'py,PyDict>>) -> PyResult<Bound<'py,PyAny>> {
                 if slf.value.version() == 2 && changes.map(|c| c.get_item("group")).transpose()?.flatten().is_some_and(|v| v.is_none()) {
                     return Err(PyValueError::new_err("MIDI 2 requires a group"));
@@ -312,6 +321,7 @@ pub(crate) fn transpose_note<'py>(
 macro_rules! versioned_note {
     ($name:ident) => {
         versioned_message! { $name (note, velocity=None, channel=None, *, version=1, group=None, attribute_type=None, attribute_data=None) {note} {velocity => with_velocity} {attribute_type => with_attribute_type, attribute_data => with_attribute_data};
+            #[doc = messages_doc!($name.transpose)]
             fn transpose(slf:PyRef<'_,Self>, #[pyo3(from_py_with=crate::units::semitones)] semitones:i64) -> PyResult<Py<PyAny>> {
                 let py=slf.py();
                 transpose_note(slf.into_pyobject(py)?.as_any(), semitones)
@@ -322,11 +332,13 @@ macro_rules! versioned_note {
 versioned_note!(NoteOn);
 versioned_note!(NoteOff);
 versioned_message! { PolyPressure (note, pressure=None, channel=None, *, version=1, group=None) {note} {pressure => with_pressure} {};
+    #[doc = messages_doc!(transpose)]
     fn transpose(slf:PyRef<'_,Self>, #[pyo3(from_py_with=crate::units::semitones)] semitones:i64) -> PyResult<Py<PyAny>> {
         let py=slf.py();
         transpose_note(slf.into_pyobject(py)?.as_any(), semitones)
     }
 }
+#[doc = messages_doc!(ControlChange)]
 #[pyclass(frozen, extends = Message, module = "middy.messages")]
 pub(crate) struct ControlChange {
     value: messages::ControlChange,
@@ -399,26 +411,32 @@ impl ControlChange {
         Ok(MessageInitializer(Self { value }))
     }
     #[getter]
+    #[doc = messages_doc!(ControlChange.controller)]
     fn controller(&self) -> u8 {
         self.value.controller()
     }
     #[getter]
+    #[doc = messages_doc!(ControlChange.value)]
     fn value(&self) -> u32 {
         self.value.value()
     }
     #[getter]
+    #[doc = messages_doc!(ControlChange.channel)]
     fn channel(&self) -> Option<u8> {
         self.value.channel()
     }
     #[getter]
+    #[doc = messages_doc!(ControlChange.version)]
     fn version(&self) -> u8 {
         self.value.version()
     }
     #[getter]
+    #[doc = messages_doc!(ControlChange.group)]
     fn group(&self) -> Option<u8> {
         self.value.group()
     }
     #[getter]
+    #[doc = messages_doc!(ControlChange.resolution)]
     fn resolution(&self) -> u8 {
         self.value.resolution()
     }
@@ -450,6 +468,7 @@ impl ControlChange {
         crate::tuning::render(slf.into_pyobject(py)?.as_any(), "ControlChange", &fields)
     }
     #[pyo3(signature=(**changes))]
+    #[doc = fields_doc!(replace)]
     fn replace<'py>(
         slf: PyRef<'py, Self>,
         changes: Option<&Bound<'py, PyDict>>,
@@ -509,6 +528,7 @@ impl ControlChange {
         ("controller", "value", "channel")
     }
 }
+#[doc = messages_doc!(ProgramChange)]
 #[pyclass(frozen, extends = Message, module = "middy.messages")]
 struct ProgramChange {
     value: messages::ProgramChange,
@@ -575,26 +595,32 @@ impl ProgramChange {
         Ok(MessageInitializer(Self { value }))
     }
     #[getter]
+    #[doc = messages_doc!(ProgramChange.program)]
     fn program(&self) -> u8 {
         self.value.program()
     }
     #[getter]
+    #[doc = messages_doc!(ProgramChange.channel)]
     fn channel(&self) -> Option<u8> {
         self.value.channel()
     }
     #[getter]
+    #[doc = messages_doc!(ProgramChange.group)]
     fn group(&self) -> Option<u8> {
         self.value.group()
     }
     #[getter]
+    #[doc = messages_doc!(ProgramChange.version)]
     fn version(&self) -> u8 {
         self.value.version()
     }
     #[getter]
+    #[doc = messages_doc!(ProgramChange.bank_msb)]
     fn bank_msb(&self) -> Option<u8> {
         self.value.bank_msb()
     }
     #[getter]
+    #[doc = messages_doc!(ProgramChange.bank_lsb)]
     fn bank_lsb(&self) -> Option<u8> {
         self.value.bank_lsb()
     }
@@ -621,6 +647,7 @@ impl ProgramChange {
         crate::tuning::render(slf.into_pyobject(py)?.as_any(), "ProgramChange", &fields)
     }
     #[pyo3(signature=(**changes))]
+    #[doc = fields_doc!(replace)]
     fn replace<'py>(
         slf: PyRef<'py, Self>,
         changes: Option<&Bound<'py, PyDict>>,
@@ -687,6 +714,7 @@ macro_rules! message_classes {
     (ChannelPressure $signature:tt { $($field:ident),* }; $($rest:tt)*) => { message_classes! { $($rest)* } };
     (PitchBend $signature:tt { $($field:ident),* }; $($rest:tt)*) => { message_classes! { $($rest)* } };
     ($name:ident $signature:tt { $($field:ident),* }; $($rest:tt)*) => {
+            #[doc = messages_doc!($name)]
             #[pyclass(frozen, extends = Message, module = "middy.messages")]
             struct $name { value: messages::$name }
             impl $name {
@@ -707,8 +735,9 @@ macro_rules! message_classes {
                     Ok(MessageInitializer(Self { value }))
                 }
                 $(#[getter]
+                #[doc = messages_doc!($name.$field)]
                 fn $field(&self) -> i64 { i64::from(self.value.$field()) })*
-                #[getter] fn group(&self) -> Option<u8> { self.value.group() }
+                #[getter] #[doc = messages_doc!($name.group)] fn group(&self) -> Option<u8> { self.value.group() }
 
                 fn __repr__(&self) -> String {
                     let mut fields: Vec<String> = vec![$(format!("{}={}", stringify!($field), self.value.$field())),*];
@@ -721,6 +750,7 @@ macro_rules! message_classes {
                 fn __hash__(&self) -> u64 { value_hash(&self.value) }
 
                 #[pyo3(signature = (**changes))]
+                #[doc = fields_doc!(replace)]
                 fn replace<'py>(slf: PyRef<'py, Self>, changes: Option<&Bound<'py, PyDict>>) -> PyResult<Bound<'py, PyAny>> {
         let py = slf.py();
         crate::tuning::replacement(slf.into_pyobject(py)?.as_any(), &[$(stringify!($field),)* "group"], changes)
@@ -888,6 +918,7 @@ pub fn extract_command(command: &Bound<'_, PyAny>) -> PyResult<messages::AnyComm
         .ok_or_else(|| PyTypeError::new_err("command must be a supported compound command"))
 }
 
+#[doc = messages_doc!(ParameterSet)]
 #[pyclass(frozen, extends = Message, module = "middy.messages")]
 struct ParameterSet {
     value: messages::ParameterSet,
@@ -895,6 +926,7 @@ struct ParameterSet {
 #[pymethods]
 impl ParameterSet {
     #[getter]
+    #[doc = messages_doc!(ParameterSet.group)]
     fn group(&self) -> Option<u8> {
         self.value.group()
     }
@@ -926,22 +958,27 @@ impl ParameterSet {
         Ok(MessageInitializer(Self { value }))
     }
     #[getter]
+    #[doc = messages_doc!(ParameterSet.parameter)]
     fn parameter(&self) -> u16 {
         self.value.parameter()
     }
     #[getter]
+    #[doc = messages_doc!(ParameterSet.value)]
     fn value(&self) -> u16 {
         self.value.value()
     }
     #[getter]
+    #[doc = messages_doc!(ParameterSet.resolution)]
     fn resolution(&self) -> u8 {
         self.value.resolution()
     }
     #[getter]
+    #[doc = messages_doc!(ParameterSet.channel)]
     fn channel(&self) -> Option<u8> {
         self.value.channel()
     }
     #[getter]
+    #[doc = messages_doc!(ParameterSet.family)]
     fn family(&self) -> ParameterFamily {
         self.value.family().into()
     }
@@ -969,6 +1006,7 @@ impl ParameterSet {
         value_hash(&self.value)
     }
     #[pyo3(signature=(**changes))]
+    #[doc = fields_doc!(replace)]
     fn replace<'py>(
         slf: PyRef<'py, Self>,
         changes: Option<&Bound<'py, PyDict>>,
@@ -1014,6 +1052,7 @@ impl ParameterSet {
     }
 }
 
+#[doc = messages_doc!(ParameterStep)]
 #[pyclass(frozen, extends = Message, module = "middy.messages")]
 struct ParameterStep {
     value: messages::ParameterStep,
@@ -1021,6 +1060,7 @@ struct ParameterStep {
 #[pymethods]
 impl ParameterStep {
     #[getter]
+    #[doc = messages_doc!(ParameterStep.group)]
     fn group(&self) -> Option<u8> {
         self.value.group()
     }
@@ -1051,18 +1091,22 @@ impl ParameterStep {
         Ok(MessageInitializer(Self { value }))
     }
     #[getter]
+    #[doc = messages_doc!(ParameterStep.parameter)]
     fn parameter(&self) -> u16 {
         self.value.parameter()
     }
     #[getter]
+    #[doc = messages_doc!(ParameterStep.direction)]
     fn direction(&self) -> StepDirection {
         self.value.direction().into()
     }
     #[getter]
+    #[doc = messages_doc!(ParameterStep.family)]
     fn family(&self) -> ParameterFamily {
         self.value.family().into()
     }
     #[getter]
+    #[doc = messages_doc!(ParameterStep.channel)]
     fn channel(&self) -> Option<u8> {
         self.value.channel()
     }
@@ -1083,6 +1127,7 @@ impl ParameterStep {
         value_hash(&self.value)
     }
     #[pyo3(signature=(**changes))]
+    #[doc = fields_doc!(replace)]
     fn replace<'py>(
         slf: PyRef<'py, Self>,
         changes: Option<&Bound<'py, PyDict>>,
@@ -1161,7 +1206,7 @@ pub(crate) fn value_hash(value: &impl Hash) -> u64 {
     hasher.finish()
 }
 
-/// A performed note: the existing NoteOn value plus an authored duration.
+#[doc = messages_doc!(python NoteOnOff)]
 #[pyclass(frozen, module = "middy.messages")]
 struct NoteOnOff {
     duration: Py<PyAny>,
@@ -1204,13 +1249,16 @@ impl NoteOnOff {
         })
     }
     #[getter]
+    #[doc = messages_doc!(NoteOnOff.duration)]
     fn duration(&self, py: Python<'_>) -> Py<PyAny> {
         self.duration.clone_ref(py)
     }
     #[getter]
+    #[doc = messages_doc!(NoteOnOff.start)]
     fn start(&self, py: Python<'_>) -> Py<PyAny> {
         self.start.clone_ref(py)
     }
+    #[doc = messages_doc!(NoteOnOff.bend)]
     fn bend(&self, at: &Bound<'_, PyAny>, semitones: f64) -> PyResult<Self> {
         validate_duration(at)?;
         if !(-48.0..=48.0).contains(&semitones) {
@@ -1231,14 +1279,17 @@ impl NoteOnOff {
         })
     }
     #[getter]
+    #[doc = messages_doc!(NoteOnOff.note)]
     fn note(&self, py: Python<'_>) -> PyResult<Py<crate::notes::Note>> {
         self.attack.borrow(py).note(py)
     }
     #[getter]
+    #[doc = messages_doc!(NoteOnOff.velocity)]
     fn velocity(&self, py: Python<'_>) -> i64 {
         self.attack.borrow(py).velocity()
     }
     #[getter]
+    #[doc = messages_doc!(NoteOnOff.channel)]
     fn channel(&self, py: Python<'_>) -> Option<i64> {
         self.attack.borrow(py).channel().map(i64::from)
     }
@@ -1269,6 +1320,7 @@ impl NoteOnOff {
     }
 }
 
+#[doc = messages_doc!(Chord)]
 #[pyclass(frozen, module = "middy.messages")]
 struct Chord {
     notes: Py<PyTuple>,
@@ -1288,6 +1340,7 @@ impl Chord {
     }
 
     #[getter]
+    #[doc = messages_doc!(Chord.notes)]
     fn notes(&self, py: Python<'_>) -> Py<PyTuple> {
         self.notes.clone_ref(py)
     }
@@ -1357,6 +1410,7 @@ pub(crate) fn schedule_notes(
     Ok((events, parts(plan.duration), plan.members))
 }
 
+#[doc = messages_doc!(Rest)]
 #[pyclass(frozen, module = "middy.messages")]
 struct Rest {
     duration: Py<PyAny>,
@@ -1372,6 +1426,7 @@ impl Rest {
         })
     }
     #[getter]
+    #[doc = messages_doc!(Rest.duration)]
     fn duration(&self, py: Python<'_>) -> Py<PyAny> {
         self.duration.clone_ref(py)
     }

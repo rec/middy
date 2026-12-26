@@ -304,10 +304,18 @@ hosts, with no separate project milestone or required model. The
 [Linux qualification procedure](plan/plans.md#linux-procedure) separates host
 inventory, device-free builds, authorized software loopback and physical tests.
 
-Edit the [notes reference](doc/api/notes.md) to change the text in rustdoc,
-Python help and the stubs. Use a second-level heading for a type and a
-third-level heading for a member. Mark example blocks with `python` or
-`rust`. Run `just docs` to regenerate the text, then `just check-docs` to
+Edit the [API reference](doc/index.md#api-reference) to change the text in
+rustdoc, Python help and the stubs. Each module has a file in `doc/api`.
+Use a second-level heading for a type and a third-level heading for a
+member, as in [notes](doc/api/notes.md). Short entries can use a list
+item such as ``- `Type.member` Description.`` A bare member name applies to
+all types in the module unless a qualified entry overrides it.
+[Shared fields](doc/api/fields.md) supply defaults across modules.
+
+Attach Rust documentation with e.g. `#[doc = midi_doc!(Output.send)]`.
+Mark example blocks with `python` or `rust`. For language-specific prose
+use `<!-- python -->` or `<!-- rust -->` before the relevant paragraphs.
+Run `just docs` to regenerate the text, then `just check-docs` to
 check the examples and the installed docstrings. Commit the generated
 files with the reference.
 
