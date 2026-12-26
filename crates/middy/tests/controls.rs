@@ -1,8 +1,32 @@
 use middy::controls::{
-    ControlInterpreter, DiagnosticKind, Observation, ParameterFamily, StepDirection,
+    normalize_pitch_bend, pitch_bend_from_normalized, pitch_bend_from_ratio, ControlInterpreter,
+    DiagnosticKind, Observation, ParameterFamily, StepDirection,
 };
 use middy::messages::*;
 use middy::midi1::{encode, expand};
+
+#[test]
+fn all_wheel_positions_round_trip() {
+    for value in -8192..=8191 {
+        let normalized = normalize_pitch_bend(value).unwrap();
+        assert_eq!(
+            pitch_bend_from_normalized(normalized).unwrap() as i64,
+            value
+        );
+    }
+    assert_eq!(normalize_pitch_bend(-8192), Ok(-1.0));
+    assert_eq!(normalize_pitch_bend(8191), Ok(1.0));
+    assert_eq!(pitch_bend_from_normalized(-0.5 / 8192.0), Ok(0));
+    assert_eq!(pitch_bend_from_ratio(-1, 16384), Ok(0));
+    assert_eq!(pitch_bend_from_ratio(1, 16382), Ok(1));
+    assert_eq!(pitch_bend_from_ratio(i64::MAX, i64::MAX), Ok(8191));
+    assert!(normalize_pitch_bend(-8193).is_err());
+    assert!(normalize_pitch_bend(8192).is_err());
+    assert!(pitch_bend_from_normalized(f64::NAN).is_err());
+    assert!(pitch_bend_from_normalized(1.01).is_err());
+    assert!(pitch_bend_from_ratio(1, 0).is_err());
+    assert!(pitch_bend_from_ratio(i64::MIN, i64::MAX).is_err());
+}
 
 #[test]
 fn controller_resolution_preserves_wire_values_and_rejects_incompatible_formats() {
