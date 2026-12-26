@@ -11,12 +11,12 @@ SOURCE = ROOT / "doc/api/notes.md"
 
 def main() -> None:
     for path, content in outputs().items():
-        if not path.exists() or path.read_text() != content:
+        if not path.exists() or path.read_text(encoding="utf-8") != content:
             path.write_text(content, encoding="utf-8")
 
 
 def outputs() -> dict[Path, str]:
-    sections = read_sections(SOURCE.read_text())
+    sections = read_sections(SOURCE.read_text(encoding="utf-8"))
     python = {k: render(v, "python") for k, v in sections.items()}
     for key in ("Note", "NoteNamer", "Tracker"):
         intro, _, examples = python[key].partition("\n\n>>> ")
@@ -35,7 +35,7 @@ def outputs() -> dict[Path, str]:
     rust.append("}")
     result = {ROOT / "crates/middy/src/notes/docs.rs": "\n".join(rust) + "\n"}
     for path in (ROOT / "middy/notes.pyi", ROOT / "middy/notes.py"):
-        result[path] = update_python(path.read_text(), python)
+        result[path] = update_python(path.read_text(encoding="utf-8"), python)
     return result
 
 
