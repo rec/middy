@@ -11,7 +11,8 @@ fn root_classes_support_message_transforms_and_device_free_output() {
         .unwrap()
         .with_timestamp(timestamp.clone())
         .unwrap()
-        .transpose(12);
+        .transpose(12)
+        .unwrap();
     assert_eq!(note.encode().unwrap(), [0x91, 72, 90]);
     assert_eq!(note.timestamp(), Some(&timestamp));
     let full_note = NoteOnOff::new(Duration::from_millis(500), 60).unwrap();

@@ -102,6 +102,7 @@ def test_velocity_prefix_is_one_shot_per_channel_and_zero_note_on_ignores_it() -
         other.velocity,
         other.resolution,
     ) == (1, 7)
+    assert other.note.name == "C4"
     fine = decoder.feed(messages.NoteOn(channel=1, note=60, velocity=1))[0].value
     assert isinstance(fine, controls.VelocityObservation) and (
         fine.velocity,
@@ -168,6 +169,7 @@ def test_mpe_tracker_keeps_overlap_and_sustain_separate_from_member_expression()
     state = tracker.feed(messages.PitchBend(channel=2, value=300))[0].value
     assert isinstance(state, mpe.ChannelState)
     assert state.ambiguous and state.pitch_bend == 300
+    assert [n.note.name for n in state.notes] == ["C4", "E4"]
     assert [(n.note, n.held) for n in state.notes] == [(60, 2), (64, 1)]
     tracker.feed(messages.ControlChange(channel=1, controller=64, value=127))
     tracker.feed(messages.NoteOff(channel=2, note=60, velocity=64))

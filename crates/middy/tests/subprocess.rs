@@ -572,6 +572,30 @@ fn cancelled_mpe_cleans_only_the_pinned_destinations() {
 }
 
 #[test]
+fn completed_mpe_reconciles_destinations_for_the_next_event_in_the_same_send() {
+    let _serial = SERIAL.lock().unwrap();
+    let (topology, log, worker) = output_fixture("Synth A\n");
+    let mut output = Output::new()
+        .with_subprocess(true)
+        .unwrap()
+        .with_subprocess_options(worker)
+        .unwrap()
+        .with_port("Synth *")
+        .unwrap();
+    let note = middy::NoteOnOff::new(Duration::from_millis(2), 60)
+        .unwrap()
+        .bend(Duration::from_millis(1), 2.0)
+        .unwrap();
+    let clock = std::iter::once_with(|| {
+        change_outputs(&topology, &log, "Synth A\nSynth New\n");
+        middy::TimingClock::new().unwrap()
+    });
+    output.send((note, clock)).unwrap();
+    assert_eq!(sent_to(&log, "Synth New"), ["b:f8"]);
+    assert_eq!(sent_to(&log, "Synth A").last().unwrap(), "b:f8");
+}
+
+#[test]
 fn failed_mpe_setup_preserves_send_and_cleanup_progress() {
     let _serial = SERIAL.lock().unwrap();
     let (_, log, mut worker) = output_fixture("Good\nFail\nLater\n");

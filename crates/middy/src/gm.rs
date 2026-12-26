@@ -58,8 +58,8 @@ pub struct Percussion {
     name: &'static str,
 }
 impl Percussion {
-    pub fn note(&self) -> u8 {
-        self.note
+    pub fn note(&self) -> crate::Note {
+        crate::Note::from_number(self.note)
     }
     pub fn name(&self) -> &'static str {
         self.name

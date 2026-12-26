@@ -22,6 +22,7 @@ def test_repeated_notes_count_releases_without_pairing_instances() -> None:
     before = tracker.snapshot()
     tracker.feed(event(on.replace(velocity=0)))
     channel = tracker.snapshot().channels[0]
+    assert channel.notes[0].note.name == "C4"
     assert channel.notes[0].held == channel.notes[0].released == 1
     assert before.channels[0].notes[0].held == 2
     tracker.feed(event(messages.NoteOff(channel=1, note=60, velocity=0)))
@@ -195,6 +196,17 @@ def test_intern_by_spelling_compare_by_pitch() -> None:
         notes.C_1 - 1
     with pytest.raises(ValueError):
         notes.G9 + 1
+
+
+@pytest.mark.parametrize("middle_c", [3, 5])
+def test_transposition_keeps_middle_c_convention(middle_c: int) -> None:
+    key = NoteNamer(middle_c=middle_c).parse(f"Db{middle_c}")
+    assert key.transpose(0) is key
+    shifted = key + 12
+    assert shifted is key.transpose(12) and shifted == 73
+    assert shifted.name == f"C♯{middle_c + 1}"
+    assert shifted.middle_c == middle_c
+    assert (shifted - 12).name == f"C♯{middle_c}"
 
 
 def test_invalid_note_inputs() -> None:

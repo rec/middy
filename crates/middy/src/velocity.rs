@@ -3,7 +3,7 @@ use crate::messages::AnyMessage;
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct VelocityObservation {
     pub channel: u8,
-    pub note: u8,
+    pub note: crate::Note,
     pub velocity: u16,
     pub resolution: u8,
     pub note_on: bool,
@@ -78,8 +78,8 @@ impl VelocityState {
                 self.reset();
                 return None;
             }
-            NoteOn(v) => (v.channel()?, v.note().number(), v.velocity(), true),
-            NoteOff(v) => (v.channel()?, v.note().number(), v.velocity(), false),
+            NoteOn(v) => (v.channel()?, v.note(), v.velocity(), true),
+            NoteOff(v) => (v.channel()?, v.note(), v.velocity(), false),
             _ => return None,
         };
         let prefix = self.prefix[usize::from(channel - 1)].take();

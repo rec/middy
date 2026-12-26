@@ -618,7 +618,7 @@ def channel_state_data(channel: notes.ChannelState) -> dict[str, object]:
     } | {
         "protocol": f"midi{channel.version}",
         "notes": [
-            {"note": n.note, "held": n.held, "released": n.released}
+            {"note": n.note.number, "held": n.held, "released": n.released}
             for n in channel.notes
         ],
     }

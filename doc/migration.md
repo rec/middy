@@ -25,6 +25,18 @@ Install `middy[ufor]` for [uFor conversions](tuning.md) and import tuning
 sources from `ufor.tuning`. Reading and writing MIDI tuning messages works
 with the base package.
 
+## Pitches and transposition
+
+Use `NoteOnOff` for a performed note with a duration. `Note` now represents
+a pitch. Messages and observations expose pitches as `Note` values. Use
+`note.number` in Python or `note.number()` in Rust when you need an integer.
+CLI JSON continues to use MIDI numbers.
+
+Transposition preserves the pitch's middle C convention. Shifting a pitch
+outside 0 through 127 now raises `ValueError` in Python and returns an error
+in Rust. Propagate it with `let shifted = message.transpose(12)?;` or
+handle the error before writing the result.
+
 ## Connections and playback
 
 Use `open()` for the configured destination and `connect(port)` for one
@@ -37,6 +49,9 @@ Rust `test_input.receive(None)?` with `test_input.receive(None, None)?`.
 The first argument is the timeout and the second is the cancellation token.
 Test inputs always poll immediately. Live inputs validate timeouts before
 opening a port.
+
+Numeric playback durations and offsets are always in seconds. Use explicit
+beats for tempo-dependent values. A tempo change takes effect on the next send.
 
 Wrap a standalone delay in `Rest`, for example `md.Rest("100 ms")`.
 Handle `PlaybackError` on send failure and check `report.sent_events`

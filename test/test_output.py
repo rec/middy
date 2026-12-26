@@ -675,6 +675,25 @@ def test_fractional_beat_deadlines_round_totals_without_drift(
     assert deadlines[1] == 162_601_626
 
 
+def test_authored_beat_period_is_exact_and_snapshotted_per_send() -> None:
+    with testing.Output(bpm="7 ms / beat") as output:
+        assert output.bpm == 60_000 / 7
+
+        def source() -> Iterator[messages.Rest]:
+            output.bpm = "13 ms / beat"
+            yield messages.Rest("1 beat")
+
+        note = messages.NoteOnOff("1 beat", 60)
+        report = output.send(source(), note)
+        assert report.rounded_events == 0
+        assert output.clock.now_ns == 14_000_000
+        assert output.bpm == 60_000 / 13
+
+        report = output.send(note)
+        assert report.rounded_events == 0
+        assert output.clock.now_ns == 27_000_000
+
+
 @pytest.mark.parametrize(
     "value", [messages.NoteOnOff("1 beat", 60), messages.Rest("1 beat")]
 )
@@ -831,18 +850,63 @@ def test_playback_accepts_timing_without_source_metadata(
     assert transport.packets() == [b"\x90\x3c\x5a", b"\x80\x3c\x00"]
 
 
-def test_invalid_first_timestamp_does_not_open_midi_client(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize("tick_denominator", [1_000_000_000, 2_000_000_000])
+def test_timestamp_before_origin_does_not_open_midi_client(
+    monkeypatch: pytest.MonkeyPatch, tick_denominator: int
 ) -> None:
     def fail_initialization(**settings: object) -> None:
         pytest.fail("invalid playback opened a MIDI client")
 
     monkeypatch.setattr(_native, "Output", fail_initialization)
-    clock = events.Clock(identity="score")
+    clock = events.Clock(identity="score", tick_denominator=tick_denominator)
     note = messages.NoteOn(60).replace(timestamp=events.Timestamp(ticks=0, clock=clock))
-    with pytest.raises(events.PlaybackError, match="duration exceeds") as caught:
-        midi.Output().send([note], origin=events.Timestamp(ticks=1, clock=clock))
+    with pytest.raises(events.PlaybackError, match="precedes") as caught:
+        midi.Output().send(
+            [note],
+            origin=events.Timestamp(ticks=1, clock=clock),
+            allow_rounding=True,
+        )
     assert caught.value.report.sent_events == 0
+
+
+@pytest.mark.parametrize(
+    ("ticks", "allow_rounding", "deadline", "rounded_events"),
+    [(1, True, 1, 0), (6, False, 4, 2)],
+)
+def test_timestamp_offsets_join_exact_elapsed_before_rounding(
+    ticks: int, allow_rounding: bool, deadline: int, rounded_events: int
+) -> None:
+    clock = events.Clock(identity="half-nanoseconds", tick_denominator=2_000_000_000)
+    note = messages.NoteOn(60).replace(
+        timestamp=events.Timestamp(ticks=ticks, clock=clock)
+    )
+    with testing.Output() as output:
+        report = output.send(
+            messages.Rest("1/2 ns"),
+            [note],
+            messages.NoteOff(60),
+            origin=events.Timestamp(ticks=0, clock=clock),
+            allow_rounding=allow_rounding,
+        )
+        assert report.sent_events == 2
+        assert report.rounded_events == rounded_events
+        assert output.clock.deadlines_ns == [0, deadline, deadline, deadline]
+
+
+def test_fractional_timestamp_requires_permission_even_with_exact_final_deadline() -> (
+    None
+):
+    clock = events.Clock(identity="half-nanoseconds", tick_denominator=2_000_000_000)
+    note = messages.NoteOn(60).replace(timestamp=events.Timestamp(ticks=1, clock=clock))
+    with testing.Output() as output:
+        with pytest.raises(events.PlaybackError, match="rounding permission") as caught:
+            output.send(
+                messages.Rest("1/2 ns"),
+                [note],
+                origin=events.Timestamp(ticks=0, clock=clock),
+            )
+        assert caught.value.report.sent_events == 0
+        assert output.drain_packets() == []
 
 
 @pytest.mark.parametrize("run_in_subprocess", [False, True])

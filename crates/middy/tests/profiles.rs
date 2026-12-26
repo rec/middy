@@ -136,6 +136,10 @@ fn gm_tables_cover_exact_addresses_without_fabricating_fallbacks() {
             .count(),
         47
     );
+    assert_eq!(
+        gm::percussion(36, None).unwrap().unwrap().note().name(),
+        "C2"
+    );
     assert!(gm::percussion(34, None).unwrap().is_none());
     assert_eq!(
         gm::percussion(36, Some(17)).unwrap().unwrap().name(),

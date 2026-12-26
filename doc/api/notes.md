@@ -81,7 +81,8 @@ The MIDI number modulo 12. C is 0, C♯ and D♭ are 1, and B is 11.
 Shift the pitch by a signed number of semitones. A positive value raises
 the pitch. The result must fit in the MIDI range from 0 to 127.
 
-A shift of zero keeps the spelling. Other shifts use the default namer.
+A shift of zero keeps the spelling. Other shifts use Unicode sharps and
+keep the octave convention of the original note.
 
 ### distance
 
@@ -282,7 +283,7 @@ Observed counts for one MIDI note number on a channel.
 
 ### note
 
-The MIDI number from 0 to 127.
+The observed pitch as a `Note`, using the default spelling.
 
 ### held
 

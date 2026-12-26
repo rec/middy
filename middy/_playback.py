@@ -81,15 +81,18 @@ def timeline(
         for m in cast(Iterable[messages.Message], items):
             resolved = _native.resolve_output_channel(m, output.channel)
             planned = planner.deadline(cast(messages.Message, resolved))
-            elapsed = base + Fraction(planned.delay_ns, 1_000_000_000)
-            deadline = round(elapsed * 1_000_000_000)
+            error = planned.rounding_error_ns
+            offset_ns = planned.delay_ns - Fraction(error.numerator, error.denominator)
+            elapsed = base + offset_ns / 1_000_000_000
+            deadline_ns = elapsed * 1_000_000_000
+            deadline = round(deadline_ns)
             if deadline > 2**64 - 1:
                 raise ValueError("delay exceeds scheduler range")
             prepared = _native.prepare_output(output.encoding, resolved)
             yield (
                 deadline,
                 prepared,
-                planned.rounding_error_ns.numerator != 0,
+                deadline_ns.denominator != 1,
                 None,
             )
     if pending:

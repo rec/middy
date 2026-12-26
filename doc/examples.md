@@ -128,12 +128,16 @@ md.Output().send(md.Reader('rec.middy'))
 ```python
 import middy as md
 
-with md.Reader('song.mid') as song, md.Writer('song-up.mid') as writer:
+def up_an_octave(song):
     for m in song:
         # Some messages don't have a channel!
         if isinstance(m, md.smf.Event) and getattr(m, 'channel', 10) != 10:
             m = m.transpose(12)  # '1 octave' works too
-        writer.write(m)
+        yield m
+
+
+with md.Reader('song.mid') as song:
+    md.write(up_an_octave(song), 'song-up.mid')
 ```
 
 ## 8. Back up and restore SysEx

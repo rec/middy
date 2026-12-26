@@ -246,7 +246,7 @@ impl Allocator {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct NoteState {
-    pub note: u8,
+    pub note: crate::Note,
     pub held: u16,
     pub sustained: u16,
 }
@@ -308,7 +308,7 @@ impl TrackerState {
         let notes = (0..128)
             .filter(|&n| c.held[n] != 0 || c.sustained[n] != 0)
             .map(|n| NoteState {
-                note: n as u8,
+                note: crate::Note::from_number(n as u8),
                 held: c.held[n],
                 sustained: c.sustained[n],
             })

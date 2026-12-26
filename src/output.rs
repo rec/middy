@@ -266,6 +266,9 @@ impl Sender {
         }
         if end {
             self.mpe = None;
+            if let SenderPort::Group(group) = &mut self.port {
+                group.unpin();
+            }
         } else if let Some(state) = &mut self.mpe {
             state.confirm(message);
         }

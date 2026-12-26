@@ -322,6 +322,7 @@ def test_source_distribution_contains_build_typing_and_test_sources() -> None:
                 "crates/middy/native/CMakeLists.txt",
                 "crates/middy/native/bridge.h",
                 "crates/middy/native/bridge.cpp",
+                "crates/middy/native/publish.cpp",
                 "crates/middy/src/transport/mod.rs",
                 "crates/middy/src/midi1.rs",
                 "crates/middy/src/controls.rs",

@@ -8,11 +8,24 @@ The constants `C4` and `c4` both mean middle C. Use `s` for a sharp,
 Constants cover naturals, single and double accidentals.
 """
 
+from collections.abc import Iterator
 from typing import Final, overload
 
 from pydantic import BaseModel
 
 from . import events
+
+__all__ = [
+    "ChannelState",
+    "Note",
+    "NoteNamer",
+    "NoteState",
+    "Report",
+    "Tracker",
+    "namer",
+]
+
+def _constant_names() -> Iterator[tuple[str, Note]]: ...
 
 class Note:
     """An immutable MIDI pitch with a written spelling.
@@ -82,7 +95,8 @@ class Note:
         """Shift the pitch by a signed number of semitones. A positive value raises
         the pitch. The result must fit in the MIDI range from 0 to 127.
 
-        A shift of zero keeps the spelling. Other shifts use the default namer.
+        A shift of zero keeps the spelling. Other shifts use Unicode sharps and
+        keep the octave convention of the original note.
         """
     def as_sharp(self) -> Note:
         """Spell black keys with sharps and white keys with natural letters.
@@ -239,8 +253,8 @@ class ChannelState:
 class NoteState:
     """Observed counts for one MIDI note number on a channel."""
     @property
-    def note(self) -> int:
-        """The MIDI number from 0 to 127."""
+    def note(self) -> Note:
+        """The observed pitch as a `Note`, using the default spelling."""
     @property
     def held(self) -> int:
         """Outstanding attacks. Repeated attacks on the same key can raise this

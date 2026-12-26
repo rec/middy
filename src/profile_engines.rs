@@ -131,6 +131,13 @@ frozen!(KeyBasedControl;device_id,channel,note,entries;{
     fn note(&self,py:Python<'_>)->PyResult<Py<crate::notes::Note>> {
         crate::notes::intern(py,self.value.note())
     }
+    fn transpose(
+        slf: PyRef<'_, Self>,
+        #[pyo3(from_py_with = crate::units::semitones)] semitones: i64,
+    ) -> PyResult<Py<PyAny>> {
+        let py = slf.py();
+        messages::transpose_note(slf.into_pyobject(py)?.as_any(), semitones)
+    }
     #[getter]
     fn entries<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         PyTuple::new(py, self.value.entries().iter().copied())
@@ -392,8 +399,8 @@ struct NoteState {
 }
 frozen!(NoteState;note,held,sustained;{
     #[getter]
-    fn note(&self) -> u8 {
-        self.value.note
+    fn note(&self, py: Python<'_>) -> PyResult<Py<crate::notes::Note>> {
+        crate::notes::intern(py, self.value.note.clone())
     }
     #[getter]
     fn held(&self) -> u16 {
@@ -461,8 +468,8 @@ frozen!(VelocityObservation;channel,note,velocity,resolution,note_on,zero_veloci
         self.value.channel
     }
     #[getter]
-    fn note(&self) -> u8 {
-        self.value.note
+    fn note(&self, py: Python<'_>) -> PyResult<Py<crate::notes::Note>> {
+        crate::notes::intern(py, self.value.note.clone())
     }
     #[getter]
     fn velocity(&self) -> u16 {

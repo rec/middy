@@ -177,6 +177,9 @@ impl Note {
 
     #[doc = notes_doc!(Note.middle_c)]
     pub fn middle_c(&self) -> i64 {
+        if !matches!(&self.0, Pitch::Written(_)) {
+            return NAMER.middle_c;
+        }
         i64::from(self.octave())
             + (60 + natural(self.letter()).unwrap() + self.accidental() - i64::from(self.number()))
                 / 12
@@ -187,7 +190,13 @@ impl Note {
         if semitones == 0 {
             return Ok(self.clone());
         }
-        Self::new(i64::from(self.number()).saturating_add(semitones))
+        let number = checked(i64::from(self.number()).saturating_add(semitones))?;
+        let middle_c = self.middle_c();
+        if middle_c == NAMER.middle_c {
+            return Ok(Self::from_number(number));
+        }
+        let namer = NoteNamer { middle_c, ..NAMER };
+        Ok(Self::written(number, namer.format(number)))
     }
 
     #[doc = notes_doc!(Note.distance)]

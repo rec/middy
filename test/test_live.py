@@ -333,11 +333,16 @@ def test_memory_recording_stops_without_closing_input(
         assert receiver.receive(timeout=0) == messages.NoteOn(64, 100, 1)
 
 
+@pytest.mark.parametrize("after_recording", [False, True])
 def test_memory_capture_preserves_buffered_prefix_after_receive_overflow(
     iterable_input: list[Callable[[events.ReceivedPacket], object]],
+    after_recording: bool,
 ) -> None:
     receiver = midi.Input(event_limit=1)
     receiver.connect(receiver.ports()[0])
+    if after_recording:
+        receiver.start_recording()
+        assert receiver.stop_recording(timeout=0).complete
     iterable_input[0](packet(b"\x90\x3e\x64", 1, 2))
     recording = receiver.record(0)
     assert [r.note for r in recording.records if isinstance(r, messages.NoteOn)] == [60]

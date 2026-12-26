@@ -50,7 +50,10 @@ class Rest:
 class Message:
     """Abstract native base. Direct construction is rejected."""
     def transpose(self, semitones: int | str) -> Self:
-        """Shift note addresses with clamping; otherwise return self."""
+        """Shift note addresses and return other messages unchanged.
+
+        Raise ValueError if the resulting note is outside 0 through 127.
+        """
         ...
     @property
     def timestamp(self) -> events.Timestamp | None: ...

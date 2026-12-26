@@ -149,9 +149,11 @@ impl Planner {
                 ));
             }
         }
-        let first = self.origin;
-        let (n, error) = seconds
-            .checked_sub(first)?
+        let delay = seconds.checked_sub(self.origin)?;
+        if delay.numerator() < 0 {
+            return Err(invalid(0, "timestamp precedes the playback origin"));
+        }
+        let (n, error) = delay
             .multiply(1_000_000_000, 1)?
             .round(self.allow_rounding)?;
         let delay_ns = n

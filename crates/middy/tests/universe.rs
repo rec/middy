@@ -200,6 +200,7 @@ fn notes_tuning_and_timecode_use_existing_decoders() {
         )
         .unwrap();
     let note = cache.note_state(scope, 1, 60).unwrap().unwrap();
+    assert_eq!(note.note.name(), "C4");
     assert_eq!(note.velocity, Some(1285));
     assert_eq!(note.velocity_resolution, Some(14));
     let sysex = SysEx::new(vec![127, 1, 8, 2, 0, 1, 60, 60, 0, 0])

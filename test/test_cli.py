@@ -38,6 +38,21 @@ def test_ufor_export_reports_missing_extra_before_reading_input(
     assert not destination.exists()
 
 
+def test_inspect_serializes_observed_pitches_as_numbers(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = tmp_path / "capture.middy"
+    writer = archive.Writer(path)
+    writer.write(archive.Stream(id="s", label=""))
+    writer.write(messages.NoteOn("Db4", channel=1).replace(stream="s"))
+    writer.finish()
+    with pytest.raises(SystemExit) as result:
+        cli.main(["inspect", str(path), "--format", "archive", "--output", "json"])
+    assert result.value.code == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data["note_state"]["channels"][0]["notes"][0]["note"] == 61
+
+
 def test_route_preview_is_offline_and_labels_simulated_deliveries(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

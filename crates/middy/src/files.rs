@@ -131,7 +131,7 @@ pub fn write_file<E>(
         std::fs::rename(&pending.0, &path).map_err(&map_error)?;
         pending.0.clear();
     } else {
-        std::fs::hard_link(&pending.0, &path).map_err(&map_error)?;
+        pending.publish_new(&path).map_err(&map_error)?;
     }
     Ok(())
 }
@@ -139,6 +139,52 @@ pub fn write_file<E>(
 struct PendingFile(PathBuf);
 
 impl PendingFile {
+    fn publish_new(&mut self, target: &Path) -> io::Result<()> {
+        #[cfg(unix)]
+        fn native_path(path: &Path) -> io::Result<std::ffi::CString> {
+            use std::os::unix::ffi::OsStrExt;
+            Ok(std::ffi::CString::new(path.as_os_str().as_bytes())?)
+        }
+        #[cfg(windows)]
+        fn native_path(path: &Path) -> io::Result<Vec<u16>> {
+            use std::os::windows::ffi::OsStrExt;
+            let mut units: Vec<_> = path.as_os_str().encode_wide().collect();
+            if units.contains(&0) {
+                return Err(io::Error::new(io::ErrorKind::InvalidInput, "null in path"));
+            }
+            units.push(0);
+            Ok(units)
+        }
+        #[cfg(unix)]
+        type Unit = std::ffi::c_char;
+        #[cfg(windows)]
+        type Unit = u16;
+        unsafe extern "C" {
+            fn md_publish_new(source: *const Unit, target: *const Unit) -> i32;
+        }
+
+        let source = native_path(&self.0)?;
+        let destination = native_path(target)?;
+        // SAFETY: Both NUL-terminated paths use the platform's native encoding
+        // and stay alive until the synchronous rename returns.
+        let code = unsafe { md_publish_new(source.as_ptr(), destination.as_ptr()) };
+        if code == 0 {
+            self.0.clear();
+            return Ok(());
+        }
+        let error = io::Error::from_raw_os_error(code);
+        // Some Unix filesystems support links but lack exclusive rename.
+        // Link atomically and leave the temporary name for Drop to remove.
+        #[cfg(unix)]
+        if matches!(
+            error.kind(),
+            io::ErrorKind::Unsupported | io::ErrorKind::InvalidInput
+        ) {
+            return std::fs::hard_link(&self.0, target);
+        }
+        Err(error)
+    }
+
     fn new(path: &Path) -> io::Result<(std::fs::File, Self)> {
         let parent = path.parent().unwrap_or_else(|| Path::new("."));
         let mut options = std::fs::OpenOptions::new();
@@ -295,15 +341,16 @@ impl Record {
             _ => None,
         }
     }
-    pub fn transpose(self, semitones: i64) -> Self {
+    /// Transpose note-bearing SMF and archive events, rejecting notes outside 0..=127.
+    pub fn transpose(self, semitones: i64) -> Result<Self, crate::messages::ValueError> {
         use crate::messages::Message;
-        match self {
-            Self::Event(event) => Self::Event(event.transpose(semitones)),
+        Ok(match self {
+            Self::Event(event) => Self::Event(event.transpose(semitones)?),
             Self::Archive(crate::archive::Record::Event(message)) => Self::Archive(
-                crate::archive::Record::Event(Box::new(message.transpose(semitones))),
+                crate::archive::Record::Event(Box::new(message.transpose(semitones)?)),
             ),
             other => other,
-        }
+        })
     }
 }
 

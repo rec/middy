@@ -92,6 +92,19 @@ fn write_streams_reader_results_and_selects_the_filename_format() {
 }
 
 #[test]
+fn write_preserves_a_file_created_during_serialization() {
+    let path = output_path("syx");
+    let source = std::iter::once_with(|| {
+        std::fs::write(&path, b"another writer").unwrap();
+        middy::SysEx::new(vec![125, 1]).unwrap()
+    });
+    let error = middy::write(source, &path, false).unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+    assert_eq!(std::fs::read(&path).unwrap(), b"another writer");
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
 fn write_propagates_source_failure_without_claiming_completion() {
     let path = output_path("middy");
     let record = archive::Record::Metadata {
@@ -302,7 +315,7 @@ fn unified_loop_preserves_file_structure_and_transposes_only_selected_channels()
         for record in &mut source {
             let mut record = record.unwrap();
             if record.channel().unwrap_or(10) != 10 {
-                record = record.transpose(12);
+                record = record.transpose(7).unwrap();
             }
             writer.write(&record).unwrap();
         }
@@ -310,13 +323,31 @@ fn unified_loop_preserves_file_structure_and_transposes_only_selected_channels()
     }
     assert!(source.complete());
     assert_eq!(source.failure(), None);
-    expected[2] = expected[2].clone().transpose(12);
+    expected[2] = expected[2].clone().transpose(7).unwrap();
     let reader = smf::Reader::new(Cursor::new(output.into_inner()), 1024).unwrap();
     assert_eq!(reader.header, header);
     assert_eq!(reader.collect::<io::Result<Vec<_>>>().unwrap(), expected);
     assert!(
         matches!(&expected[2].record, smf::Record::Message(AnyMessage::NoteOn(v)) if v.note() == 127)
     );
+}
+
+#[test]
+fn file_record_transposition_rejects_out_of_range_notes() {
+    let note = AnyMessage::NoteOn(NoteOn::new(120).unwrap().with_channel(1).unwrap());
+    let smf_event = smf::Event {
+        track: 0,
+        tick: 0,
+        record: smf::Record::Message(note.clone()),
+    };
+    let archive_event = archive::Record::Event(Box::new(note.into()));
+    assert!(smf_event.clone().transpose(12).is_err());
+    for record in [
+        files::Record::Event(smf_event),
+        files::Record::Archive(archive_event),
+    ] {
+        assert!(record.transpose(12).is_err());
+    }
 }
 
 #[test]

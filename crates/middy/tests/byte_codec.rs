@@ -197,20 +197,26 @@ fn fixture_message(name: &str, fields: &[&str]) -> AnyMessage {
 }
 
 #[test]
-fn defaults_require_channel_resolution_and_transposition_clamps() {
+fn defaults_require_channel_resolution_and_transposition_checks_note_range() {
     let note = NoteOn::new(60).unwrap();
     assert_eq!(note.channel(), None);
     assert_eq!(note.velocity(), 90);
     assert!(note.encode().is_err());
     let note = note.with_channel(3).unwrap();
     assert_eq!(note.encode().unwrap(), [0x92, 60, 90]);
-    let high = note.clone().transpose(i64::MAX);
+    let high = note.clone().transpose(67).unwrap();
     assert_eq!(high.encode().unwrap(), [0x92, 127, 90]);
-    assert_eq!(note.clone().transpose(i64::MIN).note(), 0);
+    assert_eq!(note.clone().transpose(-60).unwrap().note(), 0);
+    for shift in [-61, 68, i64::MIN, i64::MAX] {
+        assert!(note.clone().transpose(shift).is_err());
+    }
     assert_eq!(note.clone().without_channel().channel(), None);
     assert!(note.without_channel().encode().is_err());
     let release = NoteOff::new(60).unwrap().with_channel(3).unwrap();
-    assert_eq!(release.transpose(12).encode().unwrap(), [0x82, 72, 0]);
+    assert_eq!(
+        release.transpose(12).unwrap().encode().unwrap(),
+        [0x82, 72, 0]
+    );
     assert_eq!(PitchBend::new().unwrap().value(), 0);
     assert_eq!(ChannelPressure::new().unwrap().pressure(), 0);
     assert_eq!(PolyPressure::new(60).unwrap().pressure(), 0);

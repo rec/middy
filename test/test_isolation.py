@@ -1126,13 +1126,6 @@ def test_mpe_excludes_hotplug_and_releases_the_original_outputs(
 
     monkeypatch.setattr(_native, "output_sequence", play_and_change_topology)
     with midi.Output(port="Synth *", subprocess=True, encoding=encoding) as output:
-        report = output.send(
-            messages.NoteOnOff("20 ms", 60).bend(at="10 ms", semitones=2),
-            cancel=cancellation,
-        )
-        assert report.cancelled is interrupt
-        packets = output_packets(log)
-        assert all(name == "Synth A" for name, _ in packets)
         if encoding == midi.Encoding.Midi1Bytes:
             attack, release, disable, clock = "b:913c5a", "b:813c00", "b:b00600", "b:f8"
             tick = messages.TimingClock()
@@ -1144,11 +1137,25 @@ def test_mpe_excludes_hotplug_and_releases_the_original_outputs(
                 "u:10f80000",
             )
             tick = messages.TimingClock().replace(group=1)
+        report = output.send(
+            messages.NoteOnOff("20 ms", 60).bend(at="10 ms", semitones=2),
+            tick,
+            cancel=cancellation,
+        )
+        assert report.cancelled is interrupt
+        packets = output_packets(log)
+        assert all(name == "Synth A" for name, wire in packets if wire != clock)
         assert ("Synth A", attack) in packets
         assert ("Synth A", release) in packets
         assert any(name == "Synth A" and disable[2:] in wire for name, wire in packets)
-        assert output.send(tick).sent_events == 1
-        assert ("Synth New", clock) in output_packets(log)
+        if interrupt:
+            assert all(wire != clock for _, wire in packets)
+            assert output.send(tick).sent_events == 1
+            packets = output_packets(log)
+        assert {name for name, wire in packets if wire == clock} == {
+            "Synth A",
+            "Synth New",
+        }
 
 
 def test_partial_mpe_setup_cleans_only_destinations_that_were_attempted(

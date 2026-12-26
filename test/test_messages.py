@@ -355,15 +355,18 @@ def test_full_notes_delegate_midi_validation_and_keep_authored_duration() -> Non
         note.duration = 2  # ty: ignore[invalid-assignment]
 
 
-def test_note_transposition_clamps_and_preserves_channel_and_velocity() -> None:
+def test_note_transposition_checks_range_and_preserves_channel_and_velocity() -> None:
     for constructor in (messages.NoteOn, messages.NoteOff):
         note = constructor(60, 75)
         shifted = note.transpose(12)
         assert (shifted.note, shifted.velocity, shifted.channel) == (72, 75, None)
         assert note.note == 60
-        assert note.transpose(-100).note == 0
-        assert note.transpose(100).note == 127
-        assert constructor(120, 50, 3).transpose(12).channel == 3
+        assert note.transpose(-60).note == 0
+        assert note.transpose(67).note == 127
+        for semitones in (-61, 68):
+            with pytest.raises(ValueError, match="note must be in"):
+                note.transpose(semitones)
+        assert constructor(120, 50, 3).transpose(7).channel == 3
 
 
 def test_transformations_preserve_metadata_and_payload_identity() -> None:
@@ -398,7 +401,7 @@ def test_transformations_preserve_metadata_and_payload_identity() -> None:
         )
     for m in [messages.NoteOn(120, channel=2), messages.NoteOff(120, channel=2)]:
         tagged = m.replace(timestamp=timestamp, stream="keyboard", span=span, port=port)
-        changed = tagged.transpose(12).replace(velocity=33)
+        changed = tagged.transpose(7).replace(velocity=33)
         assert changed.note == 127 and changed.velocity == 33
         assert changed.port == port
         assert (changed.timestamp, changed.stream, changed.span) == (
@@ -450,10 +453,11 @@ def test_transpose_defaults_to_the_same_message_object() -> None:
 
 
 def test_transpose_shifts_all_note_addresses_and_preserves_other_fields() -> None:
-    from middy import events
+    from middy import NoteNamer, events, gm
 
     timestamp = events.Timestamp(ticks=12, clock=events.Clock(identity="source"))
     span = events.SourceSpan(first_packet=1, last_packet=2)
+    note = NoteNamer(middle_c=3).parse("Db3")
     for m in [
         messages.NoteOn(60, 100, 2),
         messages.NoteOff(60, 50, 2),
@@ -476,19 +480,23 @@ def test_transpose_shifts_all_note_addresses_and_preserves_other_fields() -> Non
         ),
         messages.PerNotePitchBend(group=3, channel=2, note=60, value=-1234),
         messages.PerNoteManagement(group=3, channel=2, note=60, flags=3),
+        gm.KeyBasedControl(device_id=1, channel=10, note=60, entries=[(7, 64)]),
     ]:
-        tagged = m.replace(timestamp=timestamp, stream="keyboard", span=span)
-        assert tagged.transpose(12) == tagged.replace(note=72)
-        assert tagged.transpose(-(2**63)).note == 0
-        assert tagged.transpose(2**63 - 1).note == 127
-        shifted = tagged.transpose(12)
+        tagged = m.replace(note=note, timestamp=timestamp, stream="keyboard", span=span)
+        assert tagged.transpose(0) is tagged
+        for semitones in (-(2**63), 2**63 - 1):
+            with pytest.raises(ValueError, match="note must be in"):
+                tagged.transpose(semitones)
+        shifted = tagged.transpose("1 octave")
+        assert shifted == tagged.replace(note=73)
+        assert shifted.note.name == "C♯4"
         assert type(shifted) is type(tagged)
         assert (shifted.timestamp, shifted.stream, shifted.span) == (
             timestamp,
             "keyboard",
             span,
         )
-        assert tagged.note == 60
+        assert tagged.note is note
     wrapped = (
         messages.PolyPressure(60, 50, 2)
         .replace(group=3)

@@ -72,17 +72,22 @@ successful exit.
 
 Read the original file directly to keep its tracks and tempo changes.
 Skip channel 10 so General MIDI drums still play the same sounds.
-Transposition clamps notes to the MIDI range of 0 through 127.
+If a shifted note falls outside the MIDI range of 0 through 127,
+transposition raises `ValueError` and `write` leaves the destination unpublished.
 
 ```python
 import middy as md
 
-with md.Reader('song.mid') as song, md.Writer('song-up.mid') as writer:
+def up_an_octave(song):
     for m in song:
         # Some messages don't have a channel!
         if getattr(m, 'channel', 10) != 10:
             m = m.transpose(12)  # '1 octave' works too
-        writer.write(m)
+        yield m
+
+
+with md.Reader('song.mid') as song:
+    md.write(up_an_octave(song), 'song-up.mid')
 ```
 
 ## Check data before writing
