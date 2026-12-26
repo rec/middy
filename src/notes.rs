@@ -1,10 +1,12 @@
 //! Python pitches, spellings and note observations.
+include!("../crates/middy/src/notes/docs.rs");
 use crate::messages::value_error;
 use pyo3::basic::CompareOp;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyInt, PyString};
 
+#[doc = notes_doc!(python Tracker)]
 #[pyclass(module = "middy.notes")]
 struct Tracker {
     value: middy::notes::Tracker,
@@ -18,6 +20,7 @@ impl Tracker {
             value: middy::notes::Tracker::new(detail_limit)?,
         })
     }
+    #[doc = notes_doc!(Tracker.feed)]
     fn feed(&mut self, item: &Bound<'_, PyAny>) -> PyResult<()> {
         if let Ok(d) = item.extract::<PyRef<'_, crate::live::StreamDiagnostic>>() {
             self.value.feed(&d.value)
@@ -27,10 +30,12 @@ impl Tracker {
         }
         .map_err(|e| PyValueError::new_err(e.to_string()))
     }
+    #[doc = notes_doc!(Tracker.invalidate)]
     fn invalidate(&mut self, source: &str) {
         self.value.invalidate(source);
     }
     #[pyo3(signature=(source, *, channel, group=None))]
+    #[doc = notes_doc!(Tracker.channel_states)]
     fn channel_states(&self, source: &str, channel: u8, group: Option<u8>) -> Vec<ChannelState> {
         self.value
             .channel_states(source, group, channel)
@@ -38,6 +43,7 @@ impl Tracker {
             .map(|value| ChannelState { value })
             .collect()
     }
+    #[doc = notes_doc!(Tracker.snapshot)]
     fn snapshot(&self) -> Report {
         Report {
             value: self.value.snapshot(),
@@ -45,6 +51,7 @@ impl Tracker {
     }
 }
 
+#[doc = notes_doc!(Report)]
 #[pyclass(frozen, module = "middy.notes")]
 pub struct Report {
     pub value: middy::notes::Report,
@@ -52,6 +59,7 @@ pub struct Report {
 #[pymethods]
 impl Report {
     #[getter]
+    #[doc = notes_doc!(Report.channels)]
     fn channels(&self) -> Vec<ChannelState> {
         self.value
             .channels
@@ -60,15 +68,18 @@ impl Report {
             .collect()
     }
     #[getter]
+    #[doc = notes_doc!(Report.omitted_events)]
     fn omitted_events(&self) -> u64 {
         self.value.omitted_events
     }
     #[getter]
+    #[doc = notes_doc!(Report.boundaries)]
     fn boundaries(&self) -> u64 {
         self.value.boundaries
     }
 }
 
+#[doc = notes_doc!(ChannelState)]
 #[pyclass(frozen, module = "middy.notes")]
 pub struct ChannelState {
     pub value: middy::notes::ChannelState,
@@ -76,22 +87,27 @@ pub struct ChannelState {
 #[pymethods]
 impl ChannelState {
     #[getter]
+    #[doc = notes_doc!(ChannelState.source)]
     fn source(&self) -> &str {
         &self.value.source
     }
     #[getter]
+    #[doc = notes_doc!(ChannelState.group)]
     fn group(&self) -> Option<u8> {
         self.value.group
     }
     #[getter]
+    #[doc = notes_doc!(ChannelState.channel)]
     fn channel(&self) -> u8 {
         self.value.channel
     }
     #[getter]
+    #[doc = notes_doc!(ChannelState.version)]
     fn version(&self) -> u8 {
         self.value.version
     }
     #[getter]
+    #[doc = notes_doc!(ChannelState.notes)]
     fn notes(&self) -> Vec<NoteState> {
         self.value
             .notes
@@ -100,22 +116,27 @@ impl ChannelState {
             .collect()
     }
     #[getter]
+    #[doc = notes_doc!(ChannelState.sustain)]
     fn sustain(&self) -> Option<u32> {
         self.value.sustain
     }
     #[getter]
+    #[doc = notes_doc!(ChannelState.sostenuto)]
     fn sostenuto(&self) -> Option<u32> {
         self.value.sostenuto
     }
     #[getter]
+    #[doc = notes_doc!(ChannelState.unmatched_releases)]
     fn unmatched_releases(&self) -> u64 {
         self.value.unmatched_releases
     }
     #[getter]
+    #[doc = notes_doc!(ChannelState.uncertain)]
     fn uncertain(&self) -> bool {
         self.value.uncertain
     }
 }
+#[doc = notes_doc!(NoteState)]
 #[pyclass(frozen, module = "middy.notes")]
 struct NoteState {
     value: middy::notes::NoteState,
@@ -123,14 +144,17 @@ struct NoteState {
 #[pymethods]
 impl NoteState {
     #[getter]
+    #[doc = notes_doc!(NoteState.note)]
     fn note(&self) -> u8 {
         self.value.note
     }
     #[getter]
+    #[doc = notes_doc!(NoteState.held)]
     fn held(&self) -> u64 {
         self.value.held
     }
     #[getter]
+    #[doc = notes_doc!(NoteState.released)]
     fn released(&self) -> u64 {
         self.value.released
     }
@@ -146,7 +170,7 @@ pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<NoteState>()
 }
 
-/// Immutable pitch. Comparisons and hashing use the MIDI number.
+#[doc = notes_doc!(python Note)]
 #[pyclass(frozen, weakref, module = "middy.notes")]
 pub(crate) struct Note {
     value: middy::Note,
@@ -189,34 +213,38 @@ impl Note {
         intern(value.py(), note_value(value)?)
     }
 
-    /// MIDI note number from 0 to 127.
     #[getter]
+    #[doc = notes_doc!(Note.number)]
     fn number(&self) -> u8 {
         self.value.number()
     }
-    /// Authored spelling, including the written octave.
     #[getter]
+    #[doc = notes_doc!(Note.name)]
     fn name(&self) -> &str {
         self.value.name()
     }
     #[getter]
+    #[doc = notes_doc!(Note.letter)]
     fn letter(&self) -> char {
         self.value.letter()
     }
-    /// Signed number of semitones away from the natural letter.
     #[getter]
+    #[doc = notes_doc!(Note.accidental)]
     fn accidental(&self) -> i64 {
         self.value.accidental()
     }
     #[getter]
+    #[doc = notes_doc!(Note.octave)]
     fn octave(&self) -> i32 {
         self.value.octave()
     }
     #[getter]
+    #[doc = notes_doc!(Note.middle_c)]
     fn middle_c(&self) -> i64 {
         self.value.middle_c()
     }
     #[getter]
+    #[doc = notes_doc!(Note.pitch_class)]
     fn pitch_class(&self) -> u8 {
         self.value.pitch_class()
     }
@@ -275,7 +303,7 @@ impl Note {
             .transpose(py, crate::messages::strict_integer(other)?.saturating_neg())?
             .into_any())
     }
-    /// Shift by semitones, raising ValueError outside the MIDI range.
+    #[doc = notes_doc!(Note.transpose)]
     fn transpose(
         &self,
         py: Python<'_>,
@@ -283,19 +311,23 @@ impl Note {
     ) -> PyResult<Py<Self>> {
         intern(py, self.value.transpose(semitones).map_err(value_error)?)
     }
+    #[doc = notes_doc!(Note.as_sharp)]
     fn as_sharp(&self, py: Python<'_>) -> PyResult<Py<Self>> {
         intern(py, self.value.as_sharp())
     }
+    #[doc = notes_doc!(Note.as_flat)]
     fn as_flat(&self, py: Python<'_>) -> PyResult<Py<Self>> {
         intern(py, self.value.as_flat())
     }
+    #[doc = notes_doc!(Note.ascii)]
     fn ascii(&self, py: Python<'_>) -> PyResult<Py<Self>> {
         intern(py, self.value.ascii())
     }
+    #[doc = notes_doc!(Note.unicode)]
     fn unicode(&self, py: Python<'_>) -> PyResult<Py<Self>> {
         intern(py, self.value.unicode())
     }
-    /// Respell this pitch using the requested letter.
+    #[doc = notes_doc!(Note.spell)]
     fn spell(&self, py: Python<'_>, letter: char) -> PyResult<Py<Self>> {
         intern(py, self.value.spell(letter).map_err(value_error)?)
     }

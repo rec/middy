@@ -7,8 +7,8 @@ use std::{
     sync::{Arc, LazyLock},
 };
 
-/// A MIDI pitch with its written spelling. Equality, ordering and hashing use the number.
 #[derive(Clone, Debug)]
+#[doc = notes_doc!(Note)]
 pub struct Note(Pitch);
 
 // Keep decoded notes allocation-free and share authored names across message copies.
@@ -19,15 +19,15 @@ enum Pitch {
     Written(Arc<(u8, String)>),
 }
 
-/// Spelling preferences for generated names. Only middle C affects parsing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[doc = notes_doc!(NoteNamer)]
 pub struct NoteNamer {
     middle_c: i64,
     flats: bool,
     unicode: bool,
 }
 
-/// The default uses Unicode sharps and C4 for MIDI note 60.
+#[doc = notes_doc!(namer)]
 pub const NAMER: NoteNamer = NoteNamer {
     middle_c: 4,
     flats: false,
@@ -41,6 +41,7 @@ impl Default for NoteNamer {
 }
 
 impl NoteNamer {
+    #[doc = notes_doc!(NoteNamer.new)]
     pub fn new(middle_c: i64, flats: bool, unicode: bool) -> Result<Self, ValueError> {
         if !(3..=5).contains(&middle_c) {
             return Err(ValueError("middle_c must be 3, 4 or 5".into()));
@@ -52,18 +53,21 @@ impl NoteNamer {
         })
     }
 
+    #[doc = notes_doc!(NoteNamer.middle_c)]
     pub fn middle_c(&self) -> i64 {
         self.middle_c
     }
 
+    #[doc = notes_doc!(NoteNamer.flats)]
     pub fn flats(&self) -> bool {
         self.flats
     }
+    #[doc = notes_doc!(NoteNamer.unicode)]
     pub fn unicode(&self) -> bool {
         self.unicode
     }
 
-    /// Format the pitch independently of its original spelling.
+    #[doc = notes_doc!(NoteNamer.name)]
     pub fn name(&self, note: &Note) -> String {
         self.format(note.number())
     }
@@ -83,7 +87,7 @@ impl NoteNamer {
         )
     }
 
-    /// Parse a letter, optional accidentals of one sign and a written octave.
+    #[doc = notes_doc!(NoteNamer.parse)]
     pub fn parse(&self, name: &str) -> Result<Note, ValueError> {
         let invalid = || ValueError("expected a note name such as C4, C♯4 or Db4".into());
         let mut chars = name.chars();
@@ -116,6 +120,7 @@ impl NoteNamer {
 }
 
 impl Note {
+    #[doc = notes_doc!(Note.new)]
     pub fn new(value: impl IntoNote) -> Result<Self, ValueError> {
         value.into_note()
     }
@@ -132,6 +137,7 @@ impl Note {
         Self(Pitch::Written(Arc::new((number, name))))
     }
 
+    #[doc = notes_doc!(Note.number)]
     pub fn number(&self) -> u8 {
         match &self.0 {
             Pitch::Number(n) => *n,
@@ -139,7 +145,7 @@ impl Note {
             Pitch::Written(pair) => pair.0,
         }
     }
-    /// The original spelling. Display uses the default namer instead.
+    #[doc = notes_doc!(Note.name)]
     pub fn name(&self) -> &str {
         static NAMES: LazyLock<[String; 128]> =
             LazyLock::new(|| std::array::from_fn(|i| NAMER.format(i as u8)));
@@ -149,16 +155,19 @@ impl Note {
             Pitch::Written(pair) => &pair.1,
         }
     }
+    #[doc = notes_doc!(Note.letter)]
     pub fn letter(&self) -> char {
         self.name().as_bytes()[0] as char
     }
+    #[doc = notes_doc!(Note.accidental)]
     pub fn accidental(&self) -> i64 {
         self.name()[1..].chars().map_while(accidental).sum()
     }
+    #[doc = notes_doc!(Note.pitch_class)]
     pub fn pitch_class(&self) -> u8 {
         self.number() % 12
     }
-    /// Written octave, so B♯3 has octave 3 even though it sounds like C4.
+    #[doc = notes_doc!(Note.octave)]
     pub fn octave(&self) -> i32 {
         self.name()[1..]
             .trim_start_matches(|c| accidental(c).is_some())
@@ -166,13 +175,14 @@ impl Note {
             .unwrap()
     }
 
-    /// Octave convention used to interpret this spelling.
+    #[doc = notes_doc!(Note.middle_c)]
     pub fn middle_c(&self) -> i64 {
         i64::from(self.octave())
             + (60 + natural(self.letter()).unwrap() + self.accidental() - i64::from(self.number()))
                 / 12
     }
 
+    #[doc = notes_doc!(Note.transpose)]
     pub fn transpose(&self, semitones: i64) -> Result<Self, ValueError> {
         if semitones == 0 {
             return Ok(self.clone());
@@ -180,6 +190,7 @@ impl Note {
         Self::new(i64::from(self.number()).saturating_add(semitones))
     }
 
+    #[doc = notes_doc!(Note.distance)]
     pub fn distance(&self, other: &Self) -> i16 {
         i16::from(self.number()) - i16::from(other.number())
     }
@@ -192,9 +203,11 @@ impl Note {
         };
         Self::written(self.number(), namer.name(self))
     }
+    #[doc = notes_doc!(Note.as_sharp)]
     pub fn as_sharp(&self) -> Self {
         self.respell(false)
     }
+    #[doc = notes_doc!(Note.as_flat)]
     pub fn as_flat(&self) -> Self {
         self.respell(true)
     }
@@ -209,13 +222,15 @@ impl Note {
             ),
         )
     }
+    #[doc = notes_doc!(Note.ascii)]
     pub fn ascii(&self) -> Self {
         self.with_signs(false)
     }
+    #[doc = notes_doc!(Note.unicode)]
     pub fn unicode(&self) -> Self {
         self.with_signs(true)
     }
-    /// Spell this pitch with the requested letter and the fewest accidentals.
+    #[doc = notes_doc!(Note.spell)]
     pub fn spell(&self, letter: char) -> Result<Self, ValueError> {
         let letter = letter.to_ascii_uppercase();
         let base =
@@ -300,8 +315,9 @@ impl From<Note> for u8 {
     }
 }
 
-/// Values accepted by constructors that take a MIDI pitch.
+#[doc = notes_doc!(IntoNote)]
 pub trait IntoNote {
+    #[doc = notes_doc!(IntoNote.into_note)]
     fn into_note(self) -> Result<Note, ValueError>;
 }
 impl<T: TryInto<Note, Error: Into<ValueError>>> IntoNote for T {

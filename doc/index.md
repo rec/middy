@@ -35,6 +35,8 @@ events the output sent and whether playback was cancelled.
 
 ## Note names
 
+See the [notes reference](api/notes.md) for Python and Rust examples.
+
 Use a MIDI number, a string or a `Note` wherever a message takes a note.
 For example, `md.NoteOn(61)`, `md.NoteOn('Db4')` and `md.NoteOn(md.notes.Cs4)`
 send the same pitch. In a constant, `s` means sharp and an underscore means
