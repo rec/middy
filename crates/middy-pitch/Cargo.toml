@@ -1,8 +1,0 @@
-[package]
-name = "middy-pitch"
-version = "0.1.0"
-edition = "2021"
-rust-version = "1.87"
-description = "Device-independent MIDI 1 pitch bend conversion"
-repository = "https://github.com/rec/middy"
-license = "MIT"

@@ -19,16 +19,11 @@ name = "middy"
 version = "0.5.0"
 dependencies = [
  "middy-coremidi-fixture",
- "middy-pitch",
 ]
 
 [[package]]
 name = "middy-coremidi-fixture"
 version = "0.2.0"
-
-[[package]]
-name = "middy-pitch"
-version = "0.1.0"
 
 [[package]]
 name = "middy-python"

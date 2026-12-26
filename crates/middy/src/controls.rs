@@ -8,7 +8,6 @@ pub use crate::event_views::{ControlInterpreter, VelocityInterpreter};
 use crate::files::invalid;
 use crate::messages::{AnyMessage, ControlChange};
 pub use crate::velocity::VelocityObservation;
-pub use middy_pitch::{normalize_pitch_bend, pitch_bend_from_normalized, pitch_bend_from_ratio};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ParameterFamily {
@@ -442,6 +441,33 @@ fn diagnostic(
         first_index,
         last_index,
     })
+}
+
+/// Convert a signed MIDI 1 pitch bend into the interval [-1, 1].
+pub fn normalize_pitch_bend(value: i64) -> Result<f64, &'static str> {
+    if !(-8192..=8191).contains(&value) {
+        return Err("pitch bend must be in -8192..=8191");
+    }
+    Ok(value as f64 / if value < 0 { 8192.0 } else { 8191.0 })
+}
+
+/// Convert a normalized bend to a signed MIDI 1 pitch bend. Ties round upward.
+pub fn pitch_bend_from_normalized(value: f64) -> Result<i16, &'static str> {
+    if !(-1.0..=1.0).contains(&value) {
+        return Err("normalized pitch bend must be in -1..=1");
+    }
+    let scaled = value * if value < 0.0 { 8192.0 } else { 8191.0 };
+    Ok((scaled + 0.5).floor() as i16)
+}
+
+/// Convert a rational bend without rounding through a floating-point value. Ties round upward.
+pub fn pitch_bend_from_ratio(numerator: i64, denominator: i64) -> Result<i16, &'static str> {
+    if denominator <= 0 || !(-denominator..=denominator).contains(&numerator) {
+        return Err("pitch bend ratio must be in -1..=1 with a positive denominator");
+    }
+    let scaled = i128::from(numerator) * if numerator < 0 { 8192 } else { 8191 };
+    let d = i128::from(denominator);
+    Ok((2 * scaled + d).div_euclid(2 * d) as i16)
 }
 
 /// Named RPN helpers retain exact protocol units and the shared release policy.

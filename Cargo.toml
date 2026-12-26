@@ -13,7 +13,7 @@ name = "_core"
 crate-type = ["cdylib", "rlib"]
 
 [workspace]
-members = ["crates/middy", "crates/middy-pitch"]
+members = ["crates/middy"]
 default-members = ["."]
 resolver = "2"
 
