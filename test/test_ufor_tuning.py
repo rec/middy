@@ -23,6 +23,7 @@ def test_conversion_returns_a_native_note_tuning() -> None:
         note=70, pitch=tuning.Pitch(semitone=76, fraction=320)
     )
     assert tuning.convert(source, 69).pitch == tuning.Pitch(semitone=69, fraction=0)
+    assert tuning.convert(source, "Bb4").note.name == "Bb4"
     with pytest.raises(KeyError, match="outside"):
         tuning.convert(source, 71)
 
@@ -135,7 +136,7 @@ def test_bulk_rejects_invalid_key_selections(
 def test_bulk_converts_the_example_and_preserves_finite_source_boundaries() -> None:
     source = Tuning(source=RatioTable(ratios=["1", "3/2", "2"]), root_note=69)
     dump = tuning.bulk_dump(
-        source, notes=[68, 71, 70, 69, 72], device_id=0, name="Just three"
+        source, notes=[68, 71, "Bb4", 69, 72], device_id=0, name="Just three"
     )
     assert dump.program == 0
     assert dump.table.values[69:72] == (

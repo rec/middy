@@ -147,7 +147,7 @@ def test_velocity_prefix_channel_reset_and_clock_loss() -> None:
         True,
     )
     cache.feed(messages.NoteOff(60, 0, 1), now_ns=2)
-    assert known(cache.note_state(scope, 1, 60)).held is False
+    assert known(cache.note_state(scope, 1, "C4")).held is False
     cache.feed(cc(7, 3, 1), now_ns=3)
     cache.feed(cc(7, 4, 2), now_ns=4)
     cache.feed(cc(121, 0, 1), now_ns=5)

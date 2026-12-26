@@ -4,6 +4,30 @@ use middy::messages as model;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyInt, PyTuple};
 include!("../crates/middy/src/midi2_values.rs");
+macro_rules! read_field {
+    (note, $v:ident) => {
+        crate::notes::note_value($v)?
+    };
+    ($field:ident, $v:ident) => {
+        integer($v, stringify!($field))?
+    };
+}
+macro_rules! annotation {
+    (note,$py:ident) => {
+        $py.get_type::<crate::notes::Note>()
+    };
+    ($field:ident,$py:ident) => {
+        $py.get_type::<PyInt>()
+    };
+}
+macro_rules! field_value {
+    (note,$py:ident,$v:expr) => {
+        Ok(crate::notes::intern($py, $v)?.into_any())
+    };
+    ($field:ident,$py:ident,$v:expr) => {
+        Ok(PyInt::new($py, $v).into_any().unbind())
+    };
+}
 
 macro_rules! values {
     ($($name:ident [$first:expr,$second:expr] {$($field:ident:$ty:ty = $lo:literal ..= $hi:literal => [$word:literal,$shift:literal,$mask:literal,$bias:literal]),*};)*) => {
@@ -16,10 +40,10 @@ macro_rules! values {
             #[allow(clippy::too_many_arguments)]
             fn new($($field: &Bound<'_, PyAny>),*) -> PyResult<crate::messages::MessageInitializer<Self>> {
                 Ok(crate::messages::MessageInitializer(Self {
-                    value: model::$name::new($(integer($field, stringify!($field))?),*).map_err(crate::ump::error)?,
+                    value: model::$name::new($(read_field!($field,$field)),*).map_err(crate::ump::error)?,
                 }))
             }
-            $(#[getter] fn $field(&self) -> $ty { self.value.$field() })*
+            $(#[getter] fn $field(&self,py:Python<'_>)->PyResult<Py<PyAny>>{field_value!($field,py,self.value.$field())})*
             #[getter] fn version(&self) -> u8 { self.value.version() }
             fn transpose(slf: PyRef<'_, Self>, #[pyo3(from_py_with=crate::units::semitones)] semitones: i64) -> PyResult<Py<PyAny>> {
                 let py = slf.py();
@@ -45,7 +69,7 @@ macro_rules! values {
             }
             #[classattr] fn __annotations__(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
                 let d = PyDict::new(py);
-                $(d.set_item(stringify!($field), py.get_type::<PyInt>())?;)*
+                $(d.set_item(stringify!($field),annotation!($field,py))?;)*
                 d.set_item("version", py.get_type::<PyInt>())?;
                 Ok(d)
             }
@@ -102,10 +126,10 @@ macro_rules! family_values {
         impl $name {
             #[new] #[pyo3(signature=(*,$($field,)*family=ControllerFamily::Registered))]
             fn new($($field:&Bound<'_,PyAny>,)* family:ControllerFamily)->PyResult<crate::messages::MessageInitializer<Self>> {
-                let value=model::$name::new_with_family($(integer($field,stringify!($field))?,)*family.into()).map_err(crate::ump::error)?;
+                let value=model::$name::new_with_family($(read_field!($field,$field),)*family.into()).map_err(crate::ump::error)?;
                 Ok(crate::messages::MessageInitializer(Self{value}))
             }
-            $(#[getter] fn $field(&self)->$ty { self.value.$field() })*
+            $(#[getter] fn $field(&self,py:Python<'_>)->PyResult<Py<PyAny>>{field_value!($field,py,self.value.$field())})*
             #[getter] fn version(&self)->u8 { 2 }
             #[getter] fn family(&self)->ControllerFamily {self.value.family().into()}
             fn transpose(slf:PyRef<'_,Self>,#[pyo3(from_py_with=crate::units::semitones)] semitones:i64)->PyResult<Py<PyAny>> {
@@ -119,7 +143,7 @@ macro_rules! family_values {
             fn replace<'py>(slf:PyRef<'py,Self>,changes:Option<&Bound<'py,PyDict>>)->PyResult<Bound<'py,PyAny>> {let py=slf.py();crate::tuning::replacement(slf.into_pyobject(py)?.as_any(),&[$(stringify!($field),)*"family"],changes)}
             #[classattr] fn __match_args__(py:Python<'_>)->PyResult<Bound<'_,PyTuple>> {PyTuple::new(py,[$(stringify!($field)),*])}
             #[classattr] fn __annotations__(py:Python<'_>)->PyResult<Bound<'_,PyDict>> {
-                let fields=PyDict::new(py); $(fields.set_item(stringify!($field),py.get_type::<PyInt>())?;)*
+                let fields=PyDict::new(py); $(fields.set_item(stringify!($field),annotation!($field,py))?;)*
                 fields.set_item("family",py.get_type::<ControllerFamily>())?; fields.set_item("version",py.get_type::<PyInt>())?; Ok(fields)
             }
         })*

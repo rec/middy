@@ -1,5 +1,6 @@
 include!("midi2_values.rs");
 use crate::ump::UmpValue;
+macro_rules! field_number { (note,$v:ident) => {i64::from($v.note.number())}; ($field:ident,$v:ident) => {i64::from($v.$field)}; }
 
 macro_rules! musical_values {
     ($($name:ident [$first:expr,$second:expr] {$($field:ident:$ty:ty = $lo:literal ..= $hi:literal => [$word:literal,$shift:literal,$mask:literal,$bias:literal]),*};)*) => {
@@ -8,12 +9,12 @@ macro_rules! musical_values {
         value_metadata!($name { $($field),* });
         impl $name {
             #[allow(clippy::too_many_arguments)]
-            pub fn new($($field: i64),*) -> Result<Self, ValueError> {
-                let value = Self { metadata: None, $($field: bounded($field, stringify!($field), $lo, $hi)? as $ty),* };
+            pub fn new($($field:argument!($field)),*) -> Result<Self, ValueError> {
+                let value = Self { metadata: None, $($field: checked_field!($field,$ty,$field,$lo,$hi)),* };
                 crate::ump::validate_scalar(&value.encode_words()?)?;
                 Ok(value)
             }
-            $(pub fn $field(&self) -> $ty { self.$field })*
+            $(pub fn $field(&self) -> $ty { self.$field.clone() })*
             pub fn version(&self) -> u8 { 2 }
             pub fn with_channel(mut self, channel: i64) -> Result<Self, ValueError> {
                 self.channel = bounded(channel, "channel", 1, 16)? as u8;
@@ -30,7 +31,7 @@ macro_rules! musical_values {
         impl UmpValue for $name {
             fn encode_words(&self) -> Result<Vec<u32>, ValueError> {
                 let mut words = vec![$first as u32, $second as u32];
-                $(words[$word] |= ((self.$field as i64 + $bias) as u32) << $shift;)*
+                $(words[$word] |= ((field_number!($field,self) + $bias) as u32) << $shift;)*
                 Ok(words)
             }
         })*
@@ -58,12 +59,12 @@ macro_rules! family_values {
         pub struct $name { metadata: Option<std::sync::Arc<Metadata>>, family: ControllerFamily, $($field:$ty),* }
         value_metadata!($name { family, $($field),* });
         impl $name {
-            pub fn new($($field:i64),*) -> Result<Self,ValueError> { Self::new_with_family($($field,)* ControllerFamily::Registered) }
-            pub fn new_with_family($($field:i64,)* family:ControllerFamily) -> Result<Self,ValueError> {
-                let value = Self { metadata:None, family, $($field:bounded($field,stringify!($field),$lo,$hi)? as $ty),* };
+            pub fn new($($field:argument!($field)),*) -> Result<Self,ValueError> { Self::new_with_family($($field,)* ControllerFamily::Registered) }
+            pub fn new_with_family($($field:argument!($field),)* family:ControllerFamily) -> Result<Self,ValueError> {
+                let value = Self { metadata:None, family, $($field:checked_field!($field,$ty,$field,$lo,$hi)),* };
                 crate::ump::validate_scalar(&value.encode_words()?)?; Ok(value)
             }
-            $(pub fn $field(&self)->$ty { self.$field })*
+            $(pub fn $field(&self)->$ty { self.$field.clone() })*
             pub fn version(&self)->u8 { 2 }
             pub fn family(&self)->ControllerFamily { self.family }
             pub fn with_family(mut self, family:ControllerFamily)->Result<Self,ValueError> { self.family=family; crate::ump::validate_scalar(&self.encode_words()?)?; Ok(self) }
@@ -74,7 +75,7 @@ macro_rules! family_values {
         impl UmpValue for $name {
             fn encode_words(&self)->Result<Vec<u32>,ValueError> {
                 let mut words=vec![$first | if self.family==ControllerFamily::Assignable {0x00100000} else {0},$second];
-                $(words[$word] |= ((self.$field as i64 + $bias) as u32) << $shift;)* Ok(words)
+                $(words[$word] |= ((field_number!($field,self) + $bias) as u32) << $shift;)* Ok(words)
             }
         })*
         pub(crate) fn decode_musical(words:&[u32])->Result<Option<AnyMessage>,ValueError> {

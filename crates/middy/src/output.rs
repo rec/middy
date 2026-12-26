@@ -1223,11 +1223,11 @@ impl OutputState {
                     return Err(invalid("held note limit exceeded"));
                 }
                 self.outstanding += 1;
-                let count = self.held.entry((address, m.note())).or_default();
+                let count = self.held.entry((address, m.note().number())).or_default();
                 *count += 1;
             }
-            NoteOn(m) => self.release(address, m.note()),
-            NoteOff(m) => self.release(address, m.note()),
+            NoteOn(m) => self.release(address, m.note().number()),
+            NoteOff(m) => self.release(address, m.note().number()),
             ControlChange(m) => match m.controller() {
                 120 | 123 => {
                     self.held.retain(|(a, _), _| !same_channel(a));
@@ -1250,7 +1250,7 @@ impl OutputState {
                 ChannelPressure(m.with_pressure(0)?),
             ),
             PolyPressure(m) => self.reset(
-                (address, 3, m.note()),
+                (address, 3, m.note().number()),
                 m.pressure() != 0,
                 PolyPressure(m.with_pressure(0)?),
             ),
@@ -1280,9 +1280,9 @@ impl OutputState {
             .into_iter()
             .flat_map(|((address, note), count)| {
                 let off = if address.version == 2 {
-                    messages::NoteOff::new_midi2(note.into())
+                    messages::NoteOff::new_midi2(note)
                 } else {
-                    messages::NoteOff::new(note.into())
+                    messages::NoteOff::new(note)
                 };
                 let off = off
                     .and_then(|m| m.with_channel(address.channel.into()))
@@ -1573,7 +1573,7 @@ mod tests {
         let clock =
             crate::events::Clock::new("test".into(), 1, 1_000_000_000, "capture".into(), None)
                 .unwrap();
-        let message = messages::NoteOn::new(note.into())
+        let message = messages::NoteOn::new(note)
             .unwrap()
             .with_channel(1)
             .unwrap()

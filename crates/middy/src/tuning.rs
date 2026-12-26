@@ -26,7 +26,7 @@ pub fn bulk_dump(
     check_selection(result)?;
     let mut values = [TuningValue::NoChange; 128];
     for change in result {
-        values[change.note as usize] = change.pitch;
+        values[change.note.number() as usize] = change.pitch;
     }
     let table = TuningTable(values);
     let mut value = BulkDump::new(device_id, program, name, table)?;
@@ -97,8 +97,11 @@ impl Pitch {
         Self::quantize(69.0 + 12.0 * (frequency_hz / 440.0).log2())
     }
     /// Offset in cents from the given equal-tempered MIDI note (A4 = 440 Hz).
-    pub fn from_cents(note: i64, cents: f64) -> Result<PitchConversion, ValueError> {
-        let note = range(note, 127, "note")?;
+    pub fn from_cents(
+        note: impl crate::notes::IntoNote,
+        cents: f64,
+    ) -> Result<PitchConversion, ValueError> {
+        let note = crate::Note::new(note)?.number();
         Self::quantize(note as f64 + cents / 100.0)
     }
     fn quantize(semitones: f64) -> Result<PitchConversion, ValueError> {
@@ -164,18 +167,18 @@ impl TuningTable {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct NoteTuning {
-    note: u8,
+    note: crate::Note,
     pitch: TuningValue,
 }
 impl NoteTuning {
-    pub fn new(note: i64, pitch: TuningValue) -> Result<Self, ValueError> {
+    pub fn new(note: impl crate::notes::IntoNote, pitch: TuningValue) -> Result<Self, ValueError> {
         Ok(Self {
-            note: range(note, 127, "note")? as u8,
+            note: crate::Note::new(note)?,
             pitch,
         })
     }
-    pub fn note(&self) -> u8 {
-        self.note
+    pub fn note(&self) -> crate::Note {
+        self.note.clone()
     }
     pub fn pitch(&self) -> TuningValue {
         self.pitch
@@ -689,11 +692,8 @@ pub fn decode(message: &SysEx) -> Result<Option<Decoded>, ValueError> {
             length(p, header + count * 4)?;
             let changes = p[header..]
                 .chunks_exact(4)
-                .map(|entry| NoteTuning {
-                    note: entry[0],
-                    pitch: TuningValue::decode(&entry[1..]),
-                })
-                .collect();
+                .map(|entry| NoteTuning::new(entry[0], TuningValue::decode(&entry[1..])))
+                .collect::<Result<Vec<_>, _>>()?;
             if kind == 2 {
                 NoteChange::new(id, p[4] as i64, changes)?.into()
             } else {
@@ -843,7 +843,7 @@ fn check_selection(changes: &[NoteTuning]) -> Result<(), ValueError> {
     }
     let mut seen = [false; 128];
     for change in changes {
-        if std::mem::replace(&mut seen[change.note as usize], true) {
+        if std::mem::replace(&mut seen[change.note.number() as usize], true) {
             return Err(error("selected MIDI keys must be distinct"));
         }
     }
@@ -856,7 +856,7 @@ fn push_table(out: &mut Vec<u8>, table: &TuningTable) {
 }
 fn push_changes(out: &mut Vec<u8>, changes: &[NoteTuning]) {
     for change in changes {
-        out.push(change.note);
+        out.push(change.note.number());
         out.extend(change.pitch.bytes());
     }
 }

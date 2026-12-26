@@ -9,6 +9,7 @@ pub mod metrics;
 pub mod midi1;
 pub mod mpe;
 pub mod notes;
+pub use notes::{Note, NoteNamer};
 pub mod routing;
 pub mod state;
 pub mod testing;

@@ -2,29 +2,7 @@
 
 import pytest
 
-from middy import events, messages, midi, notes
-
-
-def test_note_names_round_trip_without_changing_the_midi_number() -> None:
-    assert notes.name(60) == "C4"
-    assert notes.name(0) == "C-1"
-    assert notes.name(127) == "G9"
-    assert notes.number("Db4") == notes.number("C#4") == 61
-    for middle_c in (3, 4, 5):
-        assert notes.name(60, middle_c=middle_c) == f"C{middle_c}"
-        for n in range(128):
-            assert (
-                notes.number(notes.name(n, middle_c=middle_c), middle_c=middle_c) == n
-            )
-    for invalid in ("", "H4", "C", "Cb-1", "G#9"):
-        with pytest.raises(ValueError):
-            notes.number(invalid)
-    with pytest.raises(ValueError):
-        notes.name(128)
-    with pytest.raises(ValueError):
-        notes.name(60, middle_c=2)
-    with pytest.raises(TypeError):
-        notes.name(True)
+from middy import Note, NoteNamer, events, messages, midi, midi1, notes
 
 
 def event(
@@ -154,3 +132,103 @@ def test_capacity_retains_admitted_channels_and_counts_omitted_events() -> None:
     assert report.channels[0].notes[0].held == 2
     with pytest.raises(ValueError):
         notes.Tracker(detail_limit=0)
+
+
+@pytest.mark.parametrize("middle_c", [3, 4, 5])
+@pytest.mark.parametrize("flats", [False, True])
+@pytest.mark.parametrize("unicode", [False, True])
+def test_every_pitch_round_trips(middle_c: int, flats: bool, unicode: bool) -> None:
+    namer = NoteNamer(middle_c=middle_c, flats=flats, unicode=unicode)
+    assert namer(Note(60)) == f"C{middle_c}"
+    for i in range(128):
+        note = Note(i)
+        assert namer.parse(namer(note)) == note
+
+
+def test_formatting_does_not_change_authored_spelling() -> None:
+    note = Note("db4")
+    assert note.name == "Db4"
+    assert str(note) == notes.namer(note) == NoteNamer()(note) == "C♯4"
+    assert NoteNamer(flats=True)(note) == "D♭4"
+    assert NoteNamer(unicode=False)(note) == "C#4"
+    assert NoteNamer(flats=True, unicode=False)(note) == "Db4"
+    assert (note.letter, note.accidental, note.octave, note.pitch_class) == (
+        "D",
+        -1,
+        4,
+        1,
+    )
+    assert repr(note) == "Note('Db4')"
+    assert note.unicode().as_sharp() is notes.Cs4
+    assert notes.Cs4.as_flat().ascii() is note
+    assert Note("F##4").unicode() is Note("F𝄪4")
+    assert Note("A𝄫4").ascii() is Note("Abb4")
+    assert Note("C###4") == Note("E♭4")
+    assert Note("B#3").octave == 3
+    assert Note("Cb4").octave == 4
+    assert Note("G4").spell("f") is Note("F𝄪4")
+    assert NoteNamer(middle_c=3).parse("C3").spell("B").name == "B♯2"
+    assert NoteNamer(middle_c=3).parse("C3") is not Note("C3")
+    with pytest.raises(AttributeError):
+        note.name = "C#4"  # ty: ignore[invalid-assignment]
+    with pytest.raises(ValueError):
+        notes.namer.flats = True  # ty: ignore[invalid-assignment]
+
+
+def test_intern_by_spelling_compare_by_pitch() -> None:
+    a = notes.Cs4
+    b = notes.db4
+    assert a is notes.cs4 is Note("C♯4") is Note(a) is Note(61)
+    assert a is not b and a == b == 61 and 61 == a
+    assert getattr(notes, "C#4") is Note("C#4")
+    assert getattr(notes, "D♭4") is Note("D♭4")
+    assert notes.C_1 is Note("C-1") is Note(0)
+    assert notes.Css4 == notes.D4
+    assert len({a, b, 61}) == 1
+    assert notes.C4 < b < notes.D4
+    assert int(a) == 61 and bytes([a]) == bytes([61])
+    assert a + 12 == 12 + a == notes.Cs5
+    assert a - 1 == notes.C4 and a - notes.C4 == 1
+    with pytest.raises(TypeError):
+        a + b
+    with pytest.raises(ValueError):
+        notes.C_1 - 1
+    with pytest.raises(ValueError):
+        notes.G9 + 1
+
+
+def test_invalid_note_inputs() -> None:
+    for invalid in ("", "H4", "C", "Cb-1", "G#9", "C#b4", "C+4", "C_", "C4.5", -1, 128):
+        with pytest.raises(ValueError):
+            Note(invalid)
+    with pytest.raises(TypeError):
+        Note(True)
+    with pytest.raises(ValueError):
+        NoteNamer(middle_c=2)
+    with pytest.raises(AttributeError):
+        _ = notes.Gis  # ty: ignore[missing-attribute]
+
+
+def test_message_spellings_and_wire_round_trip() -> None:
+    note = Note("Db4")
+    for message in (
+        messages.NoteOn("Db4"),
+        messages.NoteOff(note),
+        messages.PolyPressure(note),
+        messages.NoteOn("Db4", version=2),
+        messages.PerNotePitchBend(group=1, channel=1, note=note, value=0),
+        messages.PerNoteManagement(group=1, channel=1, note=note, flags=0),
+        messages.PerNoteController(
+            group=1, channel=1, note=note, controller=1, value=0
+        ),
+    ):
+        assert message.note is note
+        assert message.replace(channel=2).note is note
+        assert message.replace(note="C#4").note is Note("C#4")
+        assert message.transpose(0).note is note
+        assert message.transpose(12).note == 73
+    assert messages.NoteOnOff(1, "Db4").note is note
+    wire = midi1.encode(messages.NoteOn(note, channel=1))
+    assert wire == bytes([0x90, 61, 90])
+    (decoded,) = midi1.Decoder().feed(wire)
+    assert isinstance(decoded, messages.NoteOn) and decoded.note is notes.Cs4

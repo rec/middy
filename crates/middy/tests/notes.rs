@@ -70,16 +70,59 @@ fn source_and_channel_storage_are_bounded_without_eviction() {
 }
 
 #[test]
-fn note_names_round_trip_in_all_octave_conventions() {
-    use middy::notes::{name, number};
-    assert_eq!(name(60, None).unwrap(), "C4");
-    assert_eq!(number("Db4", None).unwrap(), 61);
-    for octave in 3..=5 {
-        for note in 0..=127 {
-            let text = name(note, Some(octave)).unwrap();
-            assert_eq!(i64::from(number(&text, Some(octave)).unwrap()), note);
+fn note_names_round_trip_in_all_conventions() {
+    use middy::{Note, NoteNamer};
+    for middle in 3..=5 {
+        for flats in [false, true] {
+            for unicode in [false, true] {
+                let namer = NoteNamer::new(middle, flats, unicode).unwrap();
+                for n in 0..=127 {
+                    let note = Note::new(n).unwrap();
+                    assert_eq!(namer.parse(&namer.name(&note)).unwrap(), note);
+                }
+            }
         }
     }
-    assert!(number("G#9", None).is_err());
-    assert!(name(-1, None).is_err());
+    assert!(NoteNamer::new(2, false, true).is_err());
+}
+
+#[test]
+fn written_spelling_survives_messages_but_not_wire_encoding() {
+    use middy::{Note, NoteOn, PrimitiveMessage};
+    let pitch = Note::new("db4").unwrap();
+    let on = NoteOn::new(&pitch).unwrap().with_channel(1).unwrap();
+    assert_eq!(on.note().name(), "Db4");
+    assert_eq!(on.note().to_string(), "C♯4");
+    assert_eq!(on, NoteOn::new("C#4").unwrap().with_channel(1).unwrap());
+    assert_eq!(on.encode().unwrap(), [0x90, 61, 90]);
+    assert_eq!(NoteOn::new_midi2("D♭4").unwrap().note().name(), "D♭4");
+    assert_eq!(
+        messages::PerNotePitchBend::new(1, 1, "D♭4", 0)
+            .unwrap()
+            .note()
+            .name(),
+        "D♭4"
+    );
+}
+
+#[test]
+fn accidentals_and_arithmetic_cross_octaves() {
+    use middy::{notes, Note};
+    assert_eq!(notes::Cs4.name(), "C♯4");
+    assert_eq!(notes::Cs4, notes::db4);
+    assert_eq!(notes::C_1, 0);
+    assert_eq!(notes::Css4, notes::D4);
+    assert_eq!(Note::new("C_1").unwrap(), 0);
+    let b = Note::new("Bs3").unwrap();
+    assert_eq!(b.name(), "B♯3");
+    assert_eq!(b.octave(), 3);
+    assert_eq!(b.pitch_class(), 0);
+    assert_eq!(b.transpose(7).unwrap().spell('F').unwrap().name(), "F𝄪4");
+    assert_eq!(Note::new("A𝄫4").unwrap().distance(&b), 7);
+    assert_eq!(Note::new("F##4").unwrap().unicode().name(), "F𝄪4");
+    assert_eq!(Note::new("Abb4").unwrap().accidental(), -2);
+    assert!(b.transpose(i64::MAX).is_err());
+    for name in ["C#b4", "G#9", "Cb-1", "C+4", "C", "H4"] {
+        assert!(Note::new(name).is_err())
+    }
 }

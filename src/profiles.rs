@@ -216,9 +216,12 @@ mod gm {
         note: &Bound<'_, PyAny>,
         program: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Option<Percussion>> {
-        Ok(model::percussion(int(note)?, program.map(int).transpose()?)
-            .map_err(value_error)?
-            .map(|value| Percussion { value }))
+        Ok(model::percussion(
+            crate::notes::note_value(note)?,
+            program.map(int).transpose()?,
+        )
+        .map_err(value_error)?
+        .map(|value| Percussion { value }))
     }
     #[pyfunction]
     #[pyo3(signature=(message,*,max_entries=1024))]

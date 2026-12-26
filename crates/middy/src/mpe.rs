@@ -25,7 +25,7 @@ impl PlaybackState {
     pub fn attempt(&mut self, message: &crate::events::Payload) {
         if let crate::events::Payload::Message(AnyMessage::NoteOn(note)) = message {
             if let Some(channel) = note.channel() {
-                self.sounding.insert((channel, note.note()));
+                self.sounding.insert((channel, note.note().number()));
             }
         }
     }
@@ -33,7 +33,7 @@ impl PlaybackState {
     pub fn confirm(&mut self, message: &crate::events::Payload) {
         if let crate::events::Payload::Message(AnyMessage::NoteOff(note)) = message {
             if let Some(channel) = note.channel() {
-                self.sounding.remove(&(channel, note.note()));
+                self.sounding.remove(&(channel, note.note().number()));
             }
         }
     }
@@ -44,7 +44,7 @@ impl PlaybackState {
         let mut messages = Vec::new();
         for (channel, note) in self.sounding {
             messages.push(AnyMessage::NoteOff(
-                NoteOff::new(note.into())?.with_channel(channel.into())?,
+                NoteOff::new(note)?.with_channel(channel.into())?,
             ));
         }
         for channel in 2..=1 + i64::from(self.members) {
@@ -125,7 +125,7 @@ impl Command for ZoneConfiguration {
 pub struct Voice {
     id: u64,
     channel: u8,
-    note: u8,
+    note: crate::Note,
     velocity: u8,
 }
 impl Voice {
@@ -135,14 +135,14 @@ impl Voice {
     pub fn channel(&self) -> u8 {
         self.channel
     }
-    pub fn note(&self) -> u8 {
-        self.note
+    pub fn note(&self) -> crate::Note {
+        self.note.clone()
     }
     pub fn velocity(&self) -> u8 {
         self.velocity
     }
     pub fn note_on(&self) -> crate::messages::NoteOn {
-        crate::messages::NoteOn::new(self.note.into())
+        crate::messages::NoteOn::new(&self.note)
             .and_then(|m| m.with_velocity(self.velocity.into()))
             .and_then(|m| m.with_channel(self.channel.into()))
             .expect("validated voice")
@@ -166,8 +166,13 @@ impl Allocator {
             next_id: 0,
         }
     }
-    pub fn allocate(&mut self, note: i64, velocity: i64) -> Result<Voice, ValueError> {
-        crate::messages::NoteOn::new(note)
+    pub fn allocate(
+        &mut self,
+        note: impl crate::notes::IntoNote,
+        velocity: i64,
+    ) -> Result<Voice, ValueError> {
+        let note = crate::Note::new(note)?;
+        crate::messages::NoteOn::new(&note)
             .and_then(|m| m.with_velocity(velocity))
             .and_then(|m| m.with_channel(1))?;
         if velocity == 0 {
@@ -186,7 +191,7 @@ impl Allocator {
         let voice = Voice {
             id: self.next_id,
             channel: channels[index],
-            note: note as u8,
+            note,
             velocity: velocity as u8,
         };
         self.next_id = next;
@@ -208,7 +213,7 @@ impl Allocator {
             return Err(ValueError("voice already released".into()));
         }
         let v = self.voices[i].as_ref().expect("located voice");
-        let message = crate::messages::NoteOff::new(v.note.into())
+        let message = crate::messages::NoteOff::new(&v.note)
             .and_then(|m| m.with_velocity(velocity))
             .and_then(|m| m.with_channel(v.channel.into()))?;
         if self.sustain {
@@ -361,7 +366,7 @@ impl TrackerState {
         let c = &mut self.channels[usize::from(channel - 1)];
         match message {
             NoteOn(v) if v.velocity() != 0 => {
-                let n = usize::from(v.note());
+                let n = usize::from(v.note().number());
                 let count = c.held[n]
                     .checked_add(1)
                     .ok_or_else(|| ValueError("MPE repeated-note count exhausted".into()))?;
@@ -371,8 +376,8 @@ impl TrackerState {
                 }
                 c.held[n] = count;
             }
-            NoteOn(v) => release_note(c, v.note(), manager_sustain),
-            NoteOff(v) => release_note(c, v.note(), manager_sustain),
+            NoteOn(v) => release_note(c, v.note().number(), manager_sustain),
+            NoteOff(v) => release_note(c, v.note().number(), manager_sustain),
             PitchBend(v) => c.bend = Some(v.value() as i16),
             ChannelPressure(v) => c.pressure = Some(v.pressure() as u8),
             ControlChange(v) => match v.controller() {

@@ -20,7 +20,7 @@ def verify(module: ModuleType) -> None:
     assert module.NoteOn.__module__ == "middy.messages"
     assert module.NoteOn.__annotations__ == {
         "channel": int | None,
-        "note": int,
+        "note": type(module.NoteOn(60).note),
         "velocity": int,
         "version": int,
         "group": int | None,
@@ -37,7 +37,7 @@ def verify(module: ModuleType) -> None:
     note = module.NoteOn(channel=1, note=60, velocity=100)
     assert isinstance(note, module.Message)
     assert (note.channel, note.note, note.velocity) == (1, 60, 100)
-    assert repr(note) == "NoteOn(note=60, velocity=100, channel=1)"
+    assert repr(note) == "NoteOn(note=Note('C4'), velocity=100, channel=1)"
     assert not hasattr(note, "__dict__")
     for n in ("channel", "note", "velocity", "extra"):
         with case.assertRaises(AttributeError):
@@ -51,7 +51,7 @@ def verify(module: ModuleType) -> None:
     for n in (True, False, 1.0, "1"):
         with case.assertRaises(TypeError):
             module.NoteOn(channel=n, note=60, velocity=100)
-        with case.assertRaises(TypeError):
+        with case.assertRaises(ValueError if isinstance(n, str) else TypeError):
             note.replace(note=n)
     for n in (0, 17, -1, 10**100):
         with case.assertRaises(ValueError):

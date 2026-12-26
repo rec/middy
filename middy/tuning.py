@@ -8,6 +8,7 @@ from time import monotonic_ns
 from typing import TYPE_CHECKING
 
 from . import _core, events, tuning
+from .notes import Note
 
 if TYPE_CHECKING:
     from ufor.tuning import Tuning
@@ -19,10 +20,10 @@ _core.populate_tuning(sys.modules[__name__])
 del sys
 
 
-def bulk_dump(
+def bulk_dump[T: int | str | Note](
     source: Tuning,
     *,
-    notes: list[int],
+    notes: list[T],
     device_id: int,
     program: int = 0,
     name: str,
@@ -34,11 +35,11 @@ def bulk_dump(
     """
     if not isinstance(source, _ufor_tuning_type()):
         raise TypeError("source must be a Tuning")
-    notes = _check_notes(notes)
+    keys = _check_notes(notes)
     values: list[tuning.Pitch | tuning.NoChange] = [
         tuning.NoChange() for _ in range(128)
     ]
-    for note in notes:
+    for note in keys:
         if _covered(source, note):
             values[note] = convert(source, note).pitch
     return tuning.BulkDump(
@@ -50,11 +51,12 @@ def bulk_dump(
     )
 
 
-def convert(source: Tuning, note: int) -> tuning.NoteTuning:
+def convert(source: Tuning, note: int | str | Note) -> tuning.NoteTuning:
     """Convert one source note to MTS; raise KeyError outside finite coverage."""
     if not isinstance(source, _ufor_tuning_type()):
         raise TypeError("source must be a Tuning")
-    _check_notes([note])
+    pitch_note = Note(note)
+    note = pitch_note.number
     if not _covered(source, note):
         raise KeyError(f"note {note} is outside the finite uFor tuning")
     frequency = source(note)
@@ -68,7 +70,7 @@ def convert(source: Tuning, note: int) -> tuning.NoteTuning:
     if not minimum <= frequency <= maximum:
         raise ValueError("frequency is outside middy's MTS frequency range")
     pitch = tuning.Pitch.from_frequency(frequency_hz=float(frequency)).pitch
-    return tuning.NoteTuning(note=note, pitch=pitch)
+    return tuning.NoteTuning(note=pitch_note, pitch=pitch)
 
 
 def query(
@@ -107,19 +109,16 @@ def _ufor_tuning_type() -> type[Tuning]:
     return Tuning
 
 
-def _check_notes(notes: list[int]) -> list[int]:
+def _check_notes[T: int | str | Note](notes: list[T]) -> list[int]:
     if type(notes) is not list:
-        raise TypeError("notes must be a list of MIDI key integers")
-    notes = notes.copy()
+        raise TypeError("notes must be a list of MIDI pitches")
+
     if not 1 <= len(notes) <= 128:
         raise ValueError("select between one and 128 MIDI keys")
-    if any(type(n) is not int for n in notes):
-        raise TypeError("MIDI keys must be built-in integers")
-    if any(not 0 <= n <= 127 for n in notes):
-        raise ValueError("MIDI keys must be in 0..127")
-    if len(set(notes)) != len(notes):
+    keys = [Note(n).number for n in notes]
+    if len(set(keys)) != len(keys):
         raise ValueError("selected MIDI keys must be distinct")
-    return notes
+    return keys
 
 
 def _covered(definition: Tuning, note: int) -> bool:

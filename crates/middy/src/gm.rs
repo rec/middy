@@ -128,10 +128,11 @@ pub fn find_drum_kits(name: &str) -> Vec<DrumKit> {
         .filter(|entry| entry.name.eq_ignore_ascii_case(name.trim()))
         .collect()
 }
-pub fn percussion(note: i64, program: Option<i64>) -> Result<Option<Percussion>, ValueError> {
-    crate::messages::NoteOn::new(note)
-        .and_then(|m| m.with_velocity(0))
-        .and_then(|m| m.with_channel(10))?;
+pub fn percussion(
+    note: impl crate::notes::IntoNote,
+    program: Option<i64>,
+) -> Result<Option<Percussion>, ValueError> {
+    let note = i64::from(crate::Note::new(note)?.number());
     let Some(program) = program else {
         return Ok(if (35..=81).contains(&note) {
             Some(Percussion {

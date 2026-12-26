@@ -93,7 +93,8 @@ def test_shared_vectors_preserve_every_family_and_frozen_native_values() -> None
     assert not hasattr(ump.start_of_clip(), "group")
     for field in inspect.signature(type(on)).parameters:
         for v in (True, 1.0, "1"):
-            with pytest.raises(TypeError):
+            error = ValueError if field == "note" and isinstance(v, str) else TypeError
+            with pytest.raises(error):
                 on.replace(**{field: v})  # ty: ignore[invalid-argument-type]
     for changes in (
         {"group": 0},

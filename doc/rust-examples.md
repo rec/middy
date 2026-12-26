@@ -10,7 +10,7 @@ use std::time::Duration;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut out = Output::new();
-    out.send(NoteOnOff::new(Duration::from_millis(500), 60)?)?;
+    out.send(NoteOnOff::new(Duration::from_millis(500), "C4")?)?;
     out.close()?;
     Ok(())
 }
@@ -21,8 +21,20 @@ To choose a synth, replace `Output::new()` with
 Call `open()?` to connect to the configured destination before sending, or
 `connect(&port)?` to open a single endpoint from `ports()?`.
 
-`middy::notes::number("C4", None)?` returns 60. If your keyboard calls middle C
-C3, use `middy::notes::number("C3", Some(3))?` and `middy::notes::name(60, Some(3))?`.
+You can specify middle C as `60`, `"C4"` or `middy::notes::C4`.
+If your keyboard calls middle C C3, use a `NoteNamer` to read and display its names.
+
+```rust
+use middy::{Note, NoteNamer};
+
+let keyboard = NoteNamer::new(3, true, false)?;
+let note = keyboard.parse("Db3")?;
+assert_eq!(note, Note::new(61)?);
+assert_eq!(note.name(), "Db3");
+assert_eq!(note.to_string(), "C♯4");
+assert_eq!(keyboard.name(&note), "Db3");
+# Ok::<(), middy::messages::ValueError>(())
+```
 
 ## Play in beats
 
@@ -30,11 +42,11 @@ Each note in this sequence lasts one
 beat. At 120 beats per minute the three notes take a second and a half.
 
 ```rust,no_run
-use middy::{Beats, NoteOnOff, Output};
+use middy::{notes, Beats, NoteOnOff, Output};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut out = Output::new().with_bpm(120)?;
-    for key in [60, 62, 64] {
+    for key in [notes::C4, notes::D4, notes::E4] {
         out.send(NoteOnOff::new(Beats::from(1), key)?)?;
     }
     out.close()?;

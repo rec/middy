@@ -78,8 +78,8 @@ impl VelocityState {
                 self.reset();
                 return None;
             }
-            NoteOn(v) => (v.channel()?, v.note(), v.velocity(), true),
-            NoteOff(v) => (v.channel()?, v.note(), v.velocity(), false),
+            NoteOn(v) => (v.channel()?, v.note().number(), v.velocity(), true),
+            NoteOff(v) => (v.channel()?, v.note().number(), v.velocity(), false),
             _ => return None,
         };
         let prefix = self.prefix[usize::from(channel - 1)].take();

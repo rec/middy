@@ -1,0 +1,377 @@
+use crate::messages::ValueError;
+use std::{
+    cmp::Ordering,
+    fmt,
+    hash::{Hash, Hasher},
+    str::FromStr,
+    sync::{Arc, LazyLock},
+};
+
+/// A MIDI pitch with its written spelling. Equality, ordering and hashing use the number.
+#[derive(Clone, Debug)]
+pub struct Note(Pitch);
+
+// Keep decoded notes allocation-free and share authored names across message copies.
+#[derive(Clone, Debug)]
+enum Pitch {
+    Number(u8),
+    Literal(&'static (u8, &'static str)),
+    Written(Arc<(u8, String)>),
+}
+
+/// Spelling preferences for generated names. Only middle C affects parsing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct NoteNamer {
+    middle_c: i64,
+    flats: bool,
+    unicode: bool,
+}
+
+/// The default uses Unicode sharps and C4 for MIDI note 60.
+pub const NAMER: NoteNamer = NoteNamer {
+    middle_c: 4,
+    flats: false,
+    unicode: true,
+};
+
+impl Default for NoteNamer {
+    fn default() -> Self {
+        NAMER
+    }
+}
+
+impl NoteNamer {
+    pub fn new(middle_c: i64, flats: bool, unicode: bool) -> Result<Self, ValueError> {
+        if !(3..=5).contains(&middle_c) {
+            return Err(ValueError("middle_c must be 3, 4 or 5".into()));
+        }
+        Ok(Self {
+            middle_c,
+            flats,
+            unicode,
+        })
+    }
+
+    pub fn middle_c(&self) -> i64 {
+        self.middle_c
+    }
+
+    pub fn flats(&self) -> bool {
+        self.flats
+    }
+    pub fn unicode(&self) -> bool {
+        self.unicode
+    }
+
+    /// Format the pitch independently of its original spelling.
+    pub fn name(&self, note: &Note) -> String {
+        self.format(note.number())
+    }
+
+    fn format(&self, number: u8) -> String {
+        let scale = if self.flats {
+            "CDDEEFGGAABB"
+        } else {
+            "CCDDEFFGGAAB"
+        };
+        let letter = scale.as_bytes()[usize::from(number % 12)] as char;
+        let delta = i64::from(number % 12) - natural(letter).unwrap();
+        format!(
+            "{letter}{}{}",
+            signs(delta, self.unicode),
+            i64::from(number / 12) + self.middle_c - 5
+        )
+    }
+
+    /// Parse a letter, optional accidentals of one sign and a written octave.
+    pub fn parse(&self, name: &str) -> Result<Note, ValueError> {
+        let invalid = || ValueError("expected a note name such as C4, C♯4 or Db4".into());
+        let mut chars = name.chars();
+        let letter = chars.next().ok_or_else(invalid)?.to_ascii_uppercase();
+        let base = natural(letter).ok_or_else(invalid)?;
+        let mut delta: i64 = 0;
+        let mut spelling = letter.to_string();
+        while let Some(c) = chars.as_str().chars().next() {
+            let Some(step) = accidental(c) else { break };
+            if delta != 0 && delta.signum() != step.signum() {
+                return Err(invalid());
+            }
+            delta += step;
+            spelling.push(if c == 's' { '♯' } else { c });
+            chars.next();
+        }
+        let suffix = chars.as_str();
+        let digits = suffix.strip_prefix(['-', '_']).unwrap_or(suffix);
+        if !digits.bytes().all(|c| c.is_ascii_digit()) {
+            return Err(invalid());
+        }
+        let mut octave = digits.parse::<i32>().map_err(|_| invalid())?;
+        if digits.len() != suffix.len() {
+            octave = -octave;
+        }
+        let number = 60 + (i64::from(octave) - self.middle_c) * 12 + base + delta;
+        spelling.push_str(&octave.to_string());
+        Ok(Note::written(checked(number)?, spelling))
+    }
+}
+
+impl Note {
+    pub fn new(value: impl IntoNote) -> Result<Self, ValueError> {
+        value.into_note()
+    }
+
+    pub(super) const fn literal(value: &'static (u8, &'static str)) -> Self {
+        Self(Pitch::Literal(value))
+    }
+
+    pub(crate) fn from_number(number: u8) -> Self {
+        Self(Pitch::Number(number))
+    }
+
+    fn written(number: u8, name: String) -> Self {
+        Self(Pitch::Written(Arc::new((number, name))))
+    }
+
+    pub fn number(&self) -> u8 {
+        match &self.0 {
+            Pitch::Number(n) => *n,
+            Pitch::Literal(pair) => pair.0,
+            Pitch::Written(pair) => pair.0,
+        }
+    }
+    /// The original spelling. Display uses the default namer instead.
+    pub fn name(&self) -> &str {
+        static NAMES: LazyLock<[String; 128]> =
+            LazyLock::new(|| std::array::from_fn(|i| NAMER.format(i as u8)));
+        match &self.0 {
+            Pitch::Number(n) => &NAMES[usize::from(*n)],
+            Pitch::Literal(pair) => pair.1,
+            Pitch::Written(pair) => &pair.1,
+        }
+    }
+    pub fn letter(&self) -> char {
+        self.name().as_bytes()[0] as char
+    }
+    pub fn accidental(&self) -> i64 {
+        self.name()[1..].chars().map_while(accidental).sum()
+    }
+    pub fn pitch_class(&self) -> u8 {
+        self.number() % 12
+    }
+    /// Written octave, so B♯3 has octave 3 even though it sounds like C4.
+    pub fn octave(&self) -> i32 {
+        self.name()[1..]
+            .trim_start_matches(|c| accidental(c).is_some())
+            .parse()
+            .unwrap()
+    }
+
+    /// Octave convention used to interpret this spelling.
+    pub fn middle_c(&self) -> i64 {
+        i64::from(self.octave())
+            + (60 + natural(self.letter()).unwrap() + self.accidental() - i64::from(self.number()))
+                / 12
+    }
+
+    pub fn transpose(&self, semitones: i64) -> Result<Self, ValueError> {
+        if semitones == 0 {
+            return Ok(self.clone());
+        }
+        Self::new(i64::from(self.number()).saturating_add(semitones))
+    }
+
+    pub fn distance(&self, other: &Self) -> i16 {
+        i16::from(self.number()) - i16::from(other.number())
+    }
+
+    fn respell(&self, flats: bool) -> Self {
+        let namer = NoteNamer {
+            middle_c: self.middle_c(),
+            flats,
+            unicode: !self.name().is_ascii(),
+        };
+        Self::written(self.number(), namer.name(self))
+    }
+    pub fn as_sharp(&self) -> Self {
+        self.respell(false)
+    }
+    pub fn as_flat(&self) -> Self {
+        self.respell(true)
+    }
+    fn with_signs(&self, unicode: bool) -> Self {
+        Self::written(
+            self.number(),
+            format!(
+                "{}{}{}",
+                self.letter(),
+                signs(self.accidental(), unicode),
+                self.octave()
+            ),
+        )
+    }
+    pub fn ascii(&self) -> Self {
+        self.with_signs(false)
+    }
+    pub fn unicode(&self) -> Self {
+        self.with_signs(true)
+    }
+    /// Spell this pitch with the requested letter and the fewest accidentals.
+    pub fn spell(&self, letter: char) -> Result<Self, ValueError> {
+        let letter = letter.to_ascii_uppercase();
+        let base =
+            natural(letter).ok_or_else(|| ValueError("expected a letter A through G".into()))?;
+        let offset = i64::from(self.number()) - base;
+        let delta = (offset + 5).rem_euclid(12) - 5;
+        let octave = (offset - delta) / 12 + self.middle_c() - 5;
+        let unicode = !self.name().is_ascii() || self.accidental() == 0;
+        Ok(Self::written(
+            self.number(),
+            format!("{letter}{}{octave}", signs(delta, unicode)),
+        ))
+    }
+}
+
+impl PartialEq for Note {
+    fn eq(&self, other: &Self) -> bool {
+        self.number() == other.number()
+    }
+}
+impl Eq for Note {}
+impl PartialEq<u8> for Note {
+    fn eq(&self, other: &u8) -> bool {
+        self.number() == *other
+    }
+}
+impl PartialEq<Note> for u8 {
+    fn eq(&self, other: &Note) -> bool {
+        *self == other.number()
+    }
+}
+impl PartialOrd<u8> for Note {
+    fn partial_cmp(&self, other: &u8) -> Option<Ordering> {
+        self.number().partial_cmp(other)
+    }
+}
+impl PartialOrd<Note> for u8 {
+    fn partial_cmp(&self, other: &Note) -> Option<Ordering> {
+        self.partial_cmp(&other.number())
+    }
+}
+impl Ord for Note {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.number().cmp(&other.number())
+    }
+}
+impl PartialOrd for Note {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+impl Hash for Note {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.number().hash(state)
+    }
+}
+impl fmt::Display for Note {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&NAMER.name(self))
+    }
+}
+impl FromStr for Note {
+    type Err = ValueError;
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        NAMER.parse(s)
+    }
+}
+impl TryFrom<&str> for Note {
+    type Error = ValueError;
+    fn try_from(s: &str) -> Result<Self, Self::Error> {
+        s.parse()
+    }
+}
+impl From<&Note> for Note {
+    fn from(n: &Note) -> Self {
+        n.clone()
+    }
+}
+impl From<Note> for u8 {
+    fn from(n: Note) -> Self {
+        n.number()
+    }
+}
+
+/// Values accepted by constructors that take a MIDI pitch.
+pub trait IntoNote {
+    fn into_note(self) -> Result<Note, ValueError>;
+}
+impl<T: TryInto<Note, Error: Into<ValueError>>> IntoNote for T {
+    fn into_note(self) -> Result<Note, ValueError> {
+        self.try_into().map_err(Into::into)
+    }
+}
+impl From<std::convert::Infallible> for ValueError {
+    fn from(value: std::convert::Infallible) -> Self {
+        match value {}
+    }
+}
+impl TryFrom<String> for Note {
+    type Error = ValueError;
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        value.parse()
+    }
+}
+impl TryFrom<&String> for Note {
+    type Error = ValueError;
+    fn try_from(value: &String) -> Result<Self, Self::Error> {
+        value.parse()
+    }
+}
+macro_rules! numbers {
+    ($($t:ty),*) => {$(
+        impl TryFrom<$t> for Note {
+            type Error=ValueError;
+            fn try_from(n:$t)->Result<Self,ValueError>{ Ok(Self::from_number(checked(i64::from(n))?)) }
+        }
+    )*}
+}
+numbers!(i64, i32, u8);
+
+fn checked(n: i64) -> Result<u8, ValueError> {
+    if !(0..=127).contains(&n) {
+        return Err(ValueError("note must be in 0..=127".into()));
+    }
+    Ok(n as u8)
+}
+fn natural(c: char) -> Option<i64> {
+    Some(match c {
+        'C' => 0,
+        'D' => 2,
+        'E' => 4,
+        'F' => 5,
+        'G' => 7,
+        'A' => 9,
+        'B' => 11,
+        _ => return None,
+    })
+}
+fn accidental(c: char) -> Option<i64> {
+    Some(match c {
+        '#' | '♯' | 's' => 1,
+        'b' | '♭' => -1,
+        '𝄪' => 2,
+        '𝄫' => -2,
+        _ => return None,
+    })
+}
+fn signs(delta: i64, unicode: bool) -> String {
+    let (single, double) = if delta < 0 {
+        ("♭", "𝄫")
+    } else {
+        ("♯", "𝄪")
+    };
+    let count = delta.unsigned_abs() as usize;
+    if !unicode {
+        return (if delta < 0 { "b" } else { "#" }).repeat(count);
+    }
+    double.repeat(count / 2) + if count % 2 == 1 { single } else { "" }
+}

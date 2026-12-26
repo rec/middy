@@ -80,7 +80,7 @@ pub fn to_midi2(message: &AnyMessage, group: i64) -> Result<Translation<AnyMessa
     let g = Some(group as u8);
     let value = match message {
         AnyMessage::NoteOn(v) if v.velocity() == 0 => AnyMessage::NoteOff(
-            crate::messages::NoteOff::new_midi2(v.note().into())
+            crate::messages::NoteOff::new_midi2(v.note())
                 .and_then(|m| m.with_group(group))
                 .and_then(|m| m.with_channel(v.resolved_channel()?.into()))
                 .and_then(|m| m.with_velocity(32768))
@@ -88,7 +88,7 @@ pub fn to_midi2(message: &AnyMessage, group: i64) -> Result<Translation<AnyMessa
                 .and_then(|m| m.with_attribute_data(0))?,
         ),
         AnyMessage::NoteOn(v) => AnyMessage::NoteOn(
-            crate::messages::NoteOn::new_midi2(v.note().into())
+            crate::messages::NoteOn::new_midi2(v.note())
                 .and_then(|m| m.with_group(group))
                 .and_then(|m| m.with_channel(v.resolved_channel()?.into()))
                 .and_then(|m| m.with_velocity(up(v.velocity().into(), 7, 16).into()))
@@ -96,7 +96,7 @@ pub fn to_midi2(message: &AnyMessage, group: i64) -> Result<Translation<AnyMessa
                 .and_then(|m| m.with_attribute_data(0))?,
         ),
         AnyMessage::NoteOff(v) => AnyMessage::NoteOff(
-            crate::messages::NoteOff::new_midi2(v.note().into())
+            crate::messages::NoteOff::new_midi2(v.note())
                 .and_then(|m| m.with_group(group))
                 .and_then(|m| m.with_channel(v.resolved_channel()?.into()))
                 .and_then(|m| m.with_velocity(up(v.velocity().into(), 7, 16).into()))
@@ -104,7 +104,7 @@ pub fn to_midi2(message: &AnyMessage, group: i64) -> Result<Translation<AnyMessa
                 .and_then(|m| m.with_attribute_data(0))?,
         ),
         AnyMessage::PolyPressure(v) => AnyMessage::PolyPressure(
-            crate::messages::PolyPressure::new_midi2(v.note().into())
+            crate::messages::PolyPressure::new_midi2(v.note())
                 .and_then(|m| m.with_group(group))
                 .and_then(|m| m.with_channel(v.resolved_channel()?.into()))
                 .and_then(|m| m.with_pressure(up(v.pressure(), 7, 32).into()))?,
@@ -252,7 +252,7 @@ pub fn to_midi1(
                 velocity
             };
             vec![AnyMessage::NoteOn(
-                m::NoteOn::new(v.note().into())
+                m::NoteOn::new(v.note())
                     .and_then(|m| m.with_velocity(velocity))
                     .and_then(|m| m.with_channel(v.resolved_channel()?.into()))?,
             )]
@@ -268,13 +268,13 @@ pub fn to_midi1(
                 ));
             }
             vec![AnyMessage::NoteOff(
-                m::NoteOff::new(v.note().into())
+                m::NoteOff::new(v.note())
                     .and_then(|m| m.with_velocity(scale(v.velocity().into(), 16, 7)))
                     .and_then(|m| m.with_channel(v.resolved_channel()?.into()))?,
             )]
         }
         PolyPressure(v) => vec![AnyMessage::PolyPressure(
-            m::PolyPressure::new(v.note().into())
+            m::PolyPressure::new(v.note())
                 .and_then(|m| m.with_pressure(scale(v.pressure(), 32, 7)))
                 .and_then(|m| m.with_channel(v.resolved_channel()?.into()))?,
         )],

@@ -327,14 +327,15 @@ def test_full_notes_delegate_midi_validation_and_keep_authored_duration() -> Non
     note = messages.NoteOnOff("500 ms", 60)
     assert (note.duration, note.note, note.velocity, note.channel) == (
         "500 ms",
-        60,
+        middy.Note(60),
         90,
         None,
     )
     assert messages.Rest("1 beat").duration == "1 beat"
     expressive = messages.NoteOnOff(2, 64, start="20 ms").bend(at=1, semitones=2)
     assert repr(expressive) == (
-        "NoteOnOff(duration=2, note=64, velocity=90, channel=None, start='20 ms')"
+        "NoteOnOff(duration=2, note=Note('E4'), velocity=90,"
+        " channel=None, start='20 ms')"
         ".bend(at=1, semitones=2.0)"
     )
     for duration in [-1, float("inf"), float("nan"), True, "1 Hz", "-1 beat"]:
