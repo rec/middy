@@ -61,7 +61,10 @@ fn full_keyboard_builders_preserve_order_and_split_at_127_keys() {
             panic!("expected bulk dump");
         };
         for note in &notes {
-            assert_eq!(dump.table().values()[note.note() as usize], note.pitch());
+            assert_eq!(
+                dump.table().values()[note.note().number() as usize],
+                note.pitch()
+            );
         }
         for realtime in [true, false] {
             if bank.is_none() && !realtime {

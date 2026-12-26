@@ -594,11 +594,16 @@ impl Tracker {
                 native: None,
             }))
     }
-    pub fn note_state(&self, scope: Scope, channel: u8, note: u8) -> io::Result<Option<NoteState>> {
+    pub fn note_state(
+        &self,
+        scope: Scope,
+        channel: u8,
+        note: impl crate::notes::IntoNote,
+    ) -> io::Result<Option<NoteState>> {
         validate(scope, channel)?;
-        if note > 127 {
-            return Err(invalid(0, "note must be 0..127"));
-        }
+        let note = crate::Note::new(note)
+            .map_err(|e| invalid(0, e.to_string()))?
+            .number();
         Ok(self
             .snapshot
             .notes
@@ -924,12 +929,12 @@ impl Tracker {
         }
         if self.effective(Category::Notes) == Retention::Full {
             let note = match message {
-                AnyMessage::NoteOn(v) => Some(v.note()),
-                AnyMessage::NoteOff(v) => Some(v.note()),
-                AnyMessage::PolyPressure(v) => Some(v.note()),
-                AnyMessage::PerNotePitchBend(v) => Some(v.note()),
-                AnyMessage::PerNoteController(v) => Some(v.note()),
-                AnyMessage::PerNoteManagement(v) => Some(v.note()),
+                AnyMessage::NoteOn(v) => Some(v.note().number()),
+                AnyMessage::NoteOff(v) => Some(v.note().number()),
+                AnyMessage::PolyPressure(v) => Some(v.note().number()),
+                AnyMessage::PerNotePitchBend(v) => Some(v.note().number()),
+                AnyMessage::PerNoteController(v) => Some(v.note().number()),
+                AnyMessage::PerNoteManagement(v) => Some(v.note().number()),
                 _ => None,
             };
             if let Some(note) = note {
@@ -1096,7 +1101,7 @@ impl Tracker {
             NoteChange(v) => {
                 for change in v.changes() {
                     if change.pitch() != tuning::TuningValue::NoChange {
-                        state.notes.insert(change.note(), change.pitch());
+                        state.notes.insert(change.note().number(), change.pitch());
                     }
                 }
             }

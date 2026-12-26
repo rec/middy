@@ -1408,7 +1408,7 @@ def test_following_callback_delivers_every_message_in_an_admitted_packet(
 
     def callback(item: events.InputItem) -> None:
         if isinstance(item, messages.NoteOn):
-            incoming.put(item.note)
+            incoming.put(item.note.number)
             assert release.wait(3)
 
     with midi.Input(subprocess=True, event_limit=1).open(callback):

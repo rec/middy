@@ -15,6 +15,7 @@
 //! # Ok::<(), ValueError>(())
 //! ```
 
+use crate::notes::{IntoNote, Note};
 #[doc(hidden)]
 pub use crate::sequence::{schedule_notes, ResolvedNote};
 pub use crate::sequence::{Beats, Chord, NoteDuration, NoteOnOff, Rest};
@@ -124,7 +125,9 @@ pub trait Message: fmt::Debug {
 macro_rules! transpose_methods {
     (@inherent; note $(, $rest:ident)*) => {
         pub fn transpose(mut self, semitones: i64) -> Self {
-            self.note = i64::from(self.note).saturating_add(semitones).clamp(0, 127) as u8;
+            if semitones != 0 {
+                self.note = crate::Note::from_number(i64::from(self.note.number()).saturating_add(semitones).clamp(0, 127) as u8);
+            }
             self
         }
     };
@@ -329,21 +332,33 @@ enum ChannelFormat {
     Midi2 { group: u8 },
 }
 
+macro_rules! argument {
+    (note) => { impl IntoNote };
+    ($field:ident) => { i64 };
+}
+macro_rules! checked_field {
+    (note, $ty:ty, $value:expr, $lo:expr, $hi:expr) => {
+        Note::new($value)?
+    };
+    ($field:ident, $ty:ty, $value:expr, $lo:expr, $hi:expr) => {
+        bounded($value, stringify!($field), $lo, $hi)? as $ty
+    };
+}
 macro_rules! channel_values {
     ($($name:ident($($arg:ident),*) {
         $($field:ident: $ty:ty => $setter:ident = ($low1:expr, $high1:expr, $low2:expr, $high2:expr) => ($initial1:expr, $initial2:expr)),*
     } { $($extra:ident: $ety:ty => $esetter:ident = $max:expr),* };)*) => {$(
         #[derive(Clone, Debug)]
-        pub struct $name { metadata: Option<std::sync::Arc<Metadata>>, format: ChannelFormat, channel: Option<u8>, $($field: $ty,)* $($extra: Option<$ety>,)* }
+        pub struct $name { metadata: Option<std::sync::Arc<Metadata>>, format: ChannelFormat, channel: Option<std::num::NonZeroU8>, $($field: $ty,)* $($extra: $ety,)* }
         value_metadata!($name { format, channel, $($field,)* $($extra,)* });
         impl $name {
-            pub fn new($($arg: i64),*) -> Result<Self, ValueError> {
+            pub fn new($($arg: impl IntoNote),*) -> Result<Self, ValueError> {
                 Ok(Self { metadata: None, format: ChannelFormat::Midi1 { group: None }, channel: None,
-                    $($field: bounded($initial1, stringify!($field), $low1, $high1)? as $ty,)* $($extra: None,)* })
+                    $($field: checked_field!($field,$ty,$initial1,$low1,$high1),)* $($extra: 0,)* })
             }
-            pub fn new_midi2($($arg: i64),*) -> Result<Self, ValueError> {
+            pub fn new_midi2($($arg: impl IntoNote),*) -> Result<Self, ValueError> {
                 Ok(Self { metadata: None, format: ChannelFormat::Midi2 { group: 1 }, channel: None,
-                    $($field: bounded($initial2, stringify!($field), $low2, $high2)? as $ty,)* $($extra: Some(0),)* })
+                    $($field: checked_field!($field,$ty,$initial2,$low2,$high2),)* $($extra: 0,)* })
             }
             pub fn version(&self) -> u8 { match self.format { ChannelFormat::Midi1 { .. } => 1, ChannelFormat::Midi2 { .. } => 2 } }
             pub fn group(&self) -> Option<u8> { match self.format { ChannelFormat::Midi1 { group } => group, ChannelFormat::Midi2 { group } => Some(group) } }
@@ -355,28 +370,27 @@ macro_rules! channel_values {
                 if self.version() != 1 { return Err(ValueError("MIDI 2 requires a group".into())); }
                 self.format = ChannelFormat::Midi1 { group: None }; Ok(self)
             }
-            pub fn channel(&self) -> Option<u8> { self.channel }
+            pub fn channel(&self) -> Option<u8> { self.channel.map(std::num::NonZeroU8::get) }
             pub fn with_channel(mut self, channel: i64) -> Result<Self, ValueError> {
-                self.channel = Some(bounded(channel, "channel", 1, 16)? as u8); Ok(self)
+                self.channel = std::num::NonZeroU8::new(bounded(channel, "channel", 1, 16)? as u8); Ok(self)
             }
             pub fn without_channel(mut self) -> Self { self.channel = None; self }
             pub(crate) fn resolved_channel(&self) -> Result<u8, ValueError> {
-                self.channel.ok_or_else(|| ValueError("message channel is unassigned".into()))
+                self.channel().ok_or_else(|| ValueError("message channel is unassigned".into()))
             }
             pub(crate) fn midi1_channel(&self) -> Result<u8, ValueError> {
                 if self.version() != 1 { return Err(ValueError("MIDI 2 requires UMP encoding; convert explicitly for MIDI 1".into())); }
                 require_ungrouped(self.group())?;
                 self.resolved_channel()
             }
-            $(pub fn $field(&self) -> $ty { self.$field }
-            pub fn $setter(mut self, value: i64) -> Result<Self, ValueError> {
-                let (lo, hi) = if self.version() == 1 { ($low1, $high1) } else { ($low2, $high2) };
-                self.$field = bounded(value, stringify!($field), lo, hi)? as $ty; Ok(self)
+            $(pub fn $field(&self) -> $ty { self.$field.clone() }
+            pub fn $setter(mut self, value: argument!($field)) -> Result<Self, ValueError> {
+                self.$field = checked_field!($field,$ty,value,if self.version()==1 {$low1} else {$low2},if self.version()==1 {$high1} else {$high2}); Ok(self)
             })*
-            $(pub fn $extra(&self) -> Option<$ety> { self.$extra }
+            $(pub fn $extra(&self) -> Option<$ety> { (self.version() == 2).then_some(self.$extra) }
             pub fn $esetter(mut self, value: i64) -> Result<Self, ValueError> {
                 if self.version() != 2 { return Err(ValueError(concat!(stringify!($extra), " requires MIDI 2").into())); }
-                self.$extra = Some(bounded(value, stringify!($extra), 0, $max)? as $ety);
+                self.$extra = bounded(value, stringify!($extra), 0, $max)? as $ety;
                 validate_channel_extra!($name, self)?; Ok(self)
             })*
         }
@@ -384,10 +398,10 @@ macro_rules! channel_values {
 }
 macro_rules! validate_channel_extra {
     (NoteOn, $v:expr) => {
-        validate_note_attributes($v.attribute_type.unwrap(), $v.attribute_data.unwrap())
+        validate_note_attributes($v.attribute_type, $v.attribute_data)
     };
     (NoteOff, $v:expr) => {
-        validate_note_attributes($v.attribute_type.unwrap(), $v.attribute_data.unwrap())
+        validate_note_attributes($v.attribute_type, $v.attribute_data)
     };
 }
 fn validate_note_attributes(kind: u8, data: u16) -> Result<(), ValueError> {
@@ -401,15 +415,15 @@ fn validate_note_attributes(kind: u8, data: u16) -> Result<(), ValueError> {
 }
 channel_values! {
     NoteOn(note) {
-        note: u8 => with_note = (0,127,0,127) => (note,note),
+        note: Note => with_note = (0,127,0,127) => (note,note),
         velocity: u16 => with_velocity = (0,127,0,65535) => (90, crate::translation::scale_up(90,7,16)? as i64)
     } { attribute_type: u8 => with_attribute_type = 3, attribute_data: u16 => with_attribute_data = 65535 };
     NoteOff(note) {
-        note: u8 => with_note = (0,127,0,127) => (note,note),
+        note: Note => with_note = (0,127,0,127) => (note,note),
         velocity: u16 => with_velocity = (0,127,0,65535) => (0,0)
     } { attribute_type: u8 => with_attribute_type = 3, attribute_data: u16 => with_attribute_data = 65535 };
     PolyPressure(note) {
-        note: u8 => with_note = (0,127,0,127) => (note,note),
+        note: Note => with_note = (0,127,0,127) => (note,note),
         pressure: u32 => with_pressure = (0,127,0,4294967295) => (0,0)
     } {};
     ChannelPressure() { pressure: u32 => with_pressure = (0,127,0,4294967295) => (0,0) } {};
@@ -1210,7 +1224,7 @@ mod tests {
             .and_then(|m| m.with_channel(1))
             .unwrap();
         assert_eq!(
-            (first.channel(), first.note(), first.velocity()),
+            (first.channel(), first.note().number(), first.velocity()),
             (Some(1), 0, 0)
         );
         let last = NoteOn::new(127)
@@ -1218,7 +1232,7 @@ mod tests {
             .and_then(|m| m.with_channel(16))
             .unwrap();
         assert_eq!(
-            (last.channel(), last.note(), last.velocity()),
+            (last.channel(), last.note().number(), last.velocity()),
             (Some(16), 127, 127)
         );
         for (channel, note, velocity, expected) in [

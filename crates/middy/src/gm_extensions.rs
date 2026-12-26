@@ -75,14 +75,14 @@ pub struct KeyBasedControl {
     metadata: Option<std::sync::Arc<crate::messages::Metadata>>,
     device_id: u8,
     channel: u8,
-    note: u8,
+    note: crate::Note,
     entries: Vec<(u8, u8)>,
 }
 impl KeyBasedControl {
     pub fn new(
         device_id: i64,
         channel: i64,
-        note: i64,
+        note: impl crate::notes::IntoNote,
         entries: Vec<(i64, i64)>,
         max_entries: usize,
     ) -> Result<Self, ValueError> {
@@ -99,7 +99,7 @@ impl KeyBasedControl {
             metadata: None,
             device_id: bounded(device_id, 0, 127)?,
             channel: bounded(channel, 1, 16)?,
-            note: bounded(note, 0, 127)?,
+            note: crate::Note::new(note)?,
             entries,
         })
     }
@@ -109,8 +109,8 @@ impl KeyBasedControl {
     pub fn channel(&self) -> u8 {
         self.channel
     }
-    pub fn note(&self) -> u8 {
-        self.note
+    pub fn note(&self) -> crate::Note {
+        self.note.clone()
     }
     pub fn entries(&self) -> &[(u8, u8)] {
         &self.entries
@@ -124,7 +124,15 @@ crate::messages::value_metadata!(KeyBasedControl {
 });
 impl PrimitiveMessage for KeyBasedControl {
     fn encode(&self) -> Result<Vec<u8>, crate::messages::ValueError> {
-        let mut b = vec![240, 127, self.device_id, 10, 1, self.channel - 1, self.note];
+        let mut b = vec![
+            240,
+            127,
+            self.device_id,
+            10,
+            1,
+            self.channel - 1,
+            self.note.number(),
+        ];
         append_pairs(&mut b, &self.entries);
         b.push(247);
         Ok(b)
@@ -290,7 +298,7 @@ pub(super) fn decode(
                 KeyBasedControl::new(
                     id,
                     i64::from(d[4]) + 1,
-                    d[5].into(),
+                    d[5],
                     read_pairs(&d[6..], max_entries)?,
                     max_entries,
                 )?,

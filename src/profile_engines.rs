@@ -111,7 +111,7 @@ frozen!(KeyBasedControl;device_id,channel,note,entries;{
             value: gm_model::KeyBasedControl::new(
                 int(device_id)?,
                 int(channel)?,
-                int(note)?,
+                crate::notes::note_value(note)?,
                 pairs(entries, max_entries)?,
                 max_entries,
             )
@@ -128,8 +128,8 @@ frozen!(KeyBasedControl;device_id,channel,note,entries;{
         self.value.channel()
     }
     #[getter]
-    fn note(&self) -> u8 {
-        self.value.note()
+    fn note(&self,py:Python<'_>)->PyResult<Py<crate::notes::Note>> {
+        crate::notes::intern(py,self.value.note())
     }
     #[getter]
     fn entries<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
@@ -317,8 +317,8 @@ frozen!(Voice;id,channel,note,velocity;{
         self.value.channel()
     }
     #[getter]
-    fn note(&self) -> u8 {
-        self.value.note()
+    fn note(&self,py:Python<'_>)->PyResult<Py<crate::notes::Note>> {
+        crate::notes::intern(py,self.value.note())
     }
     #[getter]
     fn velocity(&self) -> u8 {
@@ -354,7 +354,7 @@ impl Allocator {
         Ok(Voice {
             value: self
                 .value
-                .allocate(int(note)?, int(velocity)?)
+                .allocate(crate::notes::note_value(note)?, int(velocity)?)
                 .map_err(value_error)?,
         })
     }

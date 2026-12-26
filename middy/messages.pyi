@@ -4,6 +4,7 @@ from enum import Enum
 from typing import Literal, Self
 
 from . import controls, events
+from .notes import Note
 
 class ControllerFamily(Enum):
     Registered = ...
@@ -14,7 +15,7 @@ class NoteOnOff:
     def __init__(
         self,
         duration: int | float | str,
-        note: int,
+        note: int | str | Note,
         velocity: int = 90,
         channel: int | None = None,
         *,
@@ -25,7 +26,7 @@ class NoteOnOff:
     @property
     def start(self) -> int | float | str: ...
     @property
-    def note(self) -> int: ...
+    def note(self) -> Note: ...
     @property
     def velocity(self) -> int: ...
     @property
@@ -71,7 +72,7 @@ class Message:
 class NoteOn(Message):
     def __init__(
         self,
-        note: int,
+        note: int | str | Note,
         velocity: int | None = None,
         channel: int | None = None,
         *,
@@ -92,14 +93,14 @@ class NoteOn(Message):
     @property
     def channel(self) -> int | None: ...
     @property
-    def note(self) -> int: ...
+    def note(self) -> Note: ...
     @property
     def velocity(self) -> int: ...
     def replace(
         self,
         *,
         channel: int | None = ...,
-        note: int = ...,
+        note: int | str | Note = ...,
         velocity: int = ...,
         version: Literal[1, 2] = ...,
         group: int | None = ...,
@@ -133,7 +134,7 @@ class SysEx(Message):
 class NoteOff(Message):
     def __init__(
         self,
-        note: int,
+        note: int | str | Note,
         velocity: int | None = None,
         channel: int | None = None,
         *,
@@ -154,14 +155,14 @@ class NoteOff(Message):
     @property
     def channel(self) -> int | None: ...
     @property
-    def note(self) -> int: ...
+    def note(self) -> Note: ...
     @property
     def velocity(self) -> int: ...
     def replace(
         self,
         *,
         channel: int | None = ...,
-        note: int = ...,
+        note: int | str | Note = ...,
         velocity: int = ...,
         version: Literal[1, 2] = ...,
         group: int | None = ...,
@@ -176,7 +177,7 @@ class NoteOff(Message):
 class PolyPressure(Message):
     def __init__(
         self,
-        note: int,
+        note: int | str | Note,
         pressure: int | None = None,
         channel: int | None = None,
         *,
@@ -190,14 +191,14 @@ class PolyPressure(Message):
     @property
     def channel(self) -> int | None: ...
     @property
-    def note(self) -> int: ...
+    def note(self) -> Note: ...
     @property
     def pressure(self) -> int: ...
     def replace(
         self,
         *,
         channel: int | None = ...,
-        note: int = ...,
+        note: int | str | Note = ...,
         pressure: int = ...,
         version: Literal[1, 2] = ...,
         group: int | None = ...,
@@ -577,7 +578,7 @@ class PerNoteController(Message):
         *,
         group: int,
         channel: int,
-        note: int,
+        note: int | str | Note,
         controller: int,
         value: int,
         family: ControllerFamily = ControllerFamily.Registered,
@@ -587,7 +588,7 @@ class PerNoteController(Message):
     @property
     def channel(self) -> int: ...
     @property
-    def note(self) -> int: ...
+    def note(self) -> Note: ...
     @property
     def controller(self) -> int: ...
     @property
@@ -599,13 +600,15 @@ class PerNoteController(Message):
 class PerNoteManagement(Message):
     @property
     def version(self) -> Literal[2]: ...
-    def __init__(self, *, group: int, channel: int, note: int, flags: int) -> None: ...
+    def __init__(
+        self, *, group: int, channel: int, note: int | str | Note, flags: int
+    ) -> None: ...
     @property
     def group(self) -> int: ...
     @property
     def channel(self) -> int: ...
     @property
-    def note(self) -> int: ...
+    def note(self) -> Note: ...
     @property
     def flags(self) -> int: ...
     def replace(self, **changes: object) -> PerNoteManagement: ...
@@ -667,13 +670,15 @@ class RelativeParameterController(Message):
 class PerNotePitchBend(Message):
     @property
     def version(self) -> Literal[2]: ...
-    def __init__(self, *, group: int, channel: int, note: int, value: int) -> None: ...
+    def __init__(
+        self, *, group: int, channel: int, note: int | str | Note, value: int
+    ) -> None: ...
     @property
     def group(self) -> int: ...
     @property
     def channel(self) -> int: ...
     @property
-    def note(self) -> int: ...
+    def note(self) -> Note: ...
     @property
     def value(self) -> int: ...
     def replace(self, **changes: object) -> PerNotePitchBend: ...

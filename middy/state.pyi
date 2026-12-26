@@ -4,6 +4,7 @@ from enum import Enum
 
 from . import controls, events, mpe, tuning
 from .mpe import ChannelState
+from .notes import Note
 from .timecode import TimecodeObservation
 
 class Retention(Enum):
@@ -214,7 +215,9 @@ class Tracker:
         self, scope: Scope, channel: int, controller: int
     ) -> ControllerState | None: ...
     def selection_state(self, scope: Scope, channel: int) -> SelectionState | None: ...
-    def note_state(self, scope: Scope, channel: int, note: int) -> NoteState | None: ...
+    def note_state(
+        self, scope: Scope, channel: int, note: int | str | Note
+    ) -> NoteState | None: ...
     def program_state(self, scope: Scope, channel: int) -> ProgramState | None: ...
     def performance_state(
         self, scope: Scope, channel: int

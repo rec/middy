@@ -1,4 +1,5 @@
 //! Frozen MTS values and pure request/reply tracking. No native MIDI setup.
+use crate::notes::{note_value, Note};
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
@@ -94,12 +95,12 @@ value_classes! {
         #[staticmethod]
         #[pyo3(signature = (*, note, cents))]
         fn from_cents(note: &Bound<'_, PyAny>, cents: &Bound<'_, PyAny>) -> PyResult<PitchConversion> {
-            Ok(PitchConversion { value: model::Pitch::from_cents(int(note)?, real(&crate::units::normalize(cents, "cent", "real")?)?)
+            Ok(PitchConversion { value: model::Pitch::from_cents(note_value(note)?, real(&crate::units::normalize(cents, "cent", "real")?)?)
                 .map_err(value_error)? })
         }
     };
     TuningTable { values: pitches => pitch_tuple: PyTuple } {};
-    NoteTuning { note: int => number: PyInt, pitch: pitch => pitch_object: PyAny } {};
+    NoteTuning { note: note_value => note_object: Note, pitch: pitch => pitch_object: PyAny } {};
     ScaleOffsets { resolution: int => number: PyInt, values: integers => integer_tuple: PyTuple } {
         #[staticmethod]
         #[pyo3(signature = (*, resolution, cents))]
@@ -851,4 +852,8 @@ impl Query {
         py.detach(|| self.value.write(&mut stream))
             .map_err(os_error)
     }
+}
+
+fn note_object(py: Python<'_>, value: middy::Note) -> PyResult<Bound<'_, PyAny>> {
+    Ok(crate::notes::intern(py, value)?.into_bound(py).into_any())
 }

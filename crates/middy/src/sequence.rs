@@ -91,7 +91,10 @@ pub struct NoteOnOff {
 }
 
 impl NoteOnOff {
-    pub fn new(duration: impl Into<NoteDuration>, note: i64) -> Result<Self, ValueError> {
+    pub fn new(
+        duration: impl Into<NoteDuration>,
+        note: impl crate::notes::IntoNote,
+    ) -> Result<Self, ValueError> {
         Ok(Self {
             duration: duration.into(),
             attack: NoteOn::new(note)?,
@@ -127,7 +130,7 @@ impl NoteOnOff {
         Ok(self)
     }
 
-    pub fn note(&self) -> u8 {
+    pub fn note(&self) -> crate::Note {
         self.attack.note()
     }
 
@@ -282,7 +285,7 @@ pub fn schedule_notes(
         let message = match action {
             Action::Attack if mpe => {
                 let voice =
-                    allocator.allocate(note.attack.note().into(), note.attack.velocity().into())?;
+                    allocator.allocate(note.attack.note(), note.attack.velocity().into())?;
                 members = members.max(voice.channel() - 1);
                 let attack = voice.note_on();
                 voices[i] = Some(voice);
@@ -296,7 +299,7 @@ pub fn schedule_notes(
                 AnyMessage::PitchBend(PitchBend::new()?.with_channel(voice.channel().into())?)
             }
             Action::Release => {
-                AnyMessage::NoteOff(NoteOff::new(note.attack.note().into())?.with_channel(channel)?)
+                AnyMessage::NoteOff(NoteOff::new(note.attack.note())?.with_channel(channel)?)
             }
             Action::Bend(value) => {
                 let voice = voices[i].as_ref().expect("bend is within note");

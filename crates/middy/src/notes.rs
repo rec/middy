@@ -1,64 +1,11 @@
-//! Bounded observations of note traffic, not a model of an instrument's voices.
+//! MIDI pitches, spellings and observations of note traffic.
+mod pitch;
 use crate::{
     events::{InputItemRef, Payload},
     messages::{self, Message},
 };
+pub use pitch::{IntoNote, Note, NoteNamer, NAMER};
 use std::collections::BTreeMap;
-
-fn middle_octave(middle_c: Option<i64>) -> Result<i64, messages::ValueError> {
-    match middle_c.unwrap_or(4) {
-        n @ 3..=5 => Ok(n),
-        _ => Err(messages::ValueError("middle_c must be 3, 4 or 5".into())),
-    }
-}
-
-/// Spell a MIDI note with sharps. None selects scientific pitch notation (C4 = 60).
-pub fn name(note: i64, middle_c: Option<i64>) -> Result<String, messages::ValueError> {
-    const NAMES: [&str; 12] = [
-        "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
-    ];
-    if !(0..=127).contains(&note) {
-        return Err(messages::ValueError("note must be in 0..=127".into()));
-    }
-    let octave = note / 12 + middle_octave(middle_c)? - 5;
-    Ok(format!("{}{octave}", NAMES[note as usize % 12]))
-}
-
-/// Parse a letter, optional sharp or flat and octave, e.g. C#4 or Db4.
-pub fn number(name: &str, middle_c: Option<i64>) -> Result<u8, messages::ValueError> {
-    let invalid = || messages::ValueError("expected a note name such as C4, C#4 or Db4".into());
-    let mut chars = name.chars();
-    let pitch = match chars.next().ok_or_else(invalid)?.to_ascii_uppercase() {
-        'C' => 0,
-        'D' => 2,
-        'E' => 4,
-        'F' => 5,
-        'G' => 7,
-        'A' => 9,
-        'B' => 11,
-        _ => return Err(invalid()),
-    };
-    let mut octave = chars.as_str();
-    let accidental = match chars.next() {
-        Some('#' | '♯') => {
-            octave = chars.as_str();
-            1
-        }
-        Some('b' | '♭') => {
-            octave = chars.as_str();
-            -1
-        }
-        _ => 0,
-    };
-    let octave = octave.parse::<i8>().map_err(|_| invalid())?;
-    let n = 60 + (i64::from(octave) - middle_octave(middle_c)?) * 12 + pitch + accidental;
-    if !(0..=127).contains(&n) {
-        return Err(messages::ValueError(
-            "note is outside MIDI range 0..=127".into(),
-        ));
-    }
-    Ok(n as u8)
-}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NoteState {
@@ -349,10 +296,10 @@ fn midi1(message: &messages::AnyMessage) -> Option<(u8, Action)> {
     use messages::AnyMessage::*;
     match message {
         NoteOn(v) if v.version() == 2 || v.velocity() != 0 => {
-            Some((v.channel()?, Action::On(v.note())))
+            Some((v.channel()?, Action::On(v.note().number())))
         }
-        NoteOn(v) => Some((v.channel()?, Action::Off(v.note()))),
-        NoteOff(v) => Some((v.channel()?, Action::Off(v.note()))),
+        NoteOn(v) => Some((v.channel()?, Action::Off(v.note().number()))),
+        NoteOff(v) => Some((v.channel()?, Action::Off(v.note().number()))),
         ControlChange(v) if selected_control(v.controller()) => {
             Some((v.channel()?, Action::Control(v.controller(), v.value())))
         }
@@ -363,3 +310,13 @@ fn midi1(message: &messages::AnyMessage) -> Option<(u8, Action)> {
 fn selected_control(controller: u8) -> bool {
     matches!(controller, 64 | 66 | 120 | 121 | 123..=127)
 }
+
+macro_rules! constant {
+    ($upper:ident, $lower:ident, $number:literal, $name:literal) => {
+        #[allow(non_upper_case_globals)]
+        pub const $upper: Note = Note::literal(&($number, $name));
+        #[allow(non_upper_case_globals)]
+        pub const $lower: Note = $upper;
+    };
+}
+include!("notes/constants.rs");

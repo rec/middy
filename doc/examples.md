@@ -7,7 +7,7 @@ A graded series of examples.
 ```python
 import middy as md
 
-md.Output().send(md.NoteOnOff('500 ms', 60))  # 0.5 also works
+md.Output().send(md.NoteOnOff('500 ms', 'C4'))  # 0.5 also works
 ```
 
 ## 2. Play a tune in 120 bpm
@@ -21,11 +21,11 @@ import middy as md
 o = md.Output()
 o.bpm = 120
 o.send(
-    md.NoteOnOff(duration='1 beat', note=60, velocity=90),  # 1 beat
-    md.NoteOnOff('1/2 beat', 62, 70),
-    md.NoteOnOff('1/2 beat', 64, 100),
+    md.NoteOnOff(duration='1 beat', note=md.notes.C4, velocity=90),  # 1 beat
+    md.NoteOnOff('1/2 beat', md.notes.D4, 70),
+    md.NoteOnOff('1/2 beat', md.notes.E4, 100),
     md.Rest('1 beat'),
-    md.NoteOnOff('2 beats', 64, 100),
+    md.NoteOnOff('2 beats', md.notes.E4, 100),
 )
 ```
 

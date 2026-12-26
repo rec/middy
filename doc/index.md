@@ -33,6 +33,36 @@ include stream and clock declarations, messages and gaps. Check the recording
 report before saving a take. The **playback report** tells you how many
 events the output sent and whether playback was cancelled.
 
+## Note names
+
+Use a MIDI number, a string or a `Note` wherever a message takes a note.
+For example, `md.NoteOn(61)`, `md.NoteOn('Db4')` and `md.NoteOn(md.notes.Cs4)`
+send the same pitch. In a constant, `s` means sharp and an underscore means
+a negative octave. `md.notes.C_1` is MIDI note 0.
+
+```python
+import middy as md
+
+note = md.NoteOn('Db4').note
+assert note.number == 61
+assert note.name == 'Db4'
+assert str(note) == 'C♯4'
+
+keyboard = md.NoteNamer(middle_c=3, flats=True, unicode=False)
+assert keyboard(note) == 'Db3'
+assert keyboard.parse('Db3') == note
+```
+
+`note.name` keeps the written spelling. MIDI carries only the number, so
+received notes use the default spelling. `str(note)` and `md.notes.namer(note)`
+use Unicode sharps and call middle C C4. A `NoteNamer` can use flats, ASCII
+accidentals and C3, C4 or C5 for middle C.
+
+Notes compare and hash by pitch. Subtract two notes to get their distance
+in semitones. Add or subtract an integer to transpose a note. Going outside
+the MIDI range raises `ValueError`. To change spelling while keeping the
+pitch, use `note.spell('B')`, `note.as_flat()` or `note.as_sharp()`.
+
 ## Choose a port
 
 To see which MIDI outputs Python can use, run

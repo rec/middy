@@ -128,14 +128,16 @@ def test_velocity_prefix_is_one_shot_per_channel_and_zero_note_on_ignores_it() -
 
 def test_mpe_allocator_never_steals_and_retains_released_sustained_voices() -> None:
     allocator = mpe.Allocator(zone=mpe.ZoneConfiguration(manager_channel=1, members=2))
-    a = allocator.allocate(note=60, velocity=100)
+    a = allocator.allocate(note="B#3", velocity=100)
     b = allocator.allocate(note=60, velocity=100)
     assert (a.channel, b.channel) == (2, 3)
     assert a.note_on == messages.NoteOn(channel=2, note=60, velocity=100)
+    assert a.note_on.note.name == "B#3"
     with pytest.raises(ValueError):
         allocator.allocate(note=64, velocity=100)
     assert allocator.set_sustain(enabled=True).controller == 64
-    assert allocator.release(voice_id=a.id, velocity=64).channel == 2
+    release = allocator.release(voice_id=a.id, velocity=64)
+    assert release.channel == 2 and release.note is a.note
     with pytest.raises(ValueError):
         allocator.allocate(note=64, velocity=100)
     allocator.set_sustain(enabled=False)

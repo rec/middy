@@ -81,6 +81,7 @@ from .midi import (
     TimestampMode,
     UmpPacket,
 )
+from .notes import Note, NoteNamer
 
 __all__ = [
     "ActiveSensing",
@@ -95,6 +96,8 @@ __all__ = [
     "Input",
     "Message",
     "MidiError",
+    "Note",
+    "NoteNamer",
     "NoteOff",
     "NoteOn",
     "NoteOnOff",

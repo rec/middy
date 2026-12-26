@@ -3,6 +3,7 @@
 from typing import Literal, overload
 
 from . import events, messages
+from .notes import Note
 
 class GmMode(messages.Message):
     def __init__(
@@ -68,7 +69,9 @@ def program(*, program: int, bank_lsb: int) -> Program | None: ...
 def find_programs(name: str) -> list[Program]: ...
 def drum_kits() -> list[DrumKit]: ...
 def find_drum_kits(name: str) -> list[DrumKit]: ...
-def percussion(*, note: int, program: int | None = None) -> Percussion | None: ...
+def percussion(
+    *, note: int | str | Note, program: int | None = None
+) -> Percussion | None: ...
 def decode(
     message: messages.SysEx, *, max_entries: int = 1024
 ) -> (
@@ -106,7 +109,7 @@ class KeyBasedControl(messages.Message):
         *,
         device_id: int,
         channel: int,
-        note: int,
+        note: int | str | Note,
         entries: list[tuple[int, int]] | tuple[tuple[int, int], ...],
         max_entries: int = 1024,
     ) -> None: ...
@@ -115,7 +118,7 @@ class KeyBasedControl(messages.Message):
     @property
     def channel(self) -> int | None: ...
     @property
-    def note(self) -> int: ...
+    def note(self) -> Note: ...
     @property
     def entries(self) -> tuple[tuple[int, int], ...]: ...
     @property

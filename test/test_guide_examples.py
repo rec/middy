@@ -98,6 +98,11 @@ def output(monkeypatch: pytest.MonkeyPatch) -> md.testing.Output:
     return sink
 
 
+def test_note_names() -> None:
+    (example,) = python_blocks(ROOT / "doc/index.md", section="Note names")
+    exec(example, {})
+
+
 def test_readme(output: md.testing.Output) -> None:
     (play,) = python_blocks(ROOT / "README.md")
     exec(play, {})

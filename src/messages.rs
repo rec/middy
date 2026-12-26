@@ -246,8 +246,8 @@ macro_rules! versioned_message {
             #[allow(clippy::too_many_arguments)]
             fn new($($required: &Bound<'_, PyAny>,)* $($optional: Option<&Bound<'_, PyAny>>,)* channel: Option<&Bound<'_, PyAny>>, #[pyo3(from_py_with=strict_integer)] version: i64, group: Option<&Bound<'_, PyAny>>, $($extra: Option<&Bound<'_, PyAny>>),*) -> PyResult<MessageInitializer<Self>> {
                 let mut value = match version {
-                    1 => messages::$name::new($(integer($required,stringify!($required))?),*),
-                    2 => messages::$name::new_midi2($(integer($required,stringify!($required))?),*),
+                    1 => messages::$name::new($(crate::notes::note_value($required)?),*),
+                    2 => messages::$name::new_midi2($(crate::notes::note_value($required)?),*),
                     _ => return Err(PyValueError::new_err("version must be 1 or 2")),
                 }.map_err(value_error)?;
                 $(if let Some(v) = $optional { value = value.$setter(integer(v,stringify!($optional))?).map_err(value_error)?; })*
@@ -259,7 +259,7 @@ macro_rules! versioned_message {
             #[getter] fn channel(&self) -> Option<u8> { self.value.channel() }
             #[getter] fn version(&self) -> u8 { self.value.version() }
             #[getter] fn group(&self) -> Option<u8> { self.value.group() }
-            $(#[getter] fn $required(&self) -> i64 { i64::from(self.value.$required()) })*
+            $(#[getter] fn $required(&self,py:Python<'_>) -> PyResult<Py<crate::notes::Note>> {crate::notes::intern(py,self.value.$required())})*
             $(#[getter] fn $optional(&self) -> i64 { i64::from(self.value.$optional()) })*
             $(#[getter] fn $extra(&self) -> Option<i64> { self.value.$extra().map(i64::from) })*
             fn __eq__(&self, other:&Bound<'_,PyAny>) -> bool { other.extract::<PyRef<'_,Self>>().is_ok_and(|v| self.value==v.value) }
@@ -283,7 +283,7 @@ macro_rules! versioned_message {
             }
             #[classattr] fn __annotations__(py:Python<'_>) -> PyResult<Bound<'_,PyDict>> {
                 let d=PyDict::new(py);
-                for field in [$(stringify!($required),)* $(stringify!($optional),)* "version"] { d.set_item(field,py.get_type::<PyInt>())?; }
+                $(d.set_item(stringify!($required),py.get_type::<crate::notes::Note>())?;)* for field in [$(stringify!($optional),)* "version"] { d.set_item(field,py.get_type::<PyInt>())?; }
                 for field in ["channel", "group", $(stringify!($extra)),*] { d.set_item(field,py.import("typing")?.getattr("Optional")?.get_item(py.get_type::<PyInt>())?)?; }
                 Ok(d)
             }
@@ -296,6 +296,9 @@ pub(crate) fn transpose_note<'py>(
     value: &Bound<'py, PyAny>,
     semitones: i64,
 ) -> PyResult<Py<PyAny>> {
+    if semitones == 0 {
+        return Ok(value.clone().unbind());
+    }
     let changes = PyDict::new(value.py());
     let note: u8 = value.getattr("note")?.extract()?;
     changes.set_item(
@@ -1147,7 +1150,7 @@ fn payload(data: &Bound<'_, PyAny>) -> PyResult<messages::SysEx> {
     messages::SysEx::new(buffer.to_vec(data.py())?).map_err(value_error)
 }
 
-fn value_error(error: messages::ValueError) -> PyErr {
+pub(crate) fn value_error(error: messages::ValueError) -> PyErr {
     PyValueError::new_err(error.to_string())
 }
 
@@ -1172,7 +1175,7 @@ impl NoteOnOff {
     fn new(
         py: Python<'_>,
         duration: &Bound<'_, PyAny>,
-        #[pyo3(from_py_with=strict_integer)] note: i64,
+        note: &Bound<'_, PyAny>,
         #[pyo3(from_py_with=strict_integer)] velocity: i64,
         channel: Option<&Bound<'_, PyAny>>,
         start: Option<&Bound<'_, PyAny>>,
@@ -1188,7 +1191,7 @@ impl NoteOnOff {
             attack: Py::new(
                 py,
                 NoteOn::new(
-                    note.into_pyobject(py)?.as_any(),
+                    note,
                     Some(velocity.into_pyobject(py)?.as_any()),
                     channel,
                     1,
@@ -1227,8 +1230,8 @@ impl NoteOnOff {
         })
     }
     #[getter]
-    fn note(&self, py: Python<'_>) -> i64 {
-        self.attack.borrow(py).note()
+    fn note(&self, py: Python<'_>) -> PyResult<Py<crate::notes::Note>> {
+        self.attack.borrow(py).note(py)
     }
     #[getter]
     fn velocity(&self, py: Python<'_>) -> i64 {
@@ -1243,7 +1246,7 @@ impl NoteOnOff {
         let mut representation = format!(
             "NoteOnOff(duration={}, note={}, velocity={}, channel={}",
             self.duration.bind(py).repr()?,
-            self.note(py),
+            self.note(py)?.bind(py).repr()?,
             self.velocity(py),
             self.channel(py)
                 .map_or_else(|| "None".into(), |v| v.to_string())

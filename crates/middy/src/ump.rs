@@ -914,9 +914,9 @@ impl UmpValue for Payload {
     }
 }
 channel_encoding! {
-    NoteOn(self) => (9, u32::from(self.note()) << 8 | u32::from(self.attribute_type().unwrap()), u32::from(self.velocity()) << 16 | u32::from(self.attribute_data().unwrap()));
-    NoteOff(self) => (8, u32::from(self.note()) << 8 | u32::from(self.attribute_type().unwrap()), u32::from(self.velocity()) << 16 | u32::from(self.attribute_data().unwrap()));
-    PolyPressure(self) => (10, u32::from(self.note()) << 8, self.pressure());
+    NoteOn(self) => (9, u32::from(self.note().number()) << 8 | u32::from(self.attribute_type().unwrap()), u32::from(self.velocity()) << 16 | u32::from(self.attribute_data().unwrap()));
+    NoteOff(self) => (8, u32::from(self.note().number()) << 8 | u32::from(self.attribute_type().unwrap()), u32::from(self.velocity()) << 16 | u32::from(self.attribute_data().unwrap()));
+    PolyPressure(self) => (10, u32::from(self.note().number()) << 8, self.pressure());
     ControlChange(self) => (11, u32::from(self.controller()) << 8, self.value());
     ProgramChange(self) => (12, u32::from(self.bank_msb().is_some()), u32::from(self.program() - 1) << 24 | u32::from(self.bank_msb().unwrap_or(0)) << 8 | u32::from(self.bank_lsb().unwrap_or(0)));
     ChannelPressure(self) => (13, 0, self.pressure());

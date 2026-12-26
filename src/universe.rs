@@ -349,10 +349,15 @@ impl Tracker {
             .map_err(error)?
             .map(|value| ControllerState { value }))
     }
-    fn note_state(&self, scope: &Scope, channel: u8, note: u8) -> PyResult<Option<NoteState>> {
+    fn note_state(
+        &self,
+        scope: &Scope,
+        channel: u8,
+        note: &Bound<'_, PyAny>,
+    ) -> PyResult<Option<NoteState>> {
         Ok(self
             .value
-            .note_state(scope.value, channel, note)
+            .note_state(scope.value, channel, crate::notes::note_value(note)?)
             .map_err(error)?
             .map(|value| NoteState { value }))
     }

@@ -7,7 +7,7 @@ from typing import cast
 
 import pytest
 
-from middy import messages, midi1
+from middy import Note, messages, midi1
 
 
 def wire_vectors() -> Iterator[tuple[messages.Message, bytes]]:
@@ -66,7 +66,7 @@ def test_new_messages_preserve_the_frozen_field_and_replacement_contract() -> No
         assert constructor.__match_args__ == tuple(fields)
         assert not hasattr(m, "__dict__")
         values = {k: getattr(m, k) for k in fields}
-        rendered = ", ".join(f"{k}={v}" for k, v in values.items())
+        rendered = ", ".join(f"{k}={v!r}" for k, v in values.items())
         if isinstance(m, messages.ControlChange):
             rendered += f", resolution={m.resolution}"
         assert repr(m) == f"{constructor.__name__}({rendered})"
@@ -78,7 +78,7 @@ def test_new_messages_preserve_the_frozen_field_and_replacement_contract() -> No
         with pytest.raises(AttributeError):
             m.extra = 1
         for f in fields:
-            assert fields[f] == (int | None if f == "channel" else int)
+            assert fields[f] == {"channel": int | None, "note": Note}.get(f, int)
             assert (
                 inspect.signature(constructor).parameters[f].kind
                 == inspect.Parameter.POSITIONAL_OR_KEYWORD
@@ -91,9 +91,10 @@ def test_new_messages_preserve_the_frozen_field_and_replacement_contract() -> No
                     and inspect.signature(constructor).parameters[f].default is None
                 ):
                     continue
-                with pytest.raises(TypeError):
+                error = ValueError if f == "note" and isinstance(v, str) else TypeError
+                with pytest.raises(error):
                     constructor(**(values | {f: v}))
-                with pytest.raises(TypeError):
+                with pytest.raises(error):
                     m.replace(**{f: v})
         assert constructor(*values.values()) == m
         with pytest.raises(TypeError):

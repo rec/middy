@@ -504,9 +504,9 @@ impl Command for ParameterStep {
 }
 
 encode_short! {
-    NoteOn(self) => vec![0x90 | (self.midi1_channel()? - 1), self.note(), self.velocity() as u8];
-    NoteOff(self) => vec![0x80 | (self.midi1_channel()? - 1), self.note(), self.velocity() as u8];
-    PolyPressure(self) => vec![0xa0 | (self.midi1_channel()? - 1), self.note(), self.pressure() as u8];
+    NoteOn(self) => vec![0x90 | (self.midi1_channel()? - 1), self.note().number(), self.velocity() as u8];
+    NoteOff(self) => vec![0x80 | (self.midi1_channel()? - 1), self.note().number(), self.velocity() as u8];
+    PolyPressure(self) => vec![0xa0 | (self.midi1_channel()? - 1), self.note().number(), self.pressure() as u8];
     ControlChange(self) => vec![0xb0 | (self.midi1_channel()? - 1), self.controller(), self.value() as u8];
     ProgramChange(self) => vec![0xc0 | (self.midi1_channel()? - 1), self.program() - 1];
     ChannelPressure(self) => vec![0xd0 | (self.midi1_channel()? - 1), self.pressure() as u8];
