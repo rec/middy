@@ -15,6 +15,10 @@ class WorkerTimeoutError(MidiError, TimeoutError):
 
 
 class BroadcastSendError(SendError):
+    """Broadcast interrupted at one port. Check completed ports before
+    retrying.
+    """
+
     def __init__(
         self,
         message: str,
@@ -26,14 +30,17 @@ class BroadcastSendError(SendError):
 
     @property
     def completed_ports(self) -> list[PortInfo]:
+        """Ports reached before the failed broadcast send."""
         return list(cast("list[PortInfo]", self.args[1]))
 
     @property
     def failed_port(self) -> PortInfo:
+        """Port where the broadcast stopped."""
         return cast("PortInfo", self.args[2])
 
     @property
     def total_ports(self) -> int:
+        """Number of destinations selected for the broadcast."""
         return cast(int, self.args[3])
 
     def __str__(self) -> str:
@@ -41,6 +48,10 @@ class BroadcastSendError(SendError):
 
 
 class CompoundSendError(SendError):
+    """A compound send failed. Some component messages may have reached the
+    device.
+    """
+
     def __init__(
         self, message: str, completed_messages: int | None, total_messages: int
     ) -> None:
@@ -48,10 +59,12 @@ class CompoundSendError(SendError):
 
     @property
     def completed_messages(self) -> int | None:
+        """Number of component sends known to have succeeded, when available."""
         return cast(int | None, self.args[1])
 
     @property
     def total_messages(self) -> int:
+        """Number of component messages in the original send."""
         return cast(int, self.args[2])
 
     def __str__(self) -> str:

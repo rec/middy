@@ -4,6 +4,7 @@ use crate::ump::{boolean, error};
 use middy::translation as model;
 use pyo3::prelude::*;
 
+#[doc = translation_doc!(TranslationStatus)]
 #[pyclass(eq, frozen, from_py_object, module = "middy.translation")]
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum TranslationStatus {
@@ -24,6 +25,7 @@ impl From<model::TranslationStatus> for TranslationStatus {
         }
     }
 }
+#[doc = translation_doc!(Translation)]
 #[pyclass(frozen, module = "middy.translation")]
 struct Translation {
     value: model::Translation<middy::messages::AnyMessage>,
@@ -31,22 +33,27 @@ struct Translation {
 #[pymethods]
 impl Translation {
     #[getter]
+    #[doc = translation_doc!(Translation.status)]
     fn status(&self) -> TranslationStatus {
         self.value.status.into()
     }
     #[getter]
+    #[doc = translation_doc!(Translation.reason)]
     fn reason(&self) -> &str {
         self.value.reason
     }
     #[getter]
+    #[doc = translation_doc!(Translation.group)]
     fn group(&self) -> Option<u8> {
         self.value.group
     }
     #[getter]
+    #[doc = translation_doc!(Translation.converted)]
     fn converted(&self) -> bool {
         self.value.converted()
     }
     #[getter]
+    #[doc = translation_doc!(Translation.messages)]
     fn messages(&self, py: Python<'_>) -> PyResult<Vec<Py<PyAny>>> {
         self.value
             .messages
@@ -58,6 +65,7 @@ impl Translation {
 }
 #[pyfunction]
 #[pyo3(signature=(message,*,allow_loss=false))]
+#[doc = translation_doc!(to_midi1)]
 fn to_midi1(
     message: &Bound<'_, PyAny>,
     #[pyo3(from_py_with=boolean)] allow_loss: bool,
@@ -69,6 +77,7 @@ fn to_midi1(
 }
 #[pyfunction]
 #[pyo3(signature=(message,*,group))]
+#[doc = translation_doc!(to_midi2)]
 fn to_midi2(message: &Bound<'_, PyAny>, group: &Bound<'_, PyAny>) -> PyResult<Translation> {
     let value = match crate::event_values::extract(message)? {
         middy::events::Payload::Message(v) => v,
@@ -87,6 +96,7 @@ fn to_midi2(message: &Bound<'_, PyAny>, group: &Bound<'_, PyAny>) -> PyResult<Tr
 }
 #[pyfunction]
 #[pyo3(signature=(*,value,source_bits,destination_bits))]
+#[doc = translation_doc!(scale_up)]
 fn scale_up(
     value: &Bound<'_, PyAny>,
     source_bits: &Bound<'_, PyAny>,

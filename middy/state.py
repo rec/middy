@@ -1,4 +1,7 @@
-"""Sparse observed state for one ordered MIDI source."""
+"""Reconstruct the last observed MIDI state from an ordered input stream.
+Keep a tracker per source. A missing value means there is no retained
+observation for that address.
+"""
 
 import sys
 

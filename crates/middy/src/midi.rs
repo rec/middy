@@ -1,5 +1,3 @@
-//! Native MIDI discovery, input, output and scoped connections.
-
 pub use crate::input::{
     AttachedRecording, Input, InputItems, PortPatterns, Recording, RecordingOptions,
 };
@@ -18,29 +16,44 @@ pub use crate::transport::{compiled_backends, Backend, Encoding, Port, Timestamp
 /// A high-level operation failure, retaining the native category and cause.
 #[derive(Debug)]
 pub enum Error {
+    #[doc = midi_doc!(Init)]
     Init(crate::transport::Error),
+    #[doc = midi_doc!(Connect)]
     Connect(crate::transport::Error),
+    #[doc = midi_doc!(Send)]
     Send(crate::transport::Error),
+    #[doc = midi_doc!(Transport)]
     Transport(crate::transport::Error),
+    #[doc = midi_doc!(Io)]
     Io(std::io::Error),
+    #[doc = midi_doc!(Closed)]
     Closed,
+    #[doc = midi_doc!(Cancelled)]
     Cancelled,
     /// A retained failure also available through Input::failure().
     Shared(std::sync::Arc<Error>),
     /// Cleanup failed after an earlier operation error.
     Cleanup {
+        #[doc = midi_doc!(primary)]
         primary: std::sync::Arc<Error>,
+        #[doc = midi_doc!(cleanup)]
         cleanup: std::sync::Arc<Error>,
     },
+    #[doc = midi_doc!(Value)]
     Value(crate::messages::ValueError),
     /// A broadcast stopped after some destinations accepted the current event.
     BroadcastSend(Box<BroadcastSendError>),
 }
 #[derive(Debug)]
+#[doc = midi_doc!(BroadcastSendError)]
 pub struct BroadcastSendError {
+    #[doc = midi_doc!(BroadcastSendError.completed_ports)]
     pub completed_ports: Vec<crate::events::PortInfo>,
+    #[doc = midi_doc!(BroadcastSendError.failed_port)]
     pub failed_port: crate::events::PortInfo,
+    #[doc = midi_doc!(BroadcastSendError.total_ports)]
     pub total_ports: usize,
+    #[doc = fields_doc!(cause)]
     pub cause: Box<Error>,
 }
 impl std::fmt::Display for BroadcastSendError {
@@ -127,6 +140,7 @@ impl From<std::io::Error> for Error {
     }
 }
 
+#[doc = midi_doc!(Result)]
 pub type Result<T> = std::result::Result<T, Error>;
 
 impl From<Error> for std::io::Error {

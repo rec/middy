@@ -12,6 +12,7 @@ use crate::{
     ump::{PacketValue, UmpValue},
 };
 use std::io;
+#[doc = smf_doc!(Timeline)]
 pub struct SmfTimeline {
     header: smf::Header,
     sequence: Option<u16>,
@@ -25,6 +26,7 @@ pub struct SmfTimeline {
     index: u64,
 }
 impl SmfTimeline {
+    #[doc = smf_doc!(Timeline.new)]
     pub fn new(
         header: smf::Header,
         stream: String,
@@ -71,9 +73,11 @@ impl SmfTimeline {
             index: 0,
         })
     }
+    #[doc = smf_doc!(Timeline.clock)]
     pub fn clock(&self) -> &Clock {
         &self.clock
     }
+    #[doc = smf_doc!(Timeline.origin)]
     pub fn origin(&self) -> Timestamp {
         Timestamp {
             ticks: 0,
@@ -170,10 +174,12 @@ impl SmfTimeline {
             .ok_or_else(|| invalid(0, "file chunk index exhausted"))?;
         Ok(out)
     }
+    #[doc = smf_doc!(Timeline.feed)]
     pub fn feed(&mut self, event: &smf::Event) -> io::Result<Vec<live::Item>> {
         let (data, time) = self.begin_record(event)?;
         self.feed_chunk(event.track, &data, time)
     }
+    #[doc = smf_doc!(Timeline.finish)]
     pub fn finish(&mut self) -> Vec<live::Item> {
         self.decoders
             .values_mut()
@@ -181,6 +187,7 @@ impl SmfTimeline {
             .collect()
     }
 }
+#[doc = clip_doc!(Timeline)]
 pub struct ClipTimeline {
     stream: String,
     clock: Option<Clock>,
@@ -193,6 +200,7 @@ pub struct ClipTimeline {
     origin_ticks: Option<i64>,
 }
 impl ClipTimeline {
+    #[doc = clip_doc!(Timeline.new)]
     pub fn new(stream: String, include_configuration: bool) -> io::Result<Self> {
         if stream.is_empty() {
             return Err(invalid(0, "empty source"));
@@ -209,15 +217,18 @@ impl ClipTimeline {
             origin_ticks: include_configuration.then_some(0),
         })
     }
+    #[doc = clip_doc!(Timeline.clock)]
     pub fn clock(&self) -> Option<&Clock> {
         self.clock.as_ref()
     }
+    #[doc = clip_doc!(Timeline.origin)]
     pub fn origin(&self) -> Option<Timestamp> {
         Some(Timestamp {
             ticks: self.origin_ticks?,
             clock: self.clock.as_ref()?.clone(),
         })
     }
+    #[doc = clip_doc!(Timeline.feed)]
     pub fn feed(&mut self, entry: &clip::Entry) -> io::Result<Vec<live::Item>> {
         let message = entry.message();
         let in_sequence = entry.in_sequence();
@@ -314,17 +325,24 @@ impl ClipTimeline {
         }
         Ok(out)
     }
+    #[doc = clip_doc!(Timeline.finish)]
     pub fn finish(&mut self) -> Vec<live::Item> {
         self.decoder.as_mut().map_or_else(Vec::new, |d| d.finish())
     }
 }
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[doc = smf_doc!(ExportReport)]
 pub struct ExportReport {
+    #[doc = smf_doc!(ExportReport.status)]
     pub status: translation::TranslationStatus,
+    #[doc = smf_doc!(ExportReport.reason)]
     pub reason: String,
+    #[doc = smf_doc!(ExportReport.rounding_error_ticks)]
     pub rounding_error_ticks: Rational,
+    #[doc = smf_doc!(ExportReport.events)]
     pub events: Vec<smf::Event>,
 }
+#[doc = smf_doc!(export_event)]
 pub fn export_smf(
     event: &Payload,
     header: &smf::Header,

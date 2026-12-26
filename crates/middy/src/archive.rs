@@ -1,4 +1,3 @@
-//! middy archive v2. Big endian, CRC-32/ISO-HDLC frames, explicit completion.
 use crate::events::{Clock, Payload, SourceSpan, Timestamp};
 use crate::files::{invalid, Source};
 use crate::messages::Message;
@@ -9,13 +8,17 @@ pub use crate::recording::{Recorder, RecordingReport};
 use crate::ump::{self, UmpValue};
 use std::collections::BTreeMap;
 use std::io::{self, Read, Write};
+#[doc = archive_doc!(MAGIC)]
 pub const MAGIC: &[u8; 12] = b"MIDDY\0\r\n\0\x02\0\0";
+#[doc = archive_doc!(DEFAULT_DESCRIPTOR_LIMIT)]
 pub const DEFAULT_DESCRIPTOR_LIMIT: usize = 4_096;
 
 /// Per-record payload bytes and total clock and stream declarations per archive.
 #[derive(Clone, Copy, Debug)]
 pub struct Limits {
+    #[doc = fields_doc!(payload_limit)]
     pub payload_limit: usize,
+    #[doc = fields_doc!(descriptor_limit)]
     pub descriptor_limit: usize,
 }
 
@@ -49,31 +52,53 @@ impl Limits {
     }
 }
 #[derive(Clone, Debug)]
+#[doc = archive_doc!(Record)]
 pub enum Record {
+    #[doc = archive_doc!(Clock)]
     Clock(Clock),
+    #[doc = archive_doc!(Stream)]
     Stream {
+        #[doc = archive_doc!(id)]
         id: String,
+        #[doc = archive_doc!(label)]
         label: String,
+        #[doc = archive_doc!(clock_identity)]
         clock_identity: Option<String>,
     },
+    #[doc = archive_doc!(Event)]
     Event(Box<Payload>),
+    #[doc = archive_doc!(Gap)]
     Gap {
+        #[doc = fields_doc!(stream)]
         stream: String,
+        #[doc = fields_doc!(lost)]
         lost: u64,
+        #[doc = fields_doc!(reason)]
         reason: String,
     },
+    #[doc = archive_doc!(Metadata)]
     Metadata {
+        #[doc = archive_doc!(key)]
         key: String,
+        #[doc = fields_doc!(data)]
         data: Vec<u8>,
+        #[doc = fields_doc!(stream)]
         stream: Option<String>,
+        #[doc = fields_doc!(timestamp)]
         timestamp: Option<Timestamp>,
     },
+    #[doc = archive_doc!(Discontinuity)]
     Discontinuity {
+        #[doc = fields_doc!(stream)]
         stream: String,
+        #[doc = fields_doc!(reason)]
         reason: String,
     },
+    #[doc = archive_doc!(Opaque)]
     Opaque {
+        #[doc = archive_doc!(kind)]
         kind: u16,
+        #[doc = fields_doc!(data)]
         data: Vec<u8>,
     },
 }
@@ -317,6 +342,7 @@ impl Registry {
         Ok(())
     }
 }
+#[doc = archive_doc!(crc32)]
 pub fn crc32(bytes: &[u8]) -> u32 {
     const TABLE: [u32; 256] = {
         let mut table = [0; 256];
@@ -476,6 +502,7 @@ fn command(out: &mut Vec<u8>, c: &m::AnyCommand) -> io::Result<()> {
     }
     Ok(())
 }
+#[doc = archive_doc!(encode)]
 pub fn encode(r: &Record) -> io::Result<Vec<u8>> {
     let mut body = Vec::with_capacity(payload_size(r)?);
     encode_into(r, &mut body)?;
@@ -953,6 +980,7 @@ fn decode_command(b: &[u8]) -> io::Result<m::AnyCommand> {
     f.finish()?;
     Ok(r)
 }
+#[doc = archive_doc!(payload_size)]
 pub fn payload_size(r: &Record) -> io::Result<usize> {
     fn timestamp_size(t: Option<&Timestamp>) -> usize {
         t.map_or(1, |t| 13 + t.clock.identity().len())
@@ -1008,6 +1036,7 @@ pub fn payload_size(r: &Record) -> io::Result<usize> {
     };
     Ok(n)
 }
+#[doc = archive_doc!(Writer)]
 pub struct Writer<W> {
     inner: W,
     buffer: Vec<u8>,
@@ -1023,6 +1052,7 @@ enum WriterState {
     Closed,
 }
 impl<W: Write> Writer<W> {
+    #[doc = fields_doc!(Writer.new)]
     pub fn new(mut inner: W, limits: impl Into<Limits>) -> io::Result<Self> {
         let limits = limits.into().validate()?;
         inner.write_all(MAGIC)?;
@@ -1056,6 +1086,7 @@ impl<W: Write> Writer<W> {
         }
         Ok(())
     }
+    #[doc = archive_doc!(Writer.write)]
     pub fn write(&mut self, r: &Record) -> io::Result<()> {
         if self.state != WriterState::Open {
             return Err(invalid(self.offset, "writer closed or failed"));
@@ -1102,7 +1133,7 @@ impl<W: Write> Writer<W> {
             )
         })
     }
-    /// A rejected record permits an incomplete trailer if the stream is intact.
+    #[doc = archive_doc!(Writer.finish)]
     pub fn finish(&mut self, complete: bool, reason: &str) -> io::Result<()> {
         if self.state == WriterState::Closed
             || (complete && self.state == WriterState::RejectedRecord)
@@ -1121,12 +1152,15 @@ impl<W: Write> Writer<W> {
         self.inner.flush()
     }
 }
+#[doc = archive_doc!(Reader)]
 pub struct Reader<R> {
     source: Source<R>,
     registry: Registry,
     preserve: bool,
     stopped: bool,
+    #[doc = archive_doc!(Reader.complete)]
     pub complete: bool,
+    #[doc = archive_doc!(Reader.failure)]
     pub failure: Option<String>,
 }
 impl Reader<std::io::BufReader<std::fs::File>> {
@@ -1141,6 +1175,7 @@ impl Reader<std::io::BufReader<std::fs::File>> {
     }
 }
 impl<R: Read> Reader<R> {
+    #[doc = fields_doc!(Reader.new)]
     pub fn new(inner: R, limits: impl Into<Limits>, preserve: bool) -> io::Result<Self> {
         let limits = limits.into().validate()?;
         let mut source = Source::new(inner, limits.payload_limit)?;

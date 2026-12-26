@@ -414,7 +414,7 @@ pub(crate) fn run_ci(
         .map(|value| crate::ci::BrowseReport { value })
 }
 
-/// Forward messages using a router and caller-owned input/output connections.
+#[doc = routing_doc!(run)]
 #[pyfunction(name = "run")]
 #[pyo3(signature=(router, receiver, outputs, *, duration=None, cancel=None))]
 pub(crate) fn run_routing(

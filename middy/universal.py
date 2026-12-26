@@ -1,4 +1,6 @@
-"""Universal MIDI values, codecs and bounded identity inquiry."""
+"""Construct and recognize universal System Exclusive messages for device
+identification, master volume and master tuning.
+"""
 
 from __future__ import annotations
 
@@ -27,10 +29,9 @@ def identify(
     payload_limit: int | str = 1_048_576,
     cancel: events.Cancellation | None = None,
 ) -> universal.IdentityReport:
-    """Send once and collect all raw identity replies through the timeout.
-
-    Connections remain open. Buffered input is discarded. Replies are not
-    deduplicated, interpreted as model selections, or retried.
+    """Send one identity request and collect raw replies through the timeout.
+    The connections stay open. Buffered input is discarded. Repeated replies
+    are retained. The operation neither selects a device model nor retries.
     """
     return _core.run_identify(
         receiver,

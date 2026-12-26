@@ -13,23 +13,39 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[doc = events_doc!(ObservationValue)]
 pub enum Value {
+    #[doc = events_doc!(Control)]
     Control(controls::Observation),
+    #[doc = events_doc!(Velocity)]
     Velocity(velocity::VelocityObservation),
+    #[doc = events_doc!(Mpe)]
     Mpe(mpe::ChannelState),
+    #[doc = events_doc!(Timecode)]
     Timecode(timecode::AssemblyResult),
+    #[doc = events_doc!(Tuning)]
     Tuning(Box<tuning::Decoded>),
+    #[doc = events_doc!(Ump)]
     Ump(ump::AssemblyItem),
+    #[doc = events_doc!(Boundary)]
     Boundary(Diagnostic),
 }
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[doc = events_doc!(Observation)]
 pub struct Observation {
+    #[doc = events_doc!(Observation.stream)]
     pub stream: Option<String>,
+    #[doc = events_doc!(Observation.group)]
     pub group: Option<u8>,
+    #[doc = events_doc!(Observation.first_index)]
     pub first_index: Option<usize>,
+    #[doc = events_doc!(Observation.last_index)]
     pub last_index: Option<usize>,
+    #[doc = events_doc!(Observation.first_timestamp)]
     pub first_timestamp: Option<Timestamp>,
+    #[doc = events_doc!(Observation.last_timestamp)]
     pub last_timestamp: Option<Timestamp>,
+    #[doc = events_doc!(Observation.value)]
     pub value: Value,
 }
 struct Marker {
@@ -185,9 +201,12 @@ fn resets(message: &AnyMessage) -> bool {
         _ => false,
     }
 }
+#[doc = events_doc!(View)]
 pub trait View {
+    #[doc = fields_doc!(feed)]
     fn feed(&mut self, item: InputItemRef<'_>, now_ns: Option<u64>)
         -> io::Result<Vec<Observation>>;
+    #[doc = fields_doc!(reset)]
     fn reset(&mut self);
 }
 trait Interpreter {
@@ -210,6 +229,7 @@ impl<T: Interpreter> View for T {
         self.clear();
     }
 }
+#[doc = controls_doc!(ControlInterpreter)]
 pub struct ControlInterpreter {
     context: Context,
     state: controls::ControlState,
@@ -241,7 +261,7 @@ impl ControlInterpreter {
     ) -> Vec<(u8, controls::ParameterFamily, u16, controls::ParameterState)> {
         self.state.snapshot()
     }
-    /// Read cached components without selecting a parameter or changing source state.
+    #[doc = controls_doc!(ControlInterpreter.parameter_state)]
     pub fn parameter_state(
         &self,
         channel: u8,
@@ -251,13 +271,16 @@ impl ControlInterpreter {
         self.state.parameter_state(channel, family, parameter)
     }
 
+    #[doc = controls_doc!(ControlInterpreter.feed)]
     pub fn feed<'a>(&mut self, item: impl Into<InputItemRef<'a>>) -> io::Result<Vec<Observation>> {
         View::feed(self, item.into(), None)
     }
+    #[doc = controls_doc!(ControlInterpreter.reset)]
     pub fn reset(&mut self) {
         View::reset(self);
     }
 
+    #[doc = controls_doc!(ControlInterpreter.new)]
     pub fn new(selected: Option<u8>) -> io::Result<Self> {
         Ok(Self {
             context: Context::default(),
@@ -324,6 +347,7 @@ impl Interpreter for ControlInterpreter {
         self.context.reset();
     }
 }
+#[doc = controls_doc!(VelocityInterpreter)]
 pub struct VelocityInterpreter {
     context: Context,
     state: velocity::VelocityState,
@@ -337,13 +361,16 @@ impl VelocityInterpreter {
     pub(crate) fn invalidate(&mut self) {
         self.state.reset();
     }
+    #[doc = controls_doc!(VelocityInterpreter.feed)]
     pub fn feed<'a>(&mut self, item: impl Into<InputItemRef<'a>>) -> io::Result<Vec<Observation>> {
         View::feed(self, item.into(), None)
     }
+    #[doc = controls_doc!(VelocityInterpreter.reset)]
     pub fn reset(&mut self) {
         View::reset(self);
     }
 
+    #[doc = controls_doc!(VelocityInterpreter.new)]
     pub fn new(selected: Option<u8>) -> io::Result<Self> {
         Ok(Self {
             context: Context::default(),
@@ -405,6 +432,7 @@ impl Interpreter for VelocityInterpreter {
         self.context.reset();
     }
 }
+#[doc = mpe_doc!(Tracker)]
 pub struct Mpe {
     context: Context,
     state: mpe::TrackerState,
@@ -417,18 +445,22 @@ impl Mpe {
     pub(crate) fn invalidate(&mut self) {
         self.state.reset();
     }
+    #[doc = mpe_doc!(Tracker.configure)]
     pub fn configure(&mut self, zone: mpe::ZoneConfiguration) {
         self.state.configure(zone);
         self.context.reset();
     }
 
+    #[doc = mpe_doc!(Tracker.feed)]
     pub fn feed<'a>(&mut self, item: impl Into<InputItemRef<'a>>) -> io::Result<Vec<Observation>> {
         View::feed(self, item.into(), None)
     }
+    #[doc = mpe_doc!(Tracker.reset)]
     pub fn reset(&mut self) {
         View::reset(self);
     }
 
+    #[doc = mpe_doc!(Tracker.new)]
     pub fn new(zone: mpe::ZoneConfiguration, selected: Option<u8>) -> io::Result<Self> {
         Ok(Self {
             context: Context::default(),
@@ -436,6 +468,7 @@ impl Mpe {
             group: group(selected)?,
         })
     }
+    #[doc = mpe_doc!(Tracker.snapshot)]
     pub fn snapshot(&self, channel: i64) -> Result<mpe::ChannelState, crate::messages::ValueError> {
         self.state.snapshot(channel)
     }
@@ -480,6 +513,7 @@ impl Interpreter for Mpe {
         self.context.reset();
     }
 }
+#[doc = ump_doc!(Assembler)]
 pub struct Ump {
     context: Context,
     state: ump::AssemblyState,
@@ -489,12 +523,15 @@ impl Ump {
         self.context.index = index;
         self.state.set_index(index);
     }
+    #[doc = ump_doc!(Assembler.retained_bytes)]
     pub fn retained_bytes(&self) -> usize {
         self.state.retained_bytes()
     }
+    #[doc = ump_doc!(Assembler.active_streams)]
     pub fn active_streams(&self) -> usize {
         self.state.active_streams()
     }
+    #[doc = ump_doc!(Assembler.finish)]
     pub fn finish(&mut self) -> Vec<Observation> {
         let out = self
             .state
@@ -506,13 +543,16 @@ impl Ump {
         out
     }
 
+    #[doc = ump_doc!(Assembler.feed)]
     pub fn feed<'a>(&mut self, item: impl Into<InputItemRef<'a>>) -> io::Result<Vec<Observation>> {
         View::feed(self, item.into(), None)
     }
+    #[doc = ump_doc!(Assembler.reset)]
     pub fn reset(&mut self) {
         View::reset(self);
     }
 
+    #[doc = ump_doc!(Assembler.new)]
     pub fn new(payload_limit: usize, byte_limit: usize, stream_limit: usize) -> io::Result<Self> {
         Ok(Self {
             context: Context::default(),
@@ -563,6 +603,7 @@ impl Interpreter for Ump {
         self.context.reset();
     }
 }
+#[doc = tuning_doc!(Decoder)]
 pub struct Tuning {
     context: Context,
     group: Option<u8>,
@@ -571,19 +612,23 @@ impl Tuning {
     pub(crate) fn set_index(&mut self, index: usize) {
         self.context.index = index;
     }
+    #[doc = tuning_doc!(Decoder.feed)]
     pub fn feed<'a>(&mut self, item: impl Into<InputItemRef<'a>>) -> io::Result<Vec<Observation>> {
         View::feed(self, item.into(), None)
     }
+    #[doc = tuning_doc!(Decoder.reset)]
     pub fn reset(&mut self) {
         View::reset(self);
     }
 
+    #[doc = tuning_doc!(Decoder.new)]
     pub fn new(selected: Option<u8>) -> io::Result<Self> {
         Ok(Self {
             context: Context::default(),
             group: group(selected)?,
         })
     }
+    #[doc = tuning_doc!(Decoder.feed_assembled)]
     pub fn feed_assembled(&mut self, observation: &Observation) -> io::Result<Vec<Observation>> {
         let Value::Ump(ump::AssemblyItem::Data(data)) = &observation.value else {
             return Err(invalid(0, "assembled SysEx7 observation required"));
@@ -653,6 +698,7 @@ impl Interpreter for Tuning {
         self.context.reset();
     }
 }
+#[doc = timecode_doc!(Assembler)]
 pub struct Timecode {
     context: Context,
     state: timecode::TimecodeState,
@@ -679,9 +725,11 @@ impl Timecode {
     pub(crate) fn invalidate(&mut self) {
         self.state.reset();
     }
+    #[doc = timecode_doc!(Assembler.locked)]
     pub fn locked(&self) -> bool {
         self.state.locked()
     }
+    #[doc = timecode_doc!(Assembler.feed)]
     pub fn feed<'a>(
         &mut self,
         item: impl Into<InputItemRef<'a>>,
@@ -689,10 +737,12 @@ impl Timecode {
     ) -> io::Result<Vec<Observation>> {
         View::feed(self, item.into(), Some(now_ns))
     }
+    #[doc = timecode_doc!(Assembler.reset)]
     pub fn reset(&mut self) {
         View::reset(self);
     }
 
+    #[doc = timecode_doc!(Assembler.new)]
     pub fn new(timeout: u64, selected: Option<u8>) -> io::Result<Self> {
         Ok(Self {
             context: Context::default(),
@@ -700,6 +750,7 @@ impl Timecode {
             group: group(selected)?,
         })
     }
+    #[doc = timecode_doc!(Assembler.poll)]
     pub fn poll(&mut self, now: u64) -> io::Result<Vec<Observation>> {
         Ok(self
             .state

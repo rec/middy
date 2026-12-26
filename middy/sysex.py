@@ -1,4 +1,4 @@
-"""Opaque instrument dump requests and capture."""
+"""Request and capture opaque System Exclusive dumps from instruments."""
 
 from __future__ import annotations
 
@@ -31,12 +31,15 @@ def dump_sysex(
     payload_limit: int | str = 1_048_576,
     cancel: events.Cancellation | None = None,
 ) -> sysex.DumpReport:
-    """Request an opaque dump, or capture a front-panel dump with output=None.
+    """Request a dump or capture one triggered from the front panel without an
+    output. Omit the model to discover exactly one supported identity using
+    the output. An explicit model skips discovery and is required for manual
+    capture.
 
-    Omit model to discover exactly one supported identity using output. Explicit
-    model skips discovery and is required for manual capture.
-    Connections remain open. This consumes input and discards buffered events
-    before capture. Manual completion and model identity remain unverified.
+    Connections stay open. Capture discards buffered events before reading.
+    Manual capture cannot verify model identity or dump completeness.
+    Do not receive concurrently on this input. Multiple identity replies
+    never select a model. Inspect the result before saving a dump.
     """
     return _core.run_sysex_dump(
         receiver,

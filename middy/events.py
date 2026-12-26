@@ -1,4 +1,6 @@
-"""Event sequences, immutable receive packets and clock metadata."""
+"""Associate MIDI data with its source and clock. A timestamp counts ticks
+on a particular clock. Use an explicit mapping to compare different clocks.
+"""
 
 import sys
 from collections.abc import Iterable, Iterator

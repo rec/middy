@@ -1,4 +1,12 @@
-"""Deterministic in-memory test connections, without devices, threads or sleeps."""
+"""Exercise input and playback in memory without MIDI devices, threads or
+real-time waits. The caller supplies packets and controls the clock.
+
+>>> import middy as md
+
+>>> clock = md.testing.ManualClock()
+>>> clock.advance(500)
+>>> assert clock.now_ns == 500
+"""
 
 import sys
 from typing import TYPE_CHECKING
@@ -18,7 +26,10 @@ else:
 
 
 class Output(_PlaybackOutput, frozen=True):
-    """Run normal playback with manual time and an in-memory packet sink."""
+    """Run normal playback with manual time and an in-memory packet sink.
+
+    bpm  Tempo in beats per minute for durations expressed in beats.
+    """
 
     _sink: _PacketOutput = PrivateAttr()
 
@@ -55,21 +66,30 @@ class Output(_PlaybackOutput, frozen=True):
 
     @property
     def clock(self) -> ManualClock:
+        """Manual clock used to schedule test playback."""
         assert self._playback_clock is not None
         return self._playback_clock
 
     def fail_next_send(
         self, *, accepted: bool = False, reason: str = "simulated send failure"
     ) -> None:
+        """Make the next send fail, optionally simulating acceptance before
+        failure.
+        """
         self._sink.fail_next_send(accepted=accepted, reason=reason)
 
     def take_packet(self) -> bytes | midi.UmpPacket | None:
+        """Remove the oldest retained packet, if any."""
         return self._sink.take_packet()
 
     def drain_packets(self) -> list[bytes | midi.UmpPacket]:
+        """Remove and return all retained packets in send order, even after
+        close.
+        """
         return self._sink.drain_packets()
 
     def snapshot(self) -> "OutputReport":
+        """Return the current observations without clearing them."""
         return self._sink.snapshot()
 
 

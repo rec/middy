@@ -3,17 +3,26 @@ use pyo3::prelude::*;
 
 use crate::packets::Backend;
 
+#[doc = midi_doc!(ScanStatus)]
 #[pyclass(frozen, module = "middy.midi", get_all)]
 pub struct ScanStatus {
+    #[doc = midi_doc!(ScanStatus.backend)]
     backend: Backend,
+    #[doc = midi_doc!(ScanStatus.input)]
     input: bool,
+    #[doc = midi_doc!(ScanStatus.worker_program)]
     worker_program: Option<std::path::PathBuf>,
+    #[doc = midi_doc!(ScanStatus.worker_args)]
     worker_args: Option<Vec<std::ffi::OsString>>,
+    #[doc = midi_doc!(ScanStatus.worker_timeout)]
     worker_timeout: Option<f64>,
+    #[doc = midi_doc!(ScanStatus.last_success_age)]
     last_success_age: Option<f64>,
+    #[doc = midi_doc!(ScanStatus.error)]
     error: Option<String>,
 }
 #[pyfunction]
+#[doc = midi_doc!(scan_status)]
 pub fn scan_status() -> Vec<ScanStatus> {
     middy::midi::scan_status()
         .into_iter()
@@ -34,9 +43,8 @@ pub fn scan_status() -> Vec<ScanStatus> {
         .collect()
 }
 
-/// Set the shared device scan interval, in seconds or a time unit expression.
-/// Defaults to 100 ms and applies to existing and future inputs and outputs.
 #[pyfunction]
+#[doc = midi_doc!(set_scan_interval)]
 pub fn set_scan_interval(
     py: Python<'_>,
     #[pyo3(from_py_with = crate::units::duration)] interval: u64,
@@ -46,6 +54,7 @@ pub fn set_scan_interval(
         .map_err(|e| crate::errors::transport_error(e, "configure"))
 }
 
+#[doc = events_doc!(PortInfo)]
 #[pyclass(frozen, module = "middy.events")]
 pub struct PortInfo {
     pub value: std::sync::Arc<middy::events::PortInfo>,
@@ -53,6 +62,7 @@ pub struct PortInfo {
 #[pymethods]
 impl PortInfo {
     #[staticmethod]
+    #[doc = events_doc!(PortInfo.from_port)]
     fn from_port(port: &Port) -> PyResult<Self> {
         Self::new(port.name.clone(), port.backend, port.backend_id, None)
     }
@@ -80,18 +90,22 @@ impl PortInfo {
         })
     }
     #[getter]
+    #[doc = events_doc!(PortInfo.name)]
     fn name(&self) -> &str {
         &self.value.name
     }
     #[getter]
+    #[doc = events_doc!(PortInfo.identity)]
     fn identity(&self) -> &str {
         &self.value.identity
     }
     #[getter]
+    #[doc = events_doc!(PortInfo.backend)]
     fn backend(&self) -> Backend {
         Backend::from_native(self.value.backend)
     }
     #[getter]
+    #[doc = events_doc!(PortInfo.backend_id)]
     fn backend_id(&self) -> u64 {
         self.value.backend_id
     }
@@ -128,16 +142,20 @@ pub(crate) fn select_port(
     Ok(ports.into_iter().nth(index).expect("selected port index"))
 }
 
+#[doc = midi_doc!(Port)]
 #[pyclass(frozen, module = "middy.midi")]
 pub struct Port {
     pub native: Option<transport::Port>,
     pub owner: String,
     pub snapshot: u64,
     pub index: usize,
+    #[doc = midi_doc!(Port.name)]
     #[pyo3(get)]
     pub name: String,
+    #[doc = midi_doc!(Port.backend)]
     #[pyo3(get)]
     pub backend: Backend,
+    #[doc = midi_doc!(Port.backend_id)]
     #[pyo3(get)]
     pub backend_id: u64,
     pub input: bool,

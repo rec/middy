@@ -1,9 +1,12 @@
-"""CLI entry point; unit and CLI dependencies are supplied by reccy."""
+"""Run middy's command-line tools."""
 
 import sys
 
 
 def main(args: list[str] | None = None) -> None:
+    """Parse the supplied arguments or the process command line and exit with
+    the command's status.
+    """
     try:
         from ._cli import run
     except ModuleNotFoundError as error:

@@ -1,4 +1,6 @@
-"""Decoded or raw MIDI input and message output over the shared Rust transport."""
+"""Discover ports, receive messages or raw packets and send timed sequences.
+Choose a backend and wire encoding before opening a connection.
+"""
 
 from collections.abc import Callable, Generator, Iterable, Iterator
 from os import PathLike
@@ -11,30 +13,47 @@ from ._resource import ResourceModel
 
 __version__: str
 
-def set_scan_interval(interval: float | str) -> None: ...
-def scan_status() -> list[ScanStatus]: ...
+def set_scan_interval(interval: float | str) -> None:
+    """Set the shared discovery interval for current and future clients. The
+    default is 100 milliseconds.
+    """
+
+def scan_status() -> list[ScanStatus]:
+    """Return the most recent discovery status for each active scanner."""
 
 class ScanStatus:
+    """Status of a backend scan in one direction, including worker details."""
     @property
-    def backend(self) -> Backend: ...
+    def backend(self) -> Backend:
+        """MIDI implementation used to communicate with the operating system."""
     @property
-    def input(self) -> bool: ...
+    def input(self) -> bool:
+        """Whether the scan looks for sources of incoming MIDI."""
     @property
-    def last_success_age(self) -> float | None: ...
+    def last_success_age(self) -> float | None:
+        """Time since the last successful scan, if any."""
     @property
-    def error(self) -> str | None: ...
+    def error(self) -> str | None:
+        """Most recent scan error, if any."""
     @property
-    def worker_program(self) -> Path | None: ...
+    def worker_program(self) -> Path | None:
+        """Executable used by the scanner's worker, if configured."""
     @property
-    def worker_args(self) -> list[str] | None: ...
+    def worker_args(self) -> list[str] | None:
+        """Command-line arguments for the scanner's worker."""
     @property
-    def worker_timeout(self) -> float | None: ...
+    def worker_timeout(self) -> float | None:
+        """Maximum wait for a worker scan."""
 
 class Encoding:
+    """Choose MIDI 1 byte streams or Universal MIDI Packets."""
+
     Midi1Bytes: ClassVar[Encoding]
     Ump: ClassVar[Encoding]
 
 class Backend:
+    """Native MIDI implementation available on a target platform."""
+
     CoreMidi: ClassVar[Backend]
     CoreMidiUmp: ClassVar[Backend]
     AlsaSeq: ClassVar[Backend]
@@ -45,26 +64,47 @@ class Backend:
     WindowsMidiServices: ClassVar[Backend]
 
 class TimestampMode:
+    """Select the time base for incoming packet timestamps."""
+
     Absolute: ClassVar[TimestampMode]
     Off: ClassVar[TimestampMode]
 
 class UmpPacket:
+    """A single Universal MIDI Packet containing one to four 32-bit words."""
     def __init__(self, *, words: list[int] | tuple[int, ...]) -> None: ...
     @property
-    def words(self) -> tuple[int, ...]: ...
+    def words(self) -> tuple[int, ...]:
+        """Packet words in transmission order."""
     def __eq__(self, other: object) -> bool: ...
     def __hash__(self) -> int: ...
 
-def compiled_backends() -> list[Backend]: ...
+def compiled_backends() -> list[Backend]:
+    """List the backends included in this build without checking drivers,
+    services or devices.
+    """
 
-class MidiError(RuntimeError): ...
-class CapabilityError(MidiError): ...
-class InitError(MidiError): ...
-class PortInfoError(MidiError): ...
-class ConnectError(MidiError): ...
-class SendError(MidiError): ...
+class MidiError(RuntimeError):
+    """A native MIDI operation failed."""
+
+class CapabilityError(MidiError):
+    """The requested transport capability is unavailable."""
+
+class InitError(MidiError):
+    """The MIDI backend could not initialize."""
+
+class PortInfoError(MidiError):
+    """Port information could not be retrieved."""
+
+class ConnectError(MidiError):
+    """A MIDI connection could not be opened."""
+
+class SendError(MidiError):
+    """A MIDI message could not be sent."""
 
 class BroadcastSendError(SendError):
+    """Broadcast interrupted at one port. Check completed ports before
+    retrying.
+    """
     def __init__(
         self,
         message: str,
@@ -73,35 +113,62 @@ class BroadcastSendError(SendError):
         total_ports: int,
     ) -> None: ...
     @property
-    def completed_ports(self) -> list[events.PortInfo]: ...
+    def completed_ports(self) -> list[events.PortInfo]:
+        """Ports reached before the failed broadcast send."""
     @property
-    def failed_port(self) -> events.PortInfo: ...
+    def failed_port(self) -> events.PortInfo:
+        """Port where the broadcast stopped."""
     @property
-    def total_ports(self) -> int: ...
+    def total_ports(self) -> int:
+        """Number of destinations selected for the broadcast."""
 
 class CompoundSendError(SendError):
+    """A compound send failed. Some component messages may have reached the
+    device.
+    """
     def __init__(
         self, message: str, completed_messages: int | None, total_messages: int
     ) -> None: ...
     @property
-    def completed_messages(self) -> int | None: ...
+    def completed_messages(self) -> int | None:
+        """Number of component sends known to have succeeded, when available."""
     @property
-    def total_messages(self) -> int: ...
+    def total_messages(self) -> int:
+        """Number of component messages in the original send."""
 
-class StateError(MidiError): ...
-class CallbackThreadError(MidiError): ...
-class NativePanicError(MidiError): ...
-class ResourceError(MidiError): ...
-class WorkerError(MidiError): ...
-class WorkerTimeoutError(MidiError, TimeoutError): ...
+class StateError(MidiError):
+    """MIDI ownership state prevents this operation."""
+
+class CallbackThreadError(MidiError):
+    """A blocking MIDI operation was attempted from a callback."""
+
+class NativePanicError(MidiError):
+    """A recoverable native MIDI panic occurred."""
+
+class ResourceError(MidiError):
+    """MIDI lifecycle resources could not be allocated."""
+
+class WorkerError(MidiError):
+    """The MIDI worker exited or communication failed."""
+
+class WorkerTimeoutError(MidiError, TimeoutError):
+    """A MIDI worker operation exceeded its deadline."""
 
 class Port:
+    """One endpoint from a discovery snapshot. It does not keep its client
+    alive.
+    """
     @property
-    def name(self) -> str: ...
+    def name(self) -> str:
+        """Port name with invalid UTF-8 replaced. Names need not be unique or
+        Unicode-normalized.
+        """
     @property
-    def backend(self) -> Backend: ...
+    def backend(self) -> Backend:
+        """MIDI implementation used to communicate with the operating system."""
     @property
-    def backend_id(self) -> int: ...
+    def backend_id(self) -> int:
+        """Backend identifier. It need not be unique or persistent."""
     @staticmethod
     def _from_wire(
         owner: str,
@@ -126,7 +193,10 @@ type _Record = (
 )
 
 class Recording:
-    """Iteration raises OSError after the retained records if capture is incomplete."""
+    """Captured records and final report. Iteration raises an I/O error after
+    the retained records if capture is incomplete. Access records directly
+    to recover the retained prefix.
+    """
 
     records: list[_Record]
     report: archive.RecordingReport
@@ -136,15 +206,48 @@ class Recording:
     def __iter__(self) -> Iterator[_Record]: ...
 
 class AttachedRecording:
+    """Access to an attached recording's status and captured records."""
     @property
-    def records(self) -> list[_Record] | None: ...
-    def take_records(self) -> list[_Record] | None: ...
+    def records(self) -> list[_Record] | None:
+        """Records retained in memory after capture."""
+    def take_records(self) -> list[_Record] | None:
+        """Transfer ownership of the stopped memory capture once."""
     @property
-    def failure(self) -> str | None: ...
+    def failure(self) -> str | None:
+        """Failure that interrupted processing, if any."""
     @property
-    def pressure(self) -> metrics.Pressure | None: ...
+    def pressure(self) -> metrics.Pressure | None:
+        """Admission statistics for the recorder when metrics are enabled."""
 
 class Input[T = events.InputItem](ResourceModel):
+    """Follow all inputs by default. A substring or glob follows every match.
+    An empty list follows none. Empty strings are invalid. Unmatched patterns
+    can match later arrivals. Use connect with a port from the current scan
+    to select a single endpoint.
+
+    Iteration yields messages. Use items to include stream diagnostics.
+    Callbacks and attached recording share a bounded dispatcher. Raw input
+    delivers packets and cannot filter channels or record decoded events.
+
+    raw  Deliver received packets before decoding them into messages.
+    channel  Channel selection for incoming messages. Diagnostics always
+        pass.
+    packet_limit  Maximum queued raw packets.
+    event_limit  Maximum queued events after decoding and filtering.
+    sysex_limit  Maximum SysEx payload size in bytes.
+    timestamps  Time base selected for incoming packets.
+    receive_byte_limit  Byte budget for incoming data.
+    port  Port selection patterns supplied when the connection was
+        configured.
+    encoding  Wire representation, either MIDI 1 bytes or UMP words.
+    backend  MIDI implementation used to communicate with the operating
+        system.
+    subprocess  Whether a separate worker process owns the native transport.
+    subprocess_worker  Implementation selected for the worker process.
+    subprocess_executable  Explicit worker executable, if configured.
+    timeout  Worker operation timeout in seconds.
+    """
+
     raw: bool
     channel: int | tuple[int | None, ...] | None
     port: str | tuple[str, ...] | None
@@ -220,17 +323,29 @@ class Input[T = events.InputItem](ResourceModel):
     def record(
         self,
         duration: float | str,
-    ) -> Recording: ...
-    def ports(self) -> list[Port]: ...
+    ) -> Recording:
+        """Capture to memory for a duration after opening, then close and drain
+        accepted packets. The 65,536-record and 8 MiB limits include clock and
+        stream declarations. Receive failures become discontinuities. Save the
+        result with write.
+        """
+    def ports(self) -> list[Port]:
+        """Scan for available ports. A new scan invalidates this client's older
+        snapshots.
+        """
     @property
-    def worker_failure(self) -> Exception | None: ...
+    def worker_failure(self) -> Exception | None:
+        """Terminal worker or broadcast failure, if any, including after close."""
     def connect(
         self, port: Port, callback: Callable[[T], object] | None = None
-    ) -> Input[T]: ...
-    def open(self, callback: Callable[[T], object] | None = None) -> Input[T]: ...
+    ) -> Input[T]:
+        """Open one endpoint from the client's port snapshot."""
+    def open(self, callback: Callable[[T], object] | None = None) -> Input[T]:
+        """Start following inputs that match the configured port patterns."""
     def create_virtual(
         self, name: str, callback: Callable[[T], object] | None = None
-    ) -> Input[T]: ...
+    ) -> Input[T]:
+        """Create a named virtual endpoint on a backend that supports it."""
     def __enter__(self) -> Input[T]: ...
     def __exit__(
         self,
@@ -248,27 +363,42 @@ class Input[T = events.InputItem](ResourceModel):
     ) -> Iterator[messages.Message]: ...
     @overload
     def __iter__(self) -> Iterator[messages.Message | events.ReceivedPacket]: ...
-    def items(self) -> Generator[T]: ...
+    def items(self) -> Generator[T]:
+        """Yield messages or raw packets and stream diagnostics, raising on
+        terminal failure.
+        """
     @property
-    def stream(self) -> str: ...
+    def stream(self) -> str:
+        """Identifier linking observations from the same source."""
     @property
-    def clock(self) -> events.Clock: ...
+    def clock(self) -> events.Clock:
+        """Clock that defines the origin and units of the timestamps."""
     @property
-    def closed(self) -> bool: ...
+    def closed(self) -> bool:
+        """Whether the resource has been closed."""
     @property
-    def dropped_packets(self) -> int: ...
+    def dropped_packets(self) -> int:
+        """Number of packets lost before delivery."""
     @property
-    def last_packet_time(self) -> float | None: ...
+    def last_packet_time(self) -> float | None:
+        """Most recent packet arrival at the host, independent of filters or
+        consumption.
+        """
     @property
-    def failure(self) -> BaseException | None: ...
+    def failure(self) -> BaseException | None:
+        """Failure that interrupted processing, if any."""
     @property
-    def recording_report(self) -> archive.RecordingReport | None: ...
+    def recording_report(self) -> archive.RecordingReport | None:
+        """Final status of the attached recording, when available."""
     def receive(
         self,
         *,
         timeout: float | str | None = None,
         cancel: events.Cancellation | None = None,
-    ) -> T | None: ...
+    ) -> T | None:
+        """Wait for an input item. A timeout returns no item. Cancellation raises
+        an error without consuming input.
+        """
     def start_recording(
         self,
         destination: str | PathLike[str] | None = None,
@@ -281,37 +411,79 @@ class Input[T = events.InputItem](ResourceModel):
         record_limit: int = 128,
         byte_limit: int | str = 8_388_608,
         metrics: bool = False,
-    ) -> AttachedRecording: ...
-    def stop_recording(
-        self, *, timeout: float | str = 5.0
-    ) -> archive.RecordingReport: ...
-    def close(self) -> None: ...
+    ) -> AttachedRecording:
+        """Record independently of receive calls. Limits bound retained memory
+        records or the background file queue. Best-effort writing, descriptor
+        limits and overwrite apply to paths.
+        """
+    def stop_recording(self, *, timeout: float | str = 5.0) -> archive.RecordingReport:
+        """Finalize the attached recording and leave the input open. On timeout,
+        retry to obtain the final report.
+        """
+    def close(self) -> None:
+        """Close the connection and release its transport resources."""
 
 class Output(ResourceModel, frozen=False):
+    """Open the first output by default. A substring or glob follows every match.
+    An empty list selects none. Sending fails while no endpoint matches.
+    Empty strings are invalid. Use connect for one endpoint from ports.
+
+    An explicit output channel overrides MIDI 1 message channels. Otherwise
+    assigned channels survive and unassigned channels use channel 1. Raw
+    packets and native UMP values keep their addresses. Call close explicitly
+    to detect cleanup errors.
+
+    channel  MIDI channel from 1 to 16 when assigned.
+    bpm  Tempo in beats per minute for durations expressed in beats.
+    sequence_limit  Maximum number of items allowed in a bounded playback
+        sequence.
+    sequence_byte_limit  Byte budget for a playback sequence.
+    port  Port selection patterns supplied when the connection was
+        configured.
+    encoding  Wire representation, either MIDI 1 bytes or UMP words.
+    backend  MIDI implementation used to communicate with the operating
+        system.
+    subprocess  Whether a separate worker process owns the native transport.
+    subprocess_worker  Implementation selected for the worker process.
+    subprocess_executable  Explicit worker executable, if configured.
+    timeout  Worker operation timeout in seconds.
+    """
     @property
-    def channel(self) -> int | None: ...
+    def channel(self) -> int | None:
+        """MIDI channel from 1 to 16 when assigned."""
     @property
-    def bpm(self) -> int | float | None: ...
+    def bpm(self) -> int | float | None:
+        """Tempo in beats per minute for durations expressed in beats."""
     @bpm.setter
-    def bpm(self, value: int | float | str | None) -> None: ...
+    def bpm(self, value: int | float | str | None) -> None:
+        """Tempo in beats per minute for durations expressed in beats."""
     @property
-    def sequence_limit(self) -> int: ...
+    def sequence_limit(self) -> int:
+        """Maximum number of items allowed in a bounded playback sequence."""
     @property
-    def sequence_byte_limit(self) -> int: ...
+    def sequence_byte_limit(self) -> int:
+        """Byte budget for a playback sequence."""
     @property
-    def port(self) -> str | tuple[str, ...] | None: ...
+    def port(self) -> str | tuple[str, ...] | None:
+        """Port selection patterns supplied when the connection was configured."""
     @property
-    def encoding(self) -> Encoding: ...
+    def encoding(self) -> Encoding:
+        """Wire representation, either MIDI 1 bytes or UMP words."""
     @property
-    def backend(self) -> Backend | None: ...
+    def backend(self) -> Backend | None:
+        """MIDI implementation used to communicate with the operating system."""
     @property
-    def subprocess(self) -> bool: ...
+    def subprocess(self) -> bool:
+        """Whether a separate worker process owns the native transport."""
     @property
-    def subprocess_worker(self) -> Literal["python", "rust"]: ...
+    def subprocess_worker(self) -> Literal["python", "rust"]:
+        """Implementation selected for the worker process."""
     @property
-    def subprocess_executable(self) -> str | None: ...
+    def subprocess_executable(self) -> str | None:
+        """Explicit worker executable, if configured."""
     @property
-    def timeout(self) -> float: ...
+    def timeout(self) -> float:
+        """Worker operation timeout in seconds."""
     def __init__(
         self,
         *,
@@ -345,16 +517,34 @@ class Output(ResourceModel, frozen=False):
         cancel: events.Cancellation | None = None,
         allow_rounding: bool = False,
         metrics: bool = False,
-    ) -> events.PlaybackReport: ...
-    def silence(
-        self, channels: Iterable[int] | None = None, *, group: int = 1
-    ) -> None: ...
-    def ports(self) -> list[Port]: ...
+    ) -> events.PlaybackReport:
+        """Send values in sequence. PlaybackError retains the cause and progress.
+
+        Numeric durations are seconds. Beat durations use the tempo at entry,
+        even if a source changes the tempo. Cancellation during a source pull
+        reports cancellation at normal exhaustion. A source error still propagates.
+
+        Keep timestamped and untimestamped values in separate iterables. Each
+        timestamped source preserves relative timing. An empty send opens no ports.
+        """
+    def silence(self, channels: Iterable[int] | None = None, *, group: int = 1) -> None:
+        """Send All Sound Off on all 16 channels in UMP group 1 by default.
+
+        Pass channels or group to change the selection.
+        """
+    def ports(self) -> list[Port]:
+        """Scan for available ports. A new scan invalidates this client's older
+        snapshots.
+        """
     @property
-    def worker_failure(self) -> Exception | None: ...
-    def connect(self, port: Port) -> Output: ...
-    def open(self) -> Output: ...
-    def create_virtual(self, name: str) -> Output: ...
+    def worker_failure(self) -> Exception | None:
+        """Terminal worker or broadcast failure, if any, including after close."""
+    def connect(self, port: Port) -> Output:
+        """Open one endpoint from the client's port snapshot."""
+    def open(self) -> Output:
+        """Open the configured destination immediately."""
+    def create_virtual(self, name: str) -> Output:
+        """Create a named virtual endpoint on a backend that supports it."""
     def __enter__(self) -> Output: ...
     def __exit__(
         self,
@@ -363,5 +553,11 @@ class Output(ResourceModel, frozen=False):
         traceback: TracebackType | None,
     ) -> None: ...
     @property
-    def closed(self) -> bool: ...
-    def close(self) -> None: ...
+    def closed(self) -> bool:
+        """Whether the resource has been closed."""
+    def close(self) -> None:
+        """Release held notes and restore pitch bend, pressure and CC 1, 64, 66
+        and 67 changed by confirmed sends, separately for each UMP group.
+        Leave other controls and programs alone. Close the transport even if
+        cleanup fails.
+        """

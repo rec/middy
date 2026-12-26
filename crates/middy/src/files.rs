@@ -1,17 +1,20 @@
-//! Bounded file I/O with byte locations. No native MIDI initialization.
 use crate::archive::{Limits, DEFAULT_DESCRIPTOR_LIMIT};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 pub(crate) mod syx;
 
+#[doc = files_doc!(DEFAULT_PAYLOAD_LIMIT)]
 pub const DEFAULT_PAYLOAD_LIMIT: usize = 1_048_576;
 
 /// Options for writing a complete file. The descriptor limit applies to middy archives.
 #[derive(Clone, Copy, Debug)]
 pub struct WriteOptions {
+    #[doc = fields_doc!(overwrite)]
     pub overwrite: bool,
+    #[doc = fields_doc!(payload_limit)]
     pub payload_limit: usize,
+    #[doc = fields_doc!(descriptor_limit)]
     pub descriptor_limit: usize,
 }
 
@@ -31,13 +34,7 @@ impl From<bool> for WriteOptions {
     }
 }
 
-/// Write records, or results yielded by a reader, choosing the format from the filename.
-/// To salvage data, write the verified prefix and preserve the reader's
-/// terminal error with `Writer::finish_with_status`.
-/// With overwrite enabled, replace the destination only after successful completion.
-/// Both creation modes publish the file only after successful finalization.
-/// SYX output selects SysEx messages, discards timing and other MIDI traffic,
-/// and rejects empty selections, recorded gaps and discontinuities.
+#[doc = files_doc!(write)]
 pub fn write(
     records: impl IntoIterator<Item = impl WriteItem>,
     filename: impl AsRef<std::path::Path>,
@@ -314,12 +311,17 @@ impl<R: Read> Source<R> {
 /// A lossless file record. MIDI files begin with their header, followed by events.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Record {
+    #[doc = files_doc!(Archive)]
     Archive(crate::archive::Record),
+    #[doc = files_doc!(Header)]
     Header(crate::smf::Header),
+    #[doc = files_doc!(Event)]
     Event(crate::smf::Event),
+    #[doc = files_doc!(Clip)]
     Clip(crate::clip::Entry),
 }
 impl Record {
+    #[doc = fields_doc!(channel)]
     pub fn channel(&self) -> Option<u8> {
         use crate::{archive, events::Payload, messages::AnyCommand};
         match self {
@@ -341,7 +343,7 @@ impl Record {
             _ => None,
         }
     }
-    /// Transpose note-bearing SMF and archive events, rejecting notes outside 0..=127.
+    #[doc = files_doc!(transpose)]
     pub fn transpose(self, semitones: i64) -> Result<Self, crate::messages::ValueError> {
         use crate::messages::Message;
         Ok(match self {
@@ -382,8 +384,7 @@ impl ReadStatus {
     }
 }
 
-/// Detect MIDI files, MIDI Clips, SysEx streams and middy archives from contents.
-/// Use format-specific readers for other formats and detailed codec control.
+#[doc = files_doc!(Reader)]
 pub struct Reader<R = std::io::BufReader<std::fs::File>> {
     input: Input<R>,
     header: Option<crate::smf::Header>,
@@ -392,6 +393,7 @@ pub struct Reader<R = std::io::BufReader<std::fs::File>> {
     limit: usize,
 }
 impl Reader {
+    #[doc = fields_doc!(open)]
     pub fn open(path: impl AsRef<std::path::Path>) -> io::Result<Self> {
         Self::new(
             std::io::BufReader::new(std::fs::File::open(path)?),
@@ -401,6 +403,7 @@ impl Reader {
     }
 }
 impl<R: Read> Reader<R> {
+    #[doc = fields_doc!(Reader.new)]
     pub fn new(
         mut inner: R,
         limits: impl Into<Limits>,
@@ -455,9 +458,11 @@ impl<R: Read> Reader<R> {
             limit,
         })
     }
+    #[doc = files_doc!(Reader.complete)]
     pub fn complete(&self) -> bool {
         self.status.complete
     }
+    #[doc = files_doc!(Reader.failure)]
     pub fn failure(&self) -> Option<&str> {
         self.status.failure.as_deref()
     }
@@ -490,20 +495,21 @@ impl<R: Read> Iterator for Reader<R> {
     }
 }
 
-/// One bounded lookahead event per track, in stable tick/track order.
+#[doc = files_doc!(MergedEvents)]
 pub struct MergedEvents<R> {
     reader: crate::smf::MergedReader<R>,
     status: ReadStatus,
 }
 impl<R: Read + Seek> MergedEvents<R> {
+    #[doc = files_doc!(MergedEvents.header)]
     pub fn header(&self) -> &crate::smf::Header {
         &self.reader.header
     }
-    /// True once iteration has reached the end without an error.
+    #[doc = files_doc!(MergedEvents.complete)]
     pub fn complete(&self) -> bool {
         self.status.complete
     }
-    /// Details of the terminal read error, if one occurred.
+    #[doc = files_doc!(MergedEvents.failure)]
     pub fn failure(&self) -> Option<&str> {
         self.status.failure.as_deref()
     }
@@ -519,35 +525,38 @@ enum TimedInput<R> {
     Smf(crate::file_timing::SmfReader<R>),
     Clip(crate::file_timing::ClipReader<Prefixed<R>>),
 }
-/// Timestamped performance messages. Reading does not wait in real time.
+#[doc = files_doc!(TimedMessages)]
 pub struct TimedMessages<R> {
     input: TimedInput<R>,
     status: ReadStatus,
 }
 impl<R: Read + Seek> TimedMessages<R> {
+    #[doc = files_doc!(TimedMessages.header)]
     pub fn header(&self) -> Option<&crate::smf::Header> {
         match &self.input {
             TimedInput::Smf(reader) => Some(reader.header()),
             TimedInput::Clip(_) => None,
         }
     }
+    #[doc = files_doc!(TimedMessages.clock)]
     pub fn clock(&self) -> &crate::events::Clock {
         match &self.input {
             TimedInput::Smf(reader) => reader.clock(),
             TimedInput::Clip(reader) => reader.clock(),
         }
     }
+    #[doc = files_doc!(TimedMessages.origin)]
     pub fn origin(&self) -> crate::events::Timestamp {
         match &self.input {
             TimedInput::Smf(reader) => reader.origin(),
             TimedInput::Clip(reader) => reader.origin(),
         }
     }
-    /// True once iteration has reached the end without an error.
+    #[doc = files_doc!(TimedMessages.complete)]
     pub fn complete(&self) -> bool {
         self.status.complete
     }
-    /// Details of the terminal read error, if one occurred.
+    #[doc = files_doc!(TimedMessages.failure)]
     pub fn failure(&self) -> Option<&str> {
         self.status.failure.as_deref()
     }
@@ -608,7 +617,7 @@ impl<R: Read + Seek> Reader<R> {
         }
     }
 
-    /// Select merged SMF events before reading begins. Consumes this reader.
+    #[doc = files_doc!(Reader.merged)]
     pub fn merged(
         self,
         sequence: Option<u16>,
@@ -638,8 +647,7 @@ impl<R: Read + Seek> Reader<R> {
         })
     }
 
-    /// Select timestamped SMF/Clip messages before reading begins. SMF merging
-    /// requires seeking. Clip configuration is emitted only when requested.
+    #[doc = files_doc!(Reader.timed)]
     pub fn timed(
         self,
         stream: String,
@@ -692,14 +700,14 @@ enum Output<W> {
     Smf(crate::smf::Writer<W>),
     Syx(W),
 }
-/// Choose the output format from .mid/.midi, .clip/.midi2, .syx or .middy.
-/// Call finish() to validate completion and report final write errors.
+#[doc = files_doc!(Writer)]
 pub struct Writer<W = std::fs::File> {
     output: Option<Output<W>>,
     limit: usize,
     sysex_written: bool,
 }
 impl Writer {
+    #[doc = files_doc!(create)]
     pub fn create(path: impl AsRef<std::path::Path>) -> io::Result<Self> {
         Self::create_with(path, WriteOptions::default())
     }
@@ -755,8 +763,7 @@ impl<W: Write + std::io::Seek> Writer<W> {
             sysex_written: false,
         })
     }
-    /// SYX output selects SysEx messages and ignores clock/stream declarations,
-    /// metadata and other MIDI traffic. Gaps and discontinuities are errors.
+    #[doc = files_doc!(Writer.write)]
     pub fn write(&mut self, record: &(impl WriteRecord + ?Sized)) -> io::Result<()> {
         record.write_to(self)
     }
@@ -815,9 +822,11 @@ impl<W: Write + std::io::Seek> Writer<W> {
             )),
         }
     }
+    #[doc = files_doc!(Writer.finish)]
     pub fn finish(&mut self) -> io::Result<()> {
         self.finish_with_status(true, "")
     }
+    #[doc = files_doc!(finish_with_status)]
     pub fn finish_with_status(&mut self, complete: bool, reason: &str) -> io::Result<()> {
         match self.output.as_mut() {
             Some(Output::Clip(writer)) => {
@@ -853,6 +862,7 @@ impl<W: Write + std::io::Seek> Writer<W> {
 
 /// Values accepted by the generic writer: file records and primitive messages.
 pub trait WriteRecord {
+    #[doc = files_doc!(write_to)]
     fn write_to<W: Write + std::io::Seek>(&self, writer: &mut Writer<W>) -> io::Result<()>;
 }
 impl WriteRecord for Record {

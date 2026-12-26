@@ -6,15 +6,21 @@ use std::time::{Duration, Instant};
 
 const DEFAULT_INTERVAL: Duration = Duration::from_millis(100);
 
-/// Health of one active device catalog at the time of inspection.
+#[doc = midi_doc!(ScanStatus)]
 pub struct ScanStatus {
+    #[doc = midi_doc!(ScanStatus.backend)]
     pub backend: Backend,
+    #[doc = midi_doc!(ScanStatus.input)]
     pub input: bool,
+    #[doc = midi_doc!(subprocess)]
     pub subprocess: Option<SubprocessOptions>,
+    #[doc = midi_doc!(ScanStatus.last_success_age)]
     pub last_success_age: Option<Duration>,
+    #[doc = midi_doc!(ScanStatus.error)]
     pub error: Option<Error>,
 }
 
+#[doc = midi_doc!(scan_status)]
 pub fn scan_status() -> Vec<ScanStatus> {
     let registry = registry().lock().unwrap_or_else(|p| p.into_inner());
     registry
@@ -38,9 +44,7 @@ pub fn scan_status() -> Vec<ScanStatus> {
         .collect()
 }
 
-/// Set the process-wide device polling interval (default: 100 ms).
-/// Applies to existing and future followers; schedules the next scan one interval
-/// after this call. The interval must be positive and fit in u64 nanoseconds.
+#[doc = midi_doc!(set_scan_interval)]
 pub fn set_scan_interval(interval: Duration) -> Result<()> {
     ensure_control_thread()?;
     if interval.is_zero() {

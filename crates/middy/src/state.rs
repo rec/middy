@@ -1,4 +1,3 @@
-//! Sparse observed state for one ordered source. Queries never advance decoding.
 use std::collections::BTreeMap;
 use std::io;
 use std::time::{Duration, Instant};
@@ -10,26 +9,38 @@ use crate::messages::{AnyMessage, Message};
 use crate::{mpe, timecode, tuning};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[doc = state_doc!(Retention)]
 pub enum Retention {
     #[default]
+    #[doc = state_doc!(Full)]
     Full,
+    #[doc = state_doc!(Minimum)]
     Minimum,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[doc = state_doc!(Category)]
 pub enum Category {
+    #[doc = state_doc!(Controls)]
     Controls,
+    #[doc = state_doc!(Performance)]
     Performance,
+    #[doc = state_doc!(Notes)]
     Notes,
+    #[doc = state_doc!(System)]
     System,
 }
 
 #[derive(Clone, Debug, Default)]
+#[doc = state_doc!(RetentionOptions)]
 pub struct RetentionOptions {
+    #[doc = state_doc!(default)]
     pub default: Retention,
+    #[doc = state_doc!(categories)]
     pub categories: BTreeMap<Category, Retention>,
 }
 impl RetentionOptions {
+    #[doc = state_doc!(RetentionOptions.effective)]
     pub fn effective(&self, category: Category) -> Retention {
         self.categories
             .get(&category)
@@ -38,13 +49,16 @@ impl RetentionOptions {
     }
 }
 
-/// Protocol and group are part of every address. Channels use 1..=16.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[doc = state_doc!(Scope)]
 pub struct Scope {
+    #[doc = state_doc!(Scope.group)]
     pub group: Option<u8>,
+    #[doc = state_doc!(Scope.version)]
     pub version: u8,
 }
 impl Scope {
+    #[doc = state_doc!(Scope.new)]
     pub fn new(group: Option<u8>, version: u8) -> io::Result<Self> {
         if group.is_some_and(|v| !(1..=16).contains(&v))
             || !matches!(version, 1 | 2)
@@ -57,100 +71,175 @@ impl Scope {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[doc = state_doc!(ControllerState)]
 pub struct ControllerState {
+    #[doc = state_doc!(ControllerState.scope)]
     pub scope: Scope,
+    #[doc = state_doc!(ControllerState.channel)]
     pub channel: u8,
+    #[doc = state_doc!(ControllerState.controller)]
     pub controller: u8,
+    #[doc = state_doc!(ControllerState.coarse)]
     pub coarse: Option<u8>,
+    #[doc = state_doc!(ControllerState.fine)]
     pub fine: Option<u8>,
+    #[doc = state_doc!(ControllerState.native)]
     pub native: Option<u32>,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[doc = state_doc!(CachedParameter)]
 pub struct CachedParameter {
+    #[doc = state_doc!(CachedParameter.scope)]
     pub scope: Scope,
+    #[doc = state_doc!(CachedParameter.channel)]
     pub channel: u8,
+    #[doc = state_doc!(CachedParameter.family)]
     pub family: ParameterFamily,
+    #[doc = state_doc!(CachedParameter.parameter)]
     pub parameter: u16,
+    #[doc = state_doc!(CachedParameter.components)]
     pub components: Option<ParameterState>,
+    #[doc = state_doc!(CachedParameter.native)]
     pub native: Option<u32>,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[doc = state_doc!(SelectionState)]
 pub struct SelectionState {
+    #[doc = state_doc!(SelectionState.scope)]
     pub scope: Scope,
+    #[doc = state_doc!(SelectionState.channel)]
     pub channel: u8,
+    #[doc = state_doc!(SelectionState.active)]
     pub active: Option<ParameterFamily>,
+    #[doc = state_doc!(SelectionState.rpn)]
     pub rpn: ParameterState,
+    #[doc = state_doc!(SelectionState.nrpn)]
     pub nrpn: ParameterState,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[doc = state_doc!(ProgramState)]
 pub struct ProgramState {
+    #[doc = state_doc!(ProgramState.scope)]
     pub scope: Scope,
+    #[doc = state_doc!(ProgramState.channel)]
     pub channel: u8,
+    #[doc = state_doc!(ProgramState.program)]
     pub program: Option<u8>,
+    #[doc = state_doc!(ProgramState.pending_msb)]
     pub pending_msb: Option<u8>,
+    #[doc = state_doc!(ProgramState.pending_lsb)]
     pub pending_lsb: Option<u8>,
+    #[doc = state_doc!(ProgramState.bank_msb)]
     pub bank_msb: Option<u8>,
+    #[doc = state_doc!(ProgramState.bank_lsb)]
     pub bank_lsb: Option<u8>,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[doc = state_doc!(PerformanceState)]
 pub struct PerformanceState {
+    #[doc = state_doc!(PerformanceState.scope)]
     pub scope: Scope,
+    #[doc = state_doc!(PerformanceState.channel)]
     pub channel: u8,
+    #[doc = state_doc!(PerformanceState.pitch_bend)]
     pub pitch_bend: Option<i32>,
+    #[doc = state_doc!(PerformanceState.pressure)]
     pub pressure: Option<u32>,
 }
-/// Last observed key event, independent of sounding voices or sustain.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[doc = state_doc!(NoteState)]
 pub struct NoteState {
+    #[doc = state_doc!(NoteState.scope)]
     pub scope: Scope,
+    #[doc = state_doc!(NoteState.channel)]
     pub channel: u8,
+    #[doc = state_doc!(NoteState.note)]
     pub note: crate::Note,
+    #[doc = state_doc!(NoteState.held)]
     pub held: Option<bool>,
+    #[doc = state_doc!(NoteState.velocity)]
     pub velocity: Option<u16>,
+    #[doc = state_doc!(NoteState.velocity_resolution)]
     pub velocity_resolution: Option<u8>,
+    #[doc = state_doc!(NoteState.pressure)]
     pub pressure: Option<u32>,
+    #[doc = state_doc!(NoteState.pitch_bend)]
     pub pitch_bend: Option<i32>,
+    #[doc = state_doc!(NoteState.registered)]
     pub registered: BTreeMap<u8, u32>,
+    #[doc = state_doc!(NoteState.assignable)]
     pub assignable: BTreeMap<u8, u32>,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[doc = state_doc!(SystemState)]
 pub struct SystemState {
+    #[doc = state_doc!(SystemState.scope)]
     pub scope: Scope,
+    #[doc = state_doc!(SystemState.running)]
     pub running: Option<bool>,
+    #[doc = state_doc!(SystemState.song)]
     pub song: Option<u8>,
+    #[doc = state_doc!(SystemState.position)]
     pub position: Option<u16>,
+    #[doc = state_doc!(SystemState.timecode)]
     pub timecode: Option<timecode::TimecodeObservation>,
+    #[doc = state_doc!(SystemState.master_volume)]
     pub master_volume: BTreeMap<u8, u16>,
+    #[doc = state_doc!(SystemState.master_fine_tuning)]
     pub master_fine_tuning: BTreeMap<u8, i16>,
+    #[doc = state_doc!(SystemState.master_coarse_tuning)]
     pub master_coarse_tuning: BTreeMap<u8, i8>,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[doc = state_doc!(TuningState)]
 pub struct TuningState {
+    #[doc = state_doc!(TuningState.group)]
     pub group: Option<u8>,
+    #[doc = state_doc!(TuningState.device)]
     pub device: u8,
+    #[doc = state_doc!(TuningState.bank)]
     pub bank: Option<u8>,
+    #[doc = state_doc!(TuningState.program)]
     pub program: u8,
+    #[doc = state_doc!(TuningState.notes)]
     pub notes: BTreeMap<u8, tuning::TuningValue>,
+    #[doc = state_doc!(TuningState.offsets)]
     pub offsets: Option<tuning::ScaleOffsets>,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[doc = state_doc!(ChannelTuningState)]
 pub struct ChannelTuningState {
+    #[doc = state_doc!(ChannelTuningState.group)]
     pub group: Option<u8>,
+    #[doc = state_doc!(ChannelTuningState.device)]
     pub device: u8,
+    #[doc = state_doc!(ChannelTuningState.channel)]
     pub channel: u8,
+    #[doc = state_doc!(ChannelTuningState.offsets)]
     pub offsets: tuning::ScaleOffsets,
 }
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[doc = state_doc!(Snapshot)]
 pub struct Snapshot {
+    #[doc = state_doc!(Snapshot.controllers)]
     pub controllers: Vec<ControllerState>,
+    #[doc = state_doc!(Snapshot.parameters)]
     pub parameters: Vec<CachedParameter>,
+    #[doc = state_doc!(Snapshot.selections)]
     pub selections: Vec<SelectionState>,
+    #[doc = state_doc!(Snapshot.programs)]
     pub programs: Vec<ProgramState>,
+    #[doc = state_doc!(Snapshot.performance)]
     pub performance: Vec<PerformanceState>,
+    #[doc = state_doc!(Snapshot.notes)]
     pub notes: Vec<NoteState>,
+    #[doc = state_doc!(Snapshot.system)]
     pub system: Vec<SystemState>,
+    #[doc = state_doc!(Snapshot.tuning)]
     pub tuning: Vec<TuningState>,
+    #[doc = state_doc!(Snapshot.channel_tuning)]
     pub channel_tuning: Vec<ChannelTuningState>,
+    #[doc = state_doc!(Snapshot.mpe)]
     pub mpe: Vec<(Option<u8>, mpe::ChannelState)>,
 }
 
@@ -173,6 +262,7 @@ impl Group {
     }
 }
 
+#[doc = state_doc!(Tracker)]
 pub struct Tracker {
     options: RetentionOptions,
     groups: BTreeMap<Option<u8>, Box<Group>>,
@@ -187,6 +277,7 @@ pub struct Tracker {
     assembly: Option<crate::ump::Assembler>,
 }
 impl Tracker {
+    #[doc = state_doc!(Tracker.new)]
     pub fn new(options: RetentionOptions) -> Self {
         Self {
             options,
@@ -202,9 +293,11 @@ impl Tracker {
             assembly: None,
         }
     }
+    #[doc = state_doc!(Tracker.effective)]
     pub fn effective(&self, category: Category) -> Retention {
         self.options.effective(category)
     }
+    #[doc = state_doc!(Tracker.set_timecode_timeout)]
     pub fn set_timecode_timeout(&mut self, timeout: Duration) -> io::Result<()> {
         let nanos =
             u64::try_from(timeout.as_nanos()).map_err(|_| invalid(0, "timeout too large"))?;
@@ -217,6 +310,7 @@ impl Tracker {
         }
         Ok(())
     }
+    #[doc = state_doc!(Tracker.configure_mpe)]
     pub fn configure_mpe(&mut self, zone: mpe::ZoneConfiguration) -> io::Result<()> {
         let group = zone.group();
         let state = self.group(group)?;
@@ -231,6 +325,7 @@ impl Tracker {
         }
         Ok(self.groups.get_mut(&group).expect("inserted group"))
     }
+    #[doc = state_doc!(Tracker.reset)]
     pub fn reset(&mut self) {
         self.clear();
         self.stream = None;
@@ -284,6 +379,7 @@ impl Tracker {
             value: ObservationValue::Boundary(diagnostic.clone()),
         }])
     }
+    #[doc = state_doc!(Tracker.feed)]
     pub fn feed<'a>(
         &mut self,
         item: impl Into<crate::events::InputItemRef<'a>>,
@@ -459,6 +555,7 @@ impl Tracker {
         }
         Ok(out)
     }
+    #[doc = state_doc!(Tracker.poll)]
     pub fn poll(&mut self, now_ns: Option<u64>) -> io::Result<Vec<Observation>> {
         let now = now_ns
             .unwrap_or_else(|| self.start.elapsed().as_nanos().min(u128::from(u64::MAX)) as u64);
@@ -475,6 +572,7 @@ impl Tracker {
         }
         Ok(out)
     }
+    #[doc = state_doc!(Tracker.snapshot)]
     pub fn snapshot(&self) -> Snapshot {
         let mut snapshot = self.snapshot.clone();
         for (&group, state) in &self.groups {
@@ -517,6 +615,7 @@ impl Tracker {
         }
         snapshot
     }
+    #[doc = state_doc!(Tracker.parameter_state)]
     pub fn parameter_state(
         &self,
         scope: Scope,
@@ -557,6 +656,7 @@ impl Tracker {
             })
             .cloned())
     }
+    #[doc = state_doc!(Tracker.controller_state)]
     pub fn controller_state(
         &self,
         scope: Scope,
@@ -594,6 +694,7 @@ impl Tracker {
                 native: None,
             }))
     }
+    #[doc = state_doc!(Tracker.note_state)]
     pub fn note_state(
         &self,
         scope: Scope,
@@ -611,6 +712,7 @@ impl Tracker {
             .find(|v| v.scope == scope && v.channel == channel && v.note == note)
             .cloned())
     }
+    #[doc = state_doc!(Tracker.program_state)]
     pub fn program_state(&self, scope: Scope, channel: u8) -> io::Result<Option<ProgramState>> {
         validate(scope, channel)?;
         Ok(self
@@ -620,6 +722,7 @@ impl Tracker {
             .find(|v| v.scope == scope && v.channel == channel)
             .cloned())
     }
+    #[doc = state_doc!(Tracker.performance_state)]
     pub fn performance_state(
         &self,
         scope: Scope,
@@ -633,6 +736,7 @@ impl Tracker {
             .find(|v| v.scope == scope && v.channel == channel)
             .cloned())
     }
+    #[doc = state_doc!(Tracker.system_state)]
     pub fn system_state(&self, scope: Scope) -> io::Result<Option<SystemState>> {
         Scope::new(scope.group, scope.version)?;
         Ok(self
@@ -642,6 +746,7 @@ impl Tracker {
             .find(|v| v.scope == scope)
             .cloned())
     }
+    #[doc = state_doc!(Tracker.selection_state)]
     pub fn selection_state(&self, scope: Scope, channel: u8) -> io::Result<Option<SelectionState>> {
         validate(scope, channel)?;
         Ok(self
@@ -662,6 +767,7 @@ impl Tracker {
                 nrpn,
             }))
     }
+    #[doc = state_doc!(Tracker.mpe_state)]
     pub fn mpe_state(
         &self,
         group: Option<u8>,
@@ -674,6 +780,7 @@ impl Tracker {
             .map(|m| m.snapshot(i64::from(channel)).map_err(|e| invalid(0, e)))
             .transpose()
     }
+    #[doc = state_doc!(Tracker.channel_tuning_state)]
     pub fn channel_tuning_state(
         &self,
         group: Option<u8>,
@@ -691,6 +798,7 @@ impl Tracker {
             .find(|v| v.group == group && v.device == device && v.channel == channel)
             .cloned())
     }
+    #[doc = state_doc!(Tracker.tuning_state)]
     pub fn tuning_state(
         &self,
         group: Option<u8>,

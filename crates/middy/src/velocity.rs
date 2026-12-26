@@ -1,12 +1,19 @@
 //! CA-031 interpretation, one fixed state table per independent source.
 use crate::messages::AnyMessage;
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[doc = controls_doc!(VelocityObservation)]
 pub struct VelocityObservation {
+    #[doc = controls_doc!(VelocityObservation.channel)]
     pub channel: u8,
+    #[doc = controls_doc!(VelocityObservation.note)]
     pub note: crate::Note,
+    #[doc = controls_doc!(VelocityObservation.velocity)]
     pub velocity: u16,
+    #[doc = controls_doc!(VelocityObservation.resolution)]
     pub resolution: u8,
+    #[doc = controls_doc!(VelocityObservation.note_on)]
     pub note_on: bool,
+    #[doc = controls_doc!(VelocityObservation.zero_velocity_note_on)]
     pub zero_velocity_note_on: bool,
 }
 #[derive(Clone, Copy, Debug)]

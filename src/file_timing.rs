@@ -5,6 +5,7 @@ use crate::packets::Clock;
 use crate::playback::ClockMapping;
 use middy::{clip, smf};
 use pyo3::prelude::*;
+#[doc = smf_doc!(Timeline)]
 #[pyclass(name = "Timeline", module = "middy.smf")]
 struct SmfTimeline {
     value: smf::Timeline,
@@ -33,17 +34,20 @@ impl SmfTimeline {
         })
     }
     #[getter]
+    #[doc = smf_doc!(Timeline.clock)]
     fn clock(&self) -> Clock {
         Clock {
             value: self.value.clock().clone(),
         }
     }
     #[getter]
+    #[doc = smf_doc!(Timeline.origin)]
     fn origin(&self) -> Timestamp {
         Timestamp {
             value: self.value.origin(),
         }
     }
+    #[doc = smf_doc!(Timeline.feed)]
     fn feed(&mut self, py: Python<'_>, event: PyRef<'_, SmfEvent>) -> PyResult<Vec<Py<PyAny>>> {
         self.value
             .feed(&event.value)
@@ -52,6 +56,7 @@ impl SmfTimeline {
             .map(|v| crate::live::item(py, v))
             .collect()
     }
+    #[doc = smf_doc!(Timeline.finish)]
     fn finish(&mut self, py: Python<'_>) -> PyResult<Vec<Py<PyAny>>> {
         self.value
             .finish()
@@ -60,6 +65,7 @@ impl SmfTimeline {
             .collect()
     }
 }
+#[doc = clip_doc!(Timeline)]
 #[pyclass(name = "Timeline", module = "middy.clip")]
 struct ClipTimeline {
     value: clip::Timeline,
@@ -77,13 +83,16 @@ impl ClipTimeline {
         })
     }
     #[getter]
+    #[doc = clip_doc!(Timeline.clock)]
     fn clock(&self) -> Option<Clock> {
         self.value.clock().cloned().map(|value| Clock { value })
     }
     #[getter]
+    #[doc = clip_doc!(Timeline.origin)]
     fn origin(&self) -> Option<Timestamp> {
         self.value.origin().map(|value| Timestamp { value })
     }
+    #[doc = clip_doc!(Timeline.feed)]
     fn feed(
         &mut self,
         py: Python<'_>,
@@ -96,6 +105,7 @@ impl ClipTimeline {
             .map(|v| crate::live::item(py, v))
             .collect()
     }
+    #[doc = clip_doc!(Timeline.finish)]
     fn finish(&mut self, py: Python<'_>) -> PyResult<Vec<Py<PyAny>>> {
         self.value
             .finish()
@@ -105,6 +115,7 @@ impl ClipTimeline {
     }
 }
 
+#[doc = smf_doc!(ExportReport)]
 #[pyclass(frozen, module = "middy.smf")]
 struct ExportReport {
     value: smf::ExportReport,
@@ -112,6 +123,7 @@ struct ExportReport {
 #[pymethods]
 impl ExportReport {
     #[getter]
+    #[doc = smf_doc!(ExportReport.status)]
     fn status(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
         Ok(PyModule::import(py, "middy.translation")?
             .getattr("TranslationStatus")?
@@ -119,16 +131,19 @@ impl ExportReport {
             .unbind())
     }
     #[getter]
+    #[doc = smf_doc!(ExportReport.reason)]
     fn reason(&self) -> &str {
         &self.value.reason
     }
     #[getter]
+    #[doc = smf_doc!(ExportReport.rounding_error_ticks)]
     fn rounding_error_ticks(&self) -> Rational {
         Rational {
             value: self.value.rounding_error_ticks,
         }
     }
     #[getter]
+    #[doc = smf_doc!(ExportReport.events)]
     fn events(&self) -> Vec<SmfEvent> {
         self.value
             .events
@@ -141,6 +156,7 @@ impl ExportReport {
 #[pyfunction]
 #[pyo3(signature=(event,*,header,origin,track=0,tempo=500_000,mapping=None,allow_loss=false), text_signature="(event, *, header, origin, track=0, tempo=120.0, mapping=None, allow_loss=False)")]
 #[allow(clippy::too_many_arguments)]
+#[doc = smf_doc!(export_event)]
 fn export_event(
     event: &Bound<'_, PyAny>,
     header: PyRef<'_, Header>,

@@ -5,21 +5,26 @@ macro_rules! field_number { (note,$v:ident) => {i64::from($v.note.number())}; ($
 macro_rules! musical_values {
     ($($name:ident [$first:expr,$second:expr] {$($field:ident:$ty:ty = $lo:literal ..= $hi:literal => [$word:literal,$shift:literal,$mask:literal,$bias:literal]),*};)*) => {
         $(#[derive(Clone, Debug)]
+        #[doc = messages_doc!($name)]
         pub struct $name { metadata: Option<std::sync::Arc<Metadata>>, $($field: $ty),* }
         value_metadata!($name { $($field),* });
         impl $name {
             #[allow(clippy::too_many_arguments)]
+            #[doc = messages_doc!(create)]
             pub fn new($($field:argument!($field)),*) -> Result<Self, ValueError> {
                 let value = Self { metadata: None, $($field: checked_field!($field,$ty,$field,$lo,$hi)),* };
                 crate::ump::validate_scalar(&value.encode_words()?)?;
                 Ok(value)
             }
-            $(pub fn $field(&self) -> $ty { self.$field.clone() })*
+            $(#[doc = messages_doc!($field)] pub fn $field(&self) -> $ty { self.$field.clone() })*
+            #[doc = fields_doc!(version)]
             pub fn version(&self) -> u8 { 2 }
+            #[doc = fields_doc!(with_channel)]
             pub fn with_channel(mut self, channel: i64) -> Result<Self, ValueError> {
                 self.channel = bounded(channel, "channel", 1, 16)? as u8;
                 Ok(self)
             }
+            #[doc = fields_doc!(with_group)]
             pub fn with_group(mut self, group: i64) -> Result<Self, ValueError> {
                 self.group = checked_group(group)?;
                 Ok(self)
@@ -51,24 +56,33 @@ macro_rules! musical_values {
 midi2_values!(musical_values);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum ControllerFamily { Registered, Assignable }
+#[doc = messages_doc!(ControllerFamily)]
+pub enum ControllerFamily { #[doc = messages_doc!(Registered)] Registered, #[doc = messages_doc!(Assignable)] Assignable }
 
 macro_rules! family_values {
     ($($name:ident [$first:expr,$second:expr] {$($field:ident:$ty:ty = $lo:literal ..= $hi:literal => [$word:literal,$shift:literal,$mask:literal,$bias:literal]),*};)*) => {
         $(#[derive(Clone, Debug)]
+        #[doc = messages_doc!($name)]
         pub struct $name { metadata: Option<std::sync::Arc<Metadata>>, family: ControllerFamily, $($field:$ty),* }
         value_metadata!($name { family, $($field),* });
         impl $name {
+            #[doc = messages_doc!(create)]
             pub fn new($($field:argument!($field)),*) -> Result<Self,ValueError> { Self::new_with_family($($field,)* ControllerFamily::Registered) }
+            #[doc = messages_doc!(new_with_family)]
             pub fn new_with_family($($field:argument!($field),)* family:ControllerFamily) -> Result<Self,ValueError> {
                 let value = Self { metadata:None, family, $($field:checked_field!($field,$ty,$field,$lo,$hi)),* };
                 crate::ump::validate_scalar(&value.encode_words()?)?; Ok(value)
             }
-            $(pub fn $field(&self)->$ty { self.$field.clone() })*
+            $(#[doc = messages_doc!($field)] pub fn $field(&self)->$ty { self.$field.clone() })*
+            #[doc = fields_doc!(version)]
             pub fn version(&self)->u8 { 2 }
+            #[doc = messages_doc!(family)]
             pub fn family(&self)->ControllerFamily { self.family }
+            #[doc = messages_doc!(with_family)]
             pub fn with_family(mut self, family:ControllerFamily)->Result<Self,ValueError> { self.family=family; crate::ump::validate_scalar(&self.encode_words()?)?; Ok(self) }
+            #[doc = fields_doc!(with_channel)]
             pub fn with_channel(mut self, channel:i64)->Result<Self,ValueError> { self.channel=bounded(channel,"channel",1,16)? as u8; Ok(self) }
+            #[doc = fields_doc!(with_group)]
             pub fn with_group(mut self, group:i64)->Result<Self,ValueError> { self.group=checked_group(group)?; Ok(self) }
         }
         impl PrimitiveMessage for $name { fn encode(&self)->Result<Vec<u8>,ValueError> { Err(ValueError("MIDI 2 requires UMP encoding; convert explicitly for MIDI 1".into())) } }

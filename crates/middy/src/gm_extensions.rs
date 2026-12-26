@@ -2,6 +2,7 @@
 use crate::messages::{PrimitiveMessage, SysEx, ValueError};
 
 #[derive(Clone, Debug)]
+#[doc = gm_doc!(ControllerDestination)]
 pub struct ControllerDestination {
     metadata: Option<std::sync::Arc<crate::messages::Metadata>>,
     pub(crate) device_id: u8,
@@ -11,6 +12,7 @@ pub struct ControllerDestination {
     pub(crate) entries: Vec<(u8, u8)>,
 }
 impl ControllerDestination {
+    #[doc = gm_doc!(ControllerDestination.new)]
     pub fn new(
         device_id: i64,
         channel: i64,
@@ -38,18 +40,23 @@ impl ControllerDestination {
             entries: pairs(entries, max_entries)?,
         })
     }
+    #[doc = gm_doc!(ControllerDestination.device_id)]
     pub fn device_id(&self) -> u8 {
         self.device_id
     }
+    #[doc = gm_doc!(ControllerDestination.channel)]
     pub fn channel(&self) -> u8 {
         self.channel
     }
+    #[doc = gm_doc!(ControllerDestination.source)]
     pub fn source(&self) -> u8 {
         self.source
     }
+    #[doc = gm_doc!(ControllerDestination.controller)]
     pub fn controller(&self) -> Option<u8> {
         self.controller
     }
+    #[doc = gm_doc!(ControllerDestination.entries)]
     pub fn entries(&self) -> &[(u8, u8)] {
         &self.entries
     }
@@ -71,6 +78,7 @@ impl PrimitiveMessage for ControllerDestination {
     }
 }
 #[derive(Clone, Debug)]
+#[doc = gm_doc!(KeyBasedControl)]
 pub struct KeyBasedControl {
     metadata: Option<std::sync::Arc<crate::messages::Metadata>>,
     device_id: u8,
@@ -79,6 +87,7 @@ pub struct KeyBasedControl {
     entries: Vec<(u8, u8)>,
 }
 impl KeyBasedControl {
+    #[doc = gm_doc!(KeyBasedControl.new)]
     pub fn new(
         device_id: i64,
         channel: i64,
@@ -103,15 +112,19 @@ impl KeyBasedControl {
             entries,
         })
     }
+    #[doc = gm_doc!(KeyBasedControl.device_id)]
     pub fn device_id(&self) -> u8 {
         self.device_id
     }
+    #[doc = gm_doc!(KeyBasedControl.channel)]
     pub fn channel(&self) -> u8 {
         self.channel
     }
+    #[doc = gm_doc!(KeyBasedControl.note)]
     pub fn note(&self) -> crate::Note {
         self.note.clone()
     }
+    #[doc = gm_doc!(KeyBasedControl.entries)]
     pub fn entries(&self) -> &[(u8, u8)] {
         &self.entries
     }
@@ -138,9 +151,8 @@ impl PrimitiveMessage for KeyBasedControl {
         Ok(b)
     }
 }
-/// IDs are big endian base-128; values are little endian base-128. Raw tuples
-/// support all protocol widths without overflowing machine-sized integers.
 #[derive(Clone, Debug)]
+#[doc = gm_doc!(GlobalParameterControl)]
 pub struct GlobalParameterControl {
     metadata: Option<std::sync::Arc<crate::messages::Metadata>>,
     device_id: u8,
@@ -150,6 +162,7 @@ pub struct GlobalParameterControl {
     entries: Vec<(Vec<u8>, Vec<u8>)>,
 }
 impl GlobalParameterControl {
+    #[doc = gm_doc!(GlobalParameterControl.new)]
     pub fn new(
         device_id: i64,
         slot_path: Vec<i64>,
@@ -191,18 +204,23 @@ impl GlobalParameterControl {
             entries,
         })
     }
+    #[doc = gm_doc!(GlobalParameterControl.device_id)]
     pub fn device_id(&self) -> u8 {
         self.device_id
     }
+    #[doc = gm_doc!(GlobalParameterControl.slot_path)]
     pub fn slot_path(&self) -> &[u16] {
         &self.slot_path
     }
+    #[doc = gm_doc!(GlobalParameterControl.parameter_width)]
     pub fn parameter_width(&self) -> u8 {
         self.parameter_width
     }
+    #[doc = gm_doc!(GlobalParameterControl.value_width)]
     pub fn value_width(&self) -> u8 {
         self.value_width
     }
+    #[doc = gm_doc!(GlobalParameterControl.entries)]
     pub fn entries(&self) -> &[(Vec<u8>, Vec<u8>)] {
         &self.entries
     }
@@ -237,7 +255,7 @@ impl PrimitiveMessage for GlobalParameterControl {
         Ok(b)
     }
 }
-/// GM2 effect slots: 257=reverb, 258=chorus. Unknown IDs/values stay generic.
+#[doc = gm_doc!(reverb_parameter)]
 pub fn reverb_parameter(
     device_id: i64,
     parameter: i64,
@@ -245,6 +263,7 @@ pub fn reverb_parameter(
 ) -> Result<GlobalParameterControl, ValueError> {
     effect_parameter(device_id, 257, parameter, value, 1)
 }
+#[doc = gm_doc!(chorus_parameter)]
 pub fn chorus_parameter(
     device_id: i64,
     parameter: i64,

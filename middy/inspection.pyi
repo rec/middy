@@ -1,4 +1,7 @@
-"""Streaming file inspection. Counts cover the verified prefix on failure."""
+"""Inspect recorded or live MIDI traffic. If reading fails, counts cover
+the verified prefix. Check completion before comparing totals.
+Completion alone says nothing about lost traffic or whether replay is safe.
+"""
 
 from collections.abc import Callable
 from os import PathLike
@@ -14,9 +17,19 @@ def run(
     duration: float | str | None = None,
     cancel: events.Cancellation | None = None,
     metrics: bool = False,
-) -> MonitorReport: ...
+) -> MonitorReport:
+    """Run a fresh monitor without closing its input. Use a single connected
+    input. The optional callback receives typed entries including loss
+    notifications. Callbacks must not reenter the monitor.
+
+    Known loss resets interpretation and monitoring continues. Terminal
+    failures raise an error. Take a snapshot to inspect progress afterward.
+    """
 
 class Monitor:
+    """Filter incoming traffic and optionally retain interpretations and
+    timing metrics.
+    """
     def __init__(
         self,
         *,
@@ -28,37 +41,58 @@ class Monitor:
         group: int | None = None,
         detail_limit: int = 128,
     ) -> None: ...
-    def feed(self, item: events.InputItem) -> MonitorEntry | None: ...
-    def observe_drops(self, total: int) -> MonitorEntry | None: ...
-    def snapshot(self) -> MonitorReport: ...
+    def feed(self, item: events.InputItem) -> MonitorEntry | None:
+        """Process one item and return an entry when it passes the monitor
+        filters.
+        """
+    def observe_drops(self, total: int) -> MonitorEntry | None:
+        """Supply the cumulative transport drop count and report changes."""
+    def snapshot(self) -> MonitorReport:
+        """Return the current observations without clearing them."""
 
 class MonitorEntry:
+    """One message, diagnostic or transport loss update. The monitor keeps no
+    payload history.
+    """
     @property
-    def kind(self) -> Literal["event", "diagnostic", "loss_counter"]: ...
+    def kind(self) -> Literal["event", "diagnostic", "loss_counter"]:
+        """Category of this entry or timing problem."""
     @property
-    def message(self) -> messages.Message | None: ...
+    def message(self) -> messages.Message | None:
+        """Message that passed the filter, when present."""
     @property
-    def diagnostic(self) -> events.StreamDiagnostic | None: ...
+    def diagnostic(self) -> events.StreamDiagnostic | None:
+        """Input diagnostic associated with this entry."""
     @property
-    def transport_drop_total(self) -> int | None: ...
+    def transport_drop_total(self) -> int | None:
+        """Cumulative packet loss reported by the transport."""
     @property
-    def observations(self) -> list[events.Observation]: ...
+    def observations(self) -> list[events.Observation]:
+        """Interpretations produced by this input item."""
     @property
-    def note_state(self) -> list[notes.ChannelState]: ...
+    def note_state(self) -> list[notes.ChannelState]:
+        """Note and pedal counts observed up to this point."""
 
 class MonitorReport:
+    """Inspection results with filter counts, loss and delivery measurements."""
     @property
-    def inspection(self) -> Report: ...
+    def inspection(self) -> Report:
+        """Inspection totals for the monitored traffic."""
     @property
-    def filtered(self) -> int: ...
+    def filtered(self) -> int:
+        """Input items excluded by the monitor's filters."""
     @property
-    def diagnostics(self) -> int: ...
+    def diagnostics(self) -> int:
+        """Number of stream diagnostics encountered."""
     @property
-    def transport_drops(self) -> int: ...
+    def transport_drops(self) -> int:
+        """Packet losses reported by the transport."""
     @property
-    def interrupted(self) -> bool: ...
+    def interrupted(self) -> bool:
+        """Whether monitoring was interrupted before normal completion."""
     @property
-    def delivery(self) -> metrics.DeliveryReport | None: ...
+    def delivery(self) -> metrics.DeliveryReport | None:
+        """Interarrival measurements when metrics are enabled."""
 
 def inspect_file(
     source: str | PathLike[str] | BinaryIO,
@@ -67,79 +101,118 @@ def inspect_file(
     payload_limit: int | str = 1_048_576,
     preserve_unknown: bool = False,
     detail_limit: int = 128,
-) -> Report: ...
+) -> Report:
+    """Read a file and summarize its records, message types, timing and
+    losses.
+    """
 
 class Report:
+    """Counts and bounded timing details for the observed input."""
     @property
-    def note_state(self) -> notes.Report: ...
+    def note_state(self) -> notes.Report:
+        """Note and pedal counts observed up to this point."""
     @property
-    def source_counts(self) -> dict[str, int]: ...
+    def source_counts(self) -> dict[str, int]:
+        """Record counts grouped by source."""
     @property
-    def timing_segments(self) -> list[TimingSegment]: ...
+    def timing_segments(self) -> list[TimingSegment]:
+        """Retained continuous timing intervals by source."""
     @property
-    def timing_diagnostics(self) -> list[TimingDiagnostic]: ...
+    def timing_diagnostics(self) -> list[TimingDiagnostic]:
+        """Retained problems in timestamp order or continuity."""
     @property
-    def timestamp_regressions(self) -> int: ...
+    def timestamp_regressions(self) -> int:
+        """Number of backward timestamp steps across segments."""
     @property
-    def omitted_segments(self) -> int: ...
+    def omitted_segments(self) -> int:
+        """Timing segments beyond the detail limit."""
     @property
-    def omitted_diagnostics(self) -> int: ...
+    def omitted_diagnostics(self) -> int:
+        """Count of diagnostics beyond the retained detail limit."""
     @property
-    def complete(self) -> bool: ...
+    def complete(self) -> bool:
+        """Whether processing reached a successful end."""
     @property
-    def failure(self) -> str | None: ...
+    def failure(self) -> str | None:
+        """Failure that interrupted processing, if any."""
     @property
-    def records(self) -> int: ...
+    def records(self) -> int:
+        """Number of records processed."""
     @property
-    def message_counts(self) -> dict[str, int]: ...
+    def message_counts(self) -> dict[str, int]:
+        """Message counts grouped by type."""
     @property
-    def clocks(self) -> list[events.Clock]: ...
+    def clocks(self) -> list[events.Clock]:
+        """Clock declarations encountered."""
     @property
-    def streams(self) -> list[archive.Stream]: ...
+    def streams(self) -> list[archive.Stream]:
+        """Stream declarations encountered."""
     @property
-    def smf_header(self) -> smf.Header | None: ...
+    def smf_header(self) -> smf.Header | None:
+        """Standard MIDI File header, when present."""
     @property
-    def track_records(self) -> dict[int, int]: ...
+    def track_records(self) -> dict[int, int]:
+        """Record counts by track number."""
     @property
-    def gap_records(self) -> int: ...
+    def gap_records(self) -> int:
+        """Count of explicit loss records."""
     @property
-    def lost_events(self) -> int: ...
+    def lost_events(self) -> int:
+        """Total loss reported by gaps."""
     @property
-    def discontinuities(self) -> int: ...
+    def discontinuities(self) -> int:
+        """Explicit breaks in stream continuity."""
     @property
-    def untimed_events(self) -> int: ...
+    def untimed_events(self) -> int:
+        """Events without a timestamp."""
     @property
-    def opaque_records(self) -> int: ...
+    def opaque_records(self) -> int:
+        """Records with uninterpreted payloads."""
 
 class TimingSegment:
+    """Timing statistics for one continuous portion of a source's history."""
     @property
-    def source(self) -> str: ...
+    def source(self) -> str:
+        """Source stream associated with this timing observation."""
     @property
-    def clock_identity(self) -> str | None: ...
+    def clock_identity(self) -> str | None:
+        """Clock used by this segment, when known."""
     @property
-    def number(self) -> int: ...
+    def number(self) -> int:
+        """Segment identifier within the timing history."""
     @property
-    def events(self) -> int: ...
+    def events(self) -> int:
+        """Events counted in this segment."""
     @property
-    def untimed(self) -> int: ...
+    def untimed(self) -> int:
+        """Segment events without a timestamp."""
     @property
-    def first(self) -> int | None: ...
+    def first(self) -> int | None:
+        """First timestamp observed in ticks."""
     @property
-    def last(self) -> int | None: ...
+    def last(self) -> int | None:
+        """Last timestamp observed in ticks."""
     @property
-    def minimum(self) -> int | None: ...
+    def minimum(self) -> int | None:
+        """Smallest timestamp in ticks."""
     @property
-    def maximum(self) -> int | None: ...
+    def maximum(self) -> int | None:
+        """Largest timestamp in ticks."""
     @property
-    def regressions(self) -> int: ...
+    def regressions(self) -> int:
+        """Backward timestamp steps within the segment."""
 
 class TimingDiagnostic:
+    """Timing problem associated with a source and record position."""
     @property
-    def source(self) -> str: ...
+    def source(self) -> str:
+        """Source stream associated with this timing observation."""
     @property
-    def record(self) -> int: ...
+    def record(self) -> int:
+        """Record position where the problem was detected, when available."""
     @property
-    def kind(self) -> str: ...
+    def kind(self) -> str:
+        """Category of this entry or timing problem."""
 
 def compare_files(
     left: str | PathLike[str] | BinaryIO,
@@ -153,41 +226,68 @@ def compare_files(
     payload_limit: int | str = 1_048_576,
     detail_limit: int = 128,
     preserve_unknown: bool = False,
-) -> ComparisonReport: ...
+) -> ComparisonReport:
+    """Compare records from two sources and retain a bounded set of
+    differences.
+    """
 
 class ComparisonReport:
+    """Comparison outcome with separate completion and failure details for
+    each file.
+    """
     @property
-    def equal(self) -> bool: ...
+    def equal(self) -> bool:
+        """Whether the inputs compared equal under the selected rules."""
     @property
-    def left_complete(self) -> bool: ...
+    def left_complete(self) -> bool:
+        """Whether the first source completed successfully."""
     @property
-    def right_complete(self) -> bool: ...
+    def right_complete(self) -> bool:
+        """Whether the second source completed successfully."""
     @property
-    def left_failure(self) -> str | None: ...
+    def left_failure(self) -> str | None:
+        """Error encountered while reading the first source, if any."""
     @property
-    def right_failure(self) -> str | None: ...
+    def right_failure(self) -> str | None:
+        """Error encountered while reading the second source, if any."""
     @property
-    def left_records(self) -> int: ...
+    def left_records(self) -> int:
+        """Records read from the first source."""
     @property
-    def right_records(self) -> int: ...
+    def right_records(self) -> int:
+        """Records read from the second source."""
     @property
-    def differences(self) -> int: ...
+    def differences(self) -> int:
+        """Total mismatches, including those beyond the example limit."""
     @property
-    def examples(self) -> list[Difference]: ...
+    def examples(self) -> list[Difference]:
+        """Retained sample differences."""
 
 class Difference:
+    """Location and explanation of one mismatch."""
     @property
-    def record(self) -> int | None: ...
+    def record(self) -> int | None:
+        """Zero-based record position. An absent position identifies the SMF
+        header.
+        """
     @property
-    def reason(self) -> str: ...
+    def reason(self) -> str:
+        """Explanation of the reported outcome."""
 
 class Observer:
+    """Accumulate an inspection report from caller-supplied input."""
     def channel_states(
         self, *, channel: int, group: int | None = None
-    ) -> list[notes.ChannelState]: ...
+    ) -> list[notes.ChannelState]:
+        """Read note observations for one source, group and channel."""
     def __init__(
         self, *, stream: str, clock: events.Clock, detail_limit: int = 128
     ) -> None: ...
-    def feed(self, item: events.InputItem) -> None: ...
-    def loss_counter_changed(self) -> None: ...
-    def snapshot(self) -> Report: ...
+    def feed(self, item: events.InputItem) -> None:
+        """Add one message or diagnostic to the inspection totals."""
+    def loss_counter_changed(self) -> None:
+        """Break observation history without adding asynchronous losses to
+        potentially overlapping sequence gaps.
+        """
+    def snapshot(self) -> Report:
+        """Return the current observations without clearing them."""

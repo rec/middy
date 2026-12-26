@@ -1,4 +1,4 @@
-"""Bounded timing aggregates and host-delivery observations; no runtime startup."""
+"""Measure delivery intervals and queue pressure without storing each sample."""
 
 import sys
 

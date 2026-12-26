@@ -1,3 +1,7 @@
+"""Match incoming messages to named destinations. A queued delivery stays
+pending until the caller confirms it or reports failure.
+"""
+
 from collections.abc import Mapping
 from os import PathLike
 from typing import BinaryIO
@@ -11,9 +15,15 @@ def run(
     *,
     duration: float | str | None = None,
     cancel: events.Cancellation | None = None,
-) -> Report: ...
+) -> Report:
+    """Forward input in arrival order. Loss, overload or a failed send stops
+    all routes. The caller retains the connections and handles cleanup.
+    """
 
 class Route:
+    """Select input by source, channel and group and optionally remap the
+    destination address.
+    """
     def __init__(
         self,
         *,
@@ -28,25 +38,37 @@ class Route:
         include_nonchannel: bool = False,
     ) -> None: ...
     @property
-    def name(self) -> str: ...
+    def name(self) -> str:
+        """Identifier used to attribute deliveries to this route."""
     @property
-    def source(self) -> str: ...
+    def source(self) -> str:
+        """Input stream selected by the route."""
     @property
-    def destination(self) -> str: ...
+    def destination(self) -> str:
+        """Name of the output that should receive the message."""
     @property
-    def encoding(self) -> midi.Encoding: ...
+    def encoding(self) -> midi.Encoding:
+        """Wire representation, either MIDI 1 bytes or UMP words."""
     @property
-    def channel(self) -> int | None: ...
+    def channel(self) -> int | None:
+        """MIDI channel from 1 to 16 when assigned."""
     @property
-    def group(self) -> int | None: ...
+    def group(self) -> int | None:
+        """UMP group from 1 to 16 when present. Ungrouped MIDI has no group."""
     @property
-    def remap_channel(self) -> int | None: ...
+    def remap_channel(self) -> int | None:
+        """Replacement channel to apply after matching, when configured."""
     @property
-    def remap_group(self) -> int | None: ...
+    def remap_group(self) -> int | None:
+        """Replacement UMP group to apply after matching, when configured."""
     @property
-    def include_nonchannel(self) -> bool: ...
+    def include_nonchannel(self) -> bool:
+        """Whether to route messages with no channel."""
 
 class Router:
+    """Apply routes in order and queue deliveries within an event and byte
+    budget.
+    """
     def __init__(
         self,
         *,
@@ -54,74 +76,121 @@ class Router:
         event_limit: int = 128,
         byte_limit: int | str = 8_388_608,
     ) -> None: ...
-    def feed(self, item: events.InputItem) -> None: ...
-    def peek(self) -> Delivery | None: ...
-    def confirm(self, id: int) -> None: ...
-    def fail(self, id: int, reason: str) -> None: ...
-    def stop(self, reason: str) -> None: ...
-    def snapshot(self) -> Report: ...
+    def feed(self, item: events.InputItem) -> None:
+        """Queue all matching deliveries for one input together. If they cannot
+        all fit, queue none of them.
+        """
+    def peek(self) -> Delivery | None:
+        """Inspect the oldest pending delivery without removing it."""
+    def confirm(self, id: int) -> None:
+        """Acknowledge a successful send using the pending delivery identifier."""
+    def fail(self, id: int, reason: str) -> None:
+        """Report a failed send and mark the delivery uncertain."""
+    def stop(self, reason: str) -> None:
+        """Stop routing without clearing pending progress, retrying or sending
+        cleanup messages.
+        """
+    def snapshot(self) -> Report:
+        """Return the current observations without clearing them."""
 
 class Delivery:
+    """One outgoing message with the route, destination and identifier needed
+    for confirmation.
+    """
     @property
-    def id(self) -> int: ...
+    def id(self) -> int:
+        """Delivery identifier used to confirm or report a failed send."""
     @property
-    def route(self) -> str: ...
+    def route(self) -> str:
+        """Name of the route that produced this delivery."""
     @property
-    def destination(self) -> str: ...
+    def destination(self) -> str:
+        """Name of the output that should receive the message."""
     @property
-    def message(self) -> messages.Message: ...
+    def message(self) -> messages.Message:
+        """Outgoing message after address remapping."""
     @property
-    def wire_bytes(self) -> int: ...
+    def wire_bytes(self) -> int:
+        """Total size of the encoded messages in bytes."""
 
 class RouteReport:
+    """Admission and confirmed delivery counts for one route."""
     @property
-    def admitted(self) -> int: ...
+    def admitted(self) -> int:
+        """Deliveries accepted into the queue."""
     @property
-    def confirmed(self) -> int: ...
+    def confirmed(self) -> int:
+        """Deliveries acknowledged by the sender."""
     @property
-    def capacity_rejections(self) -> int: ...
+    def capacity_rejections(self) -> int:
+        """Rejections caused by the event or byte limit."""
 
 class Report:
+    """Queue state and delivery counts across all routes, including any
+    uncertain send.
+    """
     @property
-    def received(self) -> int: ...
+    def received(self) -> int:
+        """Number of input items received."""
     @property
-    def filtered(self) -> int: ...
+    def filtered(self) -> int:
+        """Input excluded by route filters."""
     @property
-    def admitted(self) -> int: ...
+    def admitted(self) -> int:
+        """Deliveries accepted into the queue."""
     @property
-    def confirmed(self) -> int: ...
+    def confirmed(self) -> int:
+        """Deliveries acknowledged by the sender."""
     @property
-    def capacity_rejections(self) -> int: ...
+    def capacity_rejections(self) -> int:
+        """Rejections caused by the event or byte limit."""
     @property
-    def pending(self) -> int: ...
+    def pending(self) -> int:
+        """Deliveries waiting for confirmation."""
     @property
-    def queued_bytes(self) -> int: ...
+    def queued_bytes(self) -> int:
+        """Wire size of the pending deliveries in bytes."""
     @property
-    def stopped(self) -> bool: ...
+    def stopped(self) -> bool:
+        """Whether the router has stopped."""
     @property
-    def reason(self) -> str | None: ...
+    def reason(self) -> str | None:
+        """Explanation of the reported outcome."""
     @property
-    def uncertain_delivery(self) -> int | None: ...
+    def uncertain_delivery(self) -> int | None:
+        """Identifier of a send whose outcome is unknown."""
     @property
-    def uncertain_route(self) -> str | None: ...
+    def uncertain_route(self) -> str | None:
+        """Route associated with the uncertain send."""
     @property
-    def uncertain_destination(self) -> str | None: ...
+    def uncertain_destination(self) -> str | None:
+        """Output associated with the uncertain send."""
     @property
-    def routes(self) -> dict[str, RouteReport]: ...
+    def routes(self) -> dict[str, RouteReport]:
+        """Delivery counts indexed by route name."""
 
 class Preview:
+    """Routing results and sample deliveries obtained without sending to
+    devices.
+    """
     @property
-    def complete(self) -> bool: ...
+    def complete(self) -> bool:
+        """Whether processing reached a successful end."""
     @property
-    def failure(self) -> str | None: ...
+    def failure(self) -> str | None:
+        """Failure that interrupted processing, if any."""
     @property
-    def records(self) -> int: ...
+    def records(self) -> int:
+        """Number of records processed."""
     @property
-    def routing(self) -> Report: ...
+    def routing(self) -> Report:
+        """Router report at the end of the preview."""
     @property
-    def examples(self) -> list[Delivery]: ...
+    def examples(self) -> list[Delivery]:
+        """Sample outgoing deliveries in routing order."""
     @property
-    def omitted_examples(self) -> int: ...
+    def omitted_examples(self) -> int:
+        """Deliveries beyond the preview detail limit."""
 
 def preview_file(
     source: str | PathLike[str] | BinaryIO,
@@ -131,4 +200,7 @@ def preview_file(
     byte_limit: int | str = 8_388_608,
     payload_limit: int | str = 1_048_576,
     detail_limit: int = 128,
-) -> Preview: ...
+) -> Preview:
+    """Apply routes to recorded input and keep a bounded set of example
+    deliveries.
+    """

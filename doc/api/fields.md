@@ -1,0 +1,80 @@
+# fields
+
+These terms recur across modules. A class can describe a more specific use.
+
+- `channel` MIDI channel from 1 to 16 when assigned.
+- `group` UMP group from 1 to 16 when present. Ungrouped MIDI has no group.
+- `version` MIDI protocol version, either 1 or 2.
+- `note` Pitch addressed by the message, with middle C at MIDI number 60.
+- `velocity` Attack or release velocity in the message's native resolution.
+- `pressure` Aftertouch value in the message's native resolution.
+- `stream` Identifier linking observations from the same source.
+- `timestamp` Time of the event on its source clock, when known.
+- `clock` Clock that defines the origin and units of the timestamps.
+- `origin` Timestamp used as the zero point for relative times.
+- `first_index` Index of the first input contributing to this observation.
+- `last_index` Index of the last input contributing to this observation.
+- `first_timestamp` Timestamp of the first contributing input, when available.
+- `last_timestamp` Timestamp of the last contributing input, when available.
+- `replace` Return a validated copy with the specified fields changed.
+- `reset` Discard accumulated state before processing a new stream.
+- `snapshot` Return the current observations without clearing them.
+- `complete` Whether processing reached a successful end.
+- `failure` Failure that interrupted processing, if any.
+- `reason` Explanation of the reported outcome.
+- `lost` Number of missing items reported by the source.
+- `backend` MIDI implementation used to communicate with the operating system.
+- `backend_id` Numeric identifier assigned by the backend.
+- `encoding` Wire representation, either MIDI 1 bytes or UMP words.
+- `from_port` Copy the identifying information from a discovered port.
+- `name` Human-readable name supplied by the device or backend.
+- `device_id` Universal SysEx device address. Value 127 addresses all devices.
+- `manufacturer` Manufacturer identifier as one or three MIDI data bytes.
+- `revision` Four revision bytes supplied by the device.
+- `wire_bytes` Total size of the encoded messages in bytes.
+- `ignored_events` Input events that did not contribute to the reply.
+- `uncertain_send` Whether a send may have reached the device without confirmation.
+- `bank_msb` Most significant seven bits of the bank selection.
+- `bank_lsb` Least significant seven bits of the bank selection.
+- `coarse` Most significant seven bits of the value, when known.
+- `fine` Least significant seven bits of the value, when known.
+- `controller` MIDI controller number.
+- `parameter` Parameter number within the selected family.
+- `resolution` Number of bits used to represent the value.
+- `data` Payload bytes in transmission order.
+- `closed` Whether the resource has been closed.
+- `cancel` Request cancellation of the current operation.
+- `cancellation` Optional cancellation request checked during the operation.
+- `cancelled` Whether cancellation has been requested.
+- `dropped_packets` Number of packets lost before delivery.
+- `bpm` Tempo in beats per minute for durations expressed in beats.
+- `omitted_diagnostics` Count of diagnostics beyond the retained detail limit.
+- `records` Number of records processed.
+- `messages` Messages in transmission order.
+- `close` Release owned resources. Borrowed streams remain open.
+- `Output.close` Release held notes and restore pitch bend, pressure and CC 1, 64, 66 and 67 changed by confirmed sends, separately for each UMP group. Leave other controls and programs alone. Close the transport even if cleanup fails.
+- `finish` Finish the stream and check for incomplete data.
+- `feed` Process the next input in arrival order and return its observations.
+
+## Rust API
+
+- `payload_limit` Maximum size of one payload in bytes.
+- `descriptor_limit` Maximum number of retained stream and clock descriptors.
+- `byte_limit` Byte budget for the operation.
+- `message_limit` Maximum number of messages to retain.
+- `detail_limit` Maximum number of detailed entries to retain.
+- `overwrite` Whether to permit replacing an existing destination.
+- `preserve_unknown` Whether to keep unknown records as opaque data.
+- `timeout` Maximum wait for the operation.
+- `with_subprocess` Choose whether a worker process owns native MIDI resources.
+- `with_subprocess_options` Configure the worker executable, arguments and timeout before opening.
+- `with_bpm` Set the tempo in beats per minute for beat-based durations.
+- `with_channel` Assign a MIDI channel from 1 to 16.
+- `with_group` Assign a UMP group from 1 to 16.
+- `open` Open a file from a path with the default reader settings.
+- `cause` Underlying error that interrupted this operation.
+- `Message` A decoded musical message.
+- `Diagnostic` A problem encountered while decoding or observing input.
+- `pending_start` Input offset where the current incomplete message began.
+- `Reader.new` Start reading from the supplied stream at its current position.
+- `Writer.new` Start writing to the supplied stream and emit the format header.

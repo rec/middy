@@ -12,7 +12,8 @@ use std::hash::{Hash, Hasher};
 pub(crate) mod engines;
 
 macro_rules! classes {
-    ($namespace:literal; $($name:ident { $($field:ident : $read:ident => $write:ident : $annotation:ty),* };)*) => {$(
+    ($docs:ident, $namespace:literal; $($name:ident { $($field:ident : $read:ident => $write:ident : $annotation:ty),* };)*) => {$(
+        #[doc = $docs!($name)]
         #[pyclass(frozen,extends=Message,module=$namespace)]
         pub(super) struct $name {pub(super) value:model::$name}
         #[pymethods]
@@ -25,6 +26,7 @@ macro_rules! classes {
                 }))
             }
             $(#[getter]
+            #[doc = $docs!($name.$field)]
             fn $field<'py>(&self,py:Python<'py>)->PyResult<Bound<'py,PyAny>> {$write(py,self.value.$field())})*
             fn __repr__(slf:PyRef<'_,Self>)->PyResult<String> {
                 let py=slf.py();render(slf.into_pyobject(py)?.as_any(),stringify!($name),&[$(stringify!($field)),*])
@@ -32,6 +34,7 @@ macro_rules! classes {
             fn __eq__(&self,other:&Bound<'_,PyAny>)->bool {other.extract::<PyRef<'_,Self>>().is_ok_and(|other|self.value==other.value)}
             fn __hash__(&self)->u64 {hash(&self.value)}
             #[pyo3(signature=(**changes))]
+            #[doc = fields_doc!(replace)]
             fn replace<'py>(slf:PyRef<'py,Self>,changes:Option<&Bound<'py,PyDict>>)->PyResult<Bound<'py,PyAny>> {
                 let py=slf.py();replacement(slf.into_pyobject(py)?.as_any(),&[$(stringify!($field)),*],changes)
             }
@@ -69,11 +72,12 @@ macro_rules! entry_value {
 }
 macro_rules! entries {
     ($($name:ident { $($field:ident : $ty:ty => $annotation:ident),* };)*)=>{$(
+        #[doc = gm_doc!($name)]
         #[pyclass(frozen,module="middy.gm")]
         pub(super) struct $name {value:model::$name}
         #[pymethods]
         impl $name {
-            $(#[getter] fn $field(&self,_py:Python<'_>)->PyResult<$ty> {entry_value!($field,_py,self.value.$field())})*
+            $(#[getter] #[doc = gm_doc!($name.$field)] fn $field(&self,_py:Python<'_>)->PyResult<$ty> {entry_value!($field,_py,self.value.$field())})*
             fn __repr__(slf:PyRef<'_,Self>)->PyResult<String> {let py=slf.py();render(slf.into_pyobject(py)?.as_any(),stringify!($name),&[$(stringify!($field)),*])}
             fn __eq__(&self,other:&Bound<'_,PyAny>)->bool {other.extract::<PyRef<'_,Self>>().is_ok_and(|other|self.value==other.value)}
             fn __hash__(&self)->u64 {hash(&self.value)}
@@ -95,6 +99,7 @@ mod gm {
             GmMode => GmMode::new(&crate::messages::converted_field(fields,"mode",|v|v.extract::<String>())?, &field(fields,"device_id")?));
         Ok(None)
     }
+    #[doc = gm_doc!(GmMode)]
     #[pyclass(frozen, extends=Message, module="middy.gm")]
     pub(super) struct GmMode {
         pub(super) value: model::GmMode,
@@ -121,6 +126,7 @@ mod gm {
             Ok(crate::messages::MessageInitializer(Self { value }))
         }
         #[getter]
+        #[doc = gm_doc!(GmMode.mode)]
         fn mode(&self) -> &'static str {
             match self.value.mode() {
                 model::Mode::Gm1 => "gm1",
@@ -129,6 +135,7 @@ mod gm {
             }
         }
         #[getter]
+        #[doc = gm_doc!(GmMode.device_id)]
         fn device_id(&self) -> u8 {
             self.value.device_id()
         }
@@ -149,6 +156,7 @@ mod gm {
             )
         }
         #[pyo3(signature=(**changes))]
+        #[doc = fields_doc!(replace)]
         fn replace<'py>(
             slf: PyRef<'py, Self>,
             changes: Option<&Bound<'py, PyDict>>,
@@ -179,6 +187,7 @@ mod gm {
     }
     #[pyfunction]
     #[pyo3(signature=(*,version=1))]
+    #[doc = gm_doc!(programs)]
     fn programs(#[pyo3(from_py_with=int)] version: i64) -> PyResult<Vec<Program>> {
         Ok(model::programs(version)
             .map_err(value_error)?
@@ -188,6 +197,7 @@ mod gm {
     }
     #[pyfunction]
     #[pyo3(signature=(*,program,bank_lsb=None))]
+    #[doc = gm_doc!(program)]
     fn program(
         program: &Bound<'_, PyAny>,
         bank_lsb: Option<&Bound<'_, PyAny>>,
@@ -199,6 +209,7 @@ mod gm {
         )
     }
     #[pyfunction]
+    #[doc = gm_doc!(find_programs)]
     fn find_programs(name: &str) -> Vec<Program> {
         model::find_programs(name)
             .into_iter()
@@ -206,6 +217,7 @@ mod gm {
             .collect()
     }
     #[pyfunction]
+    #[doc = gm_doc!(drum_kits)]
     fn drum_kits() -> Vec<DrumKit> {
         model::drum_kits()
             .into_iter()
@@ -213,6 +225,7 @@ mod gm {
             .collect()
     }
     #[pyfunction]
+    #[doc = gm_doc!(find_drum_kits)]
     fn find_drum_kits(name: &str) -> Vec<DrumKit> {
         model::find_drum_kits(name)
             .into_iter()
@@ -221,6 +234,7 @@ mod gm {
     }
     #[pyfunction]
     #[pyo3(signature=(*,note,program=None))]
+    #[doc = gm_doc!(percussion)]
     fn percussion(
         note: &Bound<'_, PyAny>,
         program: Option<&Bound<'_, PyAny>>,
@@ -234,6 +248,7 @@ mod gm {
     }
     #[pyfunction]
     #[pyo3(signature=(message,*,max_entries=1024))]
+    #[doc = gm_doc!(decode)]
     fn decode(
         py: Python<'_>,
         message: &Bound<'_, PyAny>,
@@ -274,6 +289,7 @@ mod mpe {
             ZoneConfiguration => ZoneConfiguration::new(&field(fields,"manager_channel")?, &field(fields,"members")?, optional_field(fields,"group")?.as_ref()));
         Ok(None)
     }
+    #[doc = mpe_doc!(ZoneConfiguration)]
     #[pyclass(frozen, extends=Message, module="middy.mpe")]
     pub(super) struct ZoneConfiguration {
         pub(super) value: model::ZoneConfiguration,
@@ -295,14 +311,17 @@ mod mpe {
             Ok(crate::messages::MessageInitializer(Self { value }))
         }
         #[getter]
+        #[doc = mpe_doc!(ZoneConfiguration.manager_channel)]
         fn manager_channel(&self) -> u8 {
             self.value.manager_channel()
         }
         #[getter]
+        #[doc = mpe_doc!(ZoneConfiguration.members)]
         fn members(&self) -> u8 {
             self.value.members()
         }
         #[getter]
+        #[doc = mpe_doc!(ZoneConfiguration.group)]
         fn group(&self) -> Option<u8> {
             self.value.group()
         }
@@ -323,6 +342,7 @@ mod mpe {
             )
         }
         #[pyo3(signature=(**changes))]
+        #[doc = fields_doc!(replace)]
         fn replace<'py>(
             slf: PyRef<'py, Self>,
             changes: Option<&Bound<'py, PyDict>>,
@@ -359,7 +379,7 @@ mod mpe {
 mod universal {
     use super::*;
     use middy::universal as model;
-    classes! {"middy.universal";
+    classes! {universal_doc, "middy.universal";
         IdentityRequest {device_id:int=>number:PyInt};
         IdentityReply {device_id:int=>number:PyInt,manufacturer:manufacturer=>integer_tuple:PyTuple,family:int=>number:PyInt,model:int=>number:PyInt,revision:revision=>integer_tuple:PyTuple};
         MasterVolume {device_id:int=>number:PyInt,value:int=>number:PyInt};
@@ -367,6 +387,7 @@ mod universal {
         MasterCoarseTuning {device_id:int=>number:PyInt,semitones:int=>number:PyInt};
     }
     #[pyfunction]
+    #[doc = universal_doc!(decode)]
     fn decode(py: Python<'_>, message: &Bound<'_, PyAny>) -> PyResult<Option<Py<PyAny>>> {
         let raw = message.extract::<PyRef<'_, crate::messages::SysEx>>()?;
         model::decode(&raw.value)
@@ -401,6 +422,7 @@ mod universal {
 mod timecode {
     use super::*;
     use middy::timecode as model;
+    #[doc = timecode_doc!(FrameRate)]
     #[pyclass(eq, frozen, from_py_object, module = "middy.timecode")]
     #[derive(Clone, Copy, PartialEq, Eq)]
     enum FrameRate {
@@ -433,8 +455,9 @@ mod timecode {
         .into_bound(py)
         .into_any())
     }
-    classes! {"middy.timecode"; FullFrame {device_id:int=>number:PyInt,rate:rate=>rate_object:FrameRate,hours:int=>number:PyInt,minutes:int=>number:PyInt,seconds:int=>number:PyInt,frames:int=>number:PyInt};}
+    classes! {timecode_doc, "middy.timecode"; FullFrame {device_id:int=>number:PyInt,rate:rate=>rate_object:FrameRate,hours:int=>number:PyInt,minutes:int=>number:PyInt,seconds:int=>number:PyInt,frames:int=>number:PyInt};}
     #[pyfunction]
+    #[doc = timecode_doc!(decode)]
     fn decode(py: Python<'_>, message: &Bound<'_, PyAny>) -> PyResult<Option<Py<PyAny>>> {
         let raw = message.extract::<PyRef<'_, crate::messages::SysEx>>()?;
         model::decode(&raw.value)

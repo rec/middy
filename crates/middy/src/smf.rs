@@ -1,4 +1,3 @@
-//! RP-001 v1.0 streaming Standard MIDI Files. File records are never sent implicitly.
 pub use crate::file_timing::{export_smf as export_event, ExportReport, SmfTimeline as Timeline};
 use crate::files::{invalid, Source};
 use crate::messages::{AnyMessage, Message, PrimitiveMessage, ValueError};
@@ -6,6 +5,7 @@ use crate::midi1::{DecodeItem, Decoder};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[doc = smf_doc!(Header)]
 pub struct Header {
     format: u8,
     tracks: u16,
@@ -13,6 +13,7 @@ pub struct Header {
     extra: Vec<u8>,
 }
 impl Header {
+    #[doc = smf_doc!(Header.new)]
     pub fn new(format: u8, tracks: u16, division: u16, extra: Vec<u8>) -> io::Result<Self> {
         if format > 2 || tracks == 0 || format == 0 && tracks != 1 {
             return Err(invalid(0, "invalid SMF format/track count"));
@@ -58,15 +59,19 @@ impl Header {
         Ok(())
     }
 
+    #[doc = smf_doc!(Header.format)]
     pub fn format(&self) -> u8 {
         self.format
     }
+    #[doc = smf_doc!(Header.tracks)]
     pub fn tracks(&self) -> u16 {
         self.tracks
     }
+    #[doc = smf_doc!(Header.division)]
     pub fn division(&self) -> u16 {
         self.division
     }
+    #[doc = smf_doc!(Header.extra)]
     pub fn extra(&self) -> &[u8] {
         &self.extra
     }
@@ -86,21 +91,45 @@ impl Header {
     }
 }
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[doc = smf_doc!(Record)]
 pub enum Record {
+    #[doc = fields_doc!(Message)]
     Message(AnyMessage),
-    Meta { kind: u8, data: Vec<u8> },
-    SysEx { status: u8, data: Vec<u8> },
-    Chunk { id: [u8; 4], data: Vec<u8> },
+    #[doc = smf_doc!(Meta)]
+    Meta {
+        #[doc = smf_doc!(kind)]
+        kind: u8,
+        #[doc = fields_doc!(data)]
+        data: Vec<u8>,
+    },
+    #[doc = smf_doc!(SysEx)]
+    SysEx {
+        #[doc = smf_doc!(status)]
+        status: u8,
+        #[doc = fields_doc!(data)]
+        data: Vec<u8>,
+    },
+    #[doc = smf_doc!(Chunk)]
+    Chunk {
+        #[doc = smf_doc!(id)]
+        id: [u8; 4],
+        #[doc = fields_doc!(data)]
+        data: Vec<u8>,
+    },
 }
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[doc = smf_doc!(Event)]
 pub struct Event {
+    #[doc = smf_doc!(Event.track)]
     pub track: u16,
+    #[doc = smf_doc!(Event.tick)]
     pub tick: u64,
+    #[doc = smf_doc!(Event.record)]
     pub record: Record,
 }
 
 impl Event {
-    /// Channel of the contained MIDI message; file metadata has no channel.
+    #[doc = smf_doc!(Event.channel)]
     pub fn channel(&self) -> Option<u8> {
         match &self.record {
             Record::Message(message) => message.channel(),
@@ -108,9 +137,7 @@ impl Event {
         }
     }
 
-    /// Transpose note-bearing messages, preserving track, tick and file records.
-    ///
-    /// Returns an error if the resulting note is outside 0..=127.
+    #[doc = smf_doc!(Event.transpose)]
     pub fn transpose(mut self, semitones: i64) -> Result<Self, ValueError> {
         if let Record::Message(message) = self.record {
             self.record = Record::Message(message.transpose(semitones)?);
@@ -119,8 +146,10 @@ impl Event {
     }
 }
 
+#[doc = smf_doc!(Reader)]
 pub struct Reader<R> {
     source: Source<R>,
+    #[doc = smf_doc!(Reader.header)]
     pub header: Header,
     track: u16,
     end: u64,
@@ -133,6 +162,7 @@ impl<R: Read> Reader<R> {
     pub(crate) fn into_source(self) -> Source<R> {
         self.source
     }
+    #[doc = fields_doc!(Reader.new)]
     pub fn new(inner: R, limit: usize) -> io::Result<Self> {
         let mut source = Source::new(inner, limit)?;
         if source.array::<4>()? != *b"MThd" {
@@ -312,6 +342,7 @@ impl<R: Read> Iterator for Reader<R> {
         }
     }
 }
+#[doc = smf_doc!(validate_meta)]
 pub fn validate_meta(kind: u8, data: &[u8], offset: u64) -> io::Result<()> {
     let expected = match kind {
         0 => Some(2),
@@ -331,6 +362,7 @@ pub fn validate_meta(kind: u8, data: &[u8], offset: u64) -> io::Result<()> {
     }
     Ok(())
 }
+#[doc = smf_doc!(Writer)]
 pub struct Writer<W> {
     inner: W,
     header: Header,
@@ -342,6 +374,7 @@ pub struct Writer<W> {
     closed: bool,
 }
 impl<W: Write + Seek> Writer<W> {
+    #[doc = fields_doc!(Writer.new)]
     pub fn new(mut inner: W, header: Header, limit: usize) -> io::Result<Self> {
         let length = header.encoded_length(limit)?;
         inner.stream_position()?;
@@ -362,6 +395,7 @@ impl<W: Write + Seek> Writer<W> {
             closed: false,
         })
     }
+    #[doc = smf_doc!(Writer.write)]
     pub fn write(&mut self, event: &Event) -> io::Result<()> {
         if self.closed {
             return Err(invalid(0, "writer closed or failed"));
@@ -452,6 +486,7 @@ impl<W: Write + Seek> Writer<W> {
         }
         Ok(())
     }
+    #[doc = smf_doc!(Writer.finish)]
     pub fn finish(&mut self) -> io::Result<()> {
         if self.closed {
             return Err(invalid(0, "writer closed or failed"));
@@ -470,6 +505,7 @@ impl<W: Write + Seek> Writer<W> {
         self.inner.flush()
     }
 }
+#[doc = smf_doc!(vlq)]
 pub fn vlq(mut n: u32) -> Vec<u8> {
     let mut b = vec![(n & 127) as u8];
     while {
@@ -643,6 +679,7 @@ fn record_size(r: &Record) -> usize {
 }
 
 impl Reader<std::io::BufReader<std::fs::File>> {
+    #[doc = fields_doc!(open)]
     pub fn open(path: impl AsRef<std::path::Path>) -> io::Result<Self> {
         Self::new(
             std::io::BufReader::new(std::fs::File::open(path)?),

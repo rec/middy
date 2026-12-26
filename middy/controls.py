@@ -1,4 +1,6 @@
-"""Pure, optional observations of one source's primitive control messages."""
+"""Interpret controller changes and high-resolution velocity in stream
+order. Use a separate interpreter for each source and reset it after loss.
+"""
 
 import sys
 

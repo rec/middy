@@ -9,34 +9,51 @@ use crate::playback::{Cancellation, MonotonicClock, PlaybackClock};
 use crate::universal::{self, is_identity_reply};
 use std::time::Duration;
 
-/// Opaque messages and transfer evidence. `complete` verifies only the documented
-/// requested scope, never restorability or the identity of the physical sender.
 #[derive(Clone, Debug)]
+#[doc = sysex_doc!(DumpReport)]
 pub struct DumpReport {
+    #[doc = sysex_doc!(DumpReport.model)]
     pub model: Option<String>,
+    #[doc = sysex_doc!(DumpReport.scope)]
     pub scope: String,
+    #[doc = sysex_doc!(DumpReport.messages)]
     pub messages: Vec<SysEx>,
+    #[doc = sysex_doc!(DumpReport.status)]
     pub status: &'static str,
+    #[doc = sysex_doc!(DumpReport.complete)]
     pub complete: bool,
+    #[doc = sysex_doc!(DumpReport.requests_sent)]
     pub requests_sent: usize,
+    #[doc = sysex_doc!(DumpReport.uncertain_send)]
     pub uncertain_send: bool,
+    #[doc = sysex_doc!(DumpReport.ignored_events)]
     pub ignored_events: usize,
+    #[doc = sysex_doc!(DumpReport.wire_bytes)]
     pub wire_bytes: usize,
+    #[doc = sysex_doc!(DumpReport.reason)]
     pub reason: Option<String>,
 }
 
 #[derive(Clone)]
+#[doc = sysex_doc!(DumpOptions)]
 pub struct DumpOptions {
+    #[doc = sysex_doc!(scope)]
     pub scope: String,
     /// Wire device number; None uses the detected address or model's default.
     pub device_id: Option<u8>,
+    #[doc = fields_doc!(timeout)]
     pub timeout: Duration,
+    #[doc = sysex_doc!(silence)]
     pub silence: Duration,
     /// Full identity reply collection window, within the overall timeout.
     pub identity_timeout: Duration,
+    #[doc = fields_doc!(message_limit)]
     pub message_limit: usize,
+    #[doc = fields_doc!(byte_limit)]
     pub byte_limit: usize,
+    #[doc = fields_doc!(payload_limit)]
     pub payload_limit: usize,
+    #[doc = fields_doc!(cancellation)]
     pub cancel: Cancellation,
 }
 impl Default for DumpOptions {
@@ -55,11 +72,7 @@ impl Default for DumpOptions {
     }
 }
 
-/// Request a supported dump, or capture a front-panel dump when output is None.
-/// With an output, model None requests identity discovery; manual capture needs
-/// an explicit model. Multiple identity replies never select a model.
-/// Connections remain open. Capture consumes input; do not concurrently receive
-/// from the same connection. Inspect the report before exporting its messages.
+#[doc = sysex_doc!(dump_sysex)]
 pub fn dump_sysex(
     receiver: &mut impl crate::drivers::StreamReceiver,
     output: Option<&mut dyn Sender>,

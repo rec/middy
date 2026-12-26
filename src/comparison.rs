@@ -4,6 +4,7 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use std::collections::BTreeMap;
 
+#[doc = inspection_doc!(ComparisonReport)]
 #[pyclass(frozen, module = "middy.inspection")]
 struct ComparisonReport {
     value: inspection::ComparisonReport,
@@ -11,38 +12,47 @@ struct ComparisonReport {
 #[pymethods]
 impl ComparisonReport {
     #[getter]
+    #[doc = inspection_doc!(ComparisonReport.equal)]
     fn equal(&self) -> bool {
         self.value.equal
     }
     #[getter]
+    #[doc = inspection_doc!(ComparisonReport.left_complete)]
     fn left_complete(&self) -> bool {
         self.value.left_complete
     }
     #[getter]
+    #[doc = inspection_doc!(ComparisonReport.right_complete)]
     fn right_complete(&self) -> bool {
         self.value.right_complete
     }
     #[getter]
+    #[doc = inspection_doc!(ComparisonReport.left_failure)]
     fn left_failure(&self) -> Option<&str> {
         self.value.left_failure.as_deref()
     }
     #[getter]
+    #[doc = inspection_doc!(ComparisonReport.right_failure)]
     fn right_failure(&self) -> Option<&str> {
         self.value.right_failure.as_deref()
     }
     #[getter]
+    #[doc = inspection_doc!(ComparisonReport.left_records)]
     fn left_records(&self) -> u64 {
         self.value.left_records
     }
     #[getter]
+    #[doc = inspection_doc!(ComparisonReport.right_records)]
     fn right_records(&self) -> u64 {
         self.value.right_records
     }
     #[getter]
+    #[doc = inspection_doc!(ComparisonReport.differences)]
     fn differences(&self) -> u64 {
         self.value.differences
     }
     #[getter]
+    #[doc = inspection_doc!(ComparisonReport.examples)]
     fn examples(&self) -> Vec<Difference> {
         self.value
             .examples
@@ -51,6 +61,7 @@ impl ComparisonReport {
             .collect()
     }
 }
+#[doc = inspection_doc!(Difference)]
 #[pyclass(frozen, module = "middy.inspection")]
 struct Difference {
     value: inspection::Difference,
@@ -58,10 +69,12 @@ struct Difference {
 #[pymethods]
 impl Difference {
     #[getter]
+    #[doc = inspection_doc!(Difference.record)]
     fn record(&self) -> Option<u64> {
         self.value.record
     }
     #[getter]
+    #[doc = inspection_doc!(Difference.reason)]
     fn reason(&self) -> &str {
         self.value.reason
     }
@@ -70,6 +83,7 @@ impl Difference {
 #[pyfunction]
 #[pyo3(signature=(left, right, *, format, source_map=None, clock_map=None, ignore_timestamps=false, tick_tolerance=0, payload_limit=1_048_576, detail_limit=128, preserve_unknown=false))]
 #[allow(clippy::too_many_arguments)]
+#[doc = inspection_doc!(compare_files)]
 fn compare_files(
     py: Python<'_>,
     left: &Bound<'_, PyAny>,

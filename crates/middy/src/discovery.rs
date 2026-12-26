@@ -1,6 +1,6 @@
-//! Caller-driven discovery polling. A failed scan preserves the last complete snapshot.
 use crate::{midi, topology, transport};
 
+#[doc = discovery_doc!(Poller)]
 pub struct Poller {
     encoding: transport::Encoding,
     backend: Option<transport::Backend>,
@@ -23,16 +23,19 @@ impl Poller {
             output: None,
         })
     }
+    #[doc = discovery_doc!(with_backend)]
     pub fn with_backend(mut self, backend: transport::Backend) -> midi::Result<Self> {
         self.configure()?;
         self.backend = Some(backend);
         Ok(self)
     }
+    #[doc = fields_doc!(with_subprocess)]
     pub fn with_subprocess(mut self, enabled: bool) -> midi::Result<Self> {
         self.configure()?;
         self.run_in_subprocess = enabled;
         Ok(self)
     }
+    #[doc = fields_doc!(with_subprocess_options)]
     pub fn with_subprocess_options(
         mut self,
         options: midi::SubprocessOptions,
@@ -50,6 +53,7 @@ impl Poller {
         self.subprocess_options = options;
         Ok(self)
     }
+    #[doc = discovery_doc!(with_limits)]
     pub fn with_limits(
         mut self,
         port_limit: usize,
@@ -60,6 +64,7 @@ impl Poller {
         self.state = PollState::new(port_limit, detail_limit, history_limit)?;
         Ok(self)
     }
+    #[doc = discovery_doc!(Poller.poll)]
     pub fn poll(&mut self) -> midi::Result<topology::Report> {
         if self.closed() {
             return Err(crate::drivers::invalid("discovery poller is closed"));
@@ -118,12 +123,15 @@ impl Poller {
             }
         }
     }
+    #[doc = discovery_doc!(Poller.snapshot)]
     pub fn snapshot(&self) -> topology::Report {
         self.state.snapshot()
     }
+    #[doc = discovery_doc!(Poller.closed)]
     pub fn closed(&self) -> bool {
         self.state.closed()
     }
+    #[doc = discovery_doc!(Poller.close)]
     pub fn close(&mut self) {
         self.state.close();
         self.input = None;

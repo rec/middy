@@ -9,8 +9,11 @@ use std::time::Duration;
 /// Configure these before discovery or connection; enabling remains explicit.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SubprocessOptions {
+    #[doc = transport_doc!(program)]
     pub program: PathBuf,
+    #[doc = transport_doc!(args)]
     pub args: Vec<OsString>,
+    #[doc = fields_doc!(timeout)]
     pub timeout: Duration,
 }
 impl Default for SubprocessOptions {

@@ -32,6 +32,7 @@ macro_rules! frozen {
         }
     };
 }
+#[doc = gm_doc!(ControllerDestination)]
 #[pyclass(frozen,extends=Message,module="middy.gm")]
 struct ControllerDestination {
     value: gm_model::ControllerDestination,
@@ -66,32 +67,39 @@ frozen!(ControllerDestination;device_id,channel,source,controller,entries;{
         }))
     }
     #[getter]
+    #[doc = gm_doc!(ControllerDestination.device_id)]
     fn device_id(&self) -> u8 {
         self.value.device_id()
     }
     #[getter]
+    #[doc = gm_doc!(ControllerDestination.channel)]
     fn channel(&self) -> u8 {
         self.value.channel()
     }
     #[getter]
+    #[doc = gm_doc!(ControllerDestination.source)]
     fn source(&self) -> u8 {
         self.value.source()
     }
     #[getter]
+    #[doc = gm_doc!(ControllerDestination.controller)]
     fn controller(&self) -> Option<u8> {
         self.value.controller()
     }
     #[getter]
+    #[doc = gm_doc!(ControllerDestination.entries)]
     fn entries<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         PyTuple::new(py, self.value.entries().iter().copied())
     }
 
-#[getter] fn max_entries(&self)->usize {self.max_entries}
+#[getter] #[doc = gm_doc!(ControllerDestination.max_entries)] fn max_entries(&self)->usize {self.max_entries}
 #[pyo3(signature=(**changes))]
+#[doc = fields_doc!(replace)]
 fn replace<'py>(slf:PyRef<'py,Self>,changes:Option<&Bound<'py,PyDict>>)->PyResult<Bound<'py,PyAny>> {
 let py=slf.py();super::replacement(slf.into_pyobject(py)?.as_any(),&["device_id","channel","source","controller","entries","max_entries"],changes)
 }
 });
+#[doc = gm_doc!(KeyBasedControl)]
 #[pyclass(frozen,extends=Message,module="middy.gm")]
 struct KeyBasedControl {
     value: gm_model::KeyBasedControl,
@@ -120,14 +128,17 @@ frozen!(KeyBasedControl;device_id,channel,note,entries;{
         }))
     }
     #[getter]
+    #[doc = gm_doc!(KeyBasedControl.device_id)]
     fn device_id(&self) -> u8 {
         self.value.device_id()
     }
     #[getter]
+    #[doc = gm_doc!(KeyBasedControl.channel)]
     fn channel(&self) -> u8 {
         self.value.channel()
     }
     #[getter]
+    #[doc = gm_doc!(KeyBasedControl.note)]
     fn note(&self,py:Python<'_>)->PyResult<Py<crate::notes::Note>> {
         crate::notes::intern(py,self.value.note())
     }
@@ -139,16 +150,19 @@ frozen!(KeyBasedControl;device_id,channel,note,entries;{
         messages::transpose_note(slf.into_pyobject(py)?.as_any(), semitones)
     }
     #[getter]
+    #[doc = gm_doc!(KeyBasedControl.entries)]
     fn entries<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         PyTuple::new(py, self.value.entries().iter().copied())
     }
 
-#[getter] fn max_entries(&self)->usize {self.max_entries}
+#[getter] #[doc = gm_doc!(KeyBasedControl.max_entries)] fn max_entries(&self)->usize {self.max_entries}
 #[pyo3(signature=(**changes))]
+#[doc = fields_doc!(replace)]
 fn replace<'py>(slf:PyRef<'py,Self>,changes:Option<&Bound<'py,PyDict>>)->PyResult<Bound<'py,PyAny>> {
 let py=slf.py();super::replacement(slf.into_pyobject(py)?.as_any(),&["device_id","channel","note","entries","max_entries"],changes)
 }
 });
+#[doc = gm_doc!(GlobalParameterControl)]
 #[pyclass(frozen,extends=Message,module="middy.gm")]
 struct GlobalParameterControl {
     value: gm_model::GlobalParameterControl,
@@ -201,22 +215,27 @@ frozen!(GlobalParameterControl;device_id,slot_path,parameter_width,value_width,e
         }))
     }
     #[getter]
+    #[doc = gm_doc!(GlobalParameterControl.device_id)]
     fn device_id(&self) -> u8 {
         self.value.device_id()
     }
     #[getter]
+    #[doc = gm_doc!(GlobalParameterControl.slot_path)]
     fn slot_path<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         PyTuple::new(py, self.value.slot_path().iter().copied())
     }
     #[getter]
+    #[doc = gm_doc!(GlobalParameterControl.parameter_width)]
     fn parameter_width(&self) -> u8 {
         self.value.parameter_width()
     }
     #[getter]
+    #[doc = gm_doc!(GlobalParameterControl.value_width)]
     fn value_width(&self) -> u8 {
         self.value.value_width()
     }
     #[getter]
+    #[doc = gm_doc!(GlobalParameterControl.entries)]
     fn entries<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         let values = self
             .value
@@ -232,8 +251,9 @@ frozen!(GlobalParameterControl;device_id,slot_path,parameter_width,value_width,e
         PyTuple::new(py, values)
     }
 
-#[getter] fn max_entries(&self)->usize {self.max_entries}
+#[getter] #[doc = gm_doc!(GlobalParameterControl.max_entries)] fn max_entries(&self)->usize {self.max_entries}
 #[pyo3(signature=(**changes))]
+#[doc = fields_doc!(replace)]
 fn replace<'py>(slf:PyRef<'py,Self>,changes:Option<&Bound<'py,PyDict>>)->PyResult<Bound<'py,PyAny>> {
 let py=slf.py();super::replacement(slf.into_pyobject(py)?.as_any(),&["device_id","slot_path","parameter_width","value_width","entries","max_entries"],changes)
 }
@@ -258,6 +278,7 @@ pub(super) fn gm_to_python(
 }
 #[pyfunction]
 #[pyo3(signature=(*,device_id,parameter,value))]
+#[doc = gm_doc!(reverb_parameter)]
 fn reverb_parameter(
     py: Python<'_>,
     device_id: &Bound<'_, PyAny>,
@@ -275,6 +296,7 @@ fn reverb_parameter(
 }
 #[pyfunction]
 #[pyo3(signature=(*,device_id,parameter,value))]
+#[doc = gm_doc!(chorus_parameter)]
 fn chorus_parameter(
     py: Python<'_>,
     device_id: &Bound<'_, PyAny>,
@@ -310,28 +332,34 @@ pub(super) fn encode_message(value: &Bound<'_, PyAny>) -> Option<Vec<u8>> {
     }
     None
 }
+#[doc = mpe_doc!(Voice)]
 #[pyclass(frozen, module = "middy.mpe")]
 struct Voice {
     value: mpe_model::Voice,
 }
 frozen!(Voice;id,channel,note,velocity;{
     #[getter]
+    #[doc = mpe_doc!(Voice.id)]
     fn id(&self) -> u64 {
         self.value.id()
     }
     #[getter]
+    #[doc = mpe_doc!(Voice.channel)]
     fn channel(&self) -> u8 {
         self.value.channel()
     }
     #[getter]
+    #[doc = mpe_doc!(Voice.note)]
     fn note(&self,py:Python<'_>)->PyResult<Py<crate::notes::Note>> {
         crate::notes::intern(py,self.value.note())
     }
     #[getter]
+    #[doc = mpe_doc!(Voice.velocity)]
     fn velocity(&self) -> u8 {
         self.value.velocity()
     }
     #[getter]
+    #[doc = mpe_doc!(Voice.note_on)]
     fn note_on(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
         messages::to_python(
             py,
@@ -339,6 +367,7 @@ frozen!(Voice;id,channel,note,velocity;{
         )
     }
 });
+#[doc = mpe_doc!(Allocator)]
 #[pyclass(module = "middy.mpe")]
 struct Allocator {
     value: mpe_model::Allocator,
@@ -353,6 +382,7 @@ impl Allocator {
         }
     }
     #[pyo3(signature=(*,note,velocity))]
+    #[doc = mpe_doc!(Allocator.allocate)]
     fn allocate(
         &mut self,
         note: &Bound<'_, PyAny>,
@@ -366,6 +396,7 @@ impl Allocator {
         })
     }
     #[pyo3(signature=(*,voice_id,velocity))]
+    #[doc = mpe_doc!(Allocator.release)]
     fn release(
         &mut self,
         py: Python<'_>,
@@ -382,6 +413,7 @@ impl Allocator {
         )
     }
     #[pyo3(signature=(*,enabled))]
+    #[doc = mpe_doc!(Allocator.set_sustain)]
     fn set_sustain(&mut self, py: Python<'_>, enabled: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
         let enabled = boolean(enabled)?;
         messages::to_python(
@@ -389,38 +421,46 @@ impl Allocator {
             middy::messages::AnyMessage::ControlChange(self.value.set_sustain(enabled)),
         )
     }
+    #[doc = mpe_doc!(Allocator.reset)]
     fn reset(&mut self) {
         self.value.reset();
     }
 }
+#[doc = mpe_doc!(NoteState)]
 #[pyclass(frozen, module = "middy.mpe")]
 struct NoteState {
     value: mpe_model::NoteState,
 }
 frozen!(NoteState;note,held,sustained;{
     #[getter]
+    #[doc = mpe_doc!(NoteState.note)]
     fn note(&self, py: Python<'_>) -> PyResult<Py<crate::notes::Note>> {
         crate::notes::intern(py, self.value.note.clone())
     }
     #[getter]
+    #[doc = mpe_doc!(NoteState.held)]
     fn held(&self) -> u16 {
         self.value.held
     }
     #[getter]
+    #[doc = mpe_doc!(NoteState.sustained)]
     fn sustained(&self) -> u16 {
         self.value.sustained
     }
 });
+#[doc = mpe_doc!(ChannelState)]
 #[pyclass(frozen, module = "middy.mpe")]
 struct ChannelState {
     value: mpe_model::ChannelState,
 }
 frozen!(ChannelState;channel,notes,pitch_bend,pressure,timbre,sustain,ambiguous;{
     #[getter]
+    #[doc = mpe_doc!(ChannelState.channel)]
     fn channel(&self) -> u8 {
         self.value.channel
     }
     #[getter]
+    #[doc = mpe_doc!(ChannelState.notes)]
     fn notes(&self) -> Vec<NoteState> {
         self.value
             .notes
@@ -430,22 +470,27 @@ frozen!(ChannelState;channel,notes,pitch_bend,pressure,timbre,sustain,ambiguous;
             .collect()
     }
     #[getter]
+    #[doc = mpe_doc!(ChannelState.pitch_bend)]
     fn pitch_bend(&self) -> Option<i16> {
         self.value.pitch_bend
     }
     #[getter]
+    #[doc = mpe_doc!(ChannelState.pressure)]
     fn pressure(&self) -> Option<u8> {
         self.value.pressure
     }
     #[getter]
+    #[doc = mpe_doc!(ChannelState.timbre)]
     fn timbre(&self) -> Option<u8> {
         self.value.timbre
     }
     #[getter]
+    #[doc = mpe_doc!(ChannelState.sustain)]
     fn sustain(&self) -> Option<bool> {
         self.value.sustain
     }
     #[getter]
+    #[doc = mpe_doc!(ChannelState.ambiguous)]
     fn ambiguous(&self) -> bool {
         self.value.ambiguous
     }
@@ -458,32 +503,39 @@ pub(super) fn register_mpe(module: &Bound<'_, PyModule>) -> PyResult<()> {
     Ok(())
 }
 
+#[doc = controls_doc!(VelocityObservation)]
 #[pyclass(frozen, module = "middy.controls")]
 struct VelocityObservation {
     value: velocity::VelocityObservation,
 }
 frozen!(VelocityObservation;channel,note,velocity,resolution,note_on,zero_velocity_note_on;{
     #[getter]
+    #[doc = controls_doc!(VelocityObservation.channel)]
     fn channel(&self) -> u8 {
         self.value.channel
     }
     #[getter]
+    #[doc = controls_doc!(VelocityObservation.note)]
     fn note(&self, py: Python<'_>) -> PyResult<Py<crate::notes::Note>> {
         crate::notes::intern(py, self.value.note.clone())
     }
     #[getter]
+    #[doc = controls_doc!(VelocityObservation.velocity)]
     fn velocity(&self) -> u16 {
         self.value.velocity
     }
     #[getter]
+    #[doc = controls_doc!(VelocityObservation.resolution)]
     fn resolution(&self) -> u8 {
         self.value.resolution
     }
     #[getter]
+    #[doc = controls_doc!(VelocityObservation.note_on)]
     fn note_on(&self) -> bool {
         self.value.note_on
     }
     #[getter]
+    #[doc = controls_doc!(VelocityObservation.zero_velocity_note_on)]
     fn zero_velocity_note_on(&self) -> bool {
         self.value.zero_velocity_note_on
     }
@@ -493,6 +545,7 @@ pub(super) fn register_controls(module: &Bound<'_, PyModule>) -> PyResult<()> {
     Ok(())
 }
 
+#[doc = timecode_doc!(Position)]
 #[pyclass(frozen, module = "middy.timecode")]
 struct Position {
     value: tc::Position,
@@ -519,32 +572,39 @@ frozen!(Position;rate,hours,minutes,seconds,frames;{
         })
     }
     #[getter]
+    #[doc = timecode_doc!(Position.rate)]
     fn rate<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         timecode::rate_object(py, self.value.rate())
     }
     #[getter]
+    #[doc = timecode_doc!(Position.hours)]
     fn hours(&self) -> u8 {
         self.value.hours()
     }
     #[getter]
+    #[doc = timecode_doc!(Position.minutes)]
     fn minutes(&self) -> u8 {
         self.value.minutes()
     }
     #[getter]
+    #[doc = timecode_doc!(Position.seconds)]
     fn seconds(&self) -> u8 {
         self.value.seconds()
     }
     #[getter]
+    #[doc = timecode_doc!(Position.frames)]
     fn frames(&self) -> u8 {
         self.value.frames()
     }
     #[pyo3(signature=(*,frames))]
+    #[doc = timecode_doc!(Position.advance)]
     fn advance(&self, frames: &Bound<'_, PyAny>) -> PyResult<Self> {
         Ok(Self {
             value: self.value.advance(int(&crate::units::field(frames,"frames")?)?),
         })
     }
     #[pyo3(signature=(**changes))]
+    #[doc = fields_doc!(replace)]
     fn replace<'py>(
         slf: PyRef<'py, Self>,
         changes: Option<&Bound<'py, PyDict>>,
@@ -557,6 +617,7 @@ frozen!(Position;rate,hours,minutes,seconds,frames;{
         )
     }
 });
+#[doc = timecode_doc!(AssemblyDiagnostic)]
 #[pyclass(eq, frozen, from_py_object, module = "middy.timecode")]
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum AssemblyDiagnostic {
@@ -577,38 +638,45 @@ impl From<tc::AssemblyDiagnostic> for AssemblyDiagnostic {
         }
     }
 }
+#[doc = timecode_doc!(TimecodeObservation)]
 #[pyclass(frozen, module = "middy.timecode")]
 struct TimecodeObservation {
     value: tc::TimecodeObservation,
 }
 frozen!(TimecodeObservation;encoded,compensated,direction,locked;{
     #[getter]
+    #[doc = timecode_doc!(TimecodeObservation.encoded)]
     fn encoded(&self) -> Position {
         Position {
             value: self.value.encoded.clone(),
         }
     }
     #[getter]
+    #[doc = timecode_doc!(TimecodeObservation.compensated)]
     fn compensated(&self) -> Position {
         Position {
             value: self.value.compensated.clone(),
         }
     }
     #[getter]
+    #[doc = timecode_doc!(TimecodeObservation.direction)]
     fn direction(&self) -> i8 {
         self.value.direction
     }
     #[getter]
+    #[doc = timecode_doc!(TimecodeObservation.locked)]
     fn locked(&self) -> bool {
         self.value.locked
     }
 });
+#[doc = timecode_doc!(AssemblyResult)]
 #[pyclass(frozen, module = "middy.timecode")]
 struct AssemblyResult {
     value: tc::AssemblyResult,
 }
 frozen!(AssemblyResult;observation,diagnostic;{
     #[getter]
+    #[doc = timecode_doc!(AssemblyResult.observation)]
     fn observation(&self) -> Option<TimecodeObservation> {
         self.value
             .observation
@@ -616,6 +684,7 @@ frozen!(AssemblyResult;observation,diagnostic;{
             .map(|value| TimecodeObservation { value })
     }
     #[getter]
+    #[doc = timecode_doc!(AssemblyResult.diagnostic)]
     fn diagnostic(&self) -> Option<AssemblyDiagnostic> {
         self.value.diagnostic.map(Into::into)
     }

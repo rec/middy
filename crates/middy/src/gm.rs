@@ -1,4 +1,3 @@
-//! General MIDI profiles. Opening a port never selects a mode or bank.
 use crate::messages::{ControlChange, ProgramChange, ValueError};
 
 #[path = "gm_extensions.rs"]
@@ -8,8 +7,8 @@ pub use extensions::{
     KeyBasedControl,
 };
 
-/// A GM1 program has no standardized bank address.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[doc = gm_doc!(Program)]
 pub struct Program {
     program: u8,
     bank_lsb: Option<u8>,
@@ -17,54 +16,68 @@ pub struct Program {
     family: &'static str,
 }
 impl Program {
+    #[doc = gm_doc!(Program.bank_msb)]
     pub fn bank_msb(&self) -> Option<u8> {
         self.bank_lsb.map(|_| 121)
     }
+    #[doc = gm_doc!(Program.bank_lsb)]
     pub fn bank_lsb(&self) -> Option<u8> {
         self.bank_lsb
     }
+    #[doc = gm_doc!(Program.program)]
     pub fn program(&self) -> u8 {
         self.program
     }
+    #[doc = gm_doc!(Program.name)]
     pub fn name(&self) -> &'static str {
         self.name
     }
+    #[doc = gm_doc!(Program.family)]
     pub fn family(&self) -> &'static str {
         self.family
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[doc = gm_doc!(DrumKit)]
 pub struct DrumKit {
     program: u8,
     name: &'static str,
 }
 impl DrumKit {
+    #[doc = gm_doc!(DrumKit.program)]
     pub fn program(&self) -> u8 {
         self.program
     }
+    #[doc = gm_doc!(DrumKit.name)]
     pub fn name(&self) -> &'static str {
         self.name
     }
+    #[doc = gm_doc!(DrumKit.bank_msb)]
     pub fn bank_msb(&self) -> u8 {
         120
     }
+    #[doc = gm_doc!(DrumKit.bank_lsb)]
     pub fn bank_lsb(&self) -> u8 {
         0
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[doc = gm_doc!(Percussion)]
 pub struct Percussion {
     note: u8,
     name: &'static str,
 }
 impl Percussion {
+    #[doc = gm_doc!(Percussion.note)]
     pub fn note(&self) -> crate::Note {
         crate::Note::from_number(self.note)
     }
+    #[doc = gm_doc!(Percussion.name)]
     pub fn name(&self) -> &'static str {
         self.name
     }
 }
+#[doc = gm_doc!(program)]
 pub fn program(number: i64, bank_lsb: Option<i64>) -> Result<Option<Program>, ValueError> {
     ProgramChange::new(number).and_then(|m| m.with_channel(1))?;
     if let Some(bank_lsb) = bank_lsb {
@@ -86,6 +99,7 @@ pub fn program(number: i64, bank_lsb: Option<i64>) -> Result<Option<Program>, Va
         family: FAMILIES[(number as usize - 1) / 8],
     }))
 }
+#[doc = gm_doc!(programs)]
 pub fn programs(version: i64) -> Result<Vec<Program>, ValueError> {
     match version {
         1 => Ok((1..=128)
@@ -107,6 +121,7 @@ pub fn programs(version: i64) -> Result<Vec<Program>, ValueError> {
         _ => Err(ValueError("version must be 1 or 2".into())),
     }
 }
+#[doc = gm_doc!(find_programs)]
 pub fn find_programs(name: &str) -> Vec<Program> {
     let name = name.trim();
     programs(1)
@@ -116,18 +131,21 @@ pub fn find_programs(name: &str) -> Vec<Program> {
         .filter(|entry| entry.name.eq_ignore_ascii_case(name))
         .collect()
 }
+#[doc = gm_doc!(drum_kits)]
 pub fn drum_kits() -> Vec<DrumKit> {
     DRUM_KITS
         .iter()
         .map(|&(program, name)| DrumKit { program, name })
         .collect()
 }
+#[doc = gm_doc!(find_drum_kits)]
 pub fn find_drum_kits(name: &str) -> Vec<DrumKit> {
     drum_kits()
         .into_iter()
         .filter(|entry| entry.name.eq_ignore_ascii_case(name.trim()))
         .collect()
 }
+#[doc = gm_doc!(percussion)]
 pub fn percussion(
     note: impl crate::notes::IntoNote,
     program: Option<i64>,
@@ -167,12 +185,17 @@ pub fn percussion(
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[doc = gm_doc!(Mode)]
 pub enum Mode {
+    #[doc = gm_doc!(Gm1)]
     Gm1,
+    #[doc = gm_doc!(Gm2)]
     Gm2,
+    #[doc = gm_doc!(Off)]
     Off,
 }
 #[derive(Clone, Debug)]
+#[doc = gm_doc!(GmMode)]
 pub struct GmMode {
     metadata: Option<std::sync::Arc<crate::messages::Metadata>>,
     mode: Mode,
@@ -180,6 +203,7 @@ pub struct GmMode {
 }
 crate::messages::value_metadata!(GmMode { mode, device_id });
 impl GmMode {
+    #[doc = gm_doc!(GmMode.new)]
     pub fn new(mode: Mode, device_id: i64) -> Result<Self, ValueError> {
         if !(0..=127).contains(&device_id) {
             return Err(ValueError("device_id must be in 0..=127".into()));
@@ -190,9 +214,11 @@ impl GmMode {
             device_id: device_id as u8,
         })
     }
+    #[doc = gm_doc!(GmMode.mode)]
     pub fn mode(&self) -> Mode {
         self.mode
     }
+    #[doc = gm_doc!(GmMode.device_id)]
     pub fn device_id(&self) -> u8 {
         self.device_id
     }
@@ -214,13 +240,18 @@ impl crate::messages::PrimitiveMessage for GmMode {
     }
 }
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[doc = gm_doc!(GmMessage)]
 pub enum GmMessage {
+    #[doc = gm_doc!(GmMode)]
     GmMode(GmMode),
+    #[doc = gm_doc!(ControllerDestination)]
     ControllerDestination(ControllerDestination),
+    #[doc = gm_doc!(KeyBasedControl)]
     KeyBasedControl(KeyBasedControl),
+    #[doc = gm_doc!(GlobalParameterControl)]
     GlobalParameterControl(GlobalParameterControl),
 }
-/// Decode a supported GM mode or extended message, bounding parameter entries.
+#[doc = gm_doc!(decode)]
 pub fn decode(
     message: &crate::messages::SysEx,
     max_entries: usize,
@@ -458,5 +489,7 @@ const GM1_DRUMS: [&str; 47] = [
     "Mute Triangle",
     "Open Triangle",
 ];
+#[doc = gm_doc!(GM1_DRUM_CHANNEL)]
 pub const GM1_DRUM_CHANNEL: u8 = 10;
+#[doc = gm_doc!(GM2_ON_SETTLING_NS)]
 pub const GM2_ON_SETTLING_NS: u64 = 100_000_000;

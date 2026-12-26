@@ -1,10 +1,10 @@
-//! M2-116-U 1.0 MIDI Clip framing. All UMPs, including clock/configuration, are retained.
 use crate::events::Payload;
 pub use crate::file_timing::ClipTimeline as Timeline;
 use crate::files::{invalid, Source};
 use crate::ump::{self, PacketValue, UmpValue};
 use std::io::{self, Read, Write};
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[doc = clip_doc!(Entry)]
 pub struct Entry {
     tick: Option<u64>,
     in_sequence: bool,
@@ -46,12 +46,15 @@ impl Entry {
             message,
         })
     }
+    #[doc = clip_doc!(Entry.tick)]
     pub fn tick(&self) -> Option<u64> {
         self.tick
     }
+    #[doc = clip_doc!(Entry.in_sequence)]
     pub fn in_sequence(&self) -> bool {
         self.in_sequence
     }
+    #[doc = clip_doc!(Entry.message)]
     pub fn message(&self) -> &Payload {
         &self.message
     }
@@ -160,6 +163,7 @@ impl State {
         Ok(())
     }
 }
+#[doc = clip_doc!(Reader)]
 pub struct Reader<R> {
     source: Source<R>,
     state: State,
@@ -167,6 +171,7 @@ pub struct Reader<R> {
     failed: bool,
 }
 impl<R: Read> Reader<R> {
+    #[doc = fields_doc!(Reader.new)]
     pub fn new(inner: R, preserve_unknown: bool) -> io::Result<Self> {
         let mut source = Source::new(inner, 16)?;
         if source.array::<8>()? != *b"SMF2CLIP" {
@@ -210,6 +215,7 @@ impl<R: Read> Iterator for Reader<R> {
         }
     }
 }
+#[doc = clip_doc!(Writer)]
 pub struct Writer<W> {
     inner: W,
     state: State,
@@ -217,6 +223,7 @@ pub struct Writer<W> {
     closed: bool,
 }
 impl<W: Write> Writer<W> {
+    #[doc = fields_doc!(Writer.new)]
     pub fn new(mut inner: W) -> io::Result<Self> {
         inner.write_all(b"SMF2CLIP")?;
         Ok(Self {
@@ -226,6 +233,7 @@ impl<W: Write> Writer<W> {
             closed: false,
         })
     }
+    #[doc = clip_doc!(Writer.write)]
     pub fn write(&mut self, message: &Payload) -> io::Result<()> {
         self.write_packet(message, None)
     }
@@ -261,6 +269,7 @@ impl<W: Write> Writer<W> {
         }
         result
     }
+    #[doc = clip_doc!(Writer.finish)]
     pub fn finish(&mut self) -> io::Result<()> {
         if self.closed {
             return Err(invalid(self.offset, "writer closed or failed"));
@@ -285,6 +294,7 @@ fn validate_packet(message: &Payload, offset: u64) -> io::Result<()> {
 }
 
 impl Reader<std::io::BufReader<std::fs::File>> {
+    #[doc = fields_doc!(open)]
     pub fn open(path: impl AsRef<std::path::Path>) -> io::Result<Self> {
         Self::new(std::io::BufReader::new(std::fs::File::open(path)?), false)
     }

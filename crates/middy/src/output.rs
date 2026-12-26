@@ -17,28 +17,7 @@ mod group;
 #[doc(hidden)]
 pub use group::OutputGroup;
 
-/// Open the first output lazily, or follow all matches with `with_port`.
-/// Explicit channels override MIDI 1 message channels; otherwise assigned
-/// channels survive and unassigned channels become channel 1. Raw packets and
-/// native UMP values retain their addresses. Drop releases confirmed MIDI 1
-/// state best-effort; call `close` to receive cleanup errors.
-///
-/// ```no_run
-/// use middy::messages::{Beats, NoteOnOff, Rest};
-/// use middy::midi::{Output};
-/// use std::time::Duration;
-/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
-/// Output::new().send(NoteOnOff::new(Duration::from_millis(500), 60)?)?;
-/// let mut output = Output::new().with_bpm(120)?;
-/// output.send([
-///     middy::midi::OutputValue::from(NoteOnOff::new(Beats::from(1), 60)?),
-///     NoteOnOff::new(Beats::new(1, 2)?, 62)?.with_velocity(70)?.into(),
-///     Rest::new(Beats::from(1)).into(),
-/// ])?;
-/// output.close()?;
-/// # Ok(())
-/// # }
-/// ```
+#[doc = midi_doc!(Output)]
 pub struct Output {
     options: transport::OutputOptions,
     run_in_subprocess: bool,
@@ -57,19 +36,27 @@ pub struct Output {
     closed: bool,
 }
 
+#[doc = midi_doc!(DEFAULT_SEQUENCE_LIMIT)]
 pub const DEFAULT_SEQUENCE_LIMIT: usize = 65_536;
+#[doc = midi_doc!(DEFAULT_SEQUENCE_BYTE_LIMIT)]
 pub const DEFAULT_SEQUENCE_BYTE_LIMIT: usize = 64 * 1024 * 1024;
 
 /// One element of a heterogeneous output sequence. `From` conversions allow
 /// notes, rests, messages and packets to be passed directly.
 #[derive(Clone, Debug)]
 pub enum OutputValue {
+    #[doc = fields_doc!(Message)]
     Message(Payload),
+    #[doc = midi_doc!(Packet)]
     Packet(Packet),
+    #[doc = midi_doc!(NoteOnOff)]
     NoteOnOff(NoteOnOff),
+    #[doc = midi_doc!(Chord)]
     Chord(Chord),
+    #[doc = midi_doc!(Rest)]
     Rest(Rest),
 
+    #[doc = midi_doc!(Record)]
     Record(crate::archive::Record),
 }
 
@@ -206,10 +193,15 @@ tuple_sources!(
 /// Options for one call to Output::send_with.
 #[derive(Clone, Default)]
 pub struct PlaybackOptions {
+    #[doc = fields_doc!(origin)]
     pub origin: Option<crate::events::Timestamp>,
+    #[doc = midi_doc!(mappings)]
     pub mappings: Vec<crate::playback::Mapping>,
+    #[doc = fields_doc!(cancellation)]
     pub cancel: Cancellation,
+    #[doc = midi_doc!(allow_rounding)]
     pub allow_rounding: bool,
+    #[doc = midi_doc!(metrics)]
     pub metrics: bool,
 }
 
@@ -271,6 +263,7 @@ impl Output {
         self.sequence_byte_limit = limit;
         Ok(self)
     }
+    #[doc = fields_doc!(with_channel)]
     pub fn with_channel(mut self, channel: i64) -> crate::midi::Result<Self> {
         if !(1..=16).contains(&channel) {
             return Err(invalid("channel must be in 1..=16").into());
@@ -278,6 +271,7 @@ impl Output {
         self.channel = Some(channel as u8);
         Ok(self)
     }
+    #[doc = fields_doc!(with_bpm)]
     pub fn with_bpm(mut self, bpm: impl Into<Rational>) -> crate::midi::Result<Self> {
         self.set_bpm(bpm)?;
         Ok(self)
@@ -316,6 +310,7 @@ impl Output {
         self.port = Some(patterns);
         Ok(self)
     }
+    #[doc = fields_doc!(with_subprocess)]
     pub fn with_subprocess(mut self, enabled: bool) -> crate::midi::Result<Self> {
         if self.client.is_some() || self.connection.is_some() || self.closed {
             return Err(invalid("configure subprocess before discovery or connection").into());
@@ -323,6 +318,7 @@ impl Output {
         self.run_in_subprocess = enabled;
         Ok(self)
     }
+    #[doc = fields_doc!(with_subprocess_options)]
     pub fn with_subprocess_options(
         mut self,
         options: transport::subprocess::SubprocessOptions,
@@ -351,13 +347,14 @@ impl Output {
         self.options = options;
         Ok(self)
     }
+    #[doc = midi_doc!(Output.ports)]
     pub fn ports(&mut self) -> crate::midi::Result<Vec<Port>> {
         transport::ensure_control_thread().map_err(crate::midi::Error::Transport)?;
         self.client()?
             .ports()
             .map_err(crate::midi::Error::Transport)
     }
-    /// Connect a port from this output's most recent discovery snapshot.
+    #[doc = midi_doc!(Output.connect)]
     pub fn connect(mut self, port: &Port) -> crate::midi::Result<Self> {
         transport::ensure_control_thread().map_err(crate::midi::Error::Transport)?;
         self.client()?;
@@ -368,14 +365,13 @@ impl Output {
             })?));
         Ok(self)
     }
-    /// Open the configured destination immediately.
+    #[doc = midi_doc!(Output.open)]
     pub fn open(mut self) -> crate::midi::Result<Self> {
         transport::ensure_control_thread().map_err(crate::midi::Error::Transport)?;
         self.ensure_open()?;
         Ok(self)
     }
-    /// Create a virtual output with the same sending, playback and cleanup
-    /// lifecycle as a connected physical output.
+    #[doc = midi_doc!(Output.create_virtual)]
     pub fn create_virtual(mut self, name: &str) -> crate::midi::Result<Self> {
         transport::ensure_control_thread().map_err(crate::midi::Error::Transport)?;
         self.client()?;
@@ -387,13 +383,7 @@ impl Output {
         ));
         Ok(self)
     }
-    /// Send a value or source, preserving relative timestamps within each source.
-    /// Ordinary sequences use note/rest durations and delays. Mixing timestamped
-    /// and untimestamped values inside one iterable is rejected. Tuples group
-    /// up to twelve sources, preserving iterable boundaries and preflighting
-    /// consecutive scalar values together. Empty sends open no ports.
-    /// If cancellation arrives while pulling the source, a source error still
-    /// propagates and normal exhaustion reports cancellation.
+    #[doc = midi_doc!(Output.send)]
     pub fn send<K>(
         &mut self,
         source: impl OutputSource<K>,
@@ -563,7 +553,7 @@ impl Output {
             }),
         }
     }
-    /// Send All Sound Off on channels 1 through 16 in UMP group 1.
+    #[doc = midi_doc!(Output.silence)]
     pub fn silence(&mut self) -> crate::midi::Result<()> {
         self.silence_with(1..=16, 1)
     }
@@ -588,10 +578,11 @@ impl Output {
         Ok(())
     }
 
+    #[doc = midi_doc!(Output.closed)]
     pub fn closed(&self) -> bool {
         self.closed || self.worker_failure().is_some()
     }
-    /// The terminal worker or broadcast failure, if any, including after close.
+    #[doc = midi_doc!(Output.worker_failure)]
     pub fn worker_failure(&self) -> Option<Arc<crate::midi::Error>> {
         match &self.connection {
             Some(Connection::Group(group)) => group.failure(),
@@ -608,10 +599,7 @@ impl Output {
         })
         .or_else(|| self.worker_failure.clone())
     }
-    /// Cleanup covers held note counts, pitch bend, CC1/64/66/67 and channel/poly
-    /// pressure changed by confirmed sends, with separate state for each UMP
-    /// group. Other controller/program state is left alone. The transport closes
-    /// even if a cleanup send fails.
+    #[doc = fields_doc!(Output.close)]
     pub fn close(&mut self) -> crate::midi::Result<()> {
         transport::ensure_control_thread().map_err(crate::midi::Error::Transport)?;
         if self.closed {

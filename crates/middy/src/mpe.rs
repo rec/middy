@@ -1,4 +1,3 @@
-//! Pure MPE zone configuration, explicit allocation and bounded channel tracking.
 pub use crate::event_views::Mpe as Tracker;
 use crate::messages::{AnyMessage, Command, ParameterSet, ValueError};
 use crate::transport::{Encoding, Packet};
@@ -64,6 +63,7 @@ impl PlaybackState {
 }
 
 #[derive(Clone, Debug)]
+#[doc = mpe_doc!(ZoneConfiguration)]
 pub struct ZoneConfiguration {
     metadata: Option<std::sync::Arc<crate::messages::Metadata>>,
     group: Option<u8>,
@@ -72,6 +72,7 @@ pub struct ZoneConfiguration {
 }
 impl ZoneConfiguration {
     crate::messages::group_methods!();
+    #[doc = fields_doc!(with_channel)]
     pub fn with_channel(self, channel: i64) -> Result<Self, ValueError> {
         let group = self.group;
         let metadata = self.metadata;
@@ -80,6 +81,7 @@ impl ZoneConfiguration {
         value.metadata = metadata;
         Ok(value)
     }
+    #[doc = mpe_doc!(ZoneConfiguration.new)]
     pub fn new(manager_channel: i64, members: i64) -> Result<Self, ValueError> {
         if manager_channel != 1 && manager_channel != 16 {
             return Err(ValueError("manager_channel must be 1 or 16".into()));
@@ -94,9 +96,11 @@ impl ZoneConfiguration {
             members: members as u8,
         })
     }
+    #[doc = mpe_doc!(ZoneConfiguration.manager_channel)]
     pub fn manager_channel(&self) -> u8 {
         self.manager_channel
     }
+    #[doc = mpe_doc!(ZoneConfiguration.members)]
     pub fn members(&self) -> u8 {
         self.members
     }
@@ -120,8 +124,8 @@ impl Command for ZoneConfiguration {
     }
 }
 
-/// An allocation token is local to one allocator. No MIDI is sent automatically.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[doc = mpe_doc!(Voice)]
 pub struct Voice {
     id: u64,
     channel: u8,
@@ -129,18 +133,23 @@ pub struct Voice {
     velocity: u8,
 }
 impl Voice {
+    #[doc = mpe_doc!(Voice.id)]
     pub fn id(&self) -> u64 {
         self.id
     }
+    #[doc = mpe_doc!(Voice.channel)]
     pub fn channel(&self) -> u8 {
         self.channel
     }
+    #[doc = mpe_doc!(Voice.note)]
     pub fn note(&self) -> crate::Note {
         self.note.clone()
     }
+    #[doc = mpe_doc!(Voice.velocity)]
     pub fn velocity(&self) -> u8 {
         self.velocity
     }
+    #[doc = mpe_doc!(Voice.note_on)]
     pub fn note_on(&self) -> crate::messages::NoteOn {
         crate::messages::NoteOn::new(&self.note)
             .and_then(|m| m.with_velocity(self.velocity.into()))
@@ -149,6 +158,7 @@ impl Voice {
     }
 }
 #[derive(Clone, Debug)]
+#[doc = mpe_doc!(Allocator)]
 pub struct Allocator {
     zone: ZoneConfiguration,
     voices: [Option<Voice>; 15],
@@ -157,6 +167,7 @@ pub struct Allocator {
     next_id: u64,
 }
 impl Allocator {
+    #[doc = mpe_doc!(Allocator.new)]
     pub fn new(zone: ZoneConfiguration) -> Self {
         Self {
             zone,
@@ -166,6 +177,7 @@ impl Allocator {
             next_id: 0,
         }
     }
+    #[doc = mpe_doc!(Allocator.allocate)]
     pub fn allocate(
         &mut self,
         note: impl crate::notes::IntoNote,
@@ -199,6 +211,7 @@ impl Allocator {
         self.released[index] = false;
         Ok(voice)
     }
+    #[doc = mpe_doc!(Allocator.release)]
     pub fn release(
         &mut self,
         id: u64,
@@ -223,6 +236,7 @@ impl Allocator {
         }
         Ok(message)
     }
+    #[doc = mpe_doc!(Allocator.set_sustain)]
     pub fn set_sustain(&mut self, enabled: bool) -> crate::messages::ControlChange {
         self.sustain = enabled;
         if !enabled {
@@ -237,7 +251,7 @@ impl Allocator {
             .and_then(|m| m.with_channel(self.zone.manager_channel.into()))
             .expect("valid sustain")
     }
-    /// Forget local state after known loss/reconfiguration. Does not silence a device.
+    #[doc = mpe_doc!(Allocator.reset)]
     pub fn reset(&mut self) {
         self.voices.fill(None);
         self.released.fill(false);
@@ -245,19 +259,31 @@ impl Allocator {
     }
 }
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[doc = mpe_doc!(NoteState)]
 pub struct NoteState {
+    #[doc = mpe_doc!(NoteState.note)]
     pub note: crate::Note,
+    #[doc = mpe_doc!(NoteState.held)]
     pub held: u16,
+    #[doc = mpe_doc!(NoteState.sustained)]
     pub sustained: u16,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[doc = mpe_doc!(ChannelState)]
 pub struct ChannelState {
+    #[doc = mpe_doc!(ChannelState.channel)]
     pub channel: u8,
+    #[doc = mpe_doc!(ChannelState.notes)]
     pub notes: Vec<NoteState>,
+    #[doc = mpe_doc!(ChannelState.pitch_bend)]
     pub pitch_bend: Option<i16>,
+    #[doc = mpe_doc!(ChannelState.pressure)]
     pub pressure: Option<u8>,
+    #[doc = mpe_doc!(ChannelState.timbre)]
     pub timbre: Option<u8>,
+    #[doc = mpe_doc!(ChannelState.sustain)]
     pub sustain: Option<bool>,
+    #[doc = mpe_doc!(ChannelState.ambiguous)]
     pub ambiguous: bool,
 }
 #[derive(Clone, Debug)]

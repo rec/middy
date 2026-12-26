@@ -2,23 +2,38 @@
 use std::collections::BTreeMap;
 
 #[derive(Clone, Debug)]
+#[doc = inspection_doc!(TimingSegment)]
 pub struct TimingSegment {
+    #[doc = inspection_doc!(TimingSegment.source)]
     pub source: String,
+    #[doc = inspection_doc!(TimingSegment.clock_identity)]
     pub clock_identity: Option<String>,
+    #[doc = inspection_doc!(TimingSegment.number)]
     pub number: u64,
+    #[doc = inspection_doc!(TimingSegment.events)]
     pub events: u64,
+    #[doc = inspection_doc!(TimingSegment.untimed)]
     pub untimed: u64,
+    #[doc = inspection_doc!(TimingSegment.first)]
     pub first: Option<i128>,
+    #[doc = inspection_doc!(TimingSegment.last)]
     pub last: Option<i128>,
+    #[doc = inspection_doc!(TimingSegment.minimum)]
     pub minimum: Option<i128>,
+    #[doc = inspection_doc!(TimingSegment.maximum)]
     pub maximum: Option<i128>,
+    #[doc = inspection_doc!(TimingSegment.regressions)]
     pub regressions: u64,
 }
 
 #[derive(Clone, Debug)]
+#[doc = inspection_doc!(TimingDiagnostic)]
 pub struct TimingDiagnostic {
+    #[doc = inspection_doc!(TimingDiagnostic.source)]
     pub source: String,
+    #[doc = inspection_doc!(TimingDiagnostic.record)]
     pub record: u64,
+    #[doc = inspection_doc!(TimingDiagnostic.kind)]
     pub kind: &'static str,
 }
 

@@ -1,19 +1,27 @@
-"""Universal MIDI values, codecs and bounded identity inquiry."""
+"""Construct and recognize universal System Exclusive messages for device
+identification, master volume and master tuning.
+"""
 
 from . import events, messages, midi, testing
 from .messages import SysEx
 
 class IdentityReport:
+    """Raw replies, ignored input count and final inquiry status."""
     @property
-    def messages(self) -> list[SysEx]: ...
+    def messages(self) -> list[SysEx]:
+        """Messages in transmission order."""
     @property
-    def status(self) -> str: ...
+    def status(self) -> str:
+        """Outcome of the identity inquiry."""
     @property
-    def uncertain_send(self) -> bool: ...
+    def uncertain_send(self) -> bool:
+        """Whether a send may have reached the device without confirmation."""
     @property
-    def ignored_events(self) -> int: ...
+    def ignored_events(self) -> int:
+        """Input events that did not contribute to the reply."""
     @property
-    def reason(self) -> str | None: ...
+    def reason(self) -> str | None:
+        """Explanation of the reported outcome."""
 
 def identify(
     receiver: midi.Input | testing.Input,
@@ -25,12 +33,18 @@ def identify(
     byte_limit: int | str = 8_388_608,
     payload_limit: int | str = 1_048_576,
     cancel: events.Cancellation | None = None,
-) -> IdentityReport: ...
+) -> IdentityReport:
+    """Send one identity request and collect raw replies through the timeout.
+    The connections stay open. Buffered input is discarded. Repeated replies
+    are retained. The operation neither selects a device model nor retries.
+    """
 
 class IdentityRequest(messages.Message):
+    """Ask a device or all devices to identify themselves."""
     def __init__(self, *, device_id: int) -> None: ...
     @property
-    def device_id(self) -> int: ...
+    def device_id(self) -> int:
+        """Universal SysEx device address. Value 127 addresses all devices."""
     def replace(
         self,
         *,
@@ -39,11 +53,13 @@ class IdentityRequest(messages.Message):
         stream: str | None = ...,
         span: events.SourceSpan | None = ...,
         port: events.PortInfo | None = ...,
-    ) -> IdentityRequest: ...
+    ) -> IdentityRequest:
+        """Return a validated copy with the specified fields changed."""
     def __eq__(self, other: object) -> bool: ...
     def __hash__(self) -> int: ...
 
 class IdentityReply(messages.Message):
+    """Manufacturer, family, model and revision reported by a device."""
     def __init__(
         self,
         *,
@@ -54,15 +70,20 @@ class IdentityReply(messages.Message):
         revision: list[int] | tuple[int, ...],
     ) -> None: ...
     @property
-    def device_id(self) -> int: ...
+    def device_id(self) -> int:
+        """Universal SysEx device address. Value 127 addresses all devices."""
     @property
-    def manufacturer(self) -> tuple[int, ...]: ...
+    def manufacturer(self) -> tuple[int, ...]:
+        """Manufacturer identifier as one or three MIDI data bytes."""
     @property
-    def family(self) -> int: ...
+    def family(self) -> int:
+        """Device family code assigned by the manufacturer."""
     @property
-    def model(self) -> int: ...
+    def model(self) -> int:
+        """Model code within the device family."""
     @property
-    def revision(self) -> tuple[int, ...]: ...
+    def revision(self) -> tuple[int, ...]:
+        """Four revision bytes supplied by the device."""
     def replace(
         self,
         *,
@@ -75,16 +96,20 @@ class IdentityReply(messages.Message):
         stream: str | None = ...,
         span: events.SourceSpan | None = ...,
         port: events.PortInfo | None = ...,
-    ) -> IdentityReply: ...
+    ) -> IdentityReply:
+        """Return a validated copy with the specified fields changed."""
     def __eq__(self, other: object) -> bool: ...
     def __hash__(self) -> int: ...
 
 class MasterVolume(messages.Message):
+    """Set the device's master volume using a 14-bit value."""
     def __init__(self, *, device_id: int, value: int) -> None: ...
     @property
-    def device_id(self) -> int: ...
+    def device_id(self) -> int:
+        """Universal SysEx device address. Value 127 addresses all devices."""
     @property
-    def value(self) -> int: ...
+    def value(self) -> int:
+        """Fourteen-bit value carried by the command."""
     def replace(
         self,
         *,
@@ -94,16 +119,20 @@ class MasterVolume(messages.Message):
         stream: str | None = ...,
         span: events.SourceSpan | None = ...,
         port: events.PortInfo | None = ...,
-    ) -> MasterVolume: ...
+    ) -> MasterVolume:
+        """Return a validated copy with the specified fields changed."""
     def __eq__(self, other: object) -> bool: ...
     def __hash__(self) -> int: ...
 
 class MasterFineTuning(messages.Message):
+    """Set overall fine tuning with a 14-bit value centered at 8192."""
     def __init__(self, *, device_id: int, value: int) -> None: ...
     @property
-    def device_id(self) -> int: ...
+    def device_id(self) -> int:
+        """Universal SysEx device address. Value 127 addresses all devices."""
     @property
-    def value(self) -> int: ...
+    def value(self) -> int:
+        """Fourteen-bit value carried by the command."""
     def replace(
         self,
         *,
@@ -113,16 +142,20 @@ class MasterFineTuning(messages.Message):
         stream: str | None = ...,
         span: events.SourceSpan | None = ...,
         port: events.PortInfo | None = ...,
-    ) -> MasterFineTuning: ...
+    ) -> MasterFineTuning:
+        """Return a validated copy with the specified fields changed."""
     def __eq__(self, other: object) -> bool: ...
     def __hash__(self) -> int: ...
 
 class MasterCoarseTuning(messages.Message):
+    """Shift the device's tuning by whole semitones."""
     def __init__(self, *, device_id: int, semitones: int | str) -> None: ...
     @property
-    def device_id(self) -> int: ...
+    def device_id(self) -> int:
+        """Universal SysEx device address. Value 127 addresses all devices."""
     @property
-    def semitones(self) -> int: ...
+    def semitones(self) -> int:
+        """Signed coarse tuning offset in semitones."""
     def replace(
         self,
         *,
@@ -132,7 +165,8 @@ class MasterCoarseTuning(messages.Message):
         stream: str | None = ...,
         span: events.SourceSpan | None = ...,
         port: events.PortInfo | None = ...,
-    ) -> MasterCoarseTuning: ...
+    ) -> MasterCoarseTuning:
+        """Return a validated copy with the specified fields changed."""
     def __eq__(self, other: object) -> bool: ...
     def __hash__(self) -> int: ...
 
@@ -145,4 +179,5 @@ def decode(
     | MasterFineTuning
     | MasterCoarseTuning
     | None
-): ...
+):
+    """Recognize a supported universal message in SysEx data."""

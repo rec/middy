@@ -1,4 +1,4 @@
-"""Caller-driven discovery polling. Import and construction start no clients."""
+"""Poll for port changes on demand. Construction starts no MIDI clients."""
 
 from __future__ import annotations
 
@@ -12,6 +12,17 @@ from ._resource import ResourceModel
 
 
 class Poller(ResourceModel, frozen=True):
+    """Compare input and output scans with the previous generation. Configure
+    the encoding, backend and history limits before polling.
+
+    encoding  Wire representation, either MIDI 1 bytes or UMP words.
+    backend  MIDI implementation used to communicate with the operating
+        system.
+    port_limit  Maximum number of ports per scan.
+    detail_limit  Maximum number of changes retained for one scan.
+    history_limit  Maximum number of deltas kept in the report.
+    """
+
     encoding: midi.Encoding
     backend: midi.Backend | None = None
     subprocess: bool = True
@@ -46,6 +57,9 @@ class Poller(ResourceModel, frozen=True):
         )
 
     def poll(self) -> topology.Report:
+        """Scan for ports and return the updated topology report. A failed scan
+        preserves the last complete snapshot.
+        """
         try:
             return self._state.poll(self._ports)
         finally:
@@ -53,14 +67,16 @@ class Poller(ResourceModel, frozen=True):
                 self.close()
 
     def snapshot(self) -> topology.Report:
+        """Return the last report without scanning the system again."""
         return self._state.snapshot()
 
     @property
     def closed(self) -> bool:
+        """Whether the resource has been closed."""
         return self._state.closed
 
     def close(self) -> None:
-        """Release owned client references through their existing retirement path."""
+        """Release the owned input and output clients."""
         self._state.close()
         self._input = None
         self._output = None
