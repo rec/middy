@@ -3,6 +3,15 @@ set windows-shell := ["cmd.exe", "/c"]
 # Run the local tests. Use 0 to run Python tests in the main process.
 test workers="auto": (test-python workers) test-rust
 
+# Refresh notes docstrings and the Rust documentation macro.
+docs:
+    uv run --no-project --python 3.13 python scripts/generate_docs.py
+
+check-docs:
+    uv run --locked --no-editable --all-extras python -P -m pytest -n 0 test/test_notes_docs.py
+    cargo test --locked -p middy --doc
+    cargo doc --locked -p middy --no-deps
+
 # Import the installed wheel even if a local extension exists in the checkout.
 test-python workers="auto":
     uv run --locked --no-editable --all-extras python -P -m pytest -n {{workers}} --dist loadfile test --ignore=test/test_public_symbols.py

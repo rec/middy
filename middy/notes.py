@@ -1,4 +1,12 @@
-"""MIDI pitches, note names and observations of note and pedal traffic."""
+"""Use `Note` to name a MIDI pitch and `NoteNamer` to choose how to display it.
+Use `Tracker` to count note attacks and releases and follow the pedals on
+each channel.
+
+The constants `C4` and `c4` both mean middle C. Use `s` for a sharp,
+`b` for a flat and an underscore for a negative octave. For example,
+`Cs4` and `Db4` both have MIDI number 61, and `C_1` has number 0.
+Constants cover naturals, single and double accidentals.
+"""
 
 from __future__ import annotations
 
@@ -22,18 +30,44 @@ del sys, _core, events
 
 
 class NoteNamer(BaseModel, frozen=True):
-    """Spell pitches with a consistent octave convention and accidentals."""
+    """Read and display note names using one octave convention.
+
+    The default namer uses Unicode sharps and calls middle C C4.
+    Choose flats or ASCII to match a score or display. Only the middle C
+    setting affects parsing.
+
+    Choose the octave of middle C (3, 4 or 5), whether to use flats
+    and whether to use Unicode accidentals.
+
+    >>> import middy as md
+
+    >>> keyboard = md.NoteNamer(middle_c=3, flats=True, unicode=False)
+    >>> note = keyboard.parse("C#3")
+    >>> assert note.number == 61
+    >>> assert keyboard(note) == "Db3"
+    >>> assert md.notes.namer(note) == "C♯4"
+    """
 
     middle_c: int = Field(default=4, ge=3, le=5)
     flats: bool = False
     unicode: bool = True
 
     def __call__(self, note: Note) -> str:
-        """Generate a name from the pitch regardless of its original spelling."""
+        """Format the MIDI number using these preferences. The written name
+        on the note stays unchanged.
+        """
         return _name(note, self.middle_c, self.flats, self.unicode)
 
     def parse(self, name: str) -> Note:
-        """Read a note name using this middle C convention, preserving spelling."""
+        """Read a letter, optional accidentals and an octave. The letter can be
+        upper or lower case. Use `#`, `s` or ♯ for sharps and `b` or ♭ for flats.
+        Repeated accidentals and the double signs 𝄪 and 𝄫 are accepted.
+        Mixing sharps and flats in one name is an error.
+
+        The written name keeps the accidentals, with `s` converted to ♯ and
+        an underscore before the octave converted to a minus sign. The final
+        pitch must be in the MIDI range from 0 to 127.
+        """
         return _parse(name, self.middle_c)
 
     model_config = ConfigDict(extra="forbid", strict=True)

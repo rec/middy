@@ -1,4 +1,12 @@
-"""MIDI pitches, spellings and observations of note and pedal traffic."""
+"""Use `Note` to name a MIDI pitch and `NoteNamer` to choose how to display it.
+Use `Tracker` to count note attacks and releases and follow the pedals on
+each channel.
+
+The constants `C4` and `c4` both mean middle C. Use `s` for a sharp,
+`b` for a flat and an underscore for a negative octave. For example,
+`Cs4` and `Db4` both have MIDI number 61, and `C_1` has number 0.
+Constants cover naturals, single and double accidentals.
+"""
 
 from typing import Final, overload
 
@@ -7,30 +15,57 @@ from pydantic import BaseModel
 from . import events
 
 class Note:
-    """An immutable MIDI pitch. Equality, ordering and hashing use the number."""
+    """An immutable MIDI pitch with a written spelling.
+
+    Notes compare, sort and hash by MIDI number. D♭4 and C♯4 are equal.
+    Compare their names when the spelling matters. MIDI carries only the
+    number, so a received note uses the default spelling.
+
+    Create a note from a MIDI number, a name or another note.
+
+    Numbers run from 0 to 127. Names use the default convention, with
+    middle C at C4. Use a `NoteNamer` to read a different octave convention.
+
+    >>> import middy as md
+
+    >>> note = md.Note("Db4")
+    >>> assert note == md.notes.Cs4 == 61
+    >>> assert note.name == "Db4"
+    >>> assert str(note) == "C♯4"
+    >>> assert note + 12 == md.notes.Db5
+    >>> assert note - md.notes.C4 == 1
+    """
     def __new__(cls, value: int | str | Note) -> Note:
-        """Read a number, a spelling like Db4 or C♯4, or an existing note."""
+        """Create a note from a MIDI number, a name or another note.
+
+        Numbers run from 0 to 127. Names use the default convention, with
+        middle C at C4. Use a `NoteNamer` to read a different octave convention.
+        """
     @property
     def number(self) -> int:
-        """MIDI note number from 0 to 127."""
+        """The MIDI number from 0 to 127. Middle C is always 60."""
     @property
     def name(self) -> str:
-        """Written spelling. str(note) uses the default namer instead."""
+        """The written name, including the octave. For example, a note entered
+        as `Db4` keeps that spelling even though it displays as C♯4 by default.
+        """
     @property
     def letter(self) -> str:
-        """Uppercase letter A through G."""
+        """The written letter from A to G, in uppercase."""
     @property
     def accidental(self) -> int:
-        """Signed semitones away from the natural letter."""
+        """The signed number of semitones from the natural letter.
+        A double flat gives −2 and a natural gives 0.
+        """
     @property
     def octave(self) -> int:
-        """Written octave, for example 3 for B♯3."""
+        """The written octave. B♯3 has octave 3 even though it sounds like C4."""
     @property
     def middle_c(self) -> int:
-        """Octave convention used to interpret this spelling."""
+        """The octave number assigned to middle C when interpreting this spelling."""
     @property
     def pitch_class(self) -> int:
-        """MIDI number modulo 12, with C at zero."""
+        """The MIDI number modulo 12. C is 0, C♯ and D♭ are 1, and B is 11."""
     def __int__(self) -> int: ...
     def __index__(self) -> int: ...
     def __lt__(self, other: Note | int) -> bool: ...
@@ -44,78 +79,178 @@ class Note:
     @overload
     def __sub__(self, other: Note) -> int: ...
     def transpose(self, semitones: int) -> Note:
-        """Shift the pitch, raising ValueError outside the MIDI range."""
+        """Shift the pitch by a signed number of semitones. A positive value raises
+        the pitch. The result must fit in the MIDI range from 0 to 127.
+
+        A shift of zero keeps the spelling. Other shifts use the default namer.
+        """
     def as_sharp(self) -> Note:
-        """Use sharps for black keys."""
+        """Spell black keys with sharps and white keys with natural letters.
+        Keep the octave convention and the choice of ASCII or Unicode.
+        """
     def as_flat(self) -> Note:
-        """Use flats for black keys."""
+        """Spell black keys with flats and white keys with natural letters.
+        Keep the octave convention and the choice of ASCII or Unicode.
+        """
     def ascii(self) -> Note:
-        """Use # and b without changing the letter."""
+        """Use `#` and `b` for accidentals, keeping the letter and octave.
+        For example, F𝄪4 becomes F##4.
+        """
     def unicode(self) -> Note:
-        """Use Unicode accidentals, including 𝄪 and 𝄫."""
+        """Use ♯, ♭, 𝄪 and 𝄫 for accidentals, keeping the letter and octave."""
     def spell(self, letter: str) -> Note:
-        """Use the requested letter and the fewest accidentals."""
+        """Keep the pitch and use the requested letter from A to G.
+        Choose the octave that requires the fewest accidentals.
+        For example, spelling G4 with the letter F gives F𝄪4.
+        """
 
 class NoteNamer(BaseModel, frozen=True):
-    """Generate names and parse them with a consistent middle C convention."""
+    """Read and display note names using one octave convention.
+
+    The default namer uses Unicode sharps and calls middle C C4.
+    Choose flats or ASCII to match a score or display. Only the middle C
+    setting affects parsing.
+
+    Choose the octave of middle C (3, 4 or 5), whether to use flats
+    and whether to use Unicode accidentals.
+
+    >>> import middy as md
+
+    >>> keyboard = md.NoteNamer(middle_c=3, flats=True, unicode=False)
+    >>> note = keyboard.parse("C#3")
+    >>> assert note.number == 61
+    >>> assert keyboard(note) == "Db3"
+    >>> assert md.notes.namer(note) == "C♯4"
+    """
 
     middle_c: int = 4
     flats: bool = False
     unicode: bool = True
     def __init__(
         self, *, middle_c: int = 4, flats: bool = False, unicode: bool = True
-    ) -> None: ...
+    ) -> None:
+        """Choose the octave of middle C (3, 4 or 5), whether to use flats
+        and whether to use Unicode accidentals.
+        """
     def __call__(self, note: Note) -> str:
-        """Format the pitch independently of the original spelling."""
+        """Format the MIDI number using these preferences. The written name
+        on the note stays unchanged.
+        """
     def parse(self, name: str) -> Note:
-        """Preserve the spelling and interpret the octave using middle_c."""
+        """Read a letter, optional accidentals and an octave. The letter can be
+        upper or lower case. Use `#`, `s` or ♯ for sharps and `b` or ♭ for flats.
+        Repeated accidentals and the double signs 𝄪 and 𝄫 are accepted.
+        Mixing sharps and flats in one name is an error.
+
+        The written name keeps the accidentals, with `s` converted to ♯ and
+        an underscore before the octave converted to a minus sign. The final
+        pitch must be in the MIDI range from 0 to 127.
+        """
 
 namer: Final[NoteNamer]
 
 class Tracker:
-    def __init__(self, *, detail_limit: int = 128) -> None: ...
-    def feed(self, item: events.InputItem) -> None: ...
-    def invalidate(self, source: str) -> None: ...
+    """Count attacks and matched releases and follow the pedals in an input stream.
+
+    Feed items one at a time in arrival order. Counts are separate for each
+    source, group, channel and MIDI version. It observes messages and cannot
+    tell how many voices a synthesizer is sounding.
+
+    Start with empty counts. The positive detail limit bounds the number
+    of sources and the number of channel records separately. The default
+    is 128. New entries never displace existing ones.
+    """
+    def __init__(self, *, detail_limit: int = 128) -> None:
+        """Start with empty counts. The positive detail limit bounds the number
+        of sources and the number of channel records separately. The default
+        is 128. New entries never displace existing ones.
+        """
+    def feed(self, item: events.InputItem) -> None:
+        """Observe one input item. A message must identify its stream.
+        A diagnostic or a change of clock clears the affected source's history.
+
+        A MIDI 1 Note On with zero velocity counts as a release. In MIDI 2 it
+        counts as an attack.
+        """
+    def invalidate(self, source: str) -> None:
+        """Discard the history for one source after a gap. Mark its counts
+        uncertain without generating releases or sending MIDI.
+        """
     def channel_states(
         self, source: str, *, channel: int, group: int | None = None
-    ) -> list[ChannelState]: ...
-    def snapshot(self) -> Report: ...
+    ) -> list[ChannelState]:
+        """Copy the observations for one source, group and channel, with a separate
+        entry for each MIDI version seen. An absent group selects ungrouped
+        traffic. An unobserved address gives an empty list.
+        """
+    def snapshot(self) -> Report:
+        """Copy all retained channel observations and counters into a report.
+        Later input leaves this report unchanged.
+        """
 
 class Report:
+    """A snapshot of the channels and counters in a tracker."""
     @property
-    def channels(self) -> list[ChannelState]: ...
+    def channels(self) -> list[ChannelState]:
+        """Retained observations in order of source, group, channel and MIDI version."""
     @property
-    def omitted_events(self) -> int: ...
+    def omitted_events(self) -> int:
+        """Observations omitted when the source or channel limit was full."""
     @property
-    def boundaries(self) -> int: ...
+    def boundaries(self) -> int:
+        """Count of history breaks, including explicit invalidations, diagnostics,
+        clock changes and observed system resets.
+        """
 
 class ChannelState:
+    """Note and pedal observations for one source, group, channel and MIDI version."""
     @property
-    def source(self) -> str: ...
+    def source(self) -> str:
+        """The stream identifier carried by the input messages."""
     @property
-    def group(self) -> int | None: ...
+    def group(self) -> int | None:
+        """The MIDI group from 1 to 16, or no group for ungrouped traffic."""
     @property
-    def channel(self) -> int: ...
+    def channel(self) -> int:
+        """The MIDI channel from 1 to 16."""
     @property
-    def version(self) -> int: ...
+    def version(self) -> int:
+        """The MIDI version, 1 or 2. A channel can have both versions."""
     @property
-    def notes(self) -> list[NoteState]: ...
+    def notes(self) -> list[NoteState]:
+        """Notes with a nonzero held or released count, sorted by MIDI number."""
     @property
-    def sustain(self) -> int | None: ...
+    def sustain(self) -> int | None:
+        """The last value of controller 64, or no value if sustain is unknown."""
     @property
-    def sostenuto(self) -> int | None: ...
+    def sostenuto(self) -> int | None:
+        """The last value of controller 66, or no value if sostenuto is unknown."""
     @property
-    def unmatched_releases(self) -> int: ...
+    def unmatched_releases(self) -> int:
+        """Releases observed without a corresponding held note. Each such release
+        marks this channel uncertain.
+        """
     @property
-    def uncertain(self) -> bool: ...
+    def uncertain(self) -> bool:
+        """True after a break in history, an unmatched release or a counter overflow.
+        False gives no information about notes already held when observation began.
+        """
 
 class NoteState:
+    """Observed counts for one MIDI note number on a channel."""
     @property
-    def note(self) -> int: ...
+    def note(self) -> int:
+        """The MIDI number from 0 to 127."""
     @property
-    def held(self) -> int: ...
+    def held(self) -> int:
+        """Outstanding attacks. Repeated attacks on the same key can raise this
+        count above one. A matched release reduces it even with sustain down.
+        """
     @property
-    def released(self) -> int: ...
+    def released(self) -> int:
+        """Matched releases since the last break in history. Pedal position does
+        not affect this count.
+        """
 
 # Generated by scripts/generate_notes.py
 Bs_2: Final[Note]

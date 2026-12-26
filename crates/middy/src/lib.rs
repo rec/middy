@@ -8,6 +8,9 @@ pub mod messages;
 pub mod metrics;
 pub mod midi1;
 pub mod mpe;
+include!("notes/docs.rs");
+#[deny(missing_docs)]
+#[doc = notes_doc!(notes)]
 pub mod notes;
 pub use notes::{Note, NoteNamer};
 pub mod routing;

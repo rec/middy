@@ -1,4 +1,3 @@
-//! MIDI pitches, spellings and observations of note traffic.
 mod pitch;
 use crate::{
     events::{InputItemRef, Payload},
@@ -8,37 +7,52 @@ pub use pitch::{IntoNote, Note, NoteNamer, NAMER};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[doc = notes_doc!(NoteState)]
 pub struct NoteState {
+    #[doc = notes_doc!(NoteState.note)]
     pub note: u8,
+    #[doc = notes_doc!(NoteState.held)]
     pub held: u64,
-    /// Matched releases since the last boundary, not pedal-held voices.
+    #[doc = notes_doc!(NoteState.released)]
     pub released: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[doc = notes_doc!(ChannelState)]
 pub struct ChannelState {
+    #[doc = notes_doc!(ChannelState.source)]
     pub source: String,
+    #[doc = notes_doc!(ChannelState.group)]
     pub group: Option<u8>,
+    #[doc = notes_doc!(ChannelState.channel)]
     pub channel: u8,
+    #[doc = notes_doc!(ChannelState.version)]
     pub version: u8,
+    #[doc = notes_doc!(ChannelState.notes)]
     pub notes: Vec<NoteState>,
+    #[doc = notes_doc!(ChannelState.sustain)]
     pub sustain: Option<u32>,
+    #[doc = notes_doc!(ChannelState.sostenuto)]
     pub sostenuto: Option<u32>,
+    #[doc = notes_doc!(ChannelState.unmatched_releases)]
     pub unmatched_releases: u64,
-    /// Known loss, unmatched releases or exhausted counts affected this epoch.
-    /// False does not establish a known instrument state before observation.
+    #[doc = notes_doc!(ChannelState.uncertain)]
     pub uncertain: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[doc = notes_doc!(Report)]
 pub struct Report {
+    #[doc = notes_doc!(Report.channels)]
     pub channels: Vec<ChannelState>,
+    #[doc = notes_doc!(Report.omitted_events)]
     pub omitted_events: u64,
+    #[doc = notes_doc!(Report.boundaries)]
     pub boundaries: u64,
 }
 
-/// One serialized caller; sources, groups and version families never merge.
 #[derive(Clone, Debug)]
+#[doc = notes_doc!(Tracker)]
 pub struct Tracker {
     detail_limit: usize,
     channels: BTreeMap<(String, Option<u8>, u8, u8), Channel>,
@@ -60,6 +74,7 @@ impl Default for Tracker {
 }
 
 impl Tracker {
+    #[doc = notes_doc!(Tracker.new)]
     pub fn new(detail_limit: usize) -> std::io::Result<Self> {
         if detail_limit == 0 {
             return Err(std::io::Error::new(
@@ -73,6 +88,7 @@ impl Tracker {
         })
     }
 
+    #[doc = notes_doc!(Tracker.feed)]
     pub fn feed<'a>(&mut self, item: impl Into<InputItemRef<'a>>) -> std::io::Result<()> {
         match item.into() {
             InputItemRef::Message(message) => {
@@ -92,6 +108,7 @@ impl Tracker {
         }
         Ok(())
     }
+    #[doc = notes_doc!(Tracker.snapshot)]
     pub fn snapshot(&self) -> Report {
         Report {
             channels: self.channels.iter().map(|(k, v)| v.snapshot(k)).collect(),
@@ -100,7 +117,7 @@ impl Tracker {
         }
     }
 
-    /// Copy only one addressed channel's version views for live presentation.
+    #[doc = notes_doc!(Tracker.channel_states)]
     pub fn channel_states(
         &self,
         source: &str,
@@ -114,7 +131,7 @@ impl Tracker {
             .collect()
     }
 
-    /// Forget affected history without inventing releases or sending anything.
+    #[doc = notes_doc!(Tracker.invalidate)]
     pub fn invalidate(&mut self, source: &str) {
         let limit = self.detail_limit;
         self.boundaries = self.boundaries.saturating_add(1);
@@ -314,8 +331,10 @@ fn selected_control(controller: u8) -> bool {
 macro_rules! constant {
     ($upper:ident, $lower:ident, $number:literal, $name:literal) => {
         #[allow(non_upper_case_globals)]
+        #[doc = concat!($name, " (MIDI ", stringify!($number), ").")]
         pub const $upper: Note = Note::literal(&($number, $name));
         #[allow(non_upper_case_globals)]
+        #[doc = concat!($name, " (MIDI ", stringify!($number), ").")]
         pub const $lower: Note = $upper;
     };
 }

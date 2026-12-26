@@ -304,6 +304,13 @@ hosts, with no separate project milestone or required model. The
 [Linux qualification procedure](plan/plans.md#linux-procedure) separates host
 inventory, device-free builds, authorized software loopback and physical tests.
 
+Edit the [notes reference](doc/api/notes.md) to change the text in rustdoc,
+Python help and the stubs. Use a second-level heading for a type and a
+third-level heading for a member. Mark example blocks with `python` or
+`rust`. Run `just docs` to regenerate the text, then `just check-docs` to
+check the examples and the installed docstrings. Commit the generated
+files with the reference.
+
 ```sh
 just test
 uv run --no-sync ruff check --select B,E,F,I middy test
