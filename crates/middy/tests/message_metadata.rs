@@ -87,7 +87,7 @@ fn clocks_and_message_values_keep_only_compact_metadata_handles() {
 }
 
 #[test]
-fn provenance_survives_note_builders_and_clamped_transposition() {
+fn provenance_survives_note_builders_and_transposition() {
     let note = NoteOn::new(60)
         .unwrap()
         .with_metadata(metadata())
@@ -96,7 +96,8 @@ fn provenance_survives_note_builders_and_clamped_transposition() {
         .unwrap()
         .with_velocity(70)
         .unwrap()
-        .transpose(100);
+        .transpose(67)
+        .unwrap();
     assert_eq!(note.metadata(), Some(&metadata()));
     assert_eq!(note.encode().unwrap(), [0x91, 127, 70]);
     assert_eq!(note.clone().without_channel().metadata(), note.metadata());
@@ -201,17 +202,21 @@ fn metadata_rejects_inconsistent_clocks_spans_and_empty_sources() {
 
 #[test]
 fn generic_transpose_preserves_default_values_and_dispatches_note_addresses() {
-    fn shift<M: Message>(value: M, semitones: i64) -> M {
+    fn shift<M: Message>(value: M, semitones: i64) -> Result<M, messages::ValueError> {
         value.transpose(semitones)
     }
     let control = middy::messages::ControlChange::new(7, 90)
         .unwrap()
         .with_metadata(metadata())
         .unwrap();
-    let unchanged = shift(control.clone(), 12);
+    let unchanged = shift(control.clone(), 12).unwrap();
     assert_eq!(unchanged, control);
     assert_eq!(unchanged.metadata(), control.metadata());
-    let pressure = middy::messages::PolyPressure::new_midi2(60)
+    let note = middy::NoteNamer::new(3, false, true)
+        .unwrap()
+        .parse("Db3")
+        .unwrap();
+    let pressure = middy::messages::PolyPressure::new_midi2(note)
         .unwrap()
         .with_pressure(0xFEDCBA98)
         .unwrap()
@@ -221,23 +226,24 @@ fn generic_transpose_preserves_default_values_and_dispatches_note_addresses() {
         .unwrap()
         .with_metadata(metadata())
         .unwrap();
-    let shifted = shift(pressure.clone(), 12);
-    assert_eq!(shifted.note(), 72);
+    let shifted = shift(pressure.clone(), 12).unwrap();
+    assert_eq!(shifted.note().name(), "C♯4");
+    assert_eq!(shifted.note(), 73);
     assert_eq!(shifted.pressure(), pressure.pressure());
     assert_eq!(shifted.channel(), pressure.channel());
     assert_eq!(shifted.group(), pressure.group());
     assert_eq!(shifted.metadata(), pressure.metadata());
-    assert_eq!(shift(pressure.clone(), i64::MAX).note(), 127);
-    assert_eq!(shift(pressure.clone(), i64::MIN).note(), 0);
     let payload =
         middy::events::Payload::Message(middy::messages::AnyMessage::PolyPressure(pressure));
-    let shifted = shift(payload, 12);
+    assert!(shift(payload.clone(), i64::MAX).is_err());
+    assert!(shift(payload.clone(), i64::MIN).is_err());
+    let shifted = shift(payload, 12).unwrap();
     let middy::events::Payload::Message(middy::messages::AnyMessage::PolyPressure(shifted)) =
         shifted
     else {
         panic!("changed message kind")
     };
-    assert_eq!(shifted.note(), 72);
+    assert_eq!(shifted.note().name(), "C♯4");
     assert_eq!(shifted.metadata(), Some(&metadata()));
 }
 
@@ -267,7 +273,11 @@ fn transpose_keeps_per_note_controls_and_ump_wrappers_addressed_to_the_shifted_k
     ];
     for value in controls {
         let before = ump::encode(&value).unwrap();
-        let shifted = value.with_metadata(metadata()).unwrap().transpose(12);
+        let shifted = value
+            .with_metadata(metadata())
+            .unwrap()
+            .transpose(12)
+            .unwrap();
         let after = ump::encode(&shifted).unwrap();
         assert_eq!(after[0], (before[0] & !0x7F00) | (72 << 8));
         assert_eq!(after[1], before[1]);
@@ -285,11 +295,31 @@ fn transpose_keeps_per_note_controls_and_ump_wrappers_addressed_to_the_shifted_k
     .unwrap()
     .with_metadata(metadata())
     .unwrap();
-    let shifted = packet.transpose(12);
+    let shifted = packet.transpose(12).unwrap();
     assert_eq!(shifted.group(), Some(3));
     assert_eq!(
         shifted.clone().without_group().unwrap().encode().unwrap(),
         [0xA1, 72, 50]
     );
     assert_eq!(shifted.metadata(), Some(&metadata()));
+}
+
+#[test]
+fn key_based_control_transposes_its_note_address() {
+    let note = middy::NoteNamer::new(3, true, false)
+        .unwrap()
+        .parse("Db3")
+        .unwrap();
+    let control = gm::KeyBasedControl::new(1, 10, note, vec![(7, 64)], 1)
+        .unwrap()
+        .with_metadata(metadata())
+        .unwrap();
+    assert!(control.clone().transpose(67).is_err());
+    let shifted = control.clone().transpose(12).unwrap();
+    assert_eq!(shifted.note().name(), "C♯4");
+    assert_eq!(shifted.note().number(), 73);
+    assert_eq!(shifted.channel(), control.channel());
+    assert_eq!(shifted.device_id(), control.device_id());
+    assert_eq!(shifted.entries(), control.entries());
+    assert_eq!(shifted.metadata(), control.metadata());
 }

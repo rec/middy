@@ -104,7 +104,7 @@ pub struct PerformanceState {
 pub struct NoteState {
     pub scope: Scope,
     pub channel: u8,
-    pub note: u8,
+    pub note: crate::Note,
     pub held: Option<bool>,
     pub velocity: Option<u16>,
     pub velocity_resolution: Option<u8>,
@@ -944,7 +944,7 @@ impl Tracker {
                     || NoteState {
                         scope,
                         channel,
-                        note,
+                        note: crate::Note::from_number(note),
                         held: None,
                         velocity: None,
                         velocity_resolution: None,

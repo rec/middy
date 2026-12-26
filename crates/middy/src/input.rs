@@ -1019,6 +1019,7 @@ fn report(error: &impl std::fmt::Display) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::archive::Record;
     use crate::messages::{AnyMessage, Message};
 
     fn input(encoding: transport::Encoding) -> Core {
@@ -1036,6 +1037,18 @@ mod tests {
             sequence,
             timestamp: Some(sequence as i64 * 100),
         }
+    }
+    fn recorded_notes(records: &[Record]) -> Vec<u8> {
+        records
+            .iter()
+            .filter_map(|record| match record {
+                Record::Event(message) => match message.as_ref() {
+                    Payload::Message(AnyMessage::NoteOn(note)) => Some(note.note().number()),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect()
     }
     #[test]
     fn receive_rejects_an_out_of_range_timeout_before_opening() {
@@ -1133,18 +1146,52 @@ mod tests {
         let recording = input.record(Duration::ZERO).unwrap();
         assert!(!recording.report.complete);
         assert!(recording.report.failure.unwrap().contains("overflowed"));
-        let notes: Vec<_> = recording
-            .records
-            .iter()
-            .filter_map(|record| match record {
-                crate::archive::Record::Event(message) => match message.as_ref() {
-                    Payload::Message(AnyMessage::NoteOn(note)) => Some(note.note()),
-                    _ => None,
-                },
-                _ => None,
-            })
-            .collect();
-        assert_eq!(notes, [61]);
+        assert_eq!(recorded_notes(&recording.records), [61]);
+    }
+
+    #[test]
+    fn memory_recording_keeps_unread_events_after_stopping_a_previous_recording() {
+        let core = input(transport::Encoding::Midi1Bytes);
+        let queue = core.queue.clone();
+        let mut input = Input::decoded(core);
+        input
+            .start_recording(None, &RecordingOptions::default())
+            .unwrap();
+        queue.push(packet(0, &[0x90, 60, 90, 0x90, 61, 90]));
+        assert!(input.stop_recording(Duration::ZERO).unwrap().complete);
+        queue.push(packet(1, &[0x90, 62, 90, 0x90, 63, 90]));
+
+        let recording = input.record(Duration::ZERO).unwrap();
+        assert!(recording.report.complete);
+        assert_eq!(recorded_notes(&recording.records), [60, 61, 62, 63]);
+    }
+
+    #[test]
+    fn memory_recording_salvages_the_unread_prefix_after_dispatch_overflow() {
+        let core = input(transport::Encoding::Midi1Bytes)
+            .with_receive_limits(8, 1, 128, 128)
+            .unwrap();
+        let queue = core.queue.clone();
+        let mut input = Input::decoded(core);
+        input
+            .start_recording(None, &RecordingOptions::default())
+            .unwrap();
+        assert!(input.stop_recording(Duration::ZERO).unwrap().complete);
+        queue.push(packet(0, &[0x90, 60, 90, 0x90, 61, 90, 0x90, 62, 90]));
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while !input.closed() {
+            assert!(Instant::now() < deadline, "receive queue did not overflow");
+            std::thread::yield_now();
+        }
+
+        let recording = input.record(Duration::ZERO).unwrap();
+        assert_eq!(recorded_notes(&recording.records), [60]);
+        assert!(!recording.report.complete);
+        let Some(Record::Discontinuity { reason, .. }) = recording.records.last() else {
+            panic!("expected a discontinuity after the retained events");
+        };
+        assert!(reason.contains("overflowed"));
+        assert_eq!(recording.report.failure.as_deref(), Some(reason.as_str()));
     }
 
     #[test]

@@ -145,8 +145,8 @@ struct NoteState {
 impl NoteState {
     #[getter]
     #[doc = notes_doc!(NoteState.note)]
-    fn note(&self) -> u8 {
-        self.value.note
+    fn note(&self, py: Python<'_>) -> PyResult<Py<crate::notes::Note>> {
+        crate::notes::intern(py, self.value.note.clone())
     }
     #[getter]
     #[doc = notes_doc!(NoteState.held)]

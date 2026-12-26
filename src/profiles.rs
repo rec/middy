@@ -59,13 +59,21 @@ macro_rules! entry_annotation {
         $py.get_type::<$type>().into_any()
     };
 }
+macro_rules! entry_value {
+    (note, $py:ident, $value:expr) => {
+        crate::notes::intern($py, $value)
+    };
+    ($field:ident, $py:ident, $value:expr) => {
+        Ok($value)
+    };
+}
 macro_rules! entries {
     ($($name:ident { $($field:ident : $ty:ty => $annotation:ident),* };)*)=>{$(
         #[pyclass(frozen,module="middy.gm")]
         pub(super) struct $name {value:model::$name}
         #[pymethods]
         impl $name {
-            $(#[getter] fn $field(&self)->$ty {self.value.$field()})*
+            $(#[getter] fn $field(&self,_py:Python<'_>)->PyResult<$ty> {entry_value!($field,_py,self.value.$field())})*
             fn __repr__(slf:PyRef<'_,Self>)->PyResult<String> {let py=slf.py();render(slf.into_pyobject(py)?.as_any(),stringify!($name),&[$(stringify!($field)),*])}
             fn __eq__(&self,other:&Bound<'_,PyAny>)->bool {other.extract::<PyRef<'_,Self>>().is_ok_and(|other|self.value==other.value)}
             fn __hash__(&self)->u64 {hash(&self.value)}
@@ -76,6 +84,7 @@ macro_rules! entries {
 }
 mod gm {
     use super::*;
+    use crate::notes::Note;
     use middy::gm as model;
     pub(super) fn construct(
         object: &Bound<'_, PyAny>,
@@ -166,7 +175,7 @@ mod gm {
     entries! {
         Program {program:u8=>PyInt,bank_msb:Option<u8> =>OptionalInt,bank_lsb:Option<u8> =>OptionalInt,name:&'static str=>PyString,family:&'static str=>PyString};
         DrumKit {program:u8=>PyInt,bank_msb:u8=>PyInt,bank_lsb:u8=>PyInt,name:&'static str=>PyString};
-        Percussion {note:u8=>PyInt,name:&'static str=>PyString};
+        Percussion {note:Py<Note> => Note,name:&'static str=>PyString};
     }
     #[pyfunction]
     #[pyo3(signature=(*,version=1))]

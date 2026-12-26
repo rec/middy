@@ -11,14 +11,25 @@ Constants cover naturals, single and double accidentals.
 from __future__ import annotations
 
 import sys
+from collections.abc import Iterator
 from typing import TYPE_CHECKING
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from . import _core, events
 
+__all__ = [
+    "ChannelState",
+    "Note",
+    "NoteNamer",
+    "NoteState",
+    "Report",
+    "Tracker",
+    "namer",
+]
+
 if TYPE_CHECKING:
-    from .notes import Note
+    from .notes import ChannelState, Note, NoteState, Report, Tracker
 
     def _name(note: Note, middle_c: int, flats: bool, unicode: bool) -> str: ...
     def _parse(name: str, middle_c: int) -> Note: ...
@@ -82,3 +93,19 @@ def __getattr__(name: str) -> Note:
         return Note(name)
     except ValueError:
         raise AttributeError(name) from None
+
+
+def _constant_names() -> Iterator[tuple[str, Note]]:
+    for octave in range(-2, 10):
+        for letter in "CDEFGAB":
+            for sign in ("bb", "b", "", "s", "ss"):
+                key = f"{letter}{sign}{octave}".replace("-", "_")
+                try:
+                    note = Note(key)
+                except ValueError:
+                    continue
+                yield key, note
+
+
+def __dir__() -> list[str]:
+    return [*globals(), *(a for k, _ in _constant_names() for a in (k, k.lower()))]

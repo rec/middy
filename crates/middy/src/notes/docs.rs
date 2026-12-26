@@ -59,7 +59,8 @@ A double flat gives −2 and a natural gives 0."## };
     (Note.transpose) => { r##"Shift the pitch by a signed number of semitones. A positive value raises
 the pitch. The result must fit in the MIDI range from 0 to 127.
 
-A shift of zero keeps the spelling. Other shifts use the default namer."## };
+A shift of zero keeps the spelling. Other shifts use Unicode sharps and
+keep the octave convention of the original note."## };
     (Note.distance) => { r##"The signed distance in semitones from the other note to this one.
 The result is positive when this note is higher."## };
     (Note.as_sharp) => { r##"Spell black keys with sharps and white keys with natural letters.
@@ -151,7 +152,7 @@ marks this channel uncertain."## };
     (ChannelState.uncertain) => { r##"True after a break in history, an unmatched release or a counter overflow.
 False gives no information about notes already held when observation began."## };
     (NoteState) => { r##"Observed counts for one MIDI note number on a channel."## };
-    (NoteState.note) => { r##"The MIDI number from 0 to 127."## };
+    (NoteState.note) => { r##"The observed pitch as a `Note`, using the default spelling."## };
     (NoteState.held) => { r##"Outstanding attacks. Repeated attacks on the same key can raise this
 count above one. A matched release reduces it even with sustain down."## };
     (NoteState.released) => { r##"Matched releases since the last break in history. Pedal position does

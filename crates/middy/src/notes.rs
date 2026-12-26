@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 #[doc = notes_doc!(NoteState)]
 pub struct NoteState {
     #[doc = notes_doc!(NoteState.note)]
-    pub note: u8,
+    pub note: crate::Note,
     #[doc = notes_doc!(NoteState.held)]
     pub held: u64,
     #[doc = notes_doc!(NoteState.released)]
@@ -277,7 +277,7 @@ impl Channel {
                 .enumerate()
                 .filter(|(_, n)| n.0 != 0 || n.1 != 0)
                 .map(|(n, c)| NoteState {
-                    note: n as u8,
+                    note: crate::Note::from_number(n as u8),
                     held: c.0,
                     released: c.1,
                 })

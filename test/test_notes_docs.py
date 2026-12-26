@@ -52,3 +52,12 @@ def test_notes_python_examples() -> None:
     assert examples
     for example in examples:
         exec(compile(example, str(source), "exec"), {})
+
+
+def test_pitch_constants_are_discoverable_but_excluded_from_wildcard_imports() -> None:
+    stub = (ROOT / "middy/notes.pyi").read_text()
+    aliases = set(re.findall(r"^(\w+): Final\[Note\]", stub, re.M))
+    assert {"C4", "cs4", "Db4", "C_1"} <= aliases
+    assert aliases <= set(dir(notes))
+    assert aliases.isdisjoint(notes.__all__)
+    assert all(isinstance(getattr(notes, n), notes.Note) for n in aliases)

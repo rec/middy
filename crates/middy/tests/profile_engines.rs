@@ -73,6 +73,7 @@ fn mpe_exhaustion_sustain_and_ambiguous_notes_do_not_invent_voice_attribution() 
         ))
         .unwrap();
     }
+    assert_eq!(t.snapshot(2).unwrap().notes[0].note.name(), "C4");
     assert!(t.snapshot(2).unwrap().ambiguous);
     t.feed(&middy::events::Payload::Message(
         (AnyMessage::ControlChange(
@@ -145,7 +146,7 @@ fn velocity_prefix_is_channel_scoped_one_shot_and_cleared_on_reset() {
         )))
         .unwrap();
     assert!(
-        matches!(&coarse[0].value, ObservationValue::Velocity(v) if v.velocity==1 && v.resolution==7)
+        matches!(&coarse[0].value, ObservationValue::Velocity(v) if v.note.name() == "C4" && v.velocity==1 && v.resolution==7)
     );
     let fine = d
         .feed(&Payload::Message(AnyMessage::NoteOn(

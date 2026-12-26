@@ -180,14 +180,14 @@ def test_transpose_loop_preserves_header_tracks_tempo_and_fragments(
         for m in md.Reader(source):
             assert isinstance(m, (md.smf.Header, md.smf.Event))
             if isinstance(m, md.smf.Event) and getattr(m, "channel", 10) != 10:
-                m = m.transpose(12)
+                m = m.transpose(7)
             writer.write(m)
     with md.Reader(destination) as reader:
         transformed = list(reader)
         assert reader.complete
         assert reader.failure is None
     assert transformed[0] == header
-    records[2] = records[2].transpose(12)
+    records[2] = records[2].transpose(7)
     assert records[2].record == md.NoteOn(127, channel=1)
     assert transformed[1:] == records
     assert source.read_bytes() != destination.read_bytes()
@@ -250,18 +250,25 @@ def test_invalid_or_incomplete_file_is_reported_without_finalizing(
 
 
 @pytest.mark.parametrize(
-    "message",
+    ("message", "out_of_range"),
     [
-        md.NoteOn(120, channel=1),
-        md.NoteOff(120, channel=1),
-        md.PolyPressure(120, 70, channel=1),
-        md.ControlChange(1, 70, channel=1),
+        (md.NoteOn(120, channel=1), True),
+        (md.NoteOff(120, channel=1), True),
+        (md.PolyPressure(120, 70, channel=1), True),
+        (md.ControlChange(1, 70, channel=1), False),
     ],
 )
-def test_file_event_transpose_matches_message_transform(message: md.Message) -> None:
+def test_file_event_transpose_matches_message_transform(
+    message: md.Message, out_of_range: bool
+) -> None:
     event = md.smf.Event(track=2, tick=57, record=message)
     assert event.channel == 1
-    assert event.transpose(12) == event.replace(record=message.transpose(12))
+    assert event.transpose(7) == event.replace(record=message.transpose(7))
+    if out_of_range:
+        with pytest.raises(ValueError, match="note must be in"):
+            event.transpose(12)
+    else:
+        assert event.transpose(12) == event
     assert event.record == message
     with pytest.raises(TypeError):
         event.transpose(True)

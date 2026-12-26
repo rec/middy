@@ -112,6 +112,7 @@ impl Core {
         &mut self,
         recorder: Arc<crate::archive::Recorder>,
         delivery: impl IntoIterator<Item = &'a Item>,
+        delivery_failure: Option<&crate::midi::Error>,
     ) -> crate::midi::Result<()> {
         if self.closed {
             return Err(crate::midi::Error::Closed);
@@ -132,11 +133,15 @@ impl Core {
             for item in delivery {
                 attachment.record(item);
             }
-            for item in self.pending.iter().filter_map(|r| r.as_ref().ok()) {
-                attachment.record(item);
-            }
-            if self.event_overflow {
-                recorder.fail(super::event_overflow().to_string());
+            if let Some(error) = delivery_failure {
+                recorder.fail(error.to_string());
+            } else {
+                for item in self.pending.iter().filter_map(|r| r.as_ref().ok()) {
+                    attachment.record(item);
+                }
+                if self.event_overflow {
+                    recorder.fail(super::event_overflow().to_string());
+                }
             }
         }
         if self.all_diagnostics.is_some() {

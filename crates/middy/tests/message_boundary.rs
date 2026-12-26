@@ -34,7 +34,7 @@ fn midi1_ump_uses_shared_values_and_explicit_group_removal() {
         Payload::from(value.clone())
     );
     assert!(value.encode().is_err());
-    let shifted = value.with_channel(2).unwrap().transpose(1);
+    let shifted = value.with_channel(2).unwrap().transpose(1).unwrap();
     assert_eq!(shifted.stream(), Some("keys"));
     assert_eq!(shifted.group(), Some(16));
     assert_eq!(

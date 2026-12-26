@@ -144,11 +144,15 @@ states! {
         #[getter] fn scope(&self)->Scope{Scope{value:self.value.scope}}
     };
     NoteState {
-        channel: u8, note: u8, held: Option<bool>,
+        channel: u8, held: Option<bool>,
         velocity: Option<u16>, velocity_resolution: Option<u8>,
         pressure: Option<u32>, pitch_bend: Option<i32>,
         registered: BTreeMap<u8,u32>, assignable: BTreeMap<u8,u32>
     } {
+        #[getter]
+        fn note(&self, py: Python<'_>) -> PyResult<Py<crate::notes::Note>> {
+            crate::notes::intern(py, self.value.note.clone())
+        }
         #[getter] fn scope(&self)->Scope{Scope{value:self.value.scope}}
     };
     SystemState {

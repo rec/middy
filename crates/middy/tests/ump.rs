@@ -43,7 +43,7 @@ fn shared_channel_values_keep_versions_defaults_and_encoding_boundaries() {
         .unwrap()
         .with_attribute_data(123)
         .unwrap();
-    let shifted = attributed.transpose(12);
+    let shifted = attributed.transpose(12).unwrap();
     assert_eq!(shifted.note(), 72);
     assert_eq!(shifted.attribute_data(), Some(123));
     assert_eq!(shifted.version(), 2);

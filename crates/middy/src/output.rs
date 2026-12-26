@@ -172,7 +172,7 @@ where
     {
         std::iter::once((
             true,
-            Box::new(self.into_iter().map(OutputItem::output_item))
+            Box::new(std::iter::once(self).flatten().map(OutputItem::output_item))
                 as Box<dyn Iterator<Item = io::Result<OutputValue>> + 'a>,
         ))
     }
@@ -498,9 +498,11 @@ impl Output {
                             unreachable!("source timing checked before dispatch");
                         };
                         let planned = planner.deadline(&message).map_err(Cause::Source)?;
-                        duration = Rational::new(i128::from(planned.delay_ns), 1_000_000_000)
+                        duration = Rational::new(i128::from(planned.delay_ns), 1)
+                            .and_then(|ns| ns.checked_sub(planned.rounding_error_ns))
+                            .and_then(|ns| ns.multiply(1, 1_000_000_000))
                             .map_err(Cause::Source)?;
-                        let offset = elapsed
+                        let (offset, rounded) = elapsed
                             .checked_add(duration)
                             .and_then(nanoseconds)
                             .map_err(Cause::Source)?;
@@ -509,11 +511,7 @@ impl Output {
                         let start = *origin_ns.get_or_insert_with(|| self.clock.now_ns());
                         if !self.emit(
                             start,
-                            (
-                                offset,
-                                Some(prepared),
-                                planned.rounding_error_ns.numerator() != 0,
-                            ),
+                            (offset, Some(prepared), rounded),
                             cancel,
                             &mut report,
                             &mut histogram,
@@ -723,8 +721,7 @@ impl Output {
             if index >= self.sequence_limit {
                 return Err(sequence_limit_error());
             }
-            let start = nanoseconds(*elapsed)?;
-            let rounded = elapsed.multiply(1_000_000_000, 1)?.denominator() != 1;
+            let (start, rounded) = nanoseconds(*elapsed)?;
             let prepared_before = plan.len();
             match value? {
                 OutputValue::Record(_) => {
@@ -761,7 +758,7 @@ impl Output {
                 }
             }
         }
-        plan.push((nanoseconds(*elapsed)?, None, false));
+        plan.push((nanoseconds(*elapsed)?.0, None, false));
         Ok(plan)
     }
     fn prepare_notes(
@@ -794,11 +791,8 @@ impl Output {
                     end: index + 1 == count,
                 }
             };
-            plan.push((
-                nanoseconds(at)?,
-                Some(prepared),
-                at.multiply(1_000_000_000, 1)?.denominator() != 1,
-            ));
+            let (deadline, rounded) = nanoseconds(at)?;
+            plan.push((deadline, Some(prepared), rounded));
         }
         *elapsed = elapsed.checked_add(duration)?;
         Ok(())
@@ -949,6 +943,9 @@ impl Output {
         if let Some((message, end)) = mpe_step {
             if end {
                 self.mpe = None;
+                if let Connection::Group(group) = connection {
+                    group.unpin();
+                }
             } else if let Some(mpe) = &mut self.mpe {
                 mpe.confirm(&message);
             }
@@ -1304,13 +1301,12 @@ impl OutputState {
             })
     }
 }
-fn nanoseconds(seconds: Rational) -> io::Result<u64> {
-    seconds
-        .multiply(1_000_000_000, 1)?
-        .round(true)?
-        .0
+fn nanoseconds(seconds: Rational) -> io::Result<(u64, bool)> {
+    let (rounded, error) = seconds.multiply(1_000_000_000, 1)?.round(true)?;
+    let deadline = rounded
         .try_into()
-        .map_err(|_| invalid("duration exceeds scheduler range"))
+        .map_err(|_| invalid("duration exceeds scheduler range"))?;
+    Ok((deadline, error.numerator() != 0))
 }
 pub(crate) fn transport_error(error: transport::Error) -> io::Error {
     let kind = match error {
@@ -1604,6 +1600,92 @@ mod tests {
         assert_eq!(f.packets(), bytes(&[&[0x90, 60, 90], &[0x90, 62, 90]]));
         f.output.close().unwrap();
         assert_eq!(f.packets(), bytes(&[&[0x80, 60, 0], &[0x80, 62, 0]]));
+    }
+
+    #[test]
+    fn timestamp_offsets_join_exact_elapsed_before_rounding() {
+        use crate::events::{Clock, Timestamp};
+        let clock = Clock::new(
+            "half-nanoseconds".into(),
+            1,
+            2_000_000_000,
+            "test".into(),
+            None,
+        )
+        .unwrap();
+        for (ticks, allow_rounding, deadline, rounded_events) in [(1, true, 1, 0), (6, false, 4, 2)]
+        {
+            let mut f = Fixture::new();
+            f.output
+                .set_bpm(Rational::new(120_000_000_000, 1).unwrap())
+                .unwrap();
+            let report = f
+                .output
+                .send_with(
+                    (
+                        Rest::new(Beats::from(1)),
+                        [messages::NoteOn::new(60)
+                            .unwrap()
+                            .with_timestamp(Timestamp {
+                                ticks,
+                                clock: clock.clone(),
+                            })
+                            .unwrap()],
+                        messages::NoteOff::new(60).unwrap(),
+                    ),
+                    &PlaybackOptions {
+                        origin: Some(Timestamp {
+                            ticks: 0,
+                            clock: clock.clone(),
+                        }),
+                        allow_rounding,
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            assert_eq!(report.sent_events, 2);
+            assert_eq!(report.rounded_events, rounded_events);
+            assert_eq!(*f.deadlines.borrow(), [0, deadline, deadline, deadline]);
+        }
+    }
+
+    #[test]
+    fn fractional_timestamp_requires_permission_even_with_exact_final_deadline() {
+        use crate::events::{Clock, Timestamp};
+        let clock = Clock::new(
+            "half-nanoseconds".into(),
+            1,
+            2_000_000_000,
+            "test".into(),
+            None,
+        )
+        .unwrap();
+        let mut f = Fixture::new();
+        f.output
+            .set_bpm(Rational::new(120_000_000_000, 1).unwrap())
+            .unwrap();
+        let failure = f
+            .output
+            .send_with(
+                (
+                    Rest::new(Beats::from(1)),
+                    [messages::NoteOn::new(60)
+                        .unwrap()
+                        .with_timestamp(Timestamp {
+                            ticks: 1,
+                            clock: clock.clone(),
+                        })
+                        .unwrap()],
+                ),
+                &PlaybackOptions {
+                    origin: Some(Timestamp { ticks: 0, clock }),
+                    ..Default::default()
+                },
+            )
+            .unwrap_err();
+        assert!(failure.to_string().contains("rounding permission"));
+        assert_eq!(failure.report.sent_events, 0);
+        assert!(f.packets().is_empty());
     }
 
     #[test]
@@ -2110,19 +2192,30 @@ mod tests {
         assert!(output.connection.is_none());
     }
     #[test]
-    fn invalid_first_timestamp_does_not_discover_or_connect() {
+    fn timestamp_before_origin_does_not_discover_or_connect() {
+        use crate::events::{Clock, Timestamp};
         let mut output = Output::new();
-        let crate::archive::Record::Event(event) = recorded(10, 60) else {
-            unreachable!();
-        };
-        let crate::archive::Record::Event(later) = recorded(20, 60) else {
-            unreachable!();
-        };
+        let clock = Clock::new(
+            "half-nanoseconds".into(),
+            1,
+            2_000_000_000,
+            "test".into(),
+            None,
+        )
+        .unwrap();
+        let event = messages::NoteOn::new(60)
+            .unwrap()
+            .with_timestamp(Timestamp {
+                ticks: 0,
+                clock: clock.clone(),
+            })
+            .unwrap();
         let error = output
             .send_with(
-                [*event],
+                [event],
                 &PlaybackOptions {
-                    origin: later.timestamp().cloned(),
+                    origin: Some(Timestamp { ticks: 1, clock }),
+                    allow_rounding: true,
                     ..Default::default()
                 },
             )
@@ -2131,6 +2224,7 @@ mod tests {
             error.cause,
             crate::events::PlaybackCause::Source(_)
         ));
+        assert!(error.to_string().contains("precedes"));
         assert_eq!(error.report.sent_events, 0);
         assert!(output.client.is_none() && output.connection.is_none());
     }
@@ -2220,6 +2314,36 @@ mod tests {
         let failure = result.unwrap_err();
         assert_eq!(failure.report.sent_events, 0);
         assert!(failure.to_string().contains("tempo"));
+        assert!(f.packets().is_empty());
+    }
+
+    #[test]
+    fn tuple_constructs_an_iterable_after_the_preceding_scalar_run_sends() {
+        struct Source<F>(F);
+        impl<F: FnOnce()> IntoIterator for Source<F> {
+            type Item = messages::NoteOn;
+            type IntoIter = std::iter::Empty<Self::Item>;
+
+            fn into_iter(self) -> Self::IntoIter {
+                (self.0)();
+                std::iter::empty()
+            }
+        }
+
+        let mut f = Fixture::new();
+        let deadlines = Rc::clone(&f.deadlines);
+        let source = Source(|| assert_eq!(*deadlines.borrow(), [0, 0]));
+        f.output
+            .send((messages::NoteOn::new(60).unwrap(), source))
+            .unwrap();
+        assert_eq!(f.packets(), bytes(&[b"\x90\x3c\x5a"]));
+
+        let unconsumed = Source(|| panic!("constructed iterator after failed scalar preflight"));
+        let error = f
+            .output
+            .send((Rest::new(Beats::from(1)), unconsumed))
+            .unwrap_err();
+        assert_eq!(error.report.sent_events, 0);
         assert!(f.packets().is_empty());
     }
     #[test]

@@ -46,15 +46,10 @@ def duration(value: float | str) -> int:
 
 def tempo(value: float | str, units_per_second: int) -> int:
     """Convert BPM or an authored beat period to an exact MIDI tempo integer."""
-    period = _beat_period(value) * units_per_second
+    period = beat_period(value) * units_per_second
     if period.denominator != 1:
         raise ValueError("Tempo cannot be represented exactly in the MIDI field")
     return period.numerator
-
-
-def tempo_bpm(value: str) -> float:
-    """Normalize an authored tempo rate or beat period to numeric BPM."""
-    return float(60 / _beat_period(value))
 
 
 def rational(value: str, unit: str) -> tuple[int, int]:
@@ -95,7 +90,8 @@ def sequence_duration(value: float | str, beat_period: Fraction | None) -> Fract
     return amount * beat_period
 
 
-def _beat_period(value: float | str) -> Fraction:
+def beat_period(value: float | str) -> Fraction:
+    """Convert BPM or an authored beat period to exact seconds per beat."""
     if isinstance(value, str):
         from reccy.configuration.units import magnitude, quantity_unit
 

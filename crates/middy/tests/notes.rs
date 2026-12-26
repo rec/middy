@@ -29,6 +29,7 @@ fn sources_are_independent_and_loss_before_notes_remains_visible() {
     let report = tracker.snapshot();
     assert!(report.channels[0].notes.is_empty());
     assert!(report.channels[0].uncertain);
+    assert_eq!(report.channels[1].notes[0].note.name(), "C4");
     assert_eq!(report.channels[1].notes[0].held, 1);
     assert_eq!(
         tracker.channel_states("right", None, 1),
@@ -124,5 +125,18 @@ fn accidentals_and_arithmetic_cross_octaves() {
     assert!(b.transpose(i64::MAX).is_err());
     for name in ["C#b4", "G#9", "Cb-1", "C+4", "C", "H4"] {
         assert!(Note::new(name).is_err())
+    }
+}
+
+#[test]
+fn transposition_keeps_middle_c_convention() {
+    for middle_c in [3, 5] {
+        let namer = middy::NoteNamer::new(middle_c, true, false).unwrap();
+        let note = namer.parse(&format!("Db{middle_c}")).unwrap();
+        assert_eq!(note.transpose(0).unwrap().name(), note.name());
+        let shifted = note.transpose(12).unwrap();
+        assert_eq!(shifted.number(), 73);
+        assert_eq!(shifted.name(), format!("C♯{}", middle_c + 1));
+        assert_eq!(shifted.middle_c(), middle_c);
     }
 }

@@ -141,6 +141,7 @@ def test_velocity_prefix_channel_reset_and_clock_loss() -> None:
     cache.feed(cc(88, 5), now_ns=0)
     cache.feed(messages.NoteOn(60, 10, 1), now_ns=1)
     observed = known(cache.note_state(scope, 1, 60))
+    assert observed.note.name == "C4"
     assert (observed.velocity, observed.velocity_resolution, observed.held) == (
         1285,
         14,

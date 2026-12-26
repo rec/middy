@@ -112,7 +112,9 @@ impl Message {
             .and_then(|m| m.port.clone())
             .map(|value| crate::ports::PortInfo { value })
     }
-    /// Return this message unchanged; note-addressed subclasses shift their note number.
+    /// Shift note-number addresses. Other messages are returned unchanged.
+    ///
+    /// Raises ValueError if the resulting note is outside 0 through 127.
     fn transpose(
         slf: PyRef<'_, Self>,
         #[pyo3(from_py_with = crate::units::semitones)] semitones: i64,
@@ -299,12 +301,11 @@ pub(crate) fn transpose_note<'py>(
     if semitones == 0 {
         return Ok(value.clone().unbind());
     }
-    let changes = PyDict::new(value.py());
-    let note: u8 = value.getattr("note")?.extract()?;
-    changes.set_item(
-        "note",
-        i64::from(note).saturating_add(semitones).clamp(0, 127),
-    )?;
+    let py = value.py();
+    let note = crate::notes::note_value(&value.getattr("note")?)?;
+    let shifted = note.transpose(semitones).map_err(value_error)?;
+    let changes = PyDict::new(py);
+    changes.set_item("note", crate::notes::intern(py, shifted)?)?;
     Ok(value.call_method("replace", (), Some(&changes))?.unbind())
 }
 

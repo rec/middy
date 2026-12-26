@@ -207,10 +207,12 @@ frozen!(Event; track,tick,record; {
     fn channel(&self) -> Option<u8> {
         self.value.channel()
     }
-    fn transpose(&self, #[pyo3(from_py_with=crate::units::semitones)] semitones: i64) -> Self {
-        Self {
-            value: self.value.clone().transpose(semitones),
-        }
+    /// Shift a note-bearing record, preserving its track and tick.
+    /// Raises ValueError if the resulting note is outside 0 through 127.
+    fn transpose(&self, #[pyo3(from_py_with=crate::units::semitones)] semitones: i64) -> PyResult<Self> {
+        Ok(Self {
+            value: self.value.clone().transpose(semitones).map_err(messages::value_error)?,
+        })
     }
 });
 fn extract_record(v: &Bound<'_, PyAny>) -> PyResult<smf::Record> {

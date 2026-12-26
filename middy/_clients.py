@@ -24,6 +24,7 @@ from pydantic import (
     BeforeValidator,
     ConfigDict,
     Field,
+    ModelWrapValidatorHandler,
     PrivateAttr,
     field_validator,
     model_validator,
@@ -531,12 +532,24 @@ class _PlaybackOutput(ResourceModel, frozen=True):
     _connection: _OutputState | None = PrivateAttr(default=None)
     _send_lock: LockType = PrivateAttr(default_factory=Lock)
     _playback_clock: ManualClock | None = PrivateAttr(default=None)
+    _tempo_lock: LockType = PrivateAttr(default_factory=Lock)
+    _authored_beat_period: Fraction | None = PrivateAttr(default=None)
+
+    @model_validator(mode="wrap")
+    @classmethod
+    def _authored_tempo(
+        cls, value: object, handler: ModelWrapValidatorHandler[Self]
+    ) -> Self:
+        output = handler(value)
+        if isinstance(value, dict) and isinstance(bpm := value.get("bpm"), str):
+            output._authored_beat_period = _units.beat_period(bpm)
+        return output
 
     @field_validator("bpm", mode="before")
     @classmethod
     def _numeric_bpm(cls, value: object) -> object:
         if isinstance(value, str):
-            value = _units.tempo_bpm(value)
+            value = float(60 / _units.beat_period(value))
         if value is not None and type(value) not in (int, float):
             raise ValueError("bpm must be a number or tempo expression")
         if isinstance(value, (int, float)) and not math.isfinite(value):
@@ -545,7 +558,11 @@ class _PlaybackOutput(ResourceModel, frozen=True):
 
     def __setattr__(self, name: str, value: object) -> None:
         if name == "bpm":
-            self.__pydantic_validator__.validate_assignment(self, name, value)
+            with self._tempo_lock:
+                self.__pydantic_validator__.validate_assignment(self, name, value)
+                self._authored_beat_period = (
+                    _units.beat_period(value) if isinstance(value, str) else None
+                )
         else:
             super().__setattr__(name, value)
 
@@ -574,8 +591,10 @@ class _PlaybackOutput(ResourceModel, frozen=True):
         Cancellation during a source pull reports cancellation at normal
         exhaustion. An error raised by the source still propagates.
         """
-        bpm = self.bpm
-        beat_period = None if bpm is None else Fraction(60) / Fraction(str(bpm))
+        with self._tempo_lock:
+            beat_period = self._authored_beat_period
+            if beat_period is None and self.bpm is not None:
+                beat_period = _units.beat_period(self.bpm)
         sending = False
 
         def prepare() -> Iterator[tuple[int, object, bool, int | None]]:

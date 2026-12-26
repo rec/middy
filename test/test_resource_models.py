@@ -43,6 +43,8 @@ def test_only_output_tempo_can_change() -> None:
     assert output.model_dump()["bpm"] == 120
     with pytest.raises(ValidationError, match="bpm"):
         output.bpm = 0
+    with pytest.raises(ValidationError, match="bpm"):
+        output.bpm = "120 Hz"
     assert output.bpm == 120
     output.bpm = None
     assert output.bpm is None

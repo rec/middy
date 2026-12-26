@@ -1,7 +1,7 @@
 //! RP-001 v1.0 streaming Standard MIDI Files. File records are never sent implicitly.
 pub use crate::file_timing::{export_smf as export_event, ExportReport, SmfTimeline as Timeline};
 use crate::files::{invalid, Source};
-use crate::messages::{AnyMessage, PrimitiveMessage};
+use crate::messages::{AnyMessage, Message, PrimitiveMessage, ValueError};
 use crate::midi1::{DecodeItem, Decoder};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 
@@ -109,11 +109,13 @@ impl Event {
     }
 
     /// Transpose note-bearing messages, preserving track, tick and file records.
-    pub fn transpose(mut self, semitones: i64) -> Self {
+    ///
+    /// Returns an error if the resulting note is outside 0..=127.
+    pub fn transpose(mut self, semitones: i64) -> Result<Self, ValueError> {
         if let Record::Message(message) = self.record {
-            self.record = Record::Message(crate::messages::Message::transpose(message, semitones));
+            self.record = Record::Message(message.transpose(semitones)?);
         }
-        self
+        Ok(self)
     }
 }
 

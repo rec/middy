@@ -170,6 +170,7 @@ def test_gm_lookup_tables_are_complete_independent_copies_without_bank_guesses()
     assert gm.find_drum_kits(" room SET ")[0].program == 9
     power = gm.percussion(program=17, note=36)
     assert power is not None and power.name == "Power Kick Drum"
+    assert power.note.name == "C2"
     analog = gm.percussion(program=26, note=75)
     assert analog is not None and analog.name == "Analog Claves"
     assert gm.percussion(program=57, note=27) is None

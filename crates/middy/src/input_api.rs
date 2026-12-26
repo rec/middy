@@ -260,9 +260,16 @@ impl Input<Payload> {
         }
         if self.closed() {
             let core = self.core.lock().unwrap_or_else(|p| p.into_inner());
+            let delivery = self
+                .delivery
+                .state
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
             if core.closed
                 || path.is_some()
-                || (core.consumer_failure().is_none() && core.worker_failure().is_none())
+                || (delivery.failure.is_none()
+                    && core.consumer_failure().is_none()
+                    && core.worker_failure().is_none())
             {
                 return Err(midi::Error::Closed);
             }
@@ -310,6 +317,7 @@ impl Input<Payload> {
             core.attach_recording(
                 recorder.clone(),
                 delivery.pending.iter().map(|(item, _)| item),
+                delivery.failure.as_deref(),
             )
         };
         if let Err(error) = attached {
@@ -789,16 +797,13 @@ impl<T: Send + 'static> Input<T> {
             let mut close_error = None;
             let mut terminal_failure = None;
             loop {
-                let item = {
-                    let mut core = core.lock().unwrap_or_else(|p| p.into_inner());
-                    if stopped.load(Ordering::Acquire) && !core.closed {
-                        if let Err(error) = core.close() {
-                            close_error = Some(retained(error));
-                        }
+                let mut input = core.lock().unwrap_or_else(|p| p.into_inner());
+                if stopped.load(Ordering::Acquire) && !input.closed {
+                    if let Err(error) = input.close() {
+                        close_error = Some(retained(error));
                     }
-                    next(&mut core, Some(Instant::now()))
-                };
-                if let Some(item) = item {
+                }
+                if let Some(item) = next(&mut input, Some(Instant::now())) {
                     let item = match item {
                         Ok(item) => item,
                         Err(error) => {
@@ -813,6 +818,7 @@ impl<T: Send + 'static> Input<T> {
                         }
                     };
                     if let Some(callback) = &mut callback {
+                        drop(input);
                         if let Err(error) = invoke_callback(callback, item) {
                             let error = Arc::new(midi::Error::Transport(error));
                             let mut state =
@@ -823,6 +829,7 @@ impl<T: Send + 'static> Input<T> {
                             break;
                         }
                     } else {
+                        // Keep the transfer atomic with memory recorder attachment.
                         let size = size_of(&item);
                         let mut state = delivery.state.lock().unwrap_or_else(|p| p.into_inner());
                         if state.failure.is_none() {
@@ -839,13 +846,12 @@ impl<T: Send + 'static> Input<T> {
                     }
                     delivery.changed.notify_all();
                 } else {
-                    let core = core.lock().unwrap_or_else(|p| p.into_inner());
-                    if core.closed {
+                    if input.closed {
                         break;
                     }
-                    let queue = core.queue.clone();
-                    let all_queue = core.all_queue.clone();
-                    drop(core);
+                    let queue = input.queue.clone();
+                    let all_queue = input.all_queue.clone();
+                    drop(input);
                     if following {
                         let state = all_queue.0.lock().unwrap_or_else(|p| p.into_inner());
                         if state.items.is_empty() && state.failure.is_none() {
