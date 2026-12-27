@@ -172,6 +172,8 @@ Keyword arguments
     (finish) => { r###"Write the completion status and failure reason. After rejecting a
 record, an intact stream can still take an incomplete trailer."### };
     (RecordingReport) => { r###"Capture status, record counts and optional pressure measurements."### };
+    (RecordingReport.records) => { r###"Number of records retained in memory or written to the file, including
+declarations and any port metadata added by the archive writer."### };
     (Recorder) => { api_text!(r###"Capture to memory or disk. Record and byte limits bound retained
 memory records or queued file records.
 
@@ -217,7 +219,9 @@ errors."### };
     (gap_records) => { r###"Count of gap records, independent of how many items each gap
 represents."### };
     (take_records) => { r###"Transfer the stopped memory capture once."### };
-    (fail) => { r###"Mark the recording incomplete with the supplied reason."### };
+    (fail) => { r###"Mark the recording incomplete. The report keeps the full reason. A
+memory recorder appends a Discontinuity for the first declared stream
+only if it fits the record, byte and payload limits."### };
     (stop) => { r###"Stop accepting input and return the final recording report."### };
     (MAGIC) => { r###"Byte signature identifying a middy archive."### };
     (DEFAULT_DESCRIPTOR_LIMIT) => { r###"Default bound on retained descriptors."### };
@@ -1104,14 +1108,16 @@ impl Sender for Capture {
     }
 }
 
-let mut input = Queue(VecDeque::new());
-let mut output = Capture::default();
-let request = BulkDumpRequest::new(1, 2)?;
-let mut query = Query::new(request.into(), "keyboard".into(), 1_000_000)?;
-let report = tuning::query(&mut query, &mut input, &mut output, None)?;
-assert_eq!(report.status, "timed_out");
-assert_eq!(output.0.len(), 1);
-# Ok::<(), Box<dyn std::error::Error>>(())
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut input = Queue(VecDeque::new());
+    let mut output = Capture::default();
+    let request = BulkDumpRequest::new(1, 2)?;
+    let mut query = Query::new(request.into(), "keyboard".into(), 1_000_000)?;
+    let report = tuning::query(&mut query, &mut input, &mut output, None)?;
+    assert_eq!(report.status, "timed_out");
+    assert_eq!(output.0.len(), 1);
+    Ok(())
+}
 ```"###, r###"Adapt an input queue or output sink to middy's live workflows. Implement
 Receiver for incoming items, StreamReceiver when replies must match a
 source and Sender for outgoing messages."###) };
@@ -1435,8 +1441,8 @@ Call finish to validate completion and report final write errors.
 Keyword arguments
 
     format
-        File extension without the dot. Required for streams, inferred
-        from a path.
+        File extension without the dot. Defaults to middy for streams
+        and is inferred from paths.
     overwrite
         Whether to permit replacing an existing destination.
     payload_limit
@@ -1956,10 +1962,14 @@ preserve that information. Assign a channel before encoding directly.
 ```rust
 use middy::messages::{Message, NoteOn, PrimitiveMessage, ValueError};
 
-let note = NoteOn::new(60)?.with_velocity(70)?.with_channel(2)?
-    .with_stream("keyboard")?;
-println!("{:?}", note.transpose(12)?.encode()?);
-# Ok::<(), ValueError>(())
+fn main() -> Result<(), ValueError> {
+    let note = NoteOn::new(60)?
+        .with_velocity(70)?
+        .with_channel(2)?
+        .with_stream("keyboard")?;
+    println!("{:?}", note.transpose(12)?.encode()?);
+    Ok(())
+}
 ```"###, r###"Build immutable MIDI messages and timed sequences. Channel numbers run
 from 1 through 16. An output can supply a missing channel. A message's
 timestamp, port, stream and packet span describe its origin and do not
@@ -2473,25 +2483,43 @@ failure and closes. Create a new input to try again.
 Callbacks and attached recording share a bounded dispatcher. Raw input
 delivers packets and cannot filter channels or record decoded events.
 
-```no_run
+```rust,no_run
 use middy::midi::Input;
-for packet in Input::new().raw().unwrap() {
-    let packet = packet.unwrap();
-    println!("{:?}", packet.packet);
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    for packet in Input::new().raw()? {
+        let packet = packet?;
+        println!("{:?}", packet.packet);
+    }
+    Ok(())
 }
 ```
-```compile_fail
+
+The next three examples deliberately fail to compile. Rust prevents
+channel filtering and decoded recording on a raw input.
+
+```rust,compile_fail
 use middy::midi::Input;
-Input::new().raw().unwrap().with_channel(1);
+
+fn main() {
+    Input::new().raw().unwrap().with_channel(1);
+}
 ```
-```compile_fail
+```rust,compile_fail
 use middy::midi::Input;
-Input::new().raw().unwrap().record(std::time::Duration::ZERO);
+use std::time::Duration;
+
+fn main() {
+    Input::new().raw().unwrap().record(Duration::ZERO);
+}
 ```
-```compile_fail
+```rust,compile_fail
 use middy::midi::Input;
 use std::path::Path;
-Input::new().raw().unwrap().start_recording(Some(Path::new("rec.middy")), &Default::default());
+
+fn main() {
+    Input::new().raw().unwrap().start_recording(Some(Path::new("rec.middy")), &Default::default());
+}
 ```"###, r###"Follow all inputs by default. A substring or glob follows every match.
 An empty list follows none. Empty strings are invalid. Unmatched patterns
 can match later arrivals. Use connect with a port from the current scan
@@ -2558,21 +2586,22 @@ assigned channels survive and unassigned channels use channel 1. Raw
 packets and native UMP values keep their addresses. Call close explicitly
 to detect cleanup errors.
 
-```no_run
+```rust,no_run
 use middy::messages::{Beats, NoteOnOff, Rest};
-use middy::midi::{Output};
+use middy::midi::{Output, OutputValue};
 use std::time::Duration;
-# fn main() -> Result<(), Box<dyn std::error::Error>> {
-Output::new().send(NoteOnOff::new(Duration::from_millis(500), 60)?)?;
-let mut output = Output::new().with_bpm(120)?;
-output.send([
-    middy::midi::OutputValue::from(NoteOnOff::new(Beats::from(1), 60)?),
-    NoteOnOff::new(Beats::new(1, 2)?, 62)?.with_velocity(70)?.into(),
-    Rest::new(Beats::from(1)).into(),
-])?;
-output.close()?;
-# Ok(())
-# }
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    Output::new().send(NoteOnOff::new(Duration::from_millis(500), 60)?)?;
+    let mut output = Output::new().with_bpm(120)?;
+    output.send([
+        OutputValue::from(NoteOnOff::new(Beats::from(1), 60)?),
+        NoteOnOff::new(Beats::new(1, 2)?, 62)?.with_velocity(70)?.into(),
+        Rest::new(Beats::from(1)).into(),
+    ])?;
+    output.close()?;
+    Ok(())
+}
 ```"###, r###"Open the first output by default. A substring or glob follows every match.
 An empty list selects none. Sending fails while no endpoint matches.
 Empty strings are invalid. Use connect for one endpoint from ports.
@@ -2624,6 +2653,9 @@ PlaybackOutput when the caller chooses the destination and owns its
 lifetime. Only the live output selects ports. Only the test output
 lets you inspect captured packets.
 
+Use encoding(), channel(), bpm(), sequence_limit() and
+sequence_byte_limit() to inspect playback settings.
+
 ```rust
 use middy::{NoteOnOff, PlaybackOutput, testing};
 use std::time::Duration;
@@ -2633,10 +2665,12 @@ fn play_c(output: &mut impl PlaybackOutput) -> Result<(), Box<dyn std::error::Er
     Ok(())
 }
 
-let mut output = testing::Output::new();
-play_c(&mut output)?;
-assert_eq!(output.drain_packets().len(), 2);
-# Ok::<(), Box<dyn std::error::Error>>(())
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut output = testing::Output::new();
+    play_c(&mut output)?;
+    assert_eq!(output.drain_packets().len(), 2);
+    Ok(())
+}
 ```"###, r###"Play MIDI through either a live Output or a testing.Output. Use
 PlaybackOutput when the caller chooses the destination and owns its
 lifetime. Only the live output selects ports. Only the test output
@@ -2680,7 +2714,7 @@ so a later error can leave earlier messages already sent. Clock, stream
 and metadata records are skipped. Gaps, discontinuities and unknown
 archive records stop playback with an error.
 
-The output opens when the first sequence containing packets is prepared,
+Live Output opens when the first sequence containing packets is prepared,
 before waiting for its first packet. It stays open for later calls.
 Empty sequences and rests alone open no ports.
 
@@ -2731,7 +2765,7 @@ so a later error can leave earlier messages already sent. Clock, stream
 and metadata records are skipped. Gaps, discontinuities and unknown
 archive records stop playback with an error.
 
-The output opens when the first sequence containing packets is prepared,
+Live Output opens when the first sequence containing packets is prepared,
 before waiting for its first packet. It stays open for later calls.
 Empty sequences and rests alone open no ports.
 
@@ -2763,7 +2797,7 @@ Raises
 
 See also
 
-    NoteOnOff, Chord, Rest, Reader, PlaybackReport, Output.silence"###) };
+    NoteOnOff, Chord, Rest, Reader, PlaybackReport, PlaybackOutput.silence"###) };
     (Input.channel) => { r###"Channel selection for incoming messages. Diagnostics always pass."### };
     (raw) => { r###"Deliver received packets before decoding them into messages."### };
     (packet_limit) => { r###"Maximum queued raw packets."### };
@@ -2823,9 +2857,17 @@ See also
     Input.items, Input.open, Cancellation"###) };
     (last_packet_time) => { r###"Most recent packet arrival at the host, independent of filters or
 consumption."### };
-    (silence) => { api_text!(r###"Send All Sound Off on all 16 channels in UMP group 1 by default.
+    (PlaybackOutput.silence) => { api_text!(r###"Send All Sound Off on all 16 channels in UMP group 1 by default.
 
-Use silence_with to select channels or a different group."###, r###"Send All Sound Off on all 16 channels in UMP group 1 by default."###) };
+Use silence_with to select channels or a different group."###, r###"Send All Sound Off on all 16 channels in UMP group 1 by default.
+
+Keyword arguments
+
+    channels
+        Iterable of MIDI channels from 1 to 16. Omit to silence all
+        channels.
+    group
+        UMP group from 1 to 16. The default is group 1."###) };
     (port) => { r###"Port selection patterns supplied when the connection was configured."### };
     (sequence_limit) => { r###"Maximum number of items allowed in a bounded playback sequence."### };
     (sequence_byte_limit) => { r###"Byte budget for a playback sequence."### };
@@ -2853,16 +2895,19 @@ drain accepted packets.
 The 65,536-record and 8 MiB limits include clock and stream declarations.
 Receive failures become discontinuities.
 
-```no_run
+```rust,no_run
 use middy::midi::{Input, Output};
 use std::time::Duration;
-# fn main() -> Result<(), Box<dyn std::error::Error>> {
-let mut input = Input::new();
-let ports = input.ports()?;
-let [port] = ports.as_slice() else { return Err("select one input".into()) };
-Output::new().send(input.connect(port)?.record(Duration::from_secs(10))?)?;
-# Ok(())
-# }
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut input = Input::new();
+    let ports = input.ports()?;
+    let [port] = ports.as_slice() else {
+        return Err("select one input".into());
+    };
+    Output::new().send(input.connect(port)?.record(Duration::from_secs(10))?)?;
+    Ok(())
+}
 ```"###, r###"Record to memory for the given duration, then close the input and
 drain accepted packets.
 
@@ -3141,17 +3186,6 @@ Keyword arguments
     timeout
         Maximum wait for the writer to finish, in seconds or as a time
         expression."###) };
-    (PlaybackOutput.silence) => { api_text!(r###"Send All Sound Off on all 16 channels in UMP group 1 by default.
-
-Use silence_with to select channels or a different group."###, r###"Send All Sound Off on all 16 channels in UMP group 1 by default.
-
-Keyword arguments
-
-    channels
-        Iterable of MIDI channels from 1 to 16. Omit to silence all
-        channels.
-    group
-        UMP group from 1 to 16. The default is group 1."###) };
     ($owner:ident.$field:ident) => { midi_doc!($field) };
     ($field:ident) => { fields_doc!($field) };
 }
@@ -3359,12 +3393,15 @@ number, so a received note uses the default spelling.
 ```rust
 use middy::{notes, Note};
 
-let note = Note::new("Db4").unwrap();
-assert_eq!(note, notes::Cs4);
-assert_eq!(note.name(), "Db4");
-assert_eq!(note.to_string(), "C♯4");
-assert_eq!(note.transpose(12).unwrap(), notes::Db5);
-assert_eq!(note.distance(&notes::C4), 1);
+fn main() -> Result<(), middy::messages::ValueError> {
+    let note = Note::new("Db4")?;
+    assert_eq!(note, notes::Cs4);
+    assert_eq!(note.name(), "Db4");
+    assert_eq!(note.to_string(), "C♯4");
+    assert_eq!(note.transpose(12)?, notes::Db5);
+    assert_eq!(note.distance(&notes::C4), 1);
+    Ok(())
+}
 ```"###, r###"An immutable MIDI pitch with a written spelling.
 
 Notes compare, sort and hash by MIDI number. D♭4 and C♯4 are equal.
@@ -3423,11 +3460,14 @@ setting affects parsing.
 ```rust
 use middy::{notes, NoteNamer};
 
-let keyboard = NoteNamer::new(3, true, false).unwrap();
-let note = keyboard.parse("C#3").unwrap();
-assert_eq!(note.number(), 61);
-assert_eq!(keyboard.name(&note), "Db3");
-assert_eq!(notes::NAMER.name(&note), "C♯4");
+fn main() -> Result<(), middy::messages::ValueError> {
+    let keyboard = NoteNamer::new(3, true, false)?;
+    let note = keyboard.parse("C#3")?;
+    assert_eq!(note.number(), 61);
+    assert_eq!(keyboard.name(&note), "Db3");
+    assert_eq!(notes::NAMER.name(&note), "C♯4");
+    Ok(())
+}
 ```"###, r###"Read and display note names using one octave convention.
 
 The default namer uses Unicode sharps and calls middle C C4.
@@ -4072,32 +4112,44 @@ real-time waits. The caller supplies packets and controls the clock.
 Clones share time and wait history.
 
 ```rust
-use middy::events::{play, Cancellation, Payload, PlaybackPlan};
-use middy::messages::{Message, ValueError};
+use middy::events::{play, Cancellation, Clock, Payload, PlaybackPlan, Timestamp};
+use middy::messages::{Message, NoteOn, ValueError};
 use middy::testing::ManualClock;
-use middy::events::{Clock, Timestamp};
-use middy::messages::NoteOn;
 use std::io;
 
-let source_clock = Clock::new("test".into(), 1, 1_000_000_000, "manual".into(), None)?;
-let timestamp = |ticks| Timestamp { ticks, clock: source_clock.clone() };
-let plan = PlaybackPlan::new(timestamp(100), vec![], false)?;
-let event = |note, ticks| -> Result<Payload, ValueError> {
-    let note = NoteOn::new(note)?.with_channel(1)?.with_timestamp(timestamp(ticks))?;
-    Ok(note.into())
-};
-let expected = [event(60, 100)?, event(62, 100)?, event(64, 120)?];
-let input = expected.iter().cloned().map(Ok);
-let mut clock = ManualClock::new(7);
-let mut sent = Vec::new();
-let report = play(input, plan, &mut clock, &Cancellation::default(), |item| {
-    sent.push(item.clone());
-    Ok::<_, io::Error>(())
-}, false)?;
-assert_eq!(sent, expected);
-assert_eq!(clock.deadlines_ns(), &[0, 0, 20]);
-assert_eq!(report.max_lateness_ns, 7);
-# Ok::<(), Box<dyn std::error::Error>>(())
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let source_clock = Clock::new("test".into(), 1, 1_000_000_000, "manual".into(), None)?;
+    let timestamp = |ticks| Timestamp {
+        ticks,
+        clock: source_clock.clone(),
+    };
+    let plan = PlaybackPlan::new(timestamp(100), vec![], false)?;
+    let event = |note, ticks| -> Result<Payload, ValueError> {
+        let note = NoteOn::new(note)?
+            .with_channel(1)?
+            .with_timestamp(timestamp(ticks))?;
+        Ok(note.into())
+    };
+    let expected = [event(60, 100)?, event(62, 100)?, event(64, 120)?];
+    let input = expected.iter().cloned().map(Ok);
+    let mut clock = ManualClock::new(7);
+    let mut sent = Vec::new();
+    let report = play(
+        input,
+        plan,
+        &mut clock,
+        &Cancellation::default(),
+        |item| {
+            sent.push(item.clone());
+            Ok::<_, io::Error>(())
+        },
+        false,
+    )?;
+    assert_eq!(sent, expected);
+    assert_eq!(clock.deadlines_ns(), &[0, 0, 20]);
+    assert_eq!(report.max_lateness_ns, 7);
+    Ok(())
+}
 ```"###, r###"A clock that advances without sleeping and records successful waits.
 Clones share time and wait history.
 

@@ -597,9 +597,26 @@ def test_silence_defaults_to_all_channels_and_validates_the_selection() -> None:
     assert output.drain_packets() == []
 
 
+@pytest.mark.parametrize(
+    ("group", "error"),
+    [(17, "group must be in"), (2, "selecting a group requires UMP output")],
+)
+def test_silence_validates_group_before_iterating_channels(
+    group: int, error: str
+) -> None:
+    class Channels:
+        def __iter__(self) -> Iterator[int]:
+            raise AssertionError("channels were read")
+
+    with testing.Output() as output:
+        with pytest.raises(ValueError, match=error):
+            output.silence(Channels(), group=group)
+        assert output.drain_packets() == []
+
+
 def test_silence_addresses_explicit_ump_group_and_channels() -> None:
     with testing.Output(encoding=midi.Encoding.Ump) as output:
-        output.silence([16, 2], group=3)
+        output.silence([16, 2, 16], group=3)
     assert output.drain_packets() == [
         midi.UmpPacket(words=[0x22BF7800]),
         midi.UmpPacket(words=[0x22B17800]),

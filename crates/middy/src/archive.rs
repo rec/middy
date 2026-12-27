@@ -1020,7 +1020,7 @@ pub fn payload_size(r: &Record) -> io::Result<usize> {
                 + p
         }
         Record::Gap { stream, reason, .. } => 18 + stream.len() + reason.len(),
-        Record::Discontinuity { stream, reason } => 10 + stream.len() + reason.len(),
+        Record::Discontinuity { stream, reason } => discontinuity_payload_size(stream, reason),
         Record::Metadata {
             key,
             data,
@@ -1036,6 +1036,11 @@ pub fn payload_size(r: &Record) -> io::Result<usize> {
     };
     Ok(n)
 }
+
+pub(crate) fn discontinuity_payload_size(stream: &str, reason: &str) -> usize {
+    10 + stream.len() + reason.len()
+}
+
 #[doc = archive_doc!(Writer)]
 pub struct Writer<W> {
     inner: W,
@@ -1043,6 +1048,7 @@ pub struct Writer<W> {
     registry: Registry,
     limit: usize,
     offset: u64,
+    records_written: u64,
     state: WriterState,
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1064,10 +1070,15 @@ impl<W: Write> Writer<W> {
             },
             limit: limits.payload_limit,
             offset: 12,
+            records_written: 0,
             buffer: Vec::new(),
             state: WriterState::Open,
         })
     }
+    pub(crate) fn records_written(&self) -> u64 {
+        self.records_written
+    }
+
     fn frame(&mut self) -> io::Result<()> {
         let body = &self.buffer[4..];
         if body.len() > self.limit {
@@ -1123,6 +1134,7 @@ impl<W: Write> Writer<W> {
             self.registry.check(r)?;
             self.state = WriterState::Closed;
             self.frame()?;
+            self.records_written = self.registry.records;
             self.state = WriterState::Open;
             Ok(())
         })()
@@ -1145,7 +1157,7 @@ impl<W: Write> Writer<W> {
         body.clear();
         body.extend([0; 4]);
         body.extend(65535u16.to_be_bytes());
-        body.extend(self.registry.records.to_be_bytes());
+        body.extend(self.records_written.to_be_bytes());
         body.push(u8::from(complete));
         string(body, reason)?;
         self.frame()?;

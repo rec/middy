@@ -35,6 +35,7 @@ with md.archive.Reader('take.middy') as reader:
 - `write` Append one record to the archive.
 - `finish` Write the completion status and failure reason. After rejecting a record, an intact stream can still take an incomplete trailer.
 - `RecordingReport` Capture status, record counts and optional pressure measurements.
+- `RecordingReport.records` Number of records retained in memory or written to the file, including declarations and any port metadata added by the archive writer.
 - `Recorder` Capture to memory or disk. Record and byte limits bound retained memory records or queued file records.
 
 Use Input.start_recording() to record directly from a port. Use a
@@ -46,7 +47,7 @@ finish the recording and inspect the report before using the result.
 - `pressure` Queue admission and peak usage when metrics are enabled.
 - `gap_records` Count of gap records, independent of how many items each gap represents.
 - `take_records` Transfer the stopped memory capture once.
-- `fail` Mark the recording incomplete with the supplied reason.
+- `fail` Mark the recording incomplete. The report keeps the full reason. A memory recorder appends a Discontinuity for the first declared stream only if it fits the record, byte and payload limits.
 - `stop` Stop accepting input and return the final recording report.
 
 ## Rust API

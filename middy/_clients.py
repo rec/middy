@@ -922,7 +922,7 @@ class PlaybackOutput(ResourceModel, frozen=True):
         and metadata records are skipped. Gaps, discontinuities and unknown
         archive records stop playback with an error.
 
-        The output opens when the first sequence containing packets is prepared,
+        Live Output opens when the first sequence containing packets is prepared,
         before waiting for its first packet. It stays open for later calls.
         Empty sequences and rests alone open no ports.
 
@@ -954,7 +954,7 @@ class PlaybackOutput(ResourceModel, frozen=True):
 
         See also
 
-            NoteOnOff, Chord, Rest, Reader, PlaybackReport, Output.silence
+            NoteOnOff, Chord, Rest, Reader, PlaybackReport, PlaybackOutput.silence
         """
         with self._tempo_lock:
             beat_period = self._authored_beat_period

@@ -741,7 +741,7 @@ class PlaybackOutput(ResourceModel, frozen=False):
         and metadata records are skipped. Gaps, discontinuities and unknown
         archive records stop playback with an error.
 
-        The output opens when the first sequence containing packets is prepared,
+        Live Output opens when the first sequence containing packets is prepared,
         before waiting for its first packet. It stays open for later calls.
         Empty sequences and rests alone open no ports.
 
@@ -773,7 +773,7 @@ class PlaybackOutput(ResourceModel, frozen=False):
 
         See also
 
-            NoteOnOff, Chord, Rest, Reader, PlaybackReport, Output.silence
+            NoteOnOff, Chord, Rest, Reader, PlaybackReport, PlaybackOutput.silence
         """
     def silence(self, channels: Iterable[int] | None = None, *, group: int = 1) -> None:
         """Send All Sound Off on all 16 channels in UMP group 1 by default.

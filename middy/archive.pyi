@@ -263,7 +263,9 @@ class RecordingReport:
         """Whether processing reached a successful end."""
     @property
     def records(self) -> int:
-        """Number of records processed."""
+        """Number of records retained in memory or written to the file, including
+        declarations and any port metadata added by the archive writer.
+        """
     @property
     def gap_records(self) -> int:
         """Count of gap records, independent of how many items each gap
@@ -389,7 +391,10 @@ class Recorder:
         errors.
         """
     def fail(self, reason: str) -> None:
-        """Mark the recording incomplete with the supplied reason."""
+        """Mark the recording incomplete. The report keeps the full reason. A
+        memory recorder appends a Discontinuity for the first declared stream
+        only if it fits the record, byte and payload limits.
+        """
     @property
     def failure(self) -> str | None:
         """Failure that interrupted processing, if any."""

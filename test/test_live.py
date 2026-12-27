@@ -344,11 +344,49 @@ def test_memory_recording_reports_limit_and_transfers_prefix_once() -> None:
     recorder = archive.Recorder(clock=clock(), stream="s", record_limit=3)
     assert recorder.record(event(1))
     assert not recorder.record(event(2))
-    assert not recorder.stop().complete
+    report = recorder.stop()
+    assert not report.complete
+    assert (
+        report.failure is not None
+        and "memory recording limit exceeded" in report.failure
+    )
     prefix = recorder.take_records()
-    assert prefix is not None and prefix[2] == event(1)
-    assert isinstance(prefix[3], archive.Discontinuity)
+    assert prefix is not None and len(prefix) == report.records == 3
+    assert prefix[2] == event(1)
     assert recorder.take_records() is None
+
+
+def test_oversized_failure_reason_leaves_a_writable_prefix(tmp_path: Path) -> None:
+    recorder = archive.Recorder(clock=clock(), stream="s", payload_limit=256)
+    assert recorder.record(event(1))
+    reason = "é" * 150
+    recorder.fail(reason)
+    report = recorder.stop()
+    assert not report.complete and report.failure == reason
+    records = recorder.take_records()
+    assert records is not None and len(records) == report.records == 3
+    path = tmp_path / "prefix.middy"
+    writer = archive.Writer(path, payload_limit=256)
+    for record in records:
+        writer.write(record)
+    writer.finish(complete=False, reason="capture failed")
+    with archive.Reader(path, payload_limit=256) as reader:
+        assert [next(reader) for _ in records] == records
+        with pytest.raises(OSError, match="capture failed"):
+            next(reader)
+
+
+def test_file_recording_reports_automatic_port_metadata(tmp_path: Path) -> None:
+    path = tmp_path / "take.middy"
+    recorder = archive.Recorder(path, clock=clock(), stream="s")
+    port = events.PortInfo(name="Keyboard", backend=midi.Backend.CoreMidi, backend_id=1)
+    assert recorder.record(event(1).replace(port=port))
+    assert recorder.record(event(2).replace(port=port))
+    report = recorder.stop()
+    records = list(archive.Reader(path))
+    assert report.complete and report.records == len(records) == 5
+    assert isinstance(records[2], archive.Metadata)
+    assert records[2].key == "middy.port"
 
 
 def test_memory_recording_stops_without_closing_input(

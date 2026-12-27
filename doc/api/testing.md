@@ -14,32 +14,44 @@ assert clock.now_ns == 500
 - `ManualClock` A clock that advances without sleeping and records successful waits. Clones share time and wait history.
 
 ```rust
-use middy::events::{play, Cancellation, Payload, PlaybackPlan};
-use middy::messages::{Message, ValueError};
+use middy::events::{play, Cancellation, Clock, Payload, PlaybackPlan, Timestamp};
+use middy::messages::{Message, NoteOn, ValueError};
 use middy::testing::ManualClock;
-use middy::events::{Clock, Timestamp};
-use middy::messages::NoteOn;
 use std::io;
 
-let source_clock = Clock::new("test".into(), 1, 1_000_000_000, "manual".into(), None)?;
-let timestamp = |ticks| Timestamp { ticks, clock: source_clock.clone() };
-let plan = PlaybackPlan::new(timestamp(100), vec![], false)?;
-let event = |note, ticks| -> Result<Payload, ValueError> {
-    let note = NoteOn::new(note)?.with_channel(1)?.with_timestamp(timestamp(ticks))?;
-    Ok(note.into())
-};
-let expected = [event(60, 100)?, event(62, 100)?, event(64, 120)?];
-let input = expected.iter().cloned().map(Ok);
-let mut clock = ManualClock::new(7);
-let mut sent = Vec::new();
-let report = play(input, plan, &mut clock, &Cancellation::default(), |item| {
-    sent.push(item.clone());
-    Ok::<_, io::Error>(())
-}, false)?;
-assert_eq!(sent, expected);
-assert_eq!(clock.deadlines_ns(), &[0, 0, 20]);
-assert_eq!(report.max_lateness_ns, 7);
-# Ok::<(), Box<dyn std::error::Error>>(())
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let source_clock = Clock::new("test".into(), 1, 1_000_000_000, "manual".into(), None)?;
+    let timestamp = |ticks| Timestamp {
+        ticks,
+        clock: source_clock.clone(),
+    };
+    let plan = PlaybackPlan::new(timestamp(100), vec![], false)?;
+    let event = |note, ticks| -> Result<Payload, ValueError> {
+        let note = NoteOn::new(note)?
+            .with_channel(1)?
+            .with_timestamp(timestamp(ticks))?;
+        Ok(note.into())
+    };
+    let expected = [event(60, 100)?, event(62, 100)?, event(64, 120)?];
+    let input = expected.iter().cloned().map(Ok);
+    let mut clock = ManualClock::new(7);
+    let mut sent = Vec::new();
+    let report = play(
+        input,
+        plan,
+        &mut clock,
+        &Cancellation::default(),
+        |item| {
+            sent.push(item.clone());
+            Ok::<_, io::Error>(())
+        },
+        false,
+    )?;
+    assert_eq!(sent, expected);
+    assert_eq!(clock.deadlines_ns(), &[0, 0, 20]);
+    assert_eq!(report.max_lateness_ns, 7);
+    Ok(())
+}
 ```
 
 - `Input` A bounded input queue with packet injection and simulated loss.

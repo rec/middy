@@ -5,21 +5,21 @@
 The following examples form one pytest module. Save them together and run
 `python -m pytest` in that directory.
 
-Pass your application a send callable. Use the live output's `send` in the
-application and `testing.Output.send` to run the same playback and cleanup code
-against an in-memory destination. Both `testing.Input` and `testing.Output` default to MIDI 1 wire
+Accept a `PlaybackOutput` in your playback function. The caller supplies an
+`Output` for live playback or a `testing.Output` to capture packets in memory.
+Both `testing.Input` and `testing.Output` default to MIDI 1 wire
 bytes. Pass `encoding=midi.Encoding.Ump` to work with Universal MIDI Packets instead.
 
 ```python
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 
 import pytest
 
-from middy import messages, testing
+from middy import PlaybackOutput, messages, testing
 
 
-def play_middle_c(send: Callable[[messages.NoteOn], object]) -> None:
-    send(messages.NoteOn(note=60, velocity=100, channel=1))
+def play_middle_c(output: PlaybackOutput) -> None:
+    output.send(messages.NoteOn(note=60, velocity=100, channel=1))
 
 
 @pytest.fixture
@@ -29,7 +29,7 @@ def output() -> Iterator[testing.Output]:
 
 
 def test_play_middle_c(output: testing.Output) -> None:
-    play_middle_c(output.send)
+    play_middle_c(output)
     assert output.drain_packets() == [b"\x90\x3c\x64"]
 ```
 
@@ -50,7 +50,7 @@ from middy import events, midi
 def test_send_failure(output: testing.Output, accepted: bool) -> None:
     output.fail_next_send(accepted=accepted)
     with pytest.raises(events.PlaybackError) as failure:
-        play_middle_c(output.send)
+        play_middle_c(output)
     assert isinstance(failure.value.__cause__, midi.SendError)
     assert failure.value.report.sent_events == 0
     assert output.drain_packets() == ([b"\x90\x3c\x64"] if accepted else [])
@@ -167,23 +167,28 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-Pass a closure to the function that emits messages so a test can collect them
-in a `Vec` or return an error on a chosen send. Use `testing::Input` and
-`testing::Output` when the test also needs raw MIDI 1 or UMP packet handling,
-bounded queues or simulated transport failures. The test output's `send`
-and `send_with` run normal playback. The clock is available through `clock()`
-and the captured packets through `drain_packets()`, including after `close()`.
+Accept `&mut impl PlaybackOutput` so the same function can send through a
+live `Output` or a `testing::Output`. The caller owns the output.
+The test output's `send` and `send_with` run normal playback. Read the
+clock through `clock()` and retrieve captured packets through
+`drain_packets()`, including after `close()`.
 
 ```rust
-use middy::messages::NoteOnOff;
-use middy::testing::Output;
+use middy::events::PlaybackReport;
 use middy::transport::Packet;
+use middy::{NoteOnOff, PlaybackOutput, testing};
 use std::time::Duration;
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let mut output = Output::new();
+fn play_middle_c(
+    output: &mut impl PlaybackOutput,
+) -> Result<PlaybackReport, Box<dyn std::error::Error>> {
     let note = NoteOnOff::new(Duration::from_millis(10), 60)?.with_velocity(100)?;
-    let report = output.send(note)?;
+    Ok(output.send(note)?)
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut output = testing::Output::new();
+    let report = play_middle_c(&mut output)?;
     assert_eq!(report.sent_events, 2);
     assert_eq!(output.clock().now_ns(), 10_000_000);
     assert_eq!(output.drain_packets(), [
@@ -198,7 +203,7 @@ For low-level timestamped playback, pass a `testing::ManualClock` and a send
 closure to `events::play`. The clock starts at zero by default, records each
 successful wait in `deadlines_ns()`, and advances without sleeping. Assert the
 deadlines and observed output order separately from the playback report. See the
-[compiling playback example](../crates/middy/src/testing.rs) on `ManualClock`.
+[playback example in the testing reference](api/testing.md).
 Use `silence()` for all channels (UMP group 1), or `silence_with([2, 4], 3)` for selected
 channels in UMP group 3.
 

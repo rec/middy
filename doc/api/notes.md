@@ -31,12 +31,15 @@ assert note - md.notes.C4 == 1
 ```rust
 use middy::{notes, Note};
 
-let note = Note::new("Db4").unwrap();
-assert_eq!(note, notes::Cs4);
-assert_eq!(note.name(), "Db4");
-assert_eq!(note.to_string(), "C♯4");
-assert_eq!(note.transpose(12).unwrap(), notes::Db5);
-assert_eq!(note.distance(&notes::C4), 1);
+fn main() -> Result<(), middy::messages::ValueError> {
+    let note = Note::new("Db4")?;
+    assert_eq!(note, notes::Cs4);
+    assert_eq!(note.name(), "Db4");
+    assert_eq!(note.to_string(), "C♯4");
+    assert_eq!(note.transpose(12)?, notes::Db5);
+    assert_eq!(note.distance(&notes::C4), 1);
+    Ok(())
+}
 ```
 
 ### new
@@ -135,11 +138,14 @@ assert md.notes.namer(note) == "C♯4"
 ```rust
 use middy::{notes, NoteNamer};
 
-let keyboard = NoteNamer::new(3, true, false).unwrap();
-let note = keyboard.parse("C#3").unwrap();
-assert_eq!(note.number(), 61);
-assert_eq!(keyboard.name(&note), "Db3");
-assert_eq!(notes::NAMER.name(&note), "C♯4");
+fn main() -> Result<(), middy::messages::ValueError> {
+    let keyboard = NoteNamer::new(3, true, false)?;
+    let note = keyboard.parse("C#3")?;
+    assert_eq!(note.number(), 61);
+    assert_eq!(keyboard.name(&note), "Db3");
+    assert_eq!(notes::NAMER.name(&note), "C♯4");
+    Ok(())
+}
 ```
 
 ### new

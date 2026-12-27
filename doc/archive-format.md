@@ -51,7 +51,9 @@ The capture contains the records and the final recording report, available as
 iteration yields the retained records and then reports an error. This prevents
 `write(capture, ...)` from publishing an incomplete take as complete. To save
 the retained prefix, write `capture.records` to an archive writer and finish it
-with `complete=False` and the reason from `capture.report.failure`. In Rust,
+with `complete=False` and the reason from `capture.report.failure`. If the
+reason is too long for the archive trailer, supply a shorter description
+and keep the full report separately. In Rust,
 finish with `Writer::finish_with_status(false, reason)`.
 
 With several inputs, replace the port selection with a unique match.
@@ -112,6 +114,12 @@ call `stop_recording` again to get the report for the same recording.
 Use `best_effort`, `descriptor_limit`, and `overwrite` only for file recording.
 Memory recordings reject nondefault values for these options. They retain
 gaps and mark the take incomplete.
+
+Check `report.failure` even if the last record looks ordinary. When a memory
+recorder reaches a limit, there may be no room for a final discontinuity.
+The report counts the records actually retained in memory or written to
+disk. A file can contain extra records describing the ports that supplied
+the messages.
 
 With the default file recording policy, the recorder ends the take as
 incomplete on the first receive gap. Set `best_effort=True` in Python or

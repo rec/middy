@@ -391,6 +391,57 @@ fn memory_recording_retains_diagnostics_and_stops_admission() {
 }
 
 #[test]
+fn file_recording_counts_automatic_port_metadata_for_written_and_rejected_events() {
+    let port =
+        middy::events::PortInfo::new("Keyboard".into(), middy::Backend::CoreMidi, 1).unwrap();
+    let message = event(1).with_port(port.clone()).unwrap();
+    for valid_clock in [false, true] {
+        let saved = Arc::new(Mutex::new(vec![]));
+        let mut descriptors = vec![Record::Stream {
+            id: "s".into(),
+            label: String::new(),
+            clock_identity: None,
+        }];
+        if valid_clock {
+            descriptors.push(Record::Clock(clock()));
+        }
+        let recorder = recording::Recorder::new(
+            Buffer(Arc::clone(&saved)),
+            descriptors,
+            1024,
+            8,
+            8192,
+            false,
+            false,
+        )
+        .unwrap();
+        assert!(recorder.record(Record::Event(Box::new(message.clone()))));
+        let report = recorder.stop(Duration::from_secs(2)).unwrap();
+        assert_eq!(report.complete, valid_clock);
+        let bytes = saved.lock().unwrap();
+        let mut reader = archive::Reader::new(bytes.as_slice(), 1024, false).unwrap();
+        let prefix: Vec<_> = reader.by_ref().map_while(Result::ok).collect();
+        assert_eq!(reader.complete, valid_clock);
+        assert_eq!(report.records, prefix.len() as u64);
+        assert_eq!(
+            prefix[1 + usize::from(valid_clock)],
+            archive::port_record("s", &port).unwrap()
+        );
+        if valid_clock {
+            assert_eq!(
+                prefix.last().unwrap(),
+                &Record::Event(Box::new(message.clone()))
+            );
+        } else {
+            assert!(reader
+                .failure
+                .unwrap()
+                .contains("timestamp clock is undeclared"));
+        }
+    }
+}
+
+#[test]
 fn recording_reports_descriptor_exhaustion_in_its_incomplete_trailer() {
     let saved = Arc::new(Mutex::new(vec![]));
     let recorder = recording::Recorder::new(
@@ -530,10 +581,75 @@ fn memory_recording_retains_the_accepted_prefix_on_exhaustion() {
         assert!(!report.complete);
         assert_eq!(report.pressure.unwrap().capacity_rejections(), 1);
         let prefix = recorder.take_records().unwrap();
-        assert_eq!(&prefix[..2], &[stream.clone(), message.clone()]);
-        assert!(matches!(prefix[2], Record::Discontinuity { .. }));
+        assert_eq!(report.records, 2);
+        assert_eq!(prefix, [stream.clone(), message.clone()]);
         assert!(recorder.take_records().is_none());
     }
+}
+
+#[test]
+fn memory_recording_retains_failure_marker_only_when_its_full_payload_fits() {
+    let stream = Record::Stream {
+        id: "s".into(),
+        label: String::new(),
+        clock_identity: None,
+    };
+    let reason = "detailed failure reason".repeat(4);
+    let marker = Record::Discontinuity {
+        stream: "s".into(),
+        reason: reason.clone(),
+    };
+    let marker_size = archive::payload_size(&marker).unwrap();
+    let total_size = archive::payload_size(&stream).unwrap() + marker_size;
+    for (payload_limit, byte_limit, retained) in [
+        (marker_size, total_size, true),
+        (marker_size - 1, total_size, false),
+        (marker_size, total_size - 1, false),
+    ] {
+        let recorder = recording::Recorder::memory_with_limits(
+            vec![stream.clone()],
+            payload_limit,
+            2,
+            byte_limit,
+            false,
+        )
+        .unwrap();
+        recorder.fail(reason.clone());
+        let report = recorder.stop(Duration::ZERO).unwrap();
+        assert!(!report.complete);
+        assert_eq!(report.failure.as_deref(), Some(reason.as_str()));
+        let mut expected = vec![stream.clone()];
+        if retained {
+            expected.push(marker.clone());
+        }
+        assert_eq!(report.records, expected.len() as u64);
+        assert_eq!(recorder.records().unwrap(), expected);
+    }
+}
+
+#[test]
+fn memory_recording_retains_failure_marker_after_validation_rejects_an_event() {
+    let stream = Record::Stream {
+        id: "s".into(),
+        label: String::new(),
+        clock_identity: None,
+    };
+    let recorder = recording::Recorder::memory(vec![stream.clone()], false).unwrap();
+    assert!(!recorder.record(Record::Event(Box::new(event(1)))));
+    let report = recorder.stop(Duration::ZERO).unwrap();
+    let failure = report.failure.unwrap();
+    assert!(failure.contains("timestamp clock is undeclared"));
+    assert_eq!(report.records, 2);
+    assert_eq!(
+        recorder.records().unwrap(),
+        [
+            stream,
+            Record::Discontinuity {
+                stream: "s".into(),
+                reason: failure
+            }
+        ],
+    );
 }
 #[test]
 fn panicking_writer_publishes_a_terminal_report() {

@@ -38,12 +38,14 @@ impl Sender for Capture {
     }
 }
 
-let mut input = Queue(VecDeque::new());
-let mut output = Capture::default();
-let request = BulkDumpRequest::new(1, 2)?;
-let mut query = Query::new(request.into(), "keyboard".into(), 1_000_000)?;
-let report = tuning::query(&mut query, &mut input, &mut output, None)?;
-assert_eq!(report.status, "timed_out");
-assert_eq!(output.0.len(), 1);
-# Ok::<(), Box<dyn std::error::Error>>(())
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut input = Queue(VecDeque::new());
+    let mut output = Capture::default();
+    let request = BulkDumpRequest::new(1, 2)?;
+    let mut query = Query::new(request.into(), "keyboard".into(), 1_000_000)?;
+    let report = tuning::query(&mut query, &mut input, &mut output, None)?;
+    assert_eq!(report.status, "timed_out");
+    assert_eq!(output.0.len(), 1);
+    Ok(())
+}
 ```

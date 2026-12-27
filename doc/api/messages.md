@@ -9,10 +9,14 @@ preserve that information. Assign a channel before encoding directly.
 ```rust
 use middy::messages::{Message, NoteOn, PrimitiveMessage, ValueError};
 
-let note = NoteOn::new(60)?.with_velocity(70)?.with_channel(2)?
-    .with_stream("keyboard")?;
-println!("{:?}", note.transpose(12)?.encode()?);
-# Ok::<(), ValueError>(())
+fn main() -> Result<(), ValueError> {
+    let note = NoteOn::new(60)?
+        .with_velocity(70)?
+        .with_channel(2)?
+        .with_stream("keyboard")?;
+    println!("{:?}", note.transpose(12)?.encode()?);
+    Ok(())
+}
 ```
 
 

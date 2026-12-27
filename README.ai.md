@@ -85,10 +85,14 @@ The caller closes the reader, including after playback fails or is cancelled.
 Check the view's completion status after iteration, the same way as for ordinary
 records.
 
-A streaming writer refuses to open an existing path by default. Opening it
+A Python `Writer` over a binary stream uses the middy archive format by default.
+Set `format` to choose another format. An incremental writer refuses to open
+an existing path by default. Opening it
 with `overwrite=True` in Python or `Writer::create_with(path, true)` in Rust
 replaces the old contents immediately. Use `write` to replace a file only after
-the new file has finished successfully.
+the new file has finished successfully. With overwrite disabled, `write`
+uses an exclusive rename or falls back to a hard link on Unix filesystems
+that lack exclusive rename.
 
 ## Playback failures
 
@@ -312,7 +316,7 @@ item such as ``- `Type.member` Description.`` A bare member name applies to
 all types in the module unless a qualified entry overrides it.
 [Shared fields](doc/api/fields.md) supply defaults across modules.
 
-Attach Rust documentation with e.g. `#[doc = midi_doc!(Output.send)]`.
+Attach Rust documentation with e.g. `#[doc = midi_doc!(PlaybackOutput.send)]`.
 Mark example blocks with `python` or `rust`. For language-specific prose
 use `<!-- python -->` or `<!-- rust -->` before the relevant paragraphs.
 Use `<!-- shared -->` to resume common text and `<!-- reference -->` for

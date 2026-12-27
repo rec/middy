@@ -30,25 +30,43 @@ reports in order, iterate over source.items().
 
 
 <!-- rust -->
-```no_run
+```rust,no_run
 use middy::midi::Input;
-for packet in Input::new().raw().unwrap() {
-    let packet = packet.unwrap();
-    println!("{:?}", packet.packet);
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    for packet in Input::new().raw()? {
+        let packet = packet?;
+        println!("{:?}", packet.packet);
+    }
+    Ok(())
 }
 ```
-```compile_fail
+
+The next three examples deliberately fail to compile. Rust prevents
+channel filtering and decoded recording on a raw input.
+
+```rust,compile_fail
 use middy::midi::Input;
-Input::new().raw().unwrap().with_channel(1);
+
+fn main() {
+    Input::new().raw().unwrap().with_channel(1);
+}
 ```
-```compile_fail
+```rust,compile_fail
 use middy::midi::Input;
-Input::new().raw().unwrap().record(std::time::Duration::ZERO);
+use std::time::Duration;
+
+fn main() {
+    Input::new().raw().unwrap().record(Duration::ZERO);
+}
 ```
-```compile_fail
+```rust,compile_fail
 use middy::midi::Input;
 use std::path::Path;
-Input::new().raw().unwrap().start_recording(Some(Path::new("rec.middy")), &Default::default());
+
+fn main() {
+    Input::new().raw().unwrap().start_recording(Some(Path::new("rec.middy")), &Default::default());
+}
 ```
 
 
@@ -76,21 +94,22 @@ output before sending.
 
 
 <!-- rust -->
-```no_run
+```rust,no_run
 use middy::messages::{Beats, NoteOnOff, Rest};
-use middy::midi::{Output};
+use middy::midi::{Output, OutputValue};
 use std::time::Duration;
-# fn main() -> Result<(), Box<dyn std::error::Error>> {
-Output::new().send(NoteOnOff::new(Duration::from_millis(500), 60)?)?;
-let mut output = Output::new().with_bpm(120)?;
-output.send([
-    middy::midi::OutputValue::from(NoteOnOff::new(Beats::from(1), 60)?),
-    NoteOnOff::new(Beats::new(1, 2)?, 62)?.with_velocity(70)?.into(),
-    Rest::new(Beats::from(1)).into(),
-])?;
-output.close()?;
-# Ok(())
-# }
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    Output::new().send(NoteOnOff::new(Duration::from_millis(500), 60)?)?;
+    let mut output = Output::new().with_bpm(120)?;
+    output.send([
+        OutputValue::from(NoteOnOff::new(Beats::from(1), 60)?),
+        NoteOnOff::new(Beats::new(1, 2)?, 62)?.with_velocity(70)?.into(),
+        Rest::new(Beats::from(1)).into(),
+    ])?;
+    output.close()?;
+    Ok(())
+}
 ```
 
 
@@ -117,6 +136,9 @@ with md.testing.Output() as output:
 ```
 
 <!-- rust -->
+Use encoding(), channel(), bpm(), sequence_limit() and
+sequence_byte_limit() to inspect playback settings.
+
 ```rust
 use middy::{NoteOnOff, PlaybackOutput, testing};
 use std::time::Duration;
@@ -126,10 +148,12 @@ fn play_c(output: &mut impl PlaybackOutput) -> Result<(), Box<dyn std::error::Er
     Ok(())
 }
 
-let mut output = testing::Output::new();
-play_c(&mut output)?;
-assert_eq!(output.drain_packets().len(), 2);
-# Ok::<(), Box<dyn std::error::Error>>(())
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut output = testing::Output::new();
+    play_c(&mut output)?;
+    assert_eq!(output.drain_packets().len(), 2);
+    Ok(())
+}
 ```
 
 ### send
@@ -179,7 +203,7 @@ so a later error can leave earlier messages already sent. Clock, stream
 and metadata records are skipped. Gaps, discontinuities and unknown
 archive records stop playback with an error.
 
-The output opens when the first sequence containing packets is prepared,
+Live Output opens when the first sequence containing packets is prepared,
 before waiting for its first packet. It stays open for later calls.
 Empty sequences and rests alone open no ports.
 
@@ -212,7 +236,7 @@ Raises
 
 See also
 
-    NoteOnOff, Chord, Rest, Reader, PlaybackReport, Output.silence
+    NoteOnOff, Chord, Rest, Reader, PlaybackReport, PlaybackOutput.silence
 
 <!-- rust -->
 Use Duration for elapsed time and Beats for musical time.
@@ -286,7 +310,7 @@ A timeout returns no item. Cancellation returns an error without
 consuming input.
 
 - `last_packet_time` Most recent packet arrival at the host, independent of filters or consumption.
-- `silence` Send All Sound Off on all 16 channels in UMP group 1 by default.
+- `PlaybackOutput.silence` Send All Sound Off on all 16 channels in UMP group 1 by default.
 
 <!-- rust -->
 Use silence_with to select channels or a different group.
@@ -338,16 +362,19 @@ Receive failures become discontinuities.
 
 
 <!-- rust -->
-```no_run
+```rust,no_run
 use middy::midi::{Input, Output};
 use std::time::Duration;
-# fn main() -> Result<(), Box<dyn std::error::Error>> {
-let mut input = Input::new();
-let ports = input.ports()?;
-let [port] = ports.as_slice() else { return Err("select one input".into()) };
-Output::new().send(input.connect(port)?.record(Duration::from_secs(10))?)?;
-# Ok(())
-# }
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut input = Input::new();
+    let ports = input.ports()?;
+    let [port] = ports.as_slice() else {
+        return Err("select one input".into());
+    };
+    Output::new().send(input.connect(port)?.record(Duration::from_secs(10))?)?;
+    Ok(())
+}
 ```
 
 - `start_recording` Record incoming messages independently of calls to receive().

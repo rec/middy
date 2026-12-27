@@ -150,6 +150,17 @@ def test_python_examples(
     exec(compile(example, str(source), "exec"), {})
 
 
+def test_rust_reference_examples_are_standalone_without_rustdoc() -> None:
+    for path in generate_docs.API.glob("*.md"):
+        for language, code in re.findall(
+            r"^```(rust[^\n]*|no_run)\n(.*?)^```", path.read_text(), re.M | re.S
+        ):
+            if "compile_fail" in language:
+                continue
+            assert "fn main()" in code, path
+            assert not re.search(r"^\s*#(?: |$)", code, re.M), path
+
+
 def test_pitch_constants_are_discoverable_but_excluded_from_wildcard_imports() -> None:
     stub = (ROOT / "middy/notes.pyi").read_text(encoding="utf-8")
     aliases = set(re.findall(r"^(\w+): Final\[Note\]", stub, re.M))
