@@ -153,7 +153,9 @@ def test_python_examples(
 def test_rust_reference_examples_are_standalone_without_rustdoc() -> None:
     for path in generate_docs.API.glob("*.md"):
         for language, code in re.findall(
-            r"^```(rust[^\n]*|no_run)\n(.*?)^```", path.read_text(), re.M | re.S
+            r"^```(rust[^\n]*|no_run)\n(.*?)^```",
+            path.read_text(encoding="utf-8"),
+            re.M | re.S,
         ):
             if "compile_fail" in language:
                 continue
