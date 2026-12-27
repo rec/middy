@@ -19,7 +19,7 @@ del sys
 @_help.function
 def dump_sysex(
     receiver: midi.Input | testing.Input,
-    output: midi.Output | testing.Output | None = None,
+    output: midi.PlaybackOutput | None = None,
     *,
     model: str | None = None,
     scope: str = "all",

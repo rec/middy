@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, NamedTuple, cast
 from . import _native, _units, archive, events, messages, midi
 
 if TYPE_CHECKING:
-    from ._clients import _PlaybackOutput
+    from ._clients import PlaybackOutput
 
 
 class MpeStep(NamedTuple):
@@ -21,7 +21,7 @@ class MpeStep(NamedTuple):
 
 
 def timeline(
-    output: _PlaybackOutput,
+    output: PlaybackOutput,
     values: Iterable[object],
     origin: events.Timestamp | None,
     mappings: list[events.ClockMapping] | tuple[events.ClockMapping, ...] | None,
@@ -119,7 +119,7 @@ def _batch(
 
 
 def _source_items(
-    output: _PlaybackOutput,
+    output: PlaybackOutput,
     source: Iterable[object],
     cancel: events.Cancellation | None,
 ) -> Iterator[object]:
@@ -152,7 +152,7 @@ def _playable(item: object) -> bool:
 
 
 def _prepare_sequence(
-    output: _PlaybackOutput,
+    output: PlaybackOutput,
     values: Iterable[object],
     elapsed: Fraction,
     beat_period: Fraction | None,

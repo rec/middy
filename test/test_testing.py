@@ -5,6 +5,7 @@ from collections.abc import Iterator
 import pytest
 
 from middy import (
+    PlaybackOutput,
     archive,
     ci,
     events,
@@ -19,6 +20,23 @@ from middy import (
 
 def clock() -> events.Clock:
     return events.Clock(identity="simulation", origin="manual")
+
+
+def test_playback_output_accepts_live_and_simulated_outputs() -> None:
+    assert PlaybackOutput is midi.PlaybackOutput
+    with pytest.raises(TypeError, match="abstract"):
+        PlaybackOutput()  # ty: ignore[abstract-class-instantiation]
+
+    def close_output(output: PlaybackOutput) -> None:
+        assert isinstance(output, PlaybackOutput)
+        assert not output.closed
+        output.close()
+        assert output.closed
+        with pytest.raises(midi.StateError):
+            output.silence()
+
+    close_output(midi.Output())
+    close_output(testing.Output())
 
 
 def test_fragments_reuse_running_status_and_preserve_signed_timestamp_spans() -> None:

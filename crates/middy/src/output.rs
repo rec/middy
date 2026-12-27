@@ -1,9 +1,10 @@
 //! Convenient caller-thread output with exact sequence timing and scoped cleanup.
-use crate::events::{Payload, Rational};
+use crate::events::{Payload, PlaybackError, PlaybackReport, Rational};
 #[cfg(test)]
 use crate::messages::Beats;
 use crate::messages::{self, AnyCommand, AnyMessage, Command, Message, PrimitiveMessage};
 use crate::messages::{Chord, NoteOnOff, Rest};
+use crate::midi;
 use crate::midi1::{DecodeItem, Decoder};
 use crate::playback::{Cancellation, MonotonicClock, PlaybackClock};
 use crate::transport::{self, Encoding, Packet, Port};
@@ -16,6 +17,89 @@ use std::time::Duration;
 mod group;
 #[doc(hidden)]
 pub use group::OutputGroup;
+
+#[doc = midi_doc!(PlaybackOutput)]
+pub trait PlaybackOutput {
+    #[doc = midi_doc!(PlaybackOutput.send)]
+    fn send<K>(
+        &mut self,
+        source: impl OutputSource<K>,
+    ) -> Result<PlaybackReport, PlaybackError<midi::Error>> {
+        self.send_with(source, &PlaybackOptions::default())
+    }
+
+    /// Send with playback options scoped to this call.
+    fn send_with<K>(
+        &mut self,
+        source: impl OutputSource<K>,
+        options: &PlaybackOptions,
+    ) -> Result<PlaybackReport, PlaybackError<midi::Error>>;
+
+    #[doc = midi_doc!(PlaybackOutput.silence)]
+    fn silence(&mut self) -> midi::Result<()> {
+        self.silence_with(1..=16, 1)
+    }
+
+    /// Send All Sound Off on the selected channels, in iteration order.
+    fn silence_with(
+        &mut self,
+        channels: impl IntoIterator<Item = i64>,
+        group: i64,
+    ) -> midi::Result<()>;
+
+    #[doc = testing_doc!(set_bpm)]
+    fn set_bpm(&mut self, bpm: impl Into<Rational>) -> midi::Result<()>;
+
+    #[doc = testing_doc!(clear_bpm)]
+    fn clear_bpm(&mut self);
+
+    #[doc = fields_doc!(Output.close)]
+    fn close(&mut self) -> midi::Result<()>;
+
+    #[doc = fields_doc!(closed)]
+    fn closed(&self) -> bool;
+}
+
+macro_rules! impl_playback_output {
+    ($output:ty) => {
+        impl PlaybackOutput for $output {
+            fn send_with<K>(
+                &mut self,
+                source: impl OutputSource<K>,
+                options: &PlaybackOptions,
+            ) -> Result<PlaybackReport, PlaybackError<midi::Error>> {
+                self.send_with(source, options)
+            }
+
+            fn silence_with(
+                &mut self,
+                channels: impl IntoIterator<Item = i64>,
+                group: i64,
+            ) -> midi::Result<()> {
+                self.silence_with(channels, group)
+            }
+
+            fn set_bpm(&mut self, bpm: impl Into<Rational>) -> midi::Result<()> {
+                self.set_bpm(bpm)
+            }
+
+            fn clear_bpm(&mut self) {
+                self.clear_bpm()
+            }
+
+            fn close(&mut self) -> midi::Result<()> {
+                self.close()
+            }
+
+            fn closed(&self) -> bool {
+                self.closed()
+            }
+        }
+    };
+}
+
+impl_playback_output!(Output);
+impl_playback_output!(crate::testing::Output);
 
 #[doc = midi_doc!(Output)]
 pub struct Output {
@@ -383,12 +467,12 @@ impl Output {
         ));
         Ok(self)
     }
-    #[doc = midi_doc!(Output.send)]
+    #[doc = midi_doc!(PlaybackOutput.send)]
     pub fn send<K>(
         &mut self,
         source: impl OutputSource<K>,
     ) -> Result<crate::playback::Report, crate::playback::Failure<crate::midi::Error>> {
-        self.send_with(source, &PlaybackOptions::default())
+        PlaybackOutput::send(self, source)
     }
 
     /// Send with playback options scoped to this call.
@@ -553,9 +637,9 @@ impl Output {
             }),
         }
     }
-    #[doc = midi_doc!(Output.silence)]
+    #[doc = midi_doc!(PlaybackOutput.silence)]
     pub fn silence(&mut self) -> crate::midi::Result<()> {
-        self.silence_with(1..=16, 1)
+        PlaybackOutput::silence(self)
     }
 
     /// Send All Sound Off on the selected channels, in iteration order.

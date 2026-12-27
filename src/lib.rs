@@ -263,7 +263,13 @@ fn populate_midi(module: &Bound<'_, PyModule>) -> PyResult<()> {
         .getattr("modules")?
         .set_item("middy._native", native)?;
     let clients = PyModule::import(py, "middy._clients")?;
-    for name in ["AttachedRecording", "Input", "Output", "Recording"] {
+    for name in [
+        "AttachedRecording",
+        "Input",
+        "Output",
+        "PlaybackOutput",
+        "Recording",
+    ] {
         let class = clients.getattr(name)?;
         class.setattr("__module__", "middy.midi")?;
         module.add(name, class)?;

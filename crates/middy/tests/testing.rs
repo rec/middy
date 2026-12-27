@@ -11,6 +11,40 @@ use std::io;
 use std::time::Duration;
 
 #[test]
+fn playback_output_accepts_live_and_simulated_outputs() {
+    fn close_output(output: &mut impl middy::PlaybackOutput) {
+        assert!(!output.closed());
+        output.close().unwrap();
+        assert!(output.closed());
+        assert!(matches!(output.silence(), Err(middy::midi::Error::Closed)));
+    }
+
+    close_output(&mut middy::Output::new());
+    close_output(&mut Output::new());
+}
+
+#[test]
+fn playback_output_uses_the_configured_tempo_and_channels() {
+    fn play(output: &mut impl middy::midi::PlaybackOutput) {
+        output.set_bpm(120).unwrap();
+        let note = NoteOnOff::new(middy::Beats::from(1), 60).unwrap();
+        output
+            .send_with(note, &middy::PlaybackOptions::default())
+            .unwrap();
+        output.clear_bpm();
+        output.silence_with([2], 1).unwrap();
+    }
+
+    let mut output = Output::new();
+    play(&mut output);
+    assert_eq!(output.clock().now_ns(), 500_000_000);
+    assert_eq!(
+        output.drain_packets().pop(),
+        Some(Packet::Bytes(vec![0xb1, 120, 0]))
+    );
+}
+
+#[test]
 fn cancelled_waits_and_overflow_leave_playback_time_unchanged() {
     let mut clock = ManualClock::new(u64::MAX - 2);
     clock.advance(1).unwrap();

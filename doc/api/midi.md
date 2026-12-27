@@ -94,6 +94,44 @@ output.close()?;
 ```
 
 
+## PlaybackOutput
+
+Play MIDI through either a live Output or a testing.Output. Use
+PlaybackOutput when the caller chooses the destination and owns its
+lifetime. Only the live output selects ports. Only the test output
+lets you inspect captured packets.
+
+<!-- python -->
+PlaybackOutput is an abstract base class. Construct Output or
+testing.Output and pass it to your playback function.
+
+```python
+import middy as md
+
+def play_c(output: md.PlaybackOutput) -> None:
+    output.send(md.NoteOnOff(0.5, 'C4'))
+
+with md.testing.Output() as output:
+    play_c(output)
+    assert len(output.drain_packets()) == 2
+```
+
+<!-- rust -->
+```rust
+use middy::{NoteOnOff, PlaybackOutput, testing};
+use std::time::Duration;
+
+fn play_c(output: &mut impl PlaybackOutput) -> Result<(), Box<dyn std::error::Error>> {
+    output.send(NoteOnOff::new(Duration::from_millis(500), 60)?)?;
+    Ok(())
+}
+
+let mut output = testing::Output::new();
+play_c(&mut output)?;
+assert_eq!(output.drain_packets().len(), 2);
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
 ### send
 
 Send MIDI messages or sequences in order. Wait for playback to finish
@@ -435,4 +473,4 @@ returned by start_recording().
 - `argument.Input.receive.timeout` Seconds or a time expression. Use 0 to poll or None to wait indefinitely.
 - `argument.Input.stop_recording.timeout` Maximum wait for the writer to finish, in seconds or as a time expression.
 - `encoding` Wire representation. Defaults to Encoding.Midi1Bytes. Use Encoding.Ump for Universal MIDI Packets.
-- `argument.Output.silence.group` UMP group from 1 to 16. The default is group 1.
+- `argument.PlaybackOutput.silence.group` UMP group from 1 to 16. The default is group 1.

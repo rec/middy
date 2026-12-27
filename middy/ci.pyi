@@ -842,7 +842,7 @@ class BrowseDiagnostic:
 def browse(
     browser: Browser,
     receiver: midi.Input | testing.Input,
-    output: midi.Output | testing.Output,
+    output: midi.PlaybackOutput,
     *,
     cancel: events.Cancellation | None = None,
     payload_limit: int | str = 1_048_576,

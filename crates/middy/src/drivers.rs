@@ -71,14 +71,9 @@ pub trait Sender {
         )))
     }
 }
-impl Sender for midi::Output {
+impl<T: midi::PlaybackOutput> Sender for T {
     fn send(&mut self, message: Payload) -> midi::Result<()> {
-        sent(self.send(message))
-    }
-}
-impl Sender for crate::testing::Output {
-    fn send(&mut self, message: Payload) -> midi::Result<()> {
-        sent(self.send(message))
+        sent(midi::PlaybackOutput::send(self, message))
     }
 }
 fn sent(
