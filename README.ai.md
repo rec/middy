@@ -315,6 +315,8 @@ all types in the module unless a qualified entry overrides it.
 Attach Rust documentation with e.g. `#[doc = midi_doc!(Output.send)]`.
 Mark example blocks with `python` or `rust`. For language-specific prose
 use `<!-- python -->` or `<!-- rust -->` before the relevant paragraphs.
+Use `<!-- shared -->` to resume common text and `<!-- reference -->` for
+details that belong only in the Markdown reference.
 Run `just docs` to regenerate the text, then `just check-docs` to
 check the examples and the installed docstrings. Commit the generated
 files with the reference.

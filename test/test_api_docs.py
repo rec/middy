@@ -4,13 +4,13 @@ import ast
 import re
 from importlib import import_module
 from importlib.util import module_from_spec, spec_from_file_location
-from inspect import getdoc
+from inspect import getdoc, signature
 from pathlib import Path
 from types import ModuleType
 
 import pytest
 
-from middy import notes
+from middy import Output, PlaybackReport, notes
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = spec_from_file_location("generate_docs", ROOT / "scripts/generate_docs.py")
@@ -24,6 +24,18 @@ def test_generated_docs_are_current() -> None:
         assert path.read_text(encoding="utf-8") == expected, (
             f"Run just docs to update {path}"
         )
+
+
+def test_send_help_uses_public_module_and_short_signature() -> None:
+    send = Output.send
+    assert send.__module__ == "middy.midi"
+    displayed = signature(send)
+    assert displayed.return_annotation is PlaybackReport
+    assert str(displayed.replace(return_annotation=displayed.empty)) == (
+        "(self, *values, origin=None, mappings=None, cancel=None, "
+        "allow_rounding=False, metrics=False)"
+    )
+    assert "values" in send.__annotations__
 
 
 def test_each_notes_section_has_a_rust_target() -> None:
