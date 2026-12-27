@@ -7,7 +7,7 @@ use middy::{
 use pyo3::exceptions::{PyKeyboardInterrupt, PyOSError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
-use std::{cell::RefCell, io, time::Duration};
+use std::{cell::RefCell, collections::BTreeMap, io, time::Duration};
 
 struct Calls<'py> {
     py: Python<'py>,
@@ -433,6 +433,11 @@ pub(crate) fn run_routing(
         .transpose()?
         .map(Duration::from_nanos);
     let token = cancel.map(|c| c.value.clone()).unwrap_or_default();
+    let bindings: BTreeMap<_, _> = router
+        .value
+        .destinations()
+        .map(|destination| Ok((destination.to_owned(), outputs.get_item(destination)?)))
+        .collect::<PyResult<_>>()?;
     let calls = Calls::new(py);
     let mut receiver = Input {
         calls: &calls,
@@ -442,7 +447,7 @@ pub(crate) fn run_routing(
         &mut router.value,
         &mut receiver,
         |delivery| {
-            let object = calls.convert(outputs.get_item(&delivery.destination))?;
+            let object = bindings[&delivery.destination].clone();
             let closed = calls
                 .convert(
                     object

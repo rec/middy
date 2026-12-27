@@ -162,3 +162,8 @@ Structured SysEx messages such as those returned by `gm.reverb_parameter` in
 Python and `gm::reverb_parameter` in Rust can be sent in a timed sequence or
 passed to the unified file writer. SYX files store their wire bytes and omit
 timing. Middy archives preserve their timestamps and store the messages as SysEx.
+
+SYX writers reject UMP SysEx7 and SysEx8 packets, even when a single packet
+contains the whole message. To make a SYX backup, assemble any fragments and
+convert compatible messages to MIDI 1 SysEx first. Use a Middy archive to
+keep the original packets.

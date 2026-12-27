@@ -13,13 +13,20 @@ pub fn run(
     duration: Option<Duration>,
     cancel: Option<&events::Cancellation>,
 ) -> crate::midi::Result<Report> {
+    for destination in router.destinations() {
+        if !outputs.contains_key(destination) {
+            return Err(crate::drivers::invalid(&format!(
+                "routing destination {destination:?} has no output"
+            )));
+        }
+    }
     run_with(
         router,
         receiver,
         |delivery| {
             outputs
                 .get_mut(&delivery.destination)
-                .ok_or_else(|| crate::drivers::invalid("routing destination has no output"))?
+                .expect("validated routing destination")
                 .send(delivery.event.clone())
         },
         &mut events::MonotonicClock::default(),
@@ -257,6 +264,15 @@ pub struct Router {
     report: Report,
 }
 impl Router {
+    #[doc(hidden)]
+    pub fn destinations(&self) -> impl Iterator<Item = &str> {
+        let mut seen = BTreeSet::new();
+        self.routes
+            .iter()
+            .map(|r| r.destination.as_str())
+            .filter(move |destination| seen.insert(*destination))
+    }
+
     fn boundary(&mut self, source: &str, reason: &str) {
         if self
             .routes

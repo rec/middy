@@ -38,6 +38,15 @@ impl From<usize> for Limits {
 }
 
 impl Limits {
+    pub(crate) fn recording_reason_limit(self) -> io::Result<usize> {
+        // The trailer contains a kind, record count, completion flag and string length.
+        const TRAILER_BYTES: usize = 2 + 8 + 1 + 4;
+        self.payload_limit
+            .min(u32::MAX as usize)
+            .checked_sub(TRAILER_BYTES)
+            .ok_or_else(|| invalid(0, "recording payload limit must fit a 15-byte trailer"))
+    }
+
     pub(crate) fn validate(self) -> io::Result<Self> {
         if self.payload_limit == 0 {
             return Err(invalid(0, "payload limit must be positive"));

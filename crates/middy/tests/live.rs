@@ -442,6 +442,42 @@ fn file_recording_counts_automatic_port_metadata_for_written_and_rejected_events
 }
 
 #[test]
+fn file_recording_keeps_the_full_failure_and_fits_the_trailer() {
+    let saved = Arc::new(Mutex::new(vec![]));
+    let start = |limit: usize| {
+        recording::Recorder::new(
+            Buffer(Arc::clone(&saved)),
+            vec![],
+            limit,
+            8,
+            1024,
+            false,
+            false,
+        )
+    };
+    assert!(start(14).is_err());
+    assert!(saved.lock().unwrap().is_empty());
+    for (limit, expected) in [(15, ""), (17, "A"), (18, "Aé"), (19, "AéB")] {
+        saved.lock().unwrap().clear();
+        let recorder = start(limit).unwrap();
+        recorder.fail("AéB".into());
+        let report = recorder.stop(Duration::from_secs(2)).unwrap();
+        assert!(!report.complete);
+        assert_eq!(report.failure.as_deref(), Some("AéB"));
+        assert_eq!(report.records, 0);
+        let data = saved.lock().unwrap();
+        let mut reader = archive::Reader::new(data.as_slice(), limit, false).unwrap();
+        let error = reader.next().unwrap().unwrap_err();
+        assert!(error
+            .to_string()
+            .ends_with(&format!("incomplete capture: {expected}")));
+    }
+
+    let mut writer = archive::Writer::new(Vec::new(), 17).unwrap();
+    assert!(writer.finish(false, "AéB").is_err());
+}
+
+#[test]
 fn recording_reports_descriptor_exhaustion_in_its_incomplete_trailer() {
     let saved = Arc::new(Mutex::new(vec![]));
     let recorder = recording::Recorder::new(

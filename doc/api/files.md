@@ -1,8 +1,9 @@
 # files
 
 Detect input formats from file contents and select output formats from
-filenames. SYX output keeps SysEx messages, discards timing and other
-traffic and rejects recorded gaps and discontinuities.
+filenames. SYX output keeps MIDI 1 SysEx messages and discards timing and
+other traffic. It rejects UMP SysEx7 and SysEx8 packets, recorded gaps
+and discontinuities.
 Use .mid or .midi for Standard MIDI Files, .clip or .midi2 for clips,
 .syx for SysEx and .middy for archives.
 
@@ -50,7 +51,7 @@ with md.Writer('check.middy') as writer:
 
 ## File operations
 
-- `write` Write records to a path. Overwrite replaces it after successful completion. A SYX backup needs at least one SysEx message.
+- `write` Write records to a path. Overwrite replaces it after successful completion. A SYX backup needs at least one MIDI 1 SysEx message and rejects UMP SysEx packets.
 
 Choose the format with the filename extension. Use .mid for a Standard
 MIDI File, .clip for a MIDI Clip, .syx for System Exclusive messages or

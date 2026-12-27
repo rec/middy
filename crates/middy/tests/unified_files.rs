@@ -64,6 +64,35 @@ fn syx_write_rejects_recording_loss() {
 }
 
 #[test]
+fn syx_writers_reject_ump_sysex_packets_and_preserve_backups() {
+    use middy::events::Payload;
+    use middy::ump::{SysEx7Packet, SysEx8Packet};
+
+    let path = output_path("syx");
+    let original = [0xf0, 0x7d, 1, 0xf7];
+    std::fs::write(&path, original).unwrap();
+    let message = middy::SysEx::new(vec![0x7d, 2]).unwrap();
+    let mut output = Cursor::new(Vec::new());
+    let mut writer = Writer::new(&mut output, "syx", 1024).unwrap();
+    for format in 0..=3 {
+        let packets = [
+            Payload::from(SysEx7Packet::new(1, format, vec![0x7d]).unwrap()),
+            Payload::from(SysEx8Packet::new(1, format, 0, vec![0x80], false).unwrap()),
+        ];
+        for packet in packets {
+            let error = writer.write(&packet).unwrap_err();
+            assert!(error.to_string().contains("Explicitly convert"));
+            let error = middy::write([message.clone().into(), packet], &path, true).unwrap_err();
+            assert!(error.to_string().contains("Explicitly convert"));
+            assert_eq!(std::fs::read(&path).unwrap(), original);
+        }
+    }
+    writer.finish().unwrap();
+    assert!(output.into_inner().is_empty());
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
 fn write_streams_reader_results_and_selects_the_filename_format() {
     let (_, _, bytes) = fixture();
     let path = output_path("mid");

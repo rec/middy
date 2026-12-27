@@ -143,6 +143,29 @@ def test_syx_overwrite_preserves_backup_until_a_nonempty_capture_finishes(
     assert destination.read_bytes() == b"\xf0\x7d\x03\xf7"
 
 
+@pytest.mark.parametrize("packet_format", range(4))
+def test_syx_writers_reject_ump_sysex_packets_and_preserve_backups(
+    tmp_path: Path, packet_format: int
+) -> None:
+    destination = tmp_path / "backup.syx"
+    original = b"\xf0\x7d\x01\xf7"
+    destination.write_bytes(original)
+    stream = BytesIO()
+    with md.Writer(stream, format="syx") as writer:
+        for packet in (
+            md.ump.SysEx7Packet(group=1, format=packet_format, data=b"\x7d"),
+            md.ump.SysEx8Packet(
+                group=1, format=packet_format, stream_id=0, data=b"\x80"
+            ),
+        ):
+            with pytest.raises(OSError, match="Explicitly convert"):
+                writer.write(packet)
+            with pytest.raises(OSError, match="Explicitly convert"):
+                md.write([md.SysEx(b"\x7d\x02"), packet], destination, overwrite=True)
+            assert destination.read_bytes() == original
+    assert stream.getvalue() == b""
+
+
 def midi_file(path: Path) -> tuple[md.smf.Header, list[md.smf.Event]]:
     header = md.smf.Header(format=1, tracks=2, division=480, extra=b"xy")
     records = [
