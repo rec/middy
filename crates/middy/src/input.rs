@@ -1709,6 +1709,30 @@ mod tests {
     }
 
     #[test]
+    fn lazy_open_failure_is_terminal_for_receive_and_iteration() {
+        for iteration in [false, true] {
+            let mut input = Input::new()
+                .with_subprocess(true)
+                .unwrap()
+                .with_subprocess_options(crate::midi::SubprocessOptions {
+                    program: std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                        .join("Cargo.toml/missing"),
+                    ..Default::default()
+                })
+                .unwrap();
+            if iteration {
+                assert!(input.next().unwrap().is_err());
+            } else {
+                assert!(input.receive(Some(Duration::ZERO), None).is_err());
+                assert!(input.next().unwrap().is_err());
+            }
+            assert!(input.closed());
+            assert!(input.failure().is_some());
+            assert!(input.next().is_none());
+        }
+    }
+
+    #[test]
     fn terminal_decode_error_stops_iteration() {
         let mut input = input(transport::Encoding::Midi1Bytes);
         input.queue.push(packet(u64::MAX, &[0x90, 60, 90]));

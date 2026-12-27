@@ -14,6 +14,42 @@ from pydantic import PrivateAttr
 from middy import _native, archive, events, files, messages, midi, ump
 
 
+@pytest.mark.parametrize("iteration", [False, True])
+def test_failure_opening_input_implicitly_is_terminal(
+    monkeypatch: pytest.MonkeyPatch, iteration: bool
+) -> None:
+    attempts = 0
+
+    def unavailable(**settings: object) -> None:
+        nonlocal attempts
+        attempts += 1
+        raise midi.InitError("backend unavailable")
+
+    monkeypatch.setattr(_native, "Input", unavailable)
+    source = midi.Input()
+    with pytest.raises(midi.InitError) as failure:
+        if iteration:
+            next(iter(source))
+        else:
+            source.receive(timeout=0)
+    assert source.closed and source.failure is failure.value
+    assert source.worker_failure is None
+    with pytest.raises(midi.InitError, match="backend unavailable"):
+        source.receive(timeout=0)
+    items = source.items()
+    with pytest.raises(midi.InitError, match="backend unavailable"):
+        next(items)
+    assert list(items) == []
+    assert attempts == 1
+
+
+def test_wait_for_returns_false_on_cancellation() -> None:
+    token = events.Cancellation()
+    assert token.wait_for(0)
+    token.cancel()
+    assert not token.wait_for(0)
+
+
 def test_close_during_open_retires_late_connection(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -25,6 +61,7 @@ def test_close_during_open_retires_late_connection(
     class Connection:
         clock = capture_clock
         dropped_packets = 0
+        admitted = 0
         worker_failure = None
         last_packet_time = None
         closed = False
@@ -422,6 +459,7 @@ def test_typed_capture_reports_a_final_loss_even_without_a_following_packet(
         closed = False
         worker_failure = None
         dropped_packets = 0
+        admitted = 0
         last_packet_time = None
         clock = capture_clock
 
@@ -488,6 +526,7 @@ def test_unified_input_delivers_decoded_messages_or_unchanged_packets(
         closed = False
         worker_failure = None
         dropped_packets = 0
+        admitted = 0
         last_packet_time = None
         clock = capture_clock
 
@@ -560,6 +599,7 @@ def test_raw_receive_queue_is_bounded_and_drains_before_reporting_overflow(
         clock = capture_clock
         closed = False
         dropped_packets = 0
+        admitted = 0
         last_packet_time = None
         worker_failure = None
 
@@ -607,6 +647,7 @@ def iterable_input(
         closed = False
         worker_failure = None
         dropped_packets = 0
+        admitted = 0
         last_packet_time = None
         clock = capture_clock
 
@@ -743,6 +784,7 @@ def test_close_failure_retains_original_error_and_input_metadata(
         clock = capture_clock
         closed = False
         dropped_packets = 3
+        admitted = 0
         worker_failure = None
         last_packet_time = None
 
@@ -1292,6 +1334,7 @@ def test_single_port_close_records_packets_delivered_during_native_teardown(
         closed = False
         worker_failure = None
         dropped_packets = 0
+        admitted = 0
         last_packet_time = None
         clock = capture_clock
 
@@ -1333,6 +1376,10 @@ def test_stopping_recording_can_be_retried_after_timeout_and_input_close(
     class Recorder:
         def __init__(self, destination: Path, **settings: object) -> None:
             self.inner = original(destination, **settings)
+
+        @classmethod
+        def _for_input(cls, destination: Path, **settings: object) -> "Recorder":
+            return cls(destination, **settings)
 
         def _record_item(self, value: object) -> None:
             self.inner._record_item(value)
@@ -1391,6 +1438,7 @@ def test_callback_failure_is_retained_stops_delivery_and_closes_transport(
         clock = capture_clock
         closed = False
         dropped_packets = 0
+        admitted = 0
         worker_failure = None
         last_packet_time = None
 
@@ -1481,6 +1529,7 @@ def test_callback_cleanup_allows_reentrant_close_from_callable_destruction(
         clock = capture_clock
         closed = False
         dropped_packets = 0
+        admitted = 0
         worker_failure = None
         last_packet_time = None
 

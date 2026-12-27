@@ -31,6 +31,7 @@ def timeline(
 ) -> Iterator[tuple[int, object, bool, int | None]]:
     elapsed = Fraction(0)
     pending: list[object] = []
+    timing = _native.SourceTiming(output.sequence_limit)
     for v in values:
         if cancel is not None and cancel.cancelled:
             return
@@ -38,6 +39,12 @@ def timeline(
             v,
             (
                 messages.Message,
+                events.Clock,
+                archive.Stream,
+                archive.Metadata,
+                archive.Gap,
+                archive.Discontinuity,
+                archive.Opaque,
                 messages.NoteOnOff,
                 messages.Chord,
                 messages.Rest,
@@ -50,6 +57,8 @@ def timeline(
                 str,
             ),
         ):
+            if not timing.accept(False if _playable(v) else None):
+                continue
             pending.append(v)
             if len(pending) > output.sequence_limit:
                 raise ValueError("untimed playback exceeds the sequence limit")
@@ -59,6 +68,7 @@ def timeline(
             yield from _batch(plan)
             plan.clear()
             pending.clear()
+        timing = _native.SourceTiming(output.sequence_limit)
         source = _source_items(output, cast(Iterable[object], v), cancel)
         try:
             first = next(source)
@@ -117,24 +127,28 @@ def _source_items(
     for item in source:
         if cancel is not None and cancel.cancelled:
             return
-        if isinstance(item, events.StreamDiagnostic):
-            raise OSError(
-                f"{item.stream}: {item.kind} at packet {item.packet} "
-                f"(lost {item.lost}): {item.reason}"
-            )
-        if isinstance(item, archive.Gap):
-            raise ValueError("cannot replay across input loss")
-        if isinstance(item, archive.Discontinuity):
-            raise ValueError("cannot replay across a discontinuity")
-        if isinstance(item, archive.Opaque):
-            raise ValueError("cannot replay an unknown archive record")
         timestamped = (
-            None
-            if isinstance(item, (events.Clock, archive.Stream, archive.Metadata))
-            else isinstance(item, messages.Message) and item.timestamp is not None
+            isinstance(item, messages.Message) and item.timestamp is not None
+            if _playable(item)
+            else None
         )
         if timing.accept(timestamped):
             yield item
+
+
+def _playable(item: object) -> bool:
+    if isinstance(item, events.StreamDiagnostic):
+        raise OSError(
+            f"{item.stream}: {item.kind} at packet {item.packet} "
+            f"(lost {item.lost}): {item.reason}"
+        )
+    if isinstance(item, archive.Gap):
+        raise ValueError("cannot replay across input loss")
+    if isinstance(item, archive.Discontinuity):
+        raise ValueError("cannot replay across a discontinuity")
+    if isinstance(item, archive.Opaque):
+        raise ValueError("cannot replay an unknown archive record")
+    return not isinstance(item, (events.Clock, archive.Stream, archive.Metadata))
 
 
 def _prepare_sequence(

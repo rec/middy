@@ -31,11 +31,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-Ordinary iteration yields messages. Use `receiver.items()` to see stream
-diagnostics too. In Python, both forms raise on a terminal failure. In Rust,
-handle the `Result` for each item and iterate over `&mut receiver` to keep
-ownership of the input. Breaking out of a borrowed loop leaves the input open.
-Call `close()` when done, use a `with` block in Python or let the Rust input drop.
+## Choose how to read input
+
+| Operation | What you receive | When to use it |
+|---|---|---|
+| Ordinary iteration | Messages | Listen or forward messages |
+| `items()` | Messages and stream diagnostics | Track state that must reset after input loss |
+| `receive()` | One message or diagnostic, or no item on timeout | Check for silence or cancellation |
+
+All three report terminal failures. Python raises an exception and Rust returns
+`Err`. If opening the input this way fails, create a new input to try again.
+To keep ownership in Rust, iterate over `&mut receiver`. Breaking out of a
+borrowed loop leaves the input open. Call `close()` when done, use a `with`
+block in Python or let the Rust input drop.
+
+A timeout returns `None` from Python's `receive(timeout=...)` and `Ok(None)`
+from Rust's `receive(Some(duration), None)`. For push delivery, pass a callback
+when opening the input in Python or configure Rust with `with_callback(...)`
+before opening. Receive and iteration are unavailable in callback mode.
 
 Use `Input(raw=True)` in Python or `Input::new().raw()?` in Rust to read
 received packets. Ordinary iteration yields packets. Use `items()`,
@@ -105,16 +118,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 ## Split at middle C
 
 Set your keyboard to send on channel 1. Set the synth to play bass on channel 2
-and lead on channel 3. Replace `Keyboard` and `Synth` with parts of the input
-and output port names. Each search must match exactly one port.
+and lead on channel 3. Replace `Keyboard` and `Synth` with the exact port
+names. Each name must identify one port. Keep the synth's returning MIDI traffic
+out of the selected input to avoid feedback.
 
 ```python
 import middy as md
 
 source = md.Input(channel=1)
 output = md.Output()
-keyboard, = (p for p in source.ports() if 'Keyboard' in p.name)
-synth, = (p for p in output.ports() if 'Synth' in p.name)
+keyboard, = (p for p in source.ports() if p.name == 'Keyboard')
+synth, = (p for p in output.ports() if p.name == 'Synth')
 with source.connect(keyboard) as receiver, output.connect(synth) as out:
     for m in receiver:
         if hasattr(m, 'note'):
@@ -129,5 +143,3 @@ with source.connect(keyboard) as receiver, output.connect(synth) as out:
             out.send(m.replace(channel=2))
             out.send(m.replace(channel=3))
 ```
-
-Keep the synth's output out of the input selection to avoid a MIDI feedback loop.

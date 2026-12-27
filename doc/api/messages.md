@@ -43,7 +43,12 @@ Advance playback by a duration without sending a message.
 
 Common interface for MIDI messages. Construct a concrete message such as
 NoteOn. Messages compare by their musical content, ignoring provenance.
-Use replace on a concrete message to copy it with changed fields.
+
+<!-- python -->
+In Python, call replace on a concrete message to copy it with changed fields.
+
+<!-- rust -->
+In Rust, use the message's `with_*` methods to change individual fields.
 
 ## Channel messages
 
@@ -95,7 +100,7 @@ Use replace on a concrete message to copy it with changed fields.
 - `index` Controller index within its bank.
 - `message_type` Quarter-frame piece number from 0 to 7.
 - `position` Number of six-clock units since the start of the song.
-- `program` Zero-based program number from 0 to 127.
+- `program` Program number from 1 to 128. Encoding subtracts one to produce the wire value from 0 to 127.
 - `song` Song number from 0 to 127.
 - `value` Numeric payload in the message's native resolution.
 
@@ -128,7 +133,7 @@ Use replace on a concrete message to copy it with changed fields.
 - `with_resolution` Choose the number of bits for the controller or parameter.
 - `with_family` Select the parameter or controller namespace.
 - `with_direction` Select an increment or decrement.
-- `with_program` Select the zero-based program number.
+- `with_program` Select a program from 1 to 128.
 - `with_bank` Supply the bank to select before changing program.
 - `without_bank` Send only the program selection.
 - `with_controller` Change the addressed controller.

@@ -39,9 +39,10 @@ def write(
     ...
 
 class Reader:
-    """Choose ordinary, merged or timed iteration before reading. All views
-    share one cursor. Closing the reader invalidates its views and leaves
-    borrowed streams open.
+    """Choose ordinary, merged or timed iteration before reading.
+
+    In Python, all views share one cursor. Closing the reader invalidates its
+    views and leaves borrowed streams open.
     """
     def __init__(
         self,

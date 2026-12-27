@@ -49,8 +49,18 @@ def test_guide_syntax_and_local_links(path: Path) -> None:
                 base = ROOT
                 link = link.removeprefix(prefix)
         if "://" not in link:
-            target = link.partition("#")[0]
-            assert (base / target).exists(), link
+            target, _, anchor = link.partition("#")
+            destination = base / target if target else path
+            assert destination.exists(), link
+            if anchor and destination.suffix == ".md":
+                headings = re.findall(
+                    r"^#{1,6} (.+)$", destination.read_text(encoding="utf-8"), re.M
+                )
+                slugs = [
+                    re.sub(r"[^\w -]", "", h.lower()).replace(" ", "-")
+                    for h in headings
+                ]
+                assert anchor in slugs, link
 
 
 @pytest.mark.parametrize(
@@ -119,6 +129,19 @@ def test_restore_guide(
     exec(restore, {})
     assert output.drain_packets() == [b"\xf0\x7d\x01\xf7", b"\xf0\x7d\x02\xf7"]
     assert output.clock.now_ns == 200_000_000
+
+
+@pytest.mark.parametrize("names", [[], ["Other VL70 Synth"], ["VL70 Synth"] * 2])
+def test_restore_guide_rejects_missing_or_ambiguous_port(
+    names: list[str], monkeypatch: pytest.MonkeyPatch, output: md.testing.Output
+) -> None:
+    monkeypatch.setattr(
+        type(output), "ports", lambda self: [SimpleNamespace(name=n) for n in names]
+    )
+    restore = python_blocks(ROOT / "doc/sysex-dumps.md")[-1]
+    with pytest.raises(ValueError):
+        exec(restore, {})
+    assert output.drain_packets() == []
 
 
 def test_file_guide(

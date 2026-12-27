@@ -105,6 +105,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
+Stopping includes input callbacks already admitted when the stop began.
+A zero timeout checks for completion immediately. If the operation times out,
+call `stop_recording` again to get the report for the same recording.
+
 Use `best_effort`, `descriptor_limit`, and `overwrite` only for file recording.
 Memory recordings reject nondefault values for these options. They retain
 gaps and mark the take incomplete.

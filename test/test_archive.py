@@ -113,6 +113,68 @@ def test_rejected_record_allows_only_an_incomplete_trailer() -> None:
     assert "incomplete capture: duplicate stream" in str(reader.failure)
 
 
+@pytest.mark.parametrize("file", [False, True])
+def test_recorder_accepts_events_on_another_declared_stream(
+    file: bool, tmp_path: Path
+) -> None:
+    destination = tmp_path / "capture.middy" if file else None
+    clock = events.Clock(identity="clock")
+    recorder = archive.Recorder(destination, clock=clock, stream="first")
+    second = archive.Stream(id="second", label="", clock_identity=clock.identity)
+    event = messages.NoteOn(note=60, channel=1).replace(
+        stream="second", timestamp=events.Timestamp(ticks=1, clock=clock)
+    )
+    assert recorder.record(second)
+    assert recorder.record(event)
+    assert recorder.stop().complete
+    if destination is None:
+        captured = recorder.records
+        assert captured is not None
+        restored = list(archive.Reader(BytesIO(save(captured))))
+    else:
+        restored = list(archive.Reader(destination))
+    assert restored[2:] == [second, event]
+
+
+@pytest.mark.parametrize(
+    ("stream", "clock_id", "error"),
+    [
+        ("keys/undeclared", "clock", "event stream is undeclared"),
+        ("free", "other", "timestamp clock is undeclared"),
+        ("keys", "other", "event clock differs from its stream descriptor"),
+    ],
+)
+def test_memory_recorder_keeps_a_writable_prefix_after_invalid_event(
+    stream: str, clock_id: str, error: str
+) -> None:
+    clock = events.Clock(identity="clock")
+    recorder = archive.Recorder(clock=clock, stream="keys")
+    free = archive.Stream(id="free", label="")
+    event = messages.NoteOn(note=60, channel=1).replace(
+        stream="keys", timestamp=events.Timestamp(ticks=1, clock=clock)
+    )
+    assert recorder.record(free)
+    assert recorder.record(event)
+    assert not recorder.record(
+        event.replace(
+            stream=stream,
+            timestamp=events.Timestamp(ticks=2, clock=events.Clock(identity=clock_id)),
+        )
+    )
+    report = recorder.stop()
+    assert not report.complete and error in str(report.failure)
+    captured = recorder.records
+    assert captured is not None
+    assert captured[2:4] == [free, event]
+    assert len(captured) == 5 and isinstance(captured[4], archive.Discontinuity)
+    assert list(archive.Reader(BytesIO(save(captured)))) == captured
+
+
+def test_memory_recorder_rejects_an_empty_initial_stream() -> None:
+    with pytest.raises(OSError, match="invalid/duplicate stream"):
+        archive.Recorder(clock=events.Clock(identity="clock"), stream="")
+
+
 def test_opaque_records_cannot_replace_known_descriptors() -> None:
     with pytest.raises(ValueError, match="reserved"):
         archive.Opaque(kind=1, data=b"")

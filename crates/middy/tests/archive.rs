@@ -7,6 +7,80 @@ use middy::{
 use std::io::{self, Cursor};
 
 #[test]
+fn memory_recorder_rejects_invalid_descriptors_at_construction() {
+    let mut descriptors = records();
+    descriptors.truncate(2);
+    descriptors.push(descriptors[1].clone());
+    let Err(error) = archive::Recorder::memory(descriptors, false) else {
+        panic!("accepted a duplicate stream");
+    };
+    assert!(error.to_string().contains("duplicate stream"));
+}
+
+#[test]
+fn memory_recorder_rejects_undeclared_streams_and_clocks_and_keeps_a_writable_prefix() {
+    use std::time::Duration;
+
+    let data = records();
+    let Record::Event(event) = &data[2] else {
+        panic!("fixture must contain an event");
+    };
+    let timestamp = event.timestamp().cloned().unwrap();
+    let other_clock = Clock::new("other".into(), 1, 1000, "monotonic".into(), None).unwrap();
+    let other_stream = Record::Stream {
+        id: "other".into(),
+        label: "second source".into(),
+        clock_identity: Some(timestamp.clock.identity().into()),
+    };
+    let with_metadata = |stream: &str, timestamp| {
+        Record::Event(Box::new(
+            (**event)
+                .clone()
+                .with_metadata(middy::messages::Metadata {
+                    stream: Some(stream.into()),
+                    timestamp: Some(timestamp),
+                    ..Default::default()
+                })
+                .unwrap(),
+        ))
+    };
+    let second_event = with_metadata("other", timestamp.clone());
+    for (record, error) in [
+        (
+            with_metadata("source/undeclared", timestamp.clone()),
+            "event stream is undeclared",
+        ),
+        (
+            with_metadata(
+                "source",
+                Timestamp {
+                    ticks: 0,
+                    clock: other_clock,
+                },
+            ),
+            "timestamp clock is undeclared",
+        ),
+    ] {
+        let recorder = archive::Recorder::memory(data[..2].to_vec(), false).unwrap();
+        assert!(recorder.record(data[2].clone()));
+        assert!(recorder.record(other_stream.clone()));
+        assert!(recorder.record(second_event.clone()));
+        assert!(!recorder.record(record));
+        let report = recorder.stop(Duration::ZERO).unwrap();
+        assert!(!report.complete);
+        assert!(report.failure.unwrap().contains(error));
+        let prefix = recorder.records().unwrap();
+        assert_eq!(&prefix[..3], &data[..3]);
+        assert_eq!(prefix[3..5], [other_stream.clone(), second_event.clone()]);
+        let mut writer = archive::Writer::new(io::sink(), 4096).unwrap();
+        for record in &prefix {
+            writer.write(record).unwrap();
+        }
+        writer.finish(false, error).unwrap();
+    }
+}
+
+#[test]
 fn recorder_report_preserves_finalization_failure_after_an_earlier_failure() {
     struct RejectFlush;
     impl io::Write for RejectFlush {

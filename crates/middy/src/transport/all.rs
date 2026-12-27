@@ -345,6 +345,12 @@ impl Input {
                                 );
                                 let mut callback =
                                     deliver.lock().unwrap_or_else(|p| p.into_inner());
+                                let after = decoder.decoder.pending();
+                                if after && !before {
+                                    pending.fetch_add(1, Ordering::AcqRel);
+                                } else if before && !after {
+                                    pending.fetch_sub(1, Ordering::AcqRel);
+                                }
                                 match values {
                                     Ok(values) => {
                                         for value in values {
@@ -360,12 +366,6 @@ impl Input {
                                             reason: error.to_string(),
                                         }),
                                     )),
-                                }
-                                let after = decoder.decoder.pending();
-                                if after && !before {
-                                    pending.fetch_add(1, Ordering::AcqRel);
-                                } else if before && !after {
-                                    pending.fetch_sub(1, Ordering::AcqRel);
                                 }
                             }
                         });

@@ -10,7 +10,10 @@ An empty list follows none. Empty strings are invalid. Unmatched patterns
 can match later arrivals. Use connect with a port from the current scan
 to select a single endpoint.
 
-Iteration yields messages. Use items to include stream diagnostics.
+Decoded iteration yields messages. Use items to include stream diagnostics,
+or receive to wait for one item with an optional timeout. All three report
+terminal failures. If opening implicitly fails, the input retains the
+failure and closes. Create a new input to try again.
 Callbacks and attached recording share a bounded dispatcher. Raw input
 delivers packets and cannot filter channels or record decoded events.
 
@@ -98,7 +101,7 @@ Play a MIDI file with its original timing.
     >>> output.close()
 
 Each argument can be a MIDI message, a NoteOnOff, a Chord, a Rest,
-raw MIDI bytes, a UMP packet or an iterable of these.
+raw MIDI bytes, a UMP packet, an archive record or an iterable of these.
 
 Numeric durations and offsets are always in seconds. You can also use
 strings such as '500 ms' or '1 beat'.
@@ -108,8 +111,15 @@ Beat durations use the tempo in effect when playback begins.
 To preserve relative timing, pass timestamped messages together in
 one iterable. Keep untimestamped messages in a separate iterable.
 
-The output opens automatically when needed and stays open for later
-calls. Sending an empty sequence opens no ports.
+Playback checks each untimed sequence against the item and byte limits
+before sending it. Timestamped sequences stream one message at a time,
+so a later error can leave earlier messages already sent. Clock, stream
+and metadata records are skipped. Gaps, discontinuities and unknown
+archive records stop playback with an error.
+
+The output opens when the first sequence containing packets is prepared,
+before waiting for its first packet. It stays open for later calls.
+Empty sequences and rests alone open no ports.
 
 <!-- python -->
 Keyword arguments
@@ -143,6 +153,7 @@ See also
     NoteOnOff, Chord, Rest, Reader, PlaybackReport, Output.silence
 
 <!-- rust -->
+Use Duration for elapsed time and Beats for musical time.
 Tuples group up to twelve sources, preserving iterable boundaries and
 checking consecutive scalar values together before transmission.
 Use send_with to specify playback options. PlaybackError retains the
@@ -208,7 +219,7 @@ Output::new().send(input.connect(port)?.record(Duration::from_secs(10))?)?;
 ```
 
 - `start_recording` Record independently of receive calls. Limits bound retained memory records or the background file queue. Best-effort writing, descriptor limits and overwrite apply to paths.
-- `stop_recording` Finalize the attached recording and leave the input open. On timeout, retry to obtain the final report.
+- `stop_recording` Finalize the attached recording and leave the input open. Include callbacks already admitted when stopping began. A zero timeout polls immediately. On timeout, retry to obtain the report for the same cutoff.
 - `recording_report` Final status of the attached recording, when available.
 - `records` Records retained in memory after capture.
 - `take_records` Transfer ownership of the stopped memory capture once.
@@ -222,7 +233,7 @@ Output::new().send(input.connect(port)?.record(Duration::from_secs(10))?)?;
 - `Encoding` Choose MIDI 1 byte streams or Universal MIDI Packets.
 - `Backend` Native MIDI implementation available on a target platform.
 - `TimestampMode` Select the time base for incoming packet timestamps.
-- `UmpPacket` A single Universal MIDI Packet containing one to four 32-bit words.
+- `UmpPacket` Raw 32-bit words for transport. A send requires one or more complete Universal MIDI Packets, each one to four words long. Use ump.decode for exactly one packet.
 - `words` Packet words in transmission order.
 - `compiled_backends` List the backends included in this build without checking drivers, services or devices.
 - `set_scan_interval` Set the shared discovery interval for current and future clients. The default is 100 milliseconds.

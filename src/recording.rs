@@ -1,7 +1,6 @@
 //! File and memory recording backed by the shared recorder lifecycle.
 use crate::files::{limit, os_error};
 use crate::packets::Clock;
-use middy::messages::Message;
 use middy::{archive as model, archive::Record};
 use pyo3::exceptions::{PyTimeoutError, PyValueError};
 use pyo3::prelude::*;
@@ -47,7 +46,6 @@ impl RecordingReport {
 #[pyclass(frozen, module = "middy.archive")]
 pub struct Recorder {
     pub value: model::Recorder,
-    stream: String,
     sources: std::sync::Mutex<model::RecordingSources>,
 }
 #[pymethods]
@@ -69,55 +67,60 @@ impl Recorder {
         #[pyo3(from_py_with=crate::units::bytes)] byte_limit: usize,
         #[pyo3(from_py_with=crate::ump::boolean)] metrics: bool,
     ) -> PyResult<Self> {
-        crate::callback::check_thread()?;
-        if destination.is_none() {
-            check_memory_recording_options(best_effort, overwrite, descriptor_limit)?;
-        }
-        let descriptors = vec![
-            Record::Clock(clock.value.clone()),
-            Record::Stream {
-                id: stream.clone(),
-                label: label.into(),
-                clock_identity: destination.as_ref().map(|_| clock.value.identity().into()),
-            },
-        ];
-        let label = label.to_owned();
-        let value = py
-            .detach(move || {
-                let Some(destination) = destination else {
-                    return model::Recorder::memory_with_limits(
-                        descriptors,
-                        payload_limit,
-                        record_limit,
-                        byte_limit,
-                        metrics,
-                    );
-                };
-                model::Recorder::create(
-                    destination,
-                    descriptors,
-                    &middy::RecordingOptions {
-                        label,
-                        best_effort,
-                        overwrite,
-                        payload_limit,
-                        descriptor_limit,
-                        record_limit,
-                        byte_limit,
-                        metrics,
-                    },
-                )
-            })
-            .map_err(os_error)?;
-        let sources = std::sync::Mutex::new(model::RecordingSources::new(
-            stream.clone(),
-            clock.value.identity(),
-        ));
-        Ok(Self {
-            value,
+        Self::build(
+            py,
+            destination,
+            &clock,
             stream,
-            sources,
-        })
+            middy::RecordingOptions {
+                label: label.into(),
+                best_effort,
+                overwrite,
+                payload_limit,
+                descriptor_limit,
+                record_limit,
+                byte_limit,
+                metrics,
+            },
+            true,
+        )
+    }
+
+    #[staticmethod]
+    #[pyo3(signature=(destination,*,clock,stream,label,best_effort,overwrite,payload_limit,descriptor_limit,record_limit,byte_limit,metrics))]
+    #[allow(clippy::too_many_arguments)]
+    fn _for_input(
+        py: Python<'_>,
+        destination: Option<PathBuf>,
+        clock: PyRef<'_, Clock>,
+        stream: String,
+        label: &str,
+        #[pyo3(from_py_with=crate::ump::boolean)] best_effort: bool,
+        #[pyo3(from_py_with=crate::ump::boolean)] overwrite: bool,
+        #[pyo3(from_py_with=crate::units::bytes)] payload_limit: usize,
+        #[pyo3(from_py_with=limit)] descriptor_limit: usize,
+        #[pyo3(from_py_with=limit)] record_limit: usize,
+        #[pyo3(from_py_with=crate::units::bytes)] byte_limit: usize,
+        #[pyo3(from_py_with=crate::ump::boolean)] metrics: bool,
+    ) -> PyResult<Self> {
+        let bind_clock = destination.is_some();
+        Self::build(
+            py,
+            destination,
+            &clock,
+            stream,
+            middy::RecordingOptions {
+                label: label.into(),
+                best_effort,
+                overwrite,
+                payload_limit,
+                descriptor_limit,
+                record_limit,
+                byte_limit,
+                metrics,
+            },
+            bind_clock,
+        )
     }
     #[getter]
     #[doc = archive_doc!(Recorder.records)]
@@ -165,19 +168,7 @@ impl Recorder {
                 reason: d.value.reason.clone(),
             }));
         }
-        let r = crate::archive::extract(record)?;
-        if let Record::Event(e) = &r {
-            if !e.stream().is_some_and(|s| {
-                s == self.stream
-                    || s.strip_prefix(&self.stream)
-                        .is_some_and(|s| s.starts_with('/'))
-            }) {
-                return Err(PyValueError::new_err(
-                    "recording source differs from event stream",
-                ));
-            }
-        }
-        Ok(self.value.record(r))
+        Ok(self.value.record(crate::archive::extract(record)?))
     }
     #[doc = archive_doc!(Recorder.fail)]
     fn fail(&self, reason: String) {
@@ -204,6 +195,46 @@ impl Recorder {
             }
         })?;
         Ok(RecordingReport { value: result })
+    }
+}
+impl Recorder {
+    fn build(
+        py: Python<'_>,
+        destination: Option<PathBuf>,
+        clock: &Clock,
+        stream: String,
+        options: middy::RecordingOptions,
+        bind_clock: bool,
+    ) -> PyResult<Self> {
+        crate::callback::check_thread()?;
+        if destination.is_none() {
+            options
+                .validate_memory()
+                .map_err(|error| PyValueError::new_err(error.to_string()))?;
+        }
+        let descriptors = vec![
+            Record::Clock(clock.value.clone()),
+            Record::Stream {
+                id: stream.clone(),
+                label: options.label.clone(),
+                clock_identity: bind_clock.then(|| clock.value.identity().into()),
+            },
+        ];
+        let value = py
+            .detach(move || match destination {
+                Some(path) => model::Recorder::create(path, descriptors, &options),
+                None => model::Recorder::memory_with_limits(
+                    descriptors,
+                    options.payload_limit,
+                    options.record_limit,
+                    options.byte_limit,
+                    options.metrics,
+                ),
+            })
+            .map_err(os_error)?;
+        let sources =
+            std::sync::Mutex::new(model::RecordingSources::new(stream, clock.value.identity()));
+        Ok(Self { value, sources })
     }
 }
 #[pyfunction]

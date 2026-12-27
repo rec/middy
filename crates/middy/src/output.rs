@@ -1777,6 +1777,22 @@ mod tests {
     fn empty_replay_and_invalid_first_record_do_not_open_ports() {
         let mut output = Output::new();
         assert_eq!(output.send([] as [OutputValue; 0]).unwrap().sent_events, 0);
+        let stream = crate::archive::Record::Stream {
+            id: "keys".into(),
+            label: String::new(),
+            clock_identity: None,
+        };
+        assert_eq!(output.send(stream.clone()).unwrap().sent_events, 0);
+        let gap = crate::archive::Record::Gap {
+            stream: "keys".into(),
+            lost: 1,
+            reason: "lost".into(),
+        };
+        let failure = output
+            .send((messages::NoteOn::new(60).unwrap(), stream, gap))
+            .unwrap_err();
+        assert_eq!(failure.report.sent_events, 0);
+        assert!(failure.to_string().contains("input loss"));
         assert!(output
             .send([Err::<crate::archive::Record, _>(invalid("bad capture"))])
             .is_err());
@@ -2179,6 +2195,35 @@ mod tests {
         assert!(output.client.is_none());
         assert!(output.connection.is_none());
     }
+    #[test]
+    fn wait_only_source_precedes_open_but_the_next_sequences_rest_does_not() {
+        let deadlines = Rc::new(RefCell::new(Vec::new()));
+        let mut output = Output::new()
+            .with_subprocess(true)
+            .unwrap()
+            .with_subprocess_options(crate::midi::SubprocessOptions {
+                program: std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("Cargo.toml/missing"),
+                ..Default::default()
+            })
+            .unwrap();
+        output.clock = Box::new(Clock(deadlines.clone()));
+        let failure = output
+            .send((
+                [Rest::new(Duration::from_secs(1))],
+                [
+                    OutputValue::from(Rest::new(Duration::from_secs(2))),
+                    messages::NoteOn::new(60).unwrap().into(),
+                ],
+            ))
+            .unwrap_err();
+        assert!(matches!(
+            failure.cause,
+            crate::events::PlaybackCause::Send(_)
+        ));
+        assert_eq!(*deadlines.borrow(), [1_000_000_000]);
+    }
+
     #[test]
     fn timestamp_before_origin_does_not_discover_or_connect() {
         use crate::events::{Clock, Timestamp};

@@ -39,8 +39,10 @@ def with_gap[T](items: Iterable[T], gap: float | str) -> Iterator[T | messages.R
     """Yield each untimestamped item followed by a delay, including the last."""
 
 class Clock:
-    """Define the length of one tick as a fraction of a second. The default tick
-    is one nanosecond. The resolution describes what the clock can distinguish.
+    """Define the length of one tick as a fraction of a second. The resolution
+    describes what the clock can distinguish.
+
+    In Python, the default tick is one nanosecond.
 
     >>> import middy as md
 
@@ -218,8 +220,8 @@ class Cancellation:
     def cancel(self) -> None:
         """Request cancellation of the current operation."""
     def wait_for(self, duration: float | str) -> bool:
-        """Wait up to the supplied duration and report whether cancellation
-        occurred.
+        """Return true if the wait finishes without cancellation. Return false if
+        already cancelled or cancelled during the wait.
         """
     @property
     def cancelled(self) -> bool:

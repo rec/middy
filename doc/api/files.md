@@ -8,9 +8,15 @@ Use .mid or .midi for Standard MIDI Files, .clip or .midi2 for clips,
 
 ## Reader
 
-Choose ordinary, merged or timed iteration before reading. All views
-share one cursor. Closing the reader invalidates its views and leaves
-borrowed streams open.
+Choose ordinary, merged or timed iteration before reading.
+
+<!-- python -->
+In Python, all views share one cursor. Closing the reader invalidates its
+views and leaves borrowed streams open.
+
+<!-- rust -->
+In Rust, calling `merged` or `timed` consumes the reader and returns the
+selected iterator.
 
 ## Writer
 

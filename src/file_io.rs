@@ -6,7 +6,7 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use std::path::PathBuf;
 
-#[doc = files_doc!(Reader)]
+#[doc = files_doc!(python Reader)]
 #[pyclass(module = "middy.files")]
 struct Reader {
     value: Option<ReaderState>,

@@ -166,6 +166,11 @@ pub struct InputConnection {
 
 #[pymethods]
 impl InputConnection {
+    #[getter]
+    fn admitted(&self) -> Option<u64> {
+        self.resource.callback.as_ref().unwrap().admitted()
+    }
+
     fn close(&self, py: Python<'_>) -> PyResult<()> {
         check_blocking_thread()?;
         let result = py.detach(|| self.resource.close_native());
@@ -333,6 +338,11 @@ pub struct AllInputConnection {
 }
 #[pymethods]
 impl AllInputConnection {
+    #[getter]
+    fn admitted(&self) -> Option<u64> {
+        self.resource.callback.as_ref().unwrap().admitted()
+    }
+
     #[getter]
     fn pending(&self) -> bool {
         self.diagnostics.get().is_some_and(|d| d.pending())

@@ -4,7 +4,10 @@ Send, receive and record MIDI in Python or Rust on macOS, Linux and Windows.
 Connect a hardware or software synthesizer to hear the notes. You can also
 [try the examples with an in-memory output](testing.md).
 
-[Install Middy](../README.md) or [update an existing project](migration.md).
+[Install for Python](../README.md#install-for-python) ·
+[Install for Rust](../README.md#install-for-rust) ·
+[Platform support](../README.md#platform-support) ·
+[Migration guide](migration.md)
 
 ## Choose a task
 

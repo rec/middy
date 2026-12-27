@@ -1,11 +1,48 @@
 # 🐶 `middy`: A fast, full-featured MIDI library for Python and Rust 🐶
 
-`middy` is a new MIDI library for both Python and Rust that supports MIDI 1 and 2,
-MPE (poly expression), MTS (tuning), SysEx and more, on macOS, Linux and Windows.
+`middy` sends, receives, records and replays MIDI in Python and Rust. Both APIs
+support MIDI 1, MIDI 2, MPE (polyphonic expression), MTS (tuning) and SysEx.
 
 The API is designed to make simple things easy, and harder things straight-forward.
 
-In Python, you can experiment from the command line:
+[User guide](https://github.com/rec/middy/blob/main/doc/index.md) ·
+[Python examples](https://github.com/rec/middy/blob/main/doc/examples.md) ·
+[Rust examples](https://github.com/rec/middy/blob/main/doc/rust-examples.md) ·
+[Migration guide](https://github.com/rec/middy/blob/main/doc/migration.md) ·
+[Test without MIDI equipment](https://github.com/rec/middy/blob/main/doc/testing.md)
+
+## Install for Python
+
+Use GIL-enabled CPython 3.13 or later. This command installs binary wheels.
+
+```sh
+python -m pip install --only-binary=:all: middy
+```
+
+Install `middy[cli]` for the command line or `middy[ufor]` for
+[uFor tuning conversion](https://github.com/rec/middy/blob/main/doc/tuning.md).
+
+## Install for Rust
+
+From your Rust application directory, point Cargo at the crate in a local
+middy checkout. Adjust the path to match your checkout.
+
+```sh
+cargo add middy --path ../middy/crates/middy
+```
+
+Source builds need Rust 1.87+, CMake 3.22+ and a C++20 compiler.
+See the [platform build requirements](https://github.com/rec/middy/blob/main/README.ai.md#build-and-qualification).
+
+## Platform support
+
+Live MIDI uses CoreMIDI on macOS 11+, ALSA on Linux and WinMM on Windows.
+Live MIDI 2 requires a native UMP backend and endpoint. Windows uses MIDI 1
+for live connections and supports UMP encoding, decoding and file operations.
+
+## Play middle C
+
+Connect a synthesizer. This Python example plays middle C on the first output.
 
 ```python
 import middy as md
@@ -17,7 +54,3 @@ o.send(md.NoteOnOff(0.5, 60))
 o.send(md.NoteOnOff('500 ms', 60))
 o.send(md.NoteOnOff('1/2 second', 60))
 ```
-
-Continue with the [Python examples](doc/examples.md) or
-[Rust examples](doc/rust-examples.md). For source builds and platform
-requirements, see the [contributor guide](README.ai.md#build-and-qualification).
