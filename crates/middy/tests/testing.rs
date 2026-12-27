@@ -17,10 +17,67 @@ fn playback_output_accepts_live_and_simulated_outputs() {
         output.close().unwrap();
         assert!(output.closed());
         assert!(matches!(output.silence(), Err(middy::midi::Error::Closed)));
+        let note = NoteOn::new(60).unwrap();
+        let error = output.send(note.clone()).unwrap_err();
+        assert!(matches!(
+            error.cause,
+            middy::events::PlaybackCause::Send(middy::midi::Error::Closed)
+        ));
+        assert!(matches!(
+            middy::drivers::Sender::send(
+                output,
+                middy::events::Payload::Message(middy::messages::AnyMessage::NoteOn(note))
+            ),
+            Err(middy::midi::Error::Closed)
+        ));
     }
 
     close_output(&mut middy::Output::new());
     close_output(&mut Output::new());
+}
+
+#[test]
+fn playback_output_exposes_configuration_for_live_and_simulated_outputs() {
+    fn check_configuration(output: &mut impl middy::PlaybackOutput) {
+        assert_eq!(output.encoding(), Encoding::Ump);
+        assert_eq!(output.channel(), Some(2));
+        assert_eq!(output.bpm(), Some(90.into()));
+        assert_eq!(output.sequence_limit(), 4);
+        assert_eq!(output.sequence_byte_limit(), 32);
+        output.set_bpm(120).unwrap();
+        assert_eq!(output.bpm(), Some(120.into()));
+        output.clear_bpm();
+        assert_eq!(output.bpm(), None);
+    }
+
+    check_configuration(
+        &mut middy::Output::new()
+            .with_transport(middy::transport::OutputOptions {
+                encoding: Encoding::Ump,
+                ..Default::default()
+            })
+            .unwrap()
+            .with_channel(2)
+            .unwrap()
+            .with_bpm(90)
+            .unwrap()
+            .with_sequence_limit(4)
+            .unwrap()
+            .with_sequence_byte_limit(32)
+            .unwrap(),
+    );
+    check_configuration(
+        &mut Output::with_limits(Encoding::Ump, 8, 1024)
+            .unwrap()
+            .with_channel(2)
+            .unwrap()
+            .with_bpm(90)
+            .unwrap()
+            .with_sequence_limit(4)
+            .unwrap()
+            .with_sequence_byte_limit(32)
+            .unwrap(),
+    );
 }
 
 #[test]
@@ -631,6 +688,9 @@ fn silence_defaults_to_all_channels_and_validates_the_selection() {
     let mut output = Output::new().with_channel(2).unwrap();
     output.send(NoteOn::new(60).unwrap()).unwrap();
     output.drain_packets();
+    assert!(output
+        .silence_with(std::iter::from_fn(|| panic!("channels were read")), 2)
+        .is_err());
     assert!(output.silence_with([2, 17], 1).is_err());
     assert!(output.drain_packets().is_empty());
     output.silence().unwrap();
@@ -645,7 +705,7 @@ fn silence_defaults_to_all_channels_and_validates_the_selection() {
 #[test]
 fn silence_addresses_explicit_ump_group_and_channels() {
     let mut output = Output::with_limits(Encoding::Ump, 8, 1024).unwrap();
-    output.silence_with([16, 2], 3).unwrap();
+    output.silence_with([16, 2, 16], 3).unwrap();
     output.close().unwrap();
     assert_eq!(
         output.drain_packets(),

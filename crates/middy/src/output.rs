@@ -20,6 +20,21 @@ pub use group::OutputGroup;
 
 #[doc = midi_doc!(PlaybackOutput)]
 pub trait PlaybackOutput {
+    /// Packet encoding used by the output.
+    fn encoding(&self) -> Encoding;
+
+    /// Configured channel override, from 1 to 16.
+    fn channel(&self) -> Option<u8>;
+
+    /// Tempo in beats per minute for subsequent sends.
+    fn bpm(&self) -> Option<Rational>;
+
+    /// Maximum input items and scheduled events per untimed batch.
+    fn sequence_limit(&self) -> usize;
+
+    /// Maximum encoded packet bytes retained in one untimed playback batch.
+    fn sequence_byte_limit(&self) -> usize;
+
     #[doc = midi_doc!(PlaybackOutput.send)]
     fn send<K>(
         &mut self,
@@ -63,6 +78,26 @@ pub trait PlaybackOutput {
 macro_rules! impl_playback_output {
     ($output:ty) => {
         impl PlaybackOutput for $output {
+            fn encoding(&self) -> Encoding {
+                self.encoding()
+            }
+
+            fn channel(&self) -> Option<u8> {
+                self.channel()
+            }
+
+            fn bpm(&self) -> Option<Rational> {
+                self.bpm()
+            }
+
+            fn sequence_limit(&self) -> usize {
+                self.sequence_limit()
+            }
+
+            fn sequence_byte_limit(&self) -> usize {
+                self.sequence_byte_limit()
+            }
+
             fn send_with<K>(
                 &mut self,
                 source: impl OutputSource<K>,
@@ -331,6 +366,31 @@ impl Output {
             closed: false,
         }
     }
+    /// Packet encoding used by the output.
+    pub fn encoding(&self) -> Encoding {
+        self.options.encoding
+    }
+
+    /// Configured channel override, from 1 to 16.
+    pub fn channel(&self) -> Option<u8> {
+        self.channel
+    }
+
+    /// Tempo in beats per minute for subsequent sends.
+    pub fn bpm(&self) -> Option<Rational> {
+        self.bpm
+    }
+
+    /// Maximum input items and scheduled events per untimed batch.
+    pub fn sequence_limit(&self) -> usize {
+        self.sequence_limit
+    }
+
+    /// Maximum encoded packet bytes retained in one untimed playback batch.
+    pub fn sequence_byte_limit(&self) -> usize {
+        self.sequence_byte_limit
+    }
+
     /// Limit input items and scheduled events per untimed batch.
     pub fn with_sequence_limit(mut self, limit: usize) -> crate::midi::Result<Self> {
         if limit == 0 {
@@ -493,7 +553,7 @@ impl Output {
             transport::ensure_control_thread()
                 .map_err(|e| Cause::Send(crate::midi::Error::Transport(e)))?;
             if self.closed {
-                return Err(Cause::Source(invalid("output is closed")));
+                return Err(Cause::Send(midi::Error::Closed));
             }
             let cancel = &options.cancel;
             if cancel.cancelled() {
@@ -652,7 +712,12 @@ impl Output {
         if self.closed {
             return Err(crate::midi::Error::Closed);
         }
-        let packets = silence_packets(self.options.encoding, channels, group)?;
+        let packets = silence_packets(
+            self.options.encoding,
+            group,
+            || Ok(channels.into_iter().map(Ok)),
+            std::convert::identity,
+        )?;
         if !packets.is_empty() {
             self.ensure_open()?;
         }
@@ -1142,29 +1207,42 @@ impl Connection {
     }
 }
 #[doc(hidden)]
-pub fn silence_packets(
+pub fn silence_packets<I, E>(
     encoding: Encoding,
-    channels: impl IntoIterator<Item = i64>,
     group: i64,
-) -> io::Result<Vec<Packet>> {
+    channels: impl FnOnce() -> Result<I, E>,
+    map_error: impl Fn(io::Error) -> E,
+) -> Result<Vec<Packet>, E>
+where
+    I: Iterator<Item = Result<i64, E>>,
+{
     use crate::ump::UmpValue;
     if !(1..=16).contains(&group) {
-        return Err(invalid("group must be in 1..=16"));
+        return Err(map_error(invalid("group must be in 1..=16")));
     }
     if encoding != Encoding::Ump && group != 1 {
-        return Err(invalid("selecting a group requires UMP output"));
+        return Err(map_error(invalid("selecting a group requires UMP output")));
     }
     let mut selected = [false; 16];
     let mut packets = Vec::new();
-    for channel in channels {
-        let message = crate::controls::all_sound_off(channel)?;
+    for channel in channels()? {
+        let channel = channel?;
+        let message =
+            crate::controls::all_sound_off(channel).map_err(|error| map_error(error.into()))?;
         if std::mem::replace(&mut selected[(channel - 1) as usize], true) {
             continue;
         }
         let packet = if encoding == Encoding::Ump {
-            Packet::Ump(message.with_group(group)?.encode_words()?)
+            let message = message
+                .with_group(group)
+                .map_err(|error| map_error(error.into()))?;
+            Packet::Ump(
+                message
+                    .encode_words()
+                    .map_err(|error| map_error(error.into()))?,
+            )
         } else {
-            Packet::Bytes(message.encode()?)
+            Packet::Bytes(message.encode().map_err(|error| map_error(error.into()))?)
         };
         packets.push(packet);
     }

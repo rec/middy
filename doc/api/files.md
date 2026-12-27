@@ -108,4 +108,4 @@ with md.Reader('song.mid') as reader, md.testing.Output() as output:
 
 - `argument.track_limit` Maximum number of tracks to merge.
 - `argument.buffer_limit` Maximum memory for merging, in bytes or as a size expression.
-- `argument.format` File extension without the dot. Required for streams, inferred from a path.
+- `argument.format` File extension without the dot. Defaults to middy for streams and is inferred from paths.

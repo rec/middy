@@ -1,4 +1,4 @@
-use crate::events::{Cancellation, Clock, PlaybackClock, PlaybackError, PlaybackReport};
+use crate::events::{Cancellation, Clock, PlaybackClock, PlaybackError, PlaybackReport, Rational};
 use crate::input::decoded_size;
 use crate::live::{Decoder, Item};
 use crate::midi::{self, OutputSource, PlaybackOptions};
@@ -405,6 +405,31 @@ impl Output {
         self
     }
 
+    /// Packet encoding used by the output.
+    pub fn encoding(&self) -> Encoding {
+        self.playback.encoding()
+    }
+
+    /// Configured channel override, from 1 to 16.
+    pub fn channel(&self) -> Option<u8> {
+        self.playback.channel()
+    }
+
+    /// Tempo in beats per minute for subsequent sends.
+    pub fn bpm(&self) -> Option<Rational> {
+        self.playback.bpm()
+    }
+
+    /// Maximum input items and scheduled events per untimed batch.
+    pub fn sequence_limit(&self) -> usize {
+        self.playback.sequence_limit()
+    }
+
+    /// Maximum encoded packet bytes retained in one untimed playback batch.
+    pub fn sequence_byte_limit(&self) -> usize {
+        self.playback.sequence_byte_limit()
+    }
+
     #[doc = testing_doc!(send)]
     pub fn send<K>(
         &mut self,
@@ -453,16 +478,13 @@ impl Output {
     }
 
     #[doc = fields_doc!(with_bpm)]
-    pub fn with_bpm(
-        mut self,
-        bpm: impl Into<crate::events::Rational>,
-    ) -> crate::midi::Result<Self> {
+    pub fn with_bpm(mut self, bpm: impl Into<Rational>) -> crate::midi::Result<Self> {
         self.playback = self.playback.with_bpm(bpm)?;
         Ok(self)
     }
 
     #[doc = testing_doc!(set_bpm)]
-    pub fn set_bpm(&mut self, bpm: impl Into<crate::events::Rational>) -> midi::Result<()> {
+    pub fn set_bpm(&mut self, bpm: impl Into<Rational>) -> midi::Result<()> {
         self.playback.set_bpm(bpm)
     }
 

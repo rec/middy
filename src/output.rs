@@ -326,24 +326,22 @@ pub(crate) fn silence_packets<'py>(
     let group = crate::files::uint(group)?;
     let group = i64::try_from(group)
         .map_err(|_| pyo3::exceptions::PyValueError::new_err("group must be in 1..=16"))?;
-    let mut selected = [false; 16];
-    let mut ordered = Vec::new();
-    for channel in channels.try_iter()? {
-        let channel = crate::files::uint(&channel?)?;
-        if !(1..=16).contains(&channel) {
-            return Err(pyo3::exceptions::PyValueError::new_err(
-                "channel must be in 1..=16",
-            ));
-        }
-        if !std::mem::replace(&mut selected[(channel - 1) as usize], true) {
-            ordered.push(channel as i64);
-        }
-    }
-    middy::midi::silence_packets(encoding.native(), ordered, group)
-        .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))?
-        .into_iter()
-        .map(|packet| crate::testing::packet_object(py, packet))
-        .collect()
+    middy::midi::silence_packets(
+        encoding.native(),
+        group,
+        || {
+            Ok(channels.try_iter()?.map(|channel| {
+                let channel = crate::files::uint(&channel?)?;
+                i64::try_from(channel).map_err(|_| {
+                    pyo3::exceptions::PyValueError::new_err("channel must be in 1..=16")
+                })
+            }))
+        },
+        |error| pyo3::exceptions::PyValueError::new_err(error.to_string()),
+    )?
+    .into_iter()
+    .map(|packet| crate::testing::packet_object(py, packet))
+    .collect()
 }
 #[pymethods]
 impl OutputConnection {

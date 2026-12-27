@@ -45,8 +45,9 @@ type 2. Omit the selection for types 0 and 1.
 
 ## File formats
 
-`Reader` detects the format from the contents. `Writer` and `write` choose it
-from the filename extension.
+`Reader` detects the format from the contents. `Writer` and `write` use the
+filename extension for paths. In Python, `Writer` defaults to the middy
+archive format for a binary stream. Set `format` to choose another format.
 
 | Extension | Format | Ordinary reader yields |
 | --- | --- | --- |
@@ -61,8 +62,9 @@ closes a file it opened and invalidates the view. A file object supplied by
 the caller stays open. Use `merged()` for SMF events in tick order or `timed()`
 for timestamped SMF or Clip messages. Archives already carry timestamps.
 
-Use `write` to publish a complete file after successful finalization. Creating
-a new destination this way requires a filesystem that supports hard links.
+Use `write` to publish a complete file after successful finalization. By
+default it uses an exclusive rename to protect existing destinations. On Unix
+filesystems that lack exclusive rename, it can publish through a hard link.
 With overwrite enabled, `write` replaces the destination after finalization.
 An incremental `Writer` opens its destination immediately. In Rust, call
 `finish()` to validate completion. In Python, a `Writer` context calls it on

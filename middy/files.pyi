@@ -213,8 +213,8 @@ class Writer:
     Keyword arguments
 
         format
-            File extension without the dot. Required for streams, inferred
-            from a path.
+            File extension without the dot. Defaults to middy for streams
+            and is inferred from paths.
         overwrite
             Whether to permit replacing an existing destination.
         payload_limit

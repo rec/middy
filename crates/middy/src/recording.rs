@@ -37,25 +37,6 @@ struct Admission {
     result: Option<RecordingReport>,
     pressure: Option<crate::metrics::Pressure>,
 }
-impl Admission {
-    fn set_failure(&mut self, reason: String) {
-        if self.failure.is_some() {
-            return;
-        }
-        if let Some(records) = &mut self.captured {
-            if let Some(stream) = records.iter().find_map(|r| match r {
-                Record::Stream { id, .. } => Some(id.clone()),
-                _ => None,
-            }) {
-                records.push(Record::Discontinuity {
-                    stream,
-                    reason: reason.clone(),
-                });
-            }
-        }
-        self.failure = Some(reason);
-    }
-}
 struct Shared {
     state: Mutex<Admission>,
     changed: Condvar,
@@ -212,7 +193,6 @@ impl Recorder {
     ) -> io::Result<Self> {
         let limits = limits.into();
         let mut writer = Self::begin(writer, &descriptors, limits, record_limit, byte_limit)?;
-        let mut count = descriptors.len() as u64;
         let shared = Arc::new(Shared {
             state: Mutex::new(Admission {
                 pending: VecDeque::new(),
@@ -259,7 +239,6 @@ impl Recorder {
                             s.failure.get_or_insert_with(|| e.to_string());
                             break;
                         }
-                        count += 1;
                         gaps += u64::from(matches!(record, Record::Gap { .. }));
                     }
                     let failure = {
@@ -285,7 +264,7 @@ impl Recorder {
                 }
                 s.result = Some(RecordingReport {
                     complete: s.failure.is_none(),
-                    records: count,
+                    records: writer.records_written(),
                     gap_records: gaps,
                     failure: s.failure.clone(),
                     pressure: s.pressure.clone(),
@@ -335,7 +314,7 @@ impl Recorder {
             } else {
                 "recording queue or payload limit exceeded"
             };
-            s.set_failure(reason.into());
+            self.set_failure(&mut s, reason.into());
             if let Some(p) = &mut s.pressure {
                 p.capacity_rejections += 1;
             }
@@ -343,7 +322,7 @@ impl Recorder {
             return false;
         }
         if let Some(Err(error)) = s.validator.as_mut().map(|writer| writer.write(&record)) {
-            s.set_failure(error.to_string());
+            self.set_failure(&mut s, error.to_string());
             return false;
         }
         s.used += size;
@@ -370,9 +349,45 @@ impl Recorder {
     pub fn fail(&self, reason: String) {
         let mut s = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
         if !s.finalizing && s.result.is_none() {
-            s.set_failure(reason);
+            self.set_failure(&mut s, reason);
         }
         self.shared.changed.notify_all();
+    }
+
+    fn set_failure(&self, state: &mut Admission, reason: String) {
+        if state.failure.is_some() {
+            return;
+        }
+        let reason = state.failure.insert(reason);
+        if state.records >= self.record_limit {
+            return;
+        }
+        let Some(records) = &mut state.captured else {
+            return;
+        };
+        let Some(stream) = records.iter().find_map(|record| match record {
+            Record::Stream { id, .. } => Some(id),
+            _ => None,
+        }) else {
+            return;
+        };
+        let size = archive::discontinuity_payload_size(stream, reason);
+        if size > self.payload_limit
+            || size > self.byte_limit.saturating_sub(state.used)
+            || u32::try_from(size).is_err()
+        {
+            return;
+        }
+        records.push(Record::Discontinuity {
+            stream: stream.clone(),
+            reason: reason.clone(),
+        });
+        state.used += size;
+        state.records += 1;
+        if let Some(pressure) = &mut state.pressure {
+            pressure.peak_reserved_records = pressure.peak_reserved_records.max(state.records);
+            pressure.peak_reserved_bytes = pressure.peak_reserved_bytes.max(state.used);
+        }
     }
     #[doc = archive_doc!(Recorder.take_records)]
     pub fn take_records(&self) -> Option<Vec<Record>> {
