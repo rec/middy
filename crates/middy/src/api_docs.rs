@@ -16,7 +16,8 @@ macro_rules! fields_doc {
     (last_index) => { r###"Index of the last input contributing to this observation."### };
     (first_timestamp) => { r###"Timestamp of the first contributing input, when available."### };
     (last_timestamp) => { r###"Timestamp of the last contributing input, when available."### };
-    (replace) => { r###"Return a validated copy with the specified fields changed."### };
+    (replace) => { r###"Return a validated copy with the specified fields changed. Pass the
+new values by field name. Other fields keep their values."### };
     (reset) => { r###"Discard accumulated state before processing a new stream."### };
     (snapshot) => { r###"Return the current observations without clearing them."### };
     (complete) => { r###"Whether processing reached a successful end."### };
@@ -84,25 +85,129 @@ macro_rules! archive_doc {
     (archive) => { r###"Preserve MIDI messages, clocks, stream declarations and gaps in a middy
 archive. Check the completion status before treating a capture as complete.
 Archive version 2 uses big-endian fields and CRC-32/ISO-HDLC frames."### };
-    (Stream) => { r###"Declare a source by identifier, label and optional clock identity."### };
-    (Gap) => { r###"Record known loss from one stream and its cause."### };
-    (Discontinuity) => { r###"Mark a break in stream history without claiming an exact loss count."### };
-    (Metadata) => { r###"Named bytes associated with an archive, stream or timestamp."### };
-    (Opaque) => { r###"Unrecognized record retained for a lossless round trip."### };
+    (Stream) => { api_text!(r###"Declare a source by identifier, label and optional clock identity."###, r###"Declare a source by identifier, label and optional clock identity.
+
+Keyword arguments
+
+    id
+        Stream identifier referenced by subsequent records.
+    label
+        Human-readable stream description.
+    clock_identity
+        Identifier of the clock used by this stream, when known."###) };
+    (Gap) => { api_text!(r###"Record known loss from one stream and its cause."###, r###"Record known loss from one stream and its cause.
+
+Keyword arguments
+
+    stream
+        Identifier linking observations from the same source.
+    lost
+        Number of missing items reported by the source.
+    reason
+        Explanation of the reported outcome."###) };
+    (Discontinuity) => { api_text!(r###"Mark a break in stream history without claiming an exact loss count."###, r###"Mark a break in stream history without claiming an exact loss count.
+
+Keyword arguments
+
+    stream
+        Identifier linking observations from the same source.
+    reason
+        Explanation of the reported outcome."###) };
+    (Metadata) => { api_text!(r###"Named bytes associated with an archive, stream or timestamp."###, r###"Named bytes associated with an archive, stream or timestamp.
+
+Keyword arguments
+
+    key
+        Name identifying the metadata payload.
+    data
+        Payload bytes in transmission order.
+    stream
+        Identifier linking observations from the same source.
+    timestamp
+        Time of the event on its source clock, when known."###) };
+    (Opaque) => { api_text!(r###"Unrecognized record retained for a lossless round trip."###, r###"Unrecognized record retained for a lossless round trip.
+
+Keyword arguments
+
+    kind
+        Numeric record tag preserved from the archive.
+    data
+        Payload bytes in transmission order."###) };
     (id) => { r###"Stream identifier referenced by subsequent records."### };
     (clock_identity) => { r###"Identifier of the clock used by this stream, when known."### };
     (label) => { r###"Human-readable stream description."### };
     (key) => { r###"Name identifying the metadata payload."### };
     (kind) => { r###"Numeric record tag preserved from the archive."### };
-    (Reader) => { r###"Read records in file order and verify how the capture ended."### };
-    (Writer) => { r###"Write archive records in order, declaring clocks and streams before
-use."### };
+    (Reader) => { api_text!(r###"Read records in file order and verify how the capture ended."###, r###"Read records in file order and verify how the capture ended.
+
+>>> import middy as md
+
+>>> title = md.archive.Metadata(key='title', data=b'Rehearsal')
+>>> md.write([title], 'take.middy')
+>>> with md.archive.Reader('take.middy') as reader:
+...     assert list(reader) == [title]
+...     assert reader.complete
+
+Keyword arguments
+
+    payload_limit
+        Maximum size of one payload in bytes.
+    descriptor_limit
+        Maximum number of retained stream and clock descriptors.
+    preserve_unknown
+        Whether to keep unknown records as opaque data."###) };
+    (Writer) => { api_text!(r###"Write archive records in order, declaring clocks and streams before
+use."###, r###"Write archive records in order, declaring clocks and streams before
+use.
+
+Keyword arguments
+
+    overwrite
+        Whether to permit replacing an existing destination.
+    payload_limit
+        Maximum size of one payload in bytes.
+    descriptor_limit
+        Maximum number of retained stream and clock descriptors."###) };
     (write) => { r###"Append one record to the archive."### };
     (finish) => { r###"Write the completion status and failure reason. After rejecting a
 record, an intact stream can still take an incomplete trailer."### };
     (RecordingReport) => { r###"Capture status, record counts and optional pressure measurements."### };
-    (Recorder) => { r###"Capture to memory or disk. Record and byte limits bound retained
-memory records or queued file records."### };
+    (Recorder) => { api_text!(r###"Capture to memory or disk. Record and byte limits bound retained
+memory records or queued file records.
+
+Use Input.start_recording() to record directly from a port. Use a
+Recorder when your application supplies the records. Call stop() to
+finish the recording and inspect the report before using the result."###, r###"Capture to memory or disk. Record and byte limits bound retained
+memory records or queued file records.
+
+Use Input.start_recording() to record directly from a port. Use a
+Recorder when your application supplies the records. Call stop() to
+finish the recording and inspect the report before using the result.
+
+Keyword arguments
+
+    destination
+        Path for the recording. Omit it to keep records in memory.
+    clock
+        Clock that defines the origin and units of the timestamps.
+    stream
+        Identifier linking observations from the same source.
+    label
+        Human-readable stream description.
+    best_effort
+        Allow gaps in the recording if the writer falls behind.
+    overwrite
+        Whether to permit replacing an existing destination.
+    payload_limit
+        Maximum size of one payload in bytes.
+    descriptor_limit
+        Maximum number of retained stream and clock descriptors.
+    record_limit
+        Maximum number of records in memory or waiting to be written.
+    byte_limit
+        Byte budget for the operation.
+    metrics
+        Collect additional timing and resource measurements."###) };
     (Recorder.records) => { r###"Captured records after stopping a memory recorder, absent otherwise."### };
     (record) => { r###"Offer one item and report whether the recorder accepted it. Declare
 each stream and clock before its first use, including child streams.
@@ -125,6 +230,22 @@ applicable."### };
     (payload_size) => { r###"Determine the encoded record payload size in bytes."### };
     (Recorder.new) => { r###"Start a recorder with initial descriptors and bounded buffering."### };
     (memory_with_limits) => { r###"Retain a capture in memory within record and byte budgets."### };
+    (Writer.finish) => { api_text!(r###"Write the completion status and failure reason. After rejecting a
+record, an intact stream can still take an incomplete trailer."###, r###"Write the completion status and failure reason. After rejecting a
+record, an intact stream can still take an incomplete trailer.
+
+Keyword arguments
+
+    complete
+        Whether processing reached a successful end.
+    reason
+        Explanation of the reported outcome."###) };
+    (Recorder.stop) => { api_text!(r###"Stop accepting input and return the final recording report."###, r###"Stop accepting input and return the final recording report.
+
+Keyword arguments
+
+    timeout
+        Maximum wait in seconds or a time expression such as '500 ms'."###) };
     ($owner:ident.$field:ident) => { archive_doc!($field) };
     ($field:ident) => { fields_doc!($field) };
 }
@@ -134,23 +255,158 @@ macro_rules! ci_doc {
 one participant during a session. This module covers discovery and
 endpoint management in MIDI-CI 1.2.1. Profiles and Property Exchange
 are outside its scope."### };
-    (browse) => { r###"Run a fresh browser. The caller owns the connections and serializes
+    (browse) => { api_text!(r###"Run a fresh browser. The caller owns the connections and serializes
 access. An ungrouped route uses MIDI 1 bytes. A route with an explicit
 group uses UMP SysEx7. The report counts complete action handoffs and
-identifies a partial or interrupted send as uncertain."### };
+identifies a partial or interrupted send as uncertain."###, r###"Run a fresh browser. The caller owns the connections and serializes
+access. An ungrouped route uses MIDI 1 bytes. A route with an explicit
+group uses UMP SysEx7. The report counts complete action handoffs and
+identifies a partial or interrupted send as uncertain.
+
+Pass a new Browser, its input and the output for the route. Use a
+dedicated receiver so another consumer cannot take a discovery reply.
+
+Keyword arguments
+
+    cancel
+        Pass a Cancellation object. Call its cancel() method to stop the
+        operation.
+    payload_limit
+        Maximum size of one payload in bytes.
+    byte_limit
+        Byte budget for the operation.
+
+Returns
+
+    A BrowseReport. Check status and uncertain_token before deciding
+    whether to start another discovery.
+
+See also
+
+    Browser, Session, Route"###) };
     (Address) => { r###"Select one channel, a group or the entire function block."### };
-    (Header) => { r###"Source and destination MUIDs, protocol version and address shared by
-MIDI-CI messages."### };
-    (Identity) => { r###"Manufacturer, family, model and revision used for discovery."### };
-    (DiscoveryInfo) => { r###"Identity and communication limits advertised by a participant."### };
-    (Notice) => { r###"Details of a positive or negative acknowledgment."### };
-    (Discovery) => { r###"Announce the sender and request replies from peers."### };
-    (DiscoveryReply) => { r###"Advertise the responding participant's identity and capabilities."### };
-    (EndpointInquiry) => { r###"Request information about a particular endpoint."### };
-    (EndpointReply) => { r###"Supply the requested endpoint information."### };
-    (InvalidateMuid) => { r###"Notify participants that a MUID must be retired."### };
-    (Ack) => { r###"Acknowledge a MIDI-CI message."### };
-    (Nak) => { r###"Report that a MIDI-CI message could not be handled."### };
+    (Header) => { api_text!(r###"Source and destination MUIDs, protocol version and address shared by
+MIDI-CI messages."###, r###"Source and destination MUIDs, protocol version and address shared by
+MIDI-CI messages.
+
+Keyword arguments
+
+    source_muid
+        Identifier of the participant sending this message.
+    destination_muid
+        Identifier of the recipient or the broadcast address.
+    version
+        MIDI-CI message format version.
+    address
+        Channel, group or function block addressed by the message."###) };
+    (Identity) => { api_text!(r###"Manufacturer, family, model and revision used for discovery."###, r###"Manufacturer, family, model and revision used for discovery.
+
+Keyword arguments
+
+    manufacturer
+        Manufacturer identifier as one or three MIDI data bytes.
+    family
+        Manufacturer's device family number.
+    model
+        Model number within the family.
+    revision
+        Four revision bytes supplied by the device."###) };
+    (DiscoveryInfo) => { api_text!(r###"Identity and communication limits advertised by a participant."###, r###"Identity and communication limits advertised by a participant.
+
+Keyword arguments
+
+    identity
+        Device identification supplied during discovery.
+    capabilities
+        Advertised MIDI-CI capability bits.
+    max_sysex
+        Maximum SysEx size the participant advertises, in bytes.
+    output_path
+        Output path identifier supplied by the sender, if present."###) };
+    (Notice) => { api_text!(r###"Details of a positive or negative acknowledgment."###, r###"Details of a positive or negative acknowledgment.
+
+Keyword arguments
+
+    original
+        Message type being acknowledged.
+    status
+        Status code describing the acknowledgment.
+    status_data
+        Additional data associated with the status code.
+    details
+        Five detail bytes accompanying the status.
+    message_text
+        Raw seven-bit message text, including uninterpreted escapes."###) };
+    (Discovery) => { api_text!(r###"Announce the sender and request replies from peers."###, r###"Announce the sender and request replies from peers.
+
+Keyword arguments
+
+    header
+        Common MIDI-CI addressing information.
+    info
+        Identity and capabilities from discovery.
+    extensions
+        Additional bytes retained from the management message."###) };
+    (DiscoveryReply) => { api_text!(r###"Advertise the responding participant's identity and capabilities."###, r###"Advertise the responding participant's identity and capabilities.
+
+Keyword arguments
+
+    header
+        Common MIDI-CI addressing information.
+    info
+        Identity and capabilities from discovery.
+    function_block
+        Function block identified by the reply, if supplied.
+    extensions
+        Additional bytes retained from the management message."###) };
+    (EndpointInquiry) => { api_text!(r###"Request information about a particular endpoint."###, r###"Request information about a particular endpoint.
+
+Keyword arguments
+
+    header
+        Common MIDI-CI addressing information.
+    extensions
+        Additional bytes retained from the management message."###) };
+    (EndpointReply) => { api_text!(r###"Supply the requested endpoint information."###, r###"Supply the requested endpoint information.
+
+Keyword arguments
+
+    header
+        Common MIDI-CI addressing information.
+    product_instance_id
+        Product instance identifier reported by the endpoint.
+    extensions
+        Additional bytes retained from the management message."###) };
+    (InvalidateMuid) => { api_text!(r###"Notify participants that a MUID must be retired."###, r###"Notify participants that a MUID must be retired.
+
+Keyword arguments
+
+    header
+        Common MIDI-CI addressing information.
+    target
+        MUID to invalidate.
+    extensions
+        Additional bytes retained from the management message."###) };
+    (Ack) => { api_text!(r###"Acknowledge a MIDI-CI message."###, r###"Acknowledge a MIDI-CI message.
+
+Keyword arguments
+
+    header
+        Common MIDI-CI addressing information.
+    notice
+        Acknowledgment details, when present.
+    extensions
+        Additional bytes retained from the management message."###) };
+    (Nak) => { api_text!(r###"Report that a MIDI-CI message could not be handled."###, r###"Report that a MIDI-CI message could not be handled.
+
+Keyword arguments
+
+    header
+        Common MIDI-CI addressing information.
+    notice
+        Acknowledgment details, when present.
+    extensions
+        Additional bytes retained from the management message."###) };
     (decode) => { r###"Return no result for non-CI data and unsupported families or
 selectors. Malformed supported messages fail. Keep the original SysEx
 for recovery."### };
@@ -178,14 +434,95 @@ for recovery."### };
     (status_data) => { r###"Additional data associated with the status code."### };
     (details) => { r###"Five detail bytes accompanying the status."### };
     (message_text) => { r###"Raw seven-bit message text, including uninterpreted escapes."### };
-    (Route) => { r###"Pair an input stream and output destination with an optional UMP
-group."### };
+    (Route) => { api_text!(r###"Pair an input stream and output destination with an optional UMP
+group."###, r###"Pair an input stream and output destination with an optional UMP
+group.
+
+Keyword arguments
+
+    input
+        Stream used for replies on this route.
+    output
+        Destination used for requests on this route.
+    group
+        UMP group from 1 to 16 when present. Ungrouped MIDI has no
+        group."###) };
     (Peer) => { r###"Information learned about one remote MIDI-CI participant."### };
     (Action) => { r###"Outgoing message with a token for reporting the send result."### };
     (Observation) => { r###"Session event associated with a peer, message or pending action."### };
-    (Session) => { r###"Drive MIDI-CI management explicitly by feeding input, polling
-deadlines and reporting sends."### };
-    (Browser) => { r###"Coordinate discovery and endpoint inquiries over one route."### };
+    (Session) => { api_text!(r###"Drive MIDI-CI management explicitly by feeding input, polling
+deadlines and reporting sends."###, r###"Drive MIDI-CI management explicitly by feeding input, polling
+deadlines and reporting sends.
+
+Keyword arguments
+
+    local_muid
+        Identifier used by the local participant.
+    identity
+        Device identification supplied during discovery.
+    route
+        Input and output path for the exchange.
+    output_path
+        Output path identifier supplied by the sender, if present.
+    function_block
+        Function block identified by the reply, if supplied.
+    max_sysex
+        Maximum SysEx size the participant advertises, in bytes.
+    peer_limit
+        Maximum number of peers to track.
+    exchange_limit
+        Maximum number of outstanding exchanges.
+    reply_byte_limit
+        Maximum number of reply bytes to retain."###) };
+    (Browser) => { api_text!(r###"Coordinate discovery and endpoint inquiries over one route.
+
+Drive discovery manually with start(), report_send(), feed() and poll(),
+or let browse() handle the exchange on open connections."###, r###"Coordinate discovery and endpoint inquiries over one route.
+
+Drive discovery manually with start(), report_send(), feed() and poll(),
+or let browse() handle the exchange on open connections.
+
+>>> import middy as md
+
+>>> identity = md.ci.Identity(
+...     manufacturer=bytes([125, 0, 0]), family=1, model=1, revision=bytes(4)
+... )
+>>> browser = md.ci.Browser(
+...     local_muid=1, identity=identity,
+...     route=md.ci.Route(input='keys', output='synth')
+... )
+>>> assert len(browser.start(0)) == 1
+
+Keyword arguments
+
+    local_muid
+        Identifier used by the local participant.
+    identity
+        Device identification supplied during discovery.
+    route
+        Input and output path for the exchange.
+    output_path
+        Output path identifier supplied by the sender, if present.
+    function_block
+        Function block identified by the reply, if supplied.
+    max_sysex
+        Maximum SysEx size the participant advertises, in bytes.
+    peer_limit
+        Maximum number of peers to track.
+    exchange_limit
+        Maximum number of outstanding exchanges.
+    reply_byte_limit
+        Maximum number of reply bytes to retain.
+    discovery_timeout
+        How long to collect discovery replies, in seconds or as a time
+        expression.
+    endpoint_timeout
+        How long to wait for each endpoint reply, in seconds or as a
+        time expression.
+    timeout
+        Maximum wait in seconds or a time expression such as '500 ms'.
+    detail_limit
+        Maximum number of detailed entries to retain."###) };
     (BrowseReport) => { r###"Peers found and progress of outgoing actions during a browse."### };
     (BrowseDiagnostic) => { r###"Problem encountered during discovery or endpoint inquiry."### };
     (active) => { r###"Whether this session can still participate in exchanges."### };
@@ -241,6 +578,115 @@ bytes."### };
     (Observe) => { r###"Information for the caller that requires no transmission."### };
     (Browser.new) => { r###"Set the local identity, route and discovery limits before starting."### };
     (Options.cancel) => { r###"Optional cancellation request checked while browsing."### };
+    (Address.channel) => { api_text!(r###"Construct an address for one MIDI channel from 1 to 16."###, r###"Construct an address for one MIDI channel from 1 to 16.
+
+Keyword arguments
+
+    channel
+        Channel number from 1 to 16."###) };
+    (Session.discover) => { api_text!(r###"Prepare a discovery request and its response window."###, r###"Prepare a discovery request and its response window.
+
+Keyword arguments
+
+    now_ns
+        Current time in nanoseconds from the same monotonic clock on
+        each call.
+    timeout
+        Maximum wait in seconds or a time expression such as '500 ms'."###) };
+    (Session.inquire_endpoint) => { api_text!(r###"Prepare an inquiry for a known peer's endpoint."###, r###"Prepare an inquiry for a known peer's endpoint.
+
+Keyword arguments
+
+    peer_muid
+        Identifier of the remote participant, when known.
+    now_ns
+        Current time in nanoseconds from the same monotonic clock on
+        each call.
+    timeout
+        Maximum wait in seconds or a time expression such as '500 ms'."###) };
+    (Session.report_send) => { api_text!(r###"Supply the outcome of handing an action to the output."###, r###"Supply the outcome of handing an action to the output.
+
+Keyword arguments
+
+    token
+        Identifier correlating an outgoing action with its result.
+    sent
+        True if the outgoing action was handed off successfully.
+    now_ns
+        Current time in nanoseconds from the same monotonic clock on
+        each call."###) };
+    (Session.feed) => { api_text!(r###"Supply complete SysEx from the selected route and group at the given
+time. Assemble UMP SysEx7 before feeding the session."###, r###"Supply complete SysEx from the selected route and group at the given
+time. Assemble UMP SysEx7 before feeding the session.
+
+Keyword arguments
+
+    input
+        Stream used for replies on this route.
+    group
+        UMP group from 1 to 16 when present. Ungrouped MIDI has no
+        group.
+    now_ns
+        Current time in nanoseconds from the same monotonic clock on
+        each call."###) };
+    (Session.poll) => { api_text!(r###"Process expired deadlines at the supplied time in nanoseconds."###, r###"Process expired deadlines at the supplied time in nanoseconds.
+
+Keyword arguments
+
+    now_ns
+        Current time in nanoseconds from the same monotonic clock on
+        each call."###) };
+    (Session.reset) => { api_text!(r###"End outstanding exchanges and record the reason."###, r###"End outstanding exchanges and record the reason.
+
+Keyword arguments
+
+    reason
+        Explanation of the reported outcome."###) };
+    (Session.restart) => { api_text!(r###"Begin again with a fresh local MUID. Continue using the same monotonic
+clock, even after reset."###, r###"Begin again with a fresh local MUID. Continue using the same monotonic
+clock, even after reset.
+
+Keyword arguments
+
+    local_muid
+        Identifier used by the local participant.
+    now_ns
+        Current time in nanoseconds from the same monotonic clock on
+        each call."###) };
+    (Session.respond) => { api_text!(r###"Prepare a response to an incoming management request."###, r###"Prepare a response to an incoming management request.
+
+Keyword arguments
+
+    now_ns
+        Current time in nanoseconds from the same monotonic clock on
+        each call.
+    timeout
+        Maximum wait in seconds or a time expression such as '500 ms'."###) };
+    (Browser.feed) => { api_text!(r###"Supply complete SysEx from the selected route and group at the given
+time. Assemble UMP SysEx7 before feeding the session."###, r###"Supply complete SysEx from the selected route and group at the given
+time. Assemble UMP SysEx7 before feeding the session.
+
+Keyword arguments
+
+    input
+        Stream used for replies on this route.
+    group
+        UMP group from 1 to 16 when present. Ungrouped MIDI has no
+        group.
+    now_ns
+        Current time in nanoseconds from the same monotonic clock on
+        each call."###) };
+    (Browser.report_send) => { api_text!(r###"Supply the outcome of handing an action to the output."###, r###"Supply the outcome of handing an action to the output.
+
+Keyword arguments
+
+    token
+        Identifier correlating an outgoing action with its result.
+    sent
+        True if the outgoing action was handed off successfully.
+    now_ns
+        Current time in nanoseconds from the same monotonic clock on
+        each call."###) };
     ($owner:ident.$field:ident) => { ci_doc!($field) };
     ($field:ident) => { fields_doc!($field) };
 }
@@ -248,11 +694,49 @@ bytes."### };
 macro_rules! clip_doc {
     (clip) => { r###"Read and write MIDI Clip 1.0 files. The packet stream includes clock
 and configuration messages explicitly."### };
-    (Entry) => { r###"One clip message with its sequence location and tick when known."### };
-    (Reader) => { r###"Iterate over clip entries in file order."### };
-    (Writer) => { r###"Write a clip from an ordered sequence of UMP messages."### };
-    (Timeline) => { r###"Convert clip timing into timestamped input items, optionally including
-configuration."### };
+    (Entry) => { api_text!(r###"One clip message with its sequence location and tick when known."###, r###"One clip message with its sequence location and tick when known.
+
+Keyword arguments
+
+    tick
+        Position in clip ticks when a position is defined.
+    in_sequence
+        Whether this message belongs to the clip sequence.
+    message
+        Message carried by the entry."###) };
+    (Reader) => { api_text!(r###"Iterate over clip entries in file order."###, r###"Iterate over clip entries in file order.
+
+Keyword arguments
+
+    preserve_unknown
+        Whether to keep unknown records as opaque data."###) };
+    (Writer) => { api_text!(r###"Write a clip from an ordered sequence of UMP messages."###, r###"Write a clip from an ordered sequence of UMP messages.
+
+>>> import middy as md
+
+>>> writer = md.clip.Writer('empty.clip')
+>>> writer.write(md.ump.DeltaClockstamp(ticks=0))
+>>> writer.write(md.ump.DeltaClockstampTicksPerQuarter(ticks=480))
+>>> writer.write(md.ump.DeltaClockstamp(ticks=0))
+>>> writer.write(md.ump.start_of_clip())
+>>> writer.write(md.ump.DeltaClockstamp(ticks=0))
+>>> writer.write(md.ump.end_of_clip())
+>>> writer.finish()
+
+Keyword arguments
+
+    overwrite
+        Whether to permit replacing an existing destination."###) };
+    (Timeline) => { api_text!(r###"Convert clip timing into timestamped input items, optionally including
+configuration."###, r###"Convert clip timing into timestamped input items, optionally including
+configuration.
+
+Keyword arguments
+
+    stream
+        Identifier linking observations from the same source.
+    include_configuration
+        Include configuration messages that precede the clip sequence."###) };
     (in_sequence) => { r###"Whether this message belongs to the clip sequence."### };
     (message) => { r###"Message carried by the entry."### };
     (tick) => { r###"Position in clip ticks when a position is defined."### };
@@ -281,9 +765,22 @@ interpretation."### };
     (DiagnosticKind) => { r###"Classify the missing component or state transition."### };
     (Controller) => { r###"Standardized controller identifiers with their MIDI wire numbers."### };
     (VelocityObservation) => { r###"Attack or release velocity with its observed bit depth."### };
-    (ControlInterpreter) => { r###"Track controller pairs, parameter selection and Data Entry
-independently on each channel."### };
-    (VelocityInterpreter) => { r###"Interpret velocity prefixes together with the following note message."### };
+    (ControlInterpreter) => { api_text!(r###"Track controller pairs, parameter selection and Data Entry
+independently on each channel."###, r###"Track controller pairs, parameter selection and Data Entry
+independently on each channel.
+
+Keyword arguments
+
+    group
+        UMP group from 1 to 16 when present. Ungrouped MIDI has no
+        group."###) };
+    (VelocityInterpreter) => { api_text!(r###"Interpret velocity prefixes together with the following note message."###, r###"Interpret velocity prefixes together with the following note message.
+
+Keyword arguments
+
+    group
+        UMP group from 1 to 16 when present. Ungrouped MIDI has no
+        group."###) };
     (direction) => { r###"Requested direction of the parameter step."### };
     (family) => { r###"Parameter namespace selected on this channel."### };
     (kind) => { r###"Reason the interpreter emitted a diagnostic."### };
@@ -293,28 +790,150 @@ independently on each channel."### };
     (parameter_state) => { r###"Look up retained coarse and fine data for a parameter on one channel."### };
     (value) => { r###"Controller or parameter value at the reported resolution."### };
     (zero_velocity_note_on) => { r###"Whether a MIDI 1 Note On encoded a release with velocity zero."### };
-    (normalize_pitch_bend) => { r###"Map MIDI 1 pitch bend from −8192 through 8191 onto −1 through 1 with
-zero at the center."### };
-    (pitch_bend_from_normalized) => { r###"Convert a normalized bend to a MIDI 1 pitch bend value. Ties round
-upward."### };
-    (pitch_bend_from_ratio) => { r###"Convert an exact normalized ratio with a positive denominator to a
-MIDI 1 pitch bend value. Ties round upward."### };
-    (pitch_bend_sensitivity) => { r###"Set the pitch bend range in semitones and cents."### };
-    (channel_fine_tuning) => { r###"Set fine tuning for one channel using the registered parameter."### };
-    (channel_coarse_tuning) => { r###"Adjust one channel's tuning by whole semitones."### };
-    (tuning_program) => { r###"Select a tuning program for the channel."### };
-    (tuning_bank) => { r###"Select a tuning bank for the channel."### };
-    (modulation_depth_range) => { r###"Set the modulation depth range. GM2 uses units of 1/128 semitone."### };
-    (all_sound_off) => { r###"Build CC 120 to silence the channel immediately."### };
-    (reset_all_controllers) => { r###"Build CC 121 to restore controller defaults."### };
-    (local_control) => { r###"Enable or disable the local connection between keys and sound
-generation."### };
-    (all_notes_off) => { r###"Request note releases on the channel. Sustain can keep voices
-sounding."### };
-    (omni_off) => { r###"Request that the receiver distinguish MIDI channels."### };
-    (omni_on) => { r###"Request reception on all MIDI channels."### };
-    (mono_mode) => { r###"Select monophonic operation with the given channel count."### };
-    (poly_mode) => { r###"Select polyphonic operation."### };
+    (normalize_pitch_bend) => { api_text!(r###"Map MIDI 1 pitch bend from −8192 through 8191 onto −1 through 1 with
+zero at the center."###, r###"Map MIDI 1 pitch bend from −8192 through 8191 onto −1 through 1 with
+zero at the center.
+
+>>> import middy as md
+
+>>> assert md.controls.normalize_pitch_bend(value=8191) == 1
+>>> assert md.controls.pitch_bend_from_normalized(value=-1) == -8192
+
+Keyword arguments
+
+    value
+        Signed MIDI 1 bend from −8192 to 8191."###) };
+    (pitch_bend_from_normalized) => { api_text!(r###"Convert a normalized bend to a MIDI 1 pitch bend value. Ties round
+upward."###, r###"Convert a normalized bend to a MIDI 1 pitch bend value. Ties round
+upward.
+
+Keyword arguments
+
+    value
+        Bend from −1 to 1, with 0 at the center."###) };
+    (pitch_bend_from_ratio) => { api_text!(r###"Convert an exact normalized ratio with a positive denominator to a
+MIDI 1 pitch bend value. Ties round upward."###, r###"Convert an exact normalized ratio with a positive denominator to a
+MIDI 1 pitch bend value. Ties round upward.
+
+Keyword arguments
+
+    numerator
+        Signed numerator of the normalized bend.
+    denominator
+        Positive denominator at least as large as the absolute
+        numerator."###) };
+    (pitch_bend_sensitivity) => { api_text!(r###"Set the pitch bend range in semitones and cents."###, r###"Set the pitch bend range in semitones and cents.
+
+>>> import middy as md
+
+>>> bend = md.controls.pitch_bend_sensitivity(channel=1, semitones=2, cents=0)
+>>> assert bend.parameter == 0 and bend.value == 256
+
+Keyword arguments
+
+    channel
+        MIDI channel from 1 to 16 when assigned.
+    semitones
+        Whole semitones of bend range, from 0 to 127.
+    cents
+        Additional cents of bend range, from 0 to 127."###) };
+    (channel_fine_tuning) => { api_text!(r###"Set fine tuning for one channel using the registered parameter."###, r###"Set fine tuning for one channel using the registered parameter.
+
+Keyword arguments
+
+    channel
+        MIDI channel from 1 to 16 when assigned.
+    value
+        Signed adjustment from −8192 to 8191, with 0 at concert pitch."###) };
+    (channel_coarse_tuning) => { api_text!(r###"Adjust one channel's tuning by whole semitones."###, r###"Adjust one channel's tuning by whole semitones.
+
+Keyword arguments
+
+    channel
+        MIDI channel from 1 to 16 when assigned.
+    semitones
+        Signed tuning adjustment in whole semitones."###) };
+    (tuning_program) => { api_text!(r###"Select a tuning program for the channel."###, r###"Select a tuning program for the channel.
+
+Keyword arguments
+
+    channel
+        MIDI channel from 1 to 16 when assigned.
+    program
+        Tuning program number from 0 to 127."###) };
+    (tuning_bank) => { api_text!(r###"Select a tuning bank for the channel."###, r###"Select a tuning bank for the channel.
+
+Keyword arguments
+
+    channel
+        MIDI channel from 1 to 16 when assigned.
+    bank
+        Tuning bank number from 0 to 127."###) };
+    (modulation_depth_range) => { api_text!(r###"Set the modulation depth range. GM2 uses units of 1/128 semitone."###, r###"Set the modulation depth range. GM2 uses units of 1/128 semitone.
+
+Keyword arguments
+
+    channel
+        MIDI channel from 1 to 16 when assigned.
+    value
+        Fourteen-bit range for the modulation depth."###) };
+    (all_sound_off) => { api_text!(r###"Build CC 120 to silence the channel immediately."###, r###"Build CC 120 to silence the channel immediately.
+
+Keyword arguments
+
+    channel
+        MIDI channel from 1 to 16 when assigned."###) };
+    (reset_all_controllers) => { api_text!(r###"Build CC 121 to restore controller defaults."###, r###"Build CC 121 to restore controller defaults.
+
+Keyword arguments
+
+    channel
+        MIDI channel from 1 to 16 when assigned."###) };
+    (local_control) => { api_text!(r###"Enable or disable the local connection between keys and sound
+generation."###, r###"Enable or disable the local connection between keys and sound
+generation.
+
+Keyword arguments
+
+    channel
+        MIDI channel from 1 to 16 when assigned.
+    enabled
+        True to connect the keyboard to its local sound generator."###) };
+    (all_notes_off) => { api_text!(r###"Request note releases on the channel. Sustain can keep voices
+sounding."###, r###"Request note releases on the channel. Sustain can keep voices
+sounding.
+
+Keyword arguments
+
+    channel
+        MIDI channel from 1 to 16 when assigned."###) };
+    (omni_off) => { api_text!(r###"Request that the receiver distinguish MIDI channels."###, r###"Request that the receiver distinguish MIDI channels.
+
+Keyword arguments
+
+    channel
+        MIDI channel from 1 to 16 when assigned."###) };
+    (omni_on) => { api_text!(r###"Request reception on all MIDI channels."###, r###"Request reception on all MIDI channels.
+
+Keyword arguments
+
+    channel
+        MIDI channel from 1 to 16 when assigned."###) };
+    (mono_mode) => { api_text!(r###"Select monophonic operation with the given channel count."###, r###"Select monophonic operation with the given channel count.
+
+Keyword arguments
+
+    channel
+        MIDI channel from 1 to 16 when assigned.
+    channels
+        Number of channels from 1 to 16, or 0 for the receiver's voice
+        count."###) };
+    (poly_mode) => { api_text!(r###"Select polyphonic operation."###, r###"Select polyphonic operation.
+
+Keyword arguments
+
+    channel
+        MIDI channel from 1 to 16 when assigned."###) };
     (Rpn) => { r###"Registered parameter selected with controllers 101 and 100."### };
     (Nrpn) => { r###"Nonregistered parameter selected with controllers 99 and 98."### };
     (Increment) => { r###"Increase the selected parameter."### };
@@ -376,23 +995,63 @@ sounding."### };
     (OmniOn) => { r###"Receive on all channels."### };
     (MonoMode) => { r###"Request monophonic operation."### };
     (PolyMode) => { r###"Request polyphonic operation."### };
+    (Controller.message) => { api_text!(r###"Build a Control Change using this controller number."###, r###"Build a Control Change using this controller number.
+
+Keyword arguments
+
+    channel
+        MIDI channel from 1 to 16 when assigned.
+    value
+        Controller or parameter value at the reported resolution."###) };
     ($owner:ident.$field:ident) => { controls_doc!($field) };
     ($field:ident) => { fields_doc!($field) };
 }
 
 macro_rules! discovery_doc {
     (discovery) => { r###"Poll for port changes on demand. Construction starts no MIDI clients."### };
-    (Poller) => { r###"Compare input and output scans with the previous generation. Configure
+    (Poller) => { api_text!(r###"Compare input and output scans with the previous generation. Configure
 the encoding, backend and history limits before polling. Scans run in
 subprocesses by default.
+
+Call poll() to scan for ports. Read snapshot() between scans to inspect
+the most recent result without contacting the backend.
 
 Rust looks for `middy-worker` on PATH. From a middy checkout, run
 `cargo install --path crates/middy --bin middy-worker` to install it.
 Use `with_subprocess_options` to set a different path, or call
-`with_subprocess(false)?` before the first poll to scan in the calling process."### };
-    (python Poller) => { r###"Compare input and output scans with the previous generation. Configure
+`with_subprocess(false)?` before the first poll to scan in the calling process."###, r###"Compare input and output scans with the previous generation. Configure
 the encoding, backend and history limits before polling. Scans run in
-subprocesses by default."### };
+subprocesses by default.
+
+>>> import middy as md
+
+>>> with md.discovery.Poller(encoding=md.Encoding.Midi1Bytes) as ports:
+...     assert ports.snapshot().generation == 0
+
+Call poll() to scan for ports. Read snapshot() between scans to inspect
+the most recent result without contacting the backend.
+
+Keyword arguments
+
+    encoding
+        Wire representation, either MIDI 1 bytes or UMP words.
+    backend
+        MIDI implementation used to communicate with the operating
+        system.
+    subprocess
+        Run native MIDI operations in a separate process.
+    subprocess_worker
+        Choose the 'python' or 'rust' worker.
+    subprocess_executable
+        Path to the worker executable, if supplied.
+    timeout
+        Maximum wait in seconds or a time expression such as '500 ms'.
+    port_limit
+        Maximum number of ports per scan.
+    detail_limit
+        Maximum number of changes retained for one scan.
+    history_limit
+        Maximum number of deltas kept in the report."###) };
     (poll) => { r###"Scan for ports and return the updated topology report. A failed scan
 preserves the last complete snapshot."### };
     (snapshot) => { r###"Return the last report without scanning the system again."### };
@@ -407,7 +1066,7 @@ preserves the last complete snapshot."### };
 }
 
 macro_rules! drivers_doc {
-    (drivers) => { r###"Adapt an input queue or output sink to middy's live workflows. Implement
+    (drivers) => { api_text!(r###"Adapt an input queue or output sink to middy's live workflows. Implement
 Receiver for incoming items, StreamReceiver when replies must match a
 source and Sender for outgoing messages.
 
@@ -453,10 +1112,9 @@ let report = tuning::query(&mut query, &mut input, &mut output, None)?;
 assert_eq!(report.status, "timed_out");
 assert_eq!(output.0.len(), 1);
 # Ok::<(), Box<dyn std::error::Error>>(())
-```"### };
-    (python drivers) => { r###"Adapt an input queue or output sink to middy's live workflows. Implement
+```"###, r###"Adapt an input queue or output sink to middy's live workflows. Implement
 Receiver for incoming items, StreamReceiver when replies must match a
-source and Sender for outgoing messages."### };
+source and Sender for outgoing messages."###) };
     ($owner:ident.$field:ident) => { drivers_doc!($field) };
     ($field:ident) => { fields_doc!($field) };
 }
@@ -464,9 +1122,8 @@ source and Sender for outgoing messages."### };
 macro_rules! events_doc {
     (events) => { r###"Associate MIDI data with its source and clock. A timestamp counts ticks
 on a particular clock. Use an explicit mapping to compare different clocks."### };
-    (Clock) => { r###"Define the length of one tick as a fraction of a second. The resolution
-describes what the clock can distinguish."### };
-    (python Clock) => { r###"Define the length of one tick as a fraction of a second. The resolution
+    (Clock) => { api_text!(r###"Define the length of one tick as a fraction of a second. The resolution
+describes what the clock can distinguish."###, r###"Define the length of one tick as a fraction of a second. The resolution
 describes what the clock can distinguish.
 
 In Python, the default tick is one nanosecond.
@@ -476,14 +1133,75 @@ In Python, the default tick is one nanosecond.
 >>> clock = md.Clock(identity="take", tick_denominator=1000)
 >>> stamp = md.Timestamp(ticks=500, clock=clock)
 >>> assert stamp.seconds.numerator == 1
->>> assert stamp.seconds.denominator == 2"### };
-    (Timestamp) => { r###"A count of ticks measured on one clock."### };
-    (PortInfo) => { r###"Description of a source that can outlive the connection."### };
+>>> assert stamp.seconds.denominator == 2
+
+Keyword arguments
+
+    identity
+        Identifier that distinguishes this clock or source from others.
+    backend
+        Backend recorded with the clock. A saved clock may name a
+        backend newer than the reader.
+    mode
+        Timestamp convention selected on the transport.
+    tick_numerator
+        Numerator of the tick duration in seconds.
+    tick_denominator
+        Denominator of the tick duration in seconds.
+    origin
+        Description of the instant represented by tick zero.
+    resolution_ticks
+        Smallest distinguishable interval in ticks, when known."###) };
+    (Timestamp) => { api_text!(r###"A count of ticks measured on one clock."###, r###"A count of ticks measured on one clock.
+
+>>> import middy as md
+
+>>> clock = md.Clock(identity='recorder', tick_denominator=1000)
+>>> stamp = md.Timestamp(ticks=750, clock=clock)
+>>> assert stamp.seconds.numerator == 3 and stamp.seconds.denominator == 4
+
+Keyword arguments
+
+    ticks
+        Number of clock ticks from the origin.
+    clock
+        Clock that defines the origin and units of the timestamps."###) };
+    (PortInfo) => { api_text!(r###"Description of a source that can outlive the connection."###, r###"Description of a source that can outlive the connection.
+
+Keyword arguments
+
+    name
+        Human-readable name supplied by the device or backend.
+    backend
+        MIDI implementation used to communicate with the operating
+        system.
+    backend_id
+        Numeric identifier assigned by the backend.
+    identity
+        Identifier that distinguishes this clock or source from others."###) };
     (PortInfo.from_port) => { r###"Copy a port description with a fresh identity for this use."### };
     (Clock.backend) => { r###"Backend recorded with the clock. A saved clock may name a backend
 newer than the reader."### };
-    (SourceSpan) => { r###"Inclusive range of packets that contributed to a decoded message."### };
-    (Rational) => { r###"An exact fraction reduced to lowest terms."### };
+    (SourceSpan) => { api_text!(r###"Inclusive range of packets that contributed to a decoded message."###, r###"Inclusive range of packets that contributed to a decoded message.
+
+Keyword arguments
+
+    first_packet
+        Sequence number of the first contributing packet.
+    last_packet
+        Sequence number of the last contributing packet.
+    first_timestamp
+        Timestamp of the first contributing input, when available.
+    last_timestamp
+        Timestamp of the last contributing input, when available."###) };
+    (Rational) => { api_text!(r###"An exact fraction reduced to lowest terms."###, r###"An exact fraction reduced to lowest terms.
+
+Keyword arguments
+
+    numerator
+        Signed numerator of the reduced fraction.
+    denominator
+        Positive denominator of the reduced fraction."###) };
     (identity) => { r###"Identifier that distinguishes this clock or source from others."### };
     (Clock.origin) => { r###"Description of the instant represented by tick zero."### };
     (mode) => { r###"Timestamp convention selected on the transport."### };
@@ -499,9 +1217,31 @@ newer than the reader."### };
 permission to round."### };
     (first_packet) => { r###"Sequence number of the first contributing packet."### };
     (last_packet) => { r###"Sequence number of the last contributing packet."### };
-    (ReceivedPacket) => { r###"Raw bytes or UMP words with their clock and optional arrival metadata."### };
-    (PacketDecoder) => { r###"Incrementally decode packets from a single stream using its wire
-encoding."### };
+    (ReceivedPacket) => { api_text!(r###"Raw bytes or UMP words with their clock and optional arrival metadata."###, r###"Raw bytes or UMP words with their clock and optional arrival metadata.
+
+Keyword arguments
+
+    timestamp_ns
+        Packet time in nanoseconds on the supplied clock, when
+        available.
+    clock
+        Clock that defines the origin and units of the timestamps.
+    packet
+        Raw MIDI bytes or a single Universal MIDI Packet.
+    sequence
+        Packet's position in admission order, if supplied."###) };
+    (PacketDecoder) => { api_text!(r###"Incrementally decode packets from a single stream using its wire
+encoding."###, r###"Incrementally decode packets from a single stream using its wire
+encoding.
+
+Keyword arguments
+
+    stream
+        Identifier linking observations from the same source.
+    encoding
+        Wire representation, either MIDI 1 bytes or UMP words.
+    sysex_limit
+        Maximum size of an assembled System Exclusive message in bytes."###) };
     (StreamDiagnostic) => { r###"Report a decoding problem or loss of input on a stream."### };
     (Observation) => { r###"An interpreted value with the source range that produced it."### };
     (packet) => { r###"Raw MIDI bytes or a single Universal MIDI Packet."### };
@@ -513,11 +1253,38 @@ encoding."### };
     (pending) => { r###"Whether decoding still needs more input to complete a message."### };
     (finish) => { r###"Return any final items and report partial messages."### };
     (value) => { r###"Interpreted result produced by the observer."### };
-    (with_gap) => { r###"Yield each untimestamped item followed by a delay, including the last."### };
-    (Cancellation) => { r###"Share a cancellation request between a caller and a running operation."### };
+    (with_gap) => { api_text!(r###"Yield each untimestamped item followed by a delay, including the last."###, r###"Yield each untimestamped item followed by a delay, including the last.
+
+>>> import middy as md
+
+>>> messages = [md.Start(), md.Stop()]
+>>> sequence = list(md.events.with_gap(messages, '10 ms'))
+>>> assert len(sequence) == 4 and isinstance(sequence[-1], md.Rest)"###) };
+    (Cancellation) => { api_text!(r###"Share a cancellation request between a caller and a running operation."###, r###"Share a cancellation request between a caller and a running operation.
+
+>>> import middy as md
+
+>>> cancel = md.Cancellation()
+>>> cancel.cancel()
+>>> with md.testing.Output() as output:
+...     report = output.send(md.NoteOnOff(1, 'C4'), cancel=cancel)
+...     assert report.cancelled and report.sent_events == 0"###) };
     (wait_for) => { r###"Return true if the wait finishes without cancellation. Return false if
 already cancelled or cancelled during the wait."### };
-    (ClockMapping) => { r###"Convert source time to target time by scaling it and adding an offset."### };
+    (ClockMapping) => { api_text!(r###"Convert source time to target time by scaling it and adding an offset."###, r###"Convert source time to target time by scaling it and adding an offset.
+
+Keyword arguments
+
+    source
+        Clock whose timestamps are being converted.
+    target
+        Clock used for the result.
+    rate
+        Factor applied to elapsed source time.
+    offset
+        Time added after scaling the source time.
+    uncertainty
+        Estimated uncertainty of the clock conversion, when known."###) };
     (source) => { r###"Clock whose timestamps are being converted."### };
     (target) => { r###"Clock used for the result."### };
     (rate) => { r###"Factor applied to elapsed source time."### };
@@ -525,8 +1292,34 @@ already cancelled or cancelled during the wait."### };
     (uncertainty) => { r###"Estimated uncertainty of the clock conversion, when known."### };
     (map_time) => { r###"Convert a source timestamp to exact seconds on the target clock."### };
     (PlannedEvent) => { r###"Delay and rounding error for one scheduled event."### };
-    (PlaybackPlan) => { r###"Calculate event deadlines relative to an origin using explicit clock
-mappings."### };
+    (PlaybackPlan) => { api_text!(r###"Calculate event deadlines relative to an origin using explicit clock
+mappings.
+
+Choose the first timestamp as the origin to start immediately, or
+an earlier timestamp to keep an initial delay. Supply a ClockMapping
+for events measured on another clock."###, r###"Calculate event deadlines relative to an origin using explicit clock
+mappings.
+
+Choose the first timestamp as the origin to start immediately, or
+an earlier timestamp to keep an initial delay. Supply a ClockMapping
+for events measured on another clock.
+
+>>> import middy as md
+
+>>> clock = md.Clock(identity='take', tick_denominator=1000)
+>>> plan = md.events.PlaybackPlan(origin=md.Timestamp(ticks=100, clock=clock))
+>>> attack = md.NoteOn('C4').replace(timestamp=md.Timestamp(ticks=350, clock=clock))
+>>> assert plan.deadline(attack).delay_ns == 250_000_000
+
+Keyword arguments
+
+    origin
+        Timestamp used as the zero point for relative times.
+    mappings
+        Clock mappings that convert incoming timestamps to the origin
+        clock.
+    allow_rounding
+        Permit rounding a deadline to the nearest whole nanosecond."###) };
     (deadline) => { r###"Resolve the timestamp of a message into a delay from the plan origin."### };
     (delay_ns) => { r###"Scheduled offset from the playback origin in nanoseconds."### };
     (rounding_error_ns) => { r###"Exact rounding error from using a whole number of nanoseconds."### };
@@ -583,6 +1376,22 @@ should continue."### };
     (trigger) => { r###"Original failure that led to cleanup, if any."### };
     (report) => { r###"Progress recorded before the failure."### };
     (play) => { r###"Schedule events on the supplied clock and return delivery progress."### };
+    (Rational.round) => { api_text!(r###"Return an integer and the rounding error. Fractional input requires
+permission to round."###, r###"Return an integer and the rounding error. Fractional input requires
+permission to round.
+
+Keyword arguments
+
+    allow_rounding
+        Permit rounding when the exact result falls between integers."###) };
+    (PacketDecoder.loss) => { api_text!(r###"Record missing packets and return a diagnostic for the gap."###, r###"Record missing packets and return a diagnostic for the gap.
+
+Keyword arguments
+
+    lost
+        Number of missing items reported by the source.
+    reason
+        Explanation of the reported outcome."###) };
     ($owner:ident.$field:ident) => { events_doc!($field) };
     ($field:ident) => { fields_doc!($field) };
 }
@@ -593,28 +1402,112 @@ filenames. SYX output keeps SysEx messages, discards timing and other
 traffic and rejects recorded gaps and discontinuities.
 Use .mid or .midi for Standard MIDI Files, .clip or .midi2 for clips,
 .syx for SysEx and .middy for archives."### };
-    (Reader) => { r###"Choose ordinary, merged or timed iteration before reading.
+    (Reader) => { api_text!(r###"Choose ordinary, merged or timed iteration before reading.
 
 In Rust, calling `merged` or `timed` consumes the reader and returns the
-selected iterator."### };
-    (python Reader) => { r###"Choose ordinary, merged or timed iteration before reading.
+selected iterator."###, r###"Choose ordinary, merged or timed iteration before reading.
 
 In Python, all views share one cursor. Closing the reader invalidates its
-views and leaves borrowed streams open."### };
-    (Writer) => { r###"Write records incrementally. Overwriting an existing path replaces it
+views and leaves borrowed streams open.
+
+Keyword arguments
+
+    payload_limit
+        Maximum size of one payload in bytes.
+    descriptor_limit
+        Maximum number of retained stream and clock descriptors.
+    preserve_unknown
+        Whether to keep unknown records as opaque data."###) };
+    (Writer) => { api_text!(r###"Write records incrementally. Overwriting an existing path replaces it
 immediately. Use the module's write function to defer replacement until
 the whole file has been written successfully.
-Call finish to validate completion and report final write errors."### };
-    (write) => { r###"Write records to a path. Overwrite replaces it after successful
-completion. A SYX backup needs at least one SysEx message."### };
+Call finish to validate completion and report final write errors."###, r###"Write records incrementally. Overwriting an existing path replaces it
+immediately. Use the module's write function to defer replacement until
+the whole file has been written successfully.
+Call finish to validate completion and report final write errors.
+
+>>> import middy as md
+
+>>> title = md.archive.Metadata(key='title', data=b'Sound check')
+>>> with md.Writer('check.middy') as writer:
+...     writer.write(title)
+
+Keyword arguments
+
+    format
+        File extension without the dot. Required for streams, inferred
+        from a path.
+    overwrite
+        Whether to permit replacing an existing destination.
+    payload_limit
+        Maximum size of one payload in bytes.
+    descriptor_limit
+        Maximum number of retained stream and clock descriptors."###) };
+    (write) => { api_text!(r###"Write records to a path. Overwrite replaces it after successful
+completion. A SYX backup needs at least one SysEx message.
+
+Choose the format with the filename extension. Use .mid for a Standard
+MIDI File, .clip for a MIDI Clip, .syx for System Exclusive messages or
+.middy for an archive.
+
+An existing destination is protected unless you enable overwrite.
+Use Writer to append records one at a time as they arrive."###, r###"Write records to a path. Overwrite replaces it after successful
+completion. A SYX backup needs at least one SysEx message.
+
+Choose the format with the filename extension. Use .mid for a Standard
+MIDI File, .clip for a MIDI Clip, .syx for System Exclusive messages or
+.middy for an archive.
+
+>>> import middy as md
+
+>>> request = md.SysEx(bytes.fromhex('7E 7F 06 01'))
+>>> md.write([request], 'request.syx')
+>>> with md.Reader('request.syx') as reader:
+...     md.write(reader, 'copy.syx')
+
+An existing destination is protected unless you enable overwrite.
+Use Writer to append records one at a time as they arrive.
+
+Keyword arguments
+
+    overwrite
+        Whether to permit replacing an existing destination.
+    payload_limit
+        Maximum size of one payload in bytes.
+    descriptor_limit
+        Maximum number of retained stream and clock descriptors."###) };
     (Writer.write) => { r###"Append one record in the selected output format."### };
-    (Writer.finish) => { r###"Finalize the file and record completion status where supported."### };
+    (Writer.finish) => { api_text!(r###"Finalize the file and record completion status where supported."###, r###"Finalize the file and record completion status where supported.
+
+Keyword arguments
+
+    complete
+        Whether processing reached a successful end.
+    reason
+        Explanation of the reported outcome."###) };
     (MergedEvents) => { r###"A single chronological view of Standard MIDI File tracks."### };
     (TimedMessages) => { r###"Messages and diagnostics with timing resolved against a common clock."### };
     (merged) => { r###"Select stable tick and track order before reading. Merging needs a
-seekable source and buffers one event per track."### };
-    (timed) => { r###"Resolve file timing without waiting in real time. SMF merging requires
-seeking. Clip configuration is included only on request."### };
+seekable source and buffers one event per track.
+
+Use merged() to edit events at their original ticks. Use timed() for
+playback. Both consume the reader, so choose the view before iteration."### };
+    (timed) => { api_text!(r###"Resolve file timing without waiting in real time. SMF merging requires
+seeking. Clip configuration is included only on request."###, r###"Resolve file timing without waiting in real time. SMF merging requires
+seeking. Clip configuration is included only on request.
+
+>>> import middy as md
+
+>>> header = md.smf.Header(format=0, tracks=1, division=480)
+>>> events = [
+...     md.smf.Event(track=0, tick=0, record=md.NoteOn('C4', channel=1)),
+...     md.smf.Event(track=0, tick=480, record=md.NoteOff('C4', channel=1)),
+...     md.smf.Event(track=0, tick=480, record=md.smf.Meta(kind=47, data=b'')),
+... ]
+>>> md.write([header, *events], 'song.mid')
+>>> with md.Reader('song.mid') as reader, md.testing.Output() as output:
+...     report = output.send(reader.timed(stream='song'))
+...     assert report.sent_events == 2"###) };
     (header) => { r###"Standard MIDI File header when the source has one."### };
     (DEFAULT_PAYLOAD_LIMIT) => { r###"Default maximum payload size in bytes."### };
     (Archive) => { r###"A middy archive record."### };
@@ -627,6 +1520,55 @@ MIDI numbers 0 through 127."### };
     (finish_with_status) => { r###"Finalize a recovered prefix with a completion flag and the reader's
 terminal error."### };
     (write_to) => { r###"Write a record to the supplied writer."### };
+    (Reader.merged) => { api_text!(r###"Select stable tick and track order before reading. Merging needs a
+seekable source and buffers one event per track.
+
+Use merged() to edit events at their original ticks. Use timed() for
+playback. Both consume the reader, so choose the view before iteration."###, r###"Select stable tick and track order before reading. Merging needs a
+seekable source and buffers one event per track.
+
+Use merged() to edit events at their original ticks. Use timed() for
+playback. Both consume the reader, so choose the view before iteration.
+
+Keyword arguments
+
+    sequence
+        Select a sequence by its zero-based track number in a format 2
+        MIDI file.
+    track_limit
+        Maximum number of tracks to merge.
+    buffer_limit
+        Maximum memory for merging, in bytes or as a size expression."###) };
+    (Reader.timed) => { api_text!(r###"Resolve file timing without waiting in real time. SMF merging requires
+seeking. Clip configuration is included only on request."###, r###"Resolve file timing without waiting in real time. SMF merging requires
+seeking. Clip configuration is included only on request.
+
+>>> import middy as md
+
+>>> header = md.smf.Header(format=0, tracks=1, division=480)
+>>> events = [
+...     md.smf.Event(track=0, tick=0, record=md.NoteOn('C4', channel=1)),
+...     md.smf.Event(track=0, tick=480, record=md.NoteOff('C4', channel=1)),
+...     md.smf.Event(track=0, tick=480, record=md.smf.Meta(kind=47, data=b'')),
+... ]
+>>> md.write([header, *events], 'song.mid')
+>>> with md.Reader('song.mid') as reader, md.testing.Output() as output:
+...     report = output.send(reader.timed(stream='song'))
+...     assert report.sent_events == 2
+
+Keyword arguments
+
+    stream
+        Identifier linking observations from the same source.
+    sequence
+        Select a sequence by its zero-based track number in a format 2
+        MIDI file.
+    track_limit
+        Maximum number of tracks to merge.
+    buffer_limit
+        Maximum memory for merging, in bytes or as a size expression.
+    include_configuration
+        Include configuration messages that precede the clip sequence."###) };
     ($owner:ident.$field:ident) => { files_doc!($field) };
     ($field:ident) => { fields_doc!($field) };
 }
@@ -637,26 +1579,129 @@ Program numbers run from 1 to 128, as in ProgramChange. The corresponding
 wire values run from 0 to 127.
 Opening a port never selects a mode or bank. GM1 programs have no
 standardized bank address."### };
-    (GmMode) => { r###"Request GM1, GM2 or deactivation of General MIDI mode."### };
+    (GmMode) => { api_text!(r###"Request GM1, GM2 or deactivation of General MIDI mode."###, r###"Request GM1, GM2 or deactivation of General MIDI mode.
+
+Keyword arguments
+
+    device_id
+        Universal SysEx device address. Value 127 addresses all devices."###) };
     (Program) => { r###"Melodic patch with its instrument family and bank selection."### };
     (DrumKit) => { r###"Drum kit identified by bank and program."### };
     (Percussion) => { r###"Percussion instrument assigned to a MIDI note."### };
-    (programs) => { r###"List the melodic programs defined for the selected GM version."### };
-    (program) => { r###"Look up a melodic program, optionally selecting a bank variation."### };
+    (programs) => { api_text!(r###"List the melodic programs defined for the selected GM version."###, r###"List the melodic programs defined for the selected GM version.
+
+Keyword arguments
+
+    version
+        General MIDI level, either 1 or 2."###) };
+    (program) => { api_text!(r###"Look up a melodic program, optionally selecting a bank variation."###, r###"Look up a melodic program, optionally selecting a bank variation.
+
+>>> import middy as md
+
+>>> piano = md.gm.program(program=1)
+>>> change = md.ProgramChange(piano.program, channel=1)
+>>> assert md.midi1.encode(change) == bytes.fromhex('C0 00')
+
+Keyword arguments
+
+    program
+        Program number from 1 to 128.
+    bank_lsb
+        Least significant seven bits of the bank selection."###) };
     (Program.program) => { r###"Program Change number for this patch."### };
     (DrumKit.program) => { r###"Program Change number for this kit."### };
     (find_programs) => { r###"Search the melodic program names."### };
     (drum_kits) => { r###"List the available GM drum kits."### };
     (find_drum_kits) => { r###"Search the drum kit names."### };
-    (percussion) => { r###"Look up the percussion sound assigned to a note."### };
-    (decode) => { r###"Recognize a General MIDI System Exclusive message."### };
-    (ControllerDestination) => { r###"Assign a controller source to sound parameters."### };
-    (KeyBasedControl) => { r###"Apply control values to one key on a channel."### };
-    (GlobalParameterControl) => { r###"Address global effects through a slot path. IDs use big-endian base
+    (percussion) => { api_text!(r###"Look up the percussion sound assigned to a note."###, r###"Look up the percussion sound assigned to a note.
+
+>>> import middy as md
+
+>>> kick = md.gm.percussion(note='C2')
+>>> assert kick.note == md.notes.C2
+
+Keyword arguments
+
+    note
+        Pitch addressed by the message, with middle C at MIDI number 60.
+    program
+        Program number from 1 to 128."###) };
+    (decode) => { api_text!(r###"Recognize a General MIDI System Exclusive message."###, r###"Recognize a General MIDI System Exclusive message.
+
+Keyword arguments
+
+    max_entries
+        Maximum number of entries for this message layout."###) };
+    (ControllerDestination) => { api_text!(r###"Assign a controller source to sound parameters."###, r###"Assign a controller source to sound parameters.
+
+Keyword arguments
+
+    device_id
+        Universal SysEx device address. Value 127 addresses all devices.
+    channel
+        MIDI channel from 1 to 16 when assigned.
+    source
+        Controller source selected for assignment.
+    controller
+        MIDI controller number.
+    entries
+        Parameter and value pairs in message order.
+    max_entries
+        Maximum number of entries for this message layout."###) };
+    (KeyBasedControl) => { api_text!(r###"Apply control values to one key on a channel."###, r###"Apply control values to one key on a channel.
+
+Keyword arguments
+
+    device_id
+        Universal SysEx device address. Value 127 addresses all devices.
+    channel
+        MIDI channel from 1 to 16 when assigned.
+    note
+        Pitch addressed by the message, with middle C at MIDI number 60.
+    entries
+        Parameter and value pairs in message order.
+    max_entries
+        Maximum number of entries for this message layout."###) };
+    (GlobalParameterControl) => { api_text!(r###"Address global effects through a slot path. IDs use big-endian base
 128 and values use little-endian base 128. Byte tuples preserve all
-protocol widths."### };
-    (reverb_parameter) => { r###"Construct a reverb command for GM2 effect slot 257."### };
-    (chorus_parameter) => { r###"Construct a chorus command for GM2 effect slot 258."### };
+protocol widths."###, r###"Address global effects through a slot path. IDs use big-endian base
+128 and values use little-endian base 128. Byte tuples preserve all
+protocol widths.
+
+Keyword arguments
+
+    device_id
+        Universal SysEx device address. Value 127 addresses all devices.
+    slot_path
+        Ordered effect slot identifiers.
+    parameter_width
+        Number of data bytes in each parameter identifier.
+    value_width
+        Number of data bytes in each parameter value.
+    entries
+        Parameter and value pairs in message order.
+    max_entries
+        Maximum number of entries for this message layout."###) };
+    (reverb_parameter) => { api_text!(r###"Construct a reverb command for GM2 effect slot 257."###, r###"Construct a reverb command for GM2 effect slot 257.
+
+Keyword arguments
+
+    device_id
+        Universal SysEx device address. Value 127 addresses all devices.
+    parameter
+        Parameter number within the selected family.
+    value
+        Effect parameter value."###) };
+    (chorus_parameter) => { api_text!(r###"Construct a chorus command for GM2 effect slot 258."###, r###"Construct a chorus command for GM2 effect slot 258.
+
+Keyword arguments
+
+    device_id
+        Universal SysEx device address. Value 127 addresses all devices.
+    parameter
+        Parameter number within the selected family.
+    value
+        Effect parameter value."###) };
     (name) => { r###"General MIDI instrument or kit name."### };
     (family) => { r###"Instrument family for this patch."### };
     (mode) => { r###"Requested General MIDI mode."### };
@@ -685,18 +1730,74 @@ macro_rules! inspection_doc {
     (inspection) => { r###"Inspect recorded or live MIDI traffic. If reading fails, counts cover
 the verified prefix. Check completion before comparing totals.
 Completion alone says nothing about lost traffic or whether replay is safe."### };
-    (run) => { r###"Run a fresh monitor without closing its input. Use a single connected
+    (run) => { api_text!(r###"Run a fresh monitor without closing its input. Use a single connected
 input. The optional callback receives typed entries including loss
 notifications. Callbacks must not reenter the monitor.
 
 Known loss resets interpretation and monitoring continues. Terminal
-failures raise an error. Take a snapshot to inspect progress afterward."### };
-    (Monitor) => { r###"Filter incoming traffic and optionally retain interpretations and
-timing metrics."### };
+failures raise an error. Take a snapshot to inspect progress afterward."###, r###"Run a fresh monitor without closing its input. Use a single connected
+input. The optional callback receives typed entries including loss
+notifications. Callbacks must not reenter the monitor.
+
+Known loss resets interpretation and monitoring continues. Terminal
+failures raise an error. Take a snapshot to inspect progress afterward.
+
+Keyword arguments
+
+    callback
+        Function called for each monitor entry. Keep it short and do not
+        reenter the monitor.
+    duration
+        How long to run, in seconds or as a time expression. Omit to run
+        until stopped.
+    cancel
+        Pass a Cancellation object. Call its cancel() method to stop the
+        operation.
+    metrics
+        Collect additional timing and resource measurements.
+
+Returns
+
+    A MonitorReport. Compare the number of messages that passed the
+    filters with any loss reported by the input.
+
+See also
+
+    Monitor.feed, Monitor.snapshot, inspect_file"###) };
+    (Monitor) => { api_text!(r###"Filter incoming traffic and optionally retain interpretations and
+timing metrics."###, r###"Filter incoming traffic and optionally retain interpretations and
+timing metrics.
+
+Keyword arguments
+
+    stream
+        Identifier linking observations from the same source.
+    clock
+        Clock that defines the origin and units of the timestamps.
+    encoding
+        Wire representation, either MIDI 1 bytes or UMP words.
+    types
+        Message kinds to include in monitoring.
+    channel
+        MIDI channel from 1 to 16 when assigned.
+    group
+        UMP group from 1 to 16 when present. Ungrouped MIDI has no
+        group.
+    detail_limit
+        Maximum number of detailed entries to retain."###) };
     (MonitorEntry) => { r###"One message, diagnostic or transport loss update. The monitor keeps no
 payload history."### };
     (MonitorReport) => { r###"Inspection results with filter counts, loss and delivery measurements."### };
-    (Observer) => { r###"Accumulate an inspection report from caller-supplied input."### };
+    (Observer) => { api_text!(r###"Accumulate an inspection report from caller-supplied input."###, r###"Accumulate an inspection report from caller-supplied input.
+
+Keyword arguments
+
+    stream
+        Identifier linking observations from the same source.
+    clock
+        Clock that defines the origin and units of the timestamps.
+    detail_limit
+        Maximum number of detailed entries to retain."###) };
     (Monitor.feed) => { r###"Process one item and return an entry when it passes the monitor
 filters."### };
     (Observer.feed) => { r###"Add one message or diagnostic to the inspection totals."### };
@@ -716,8 +1817,30 @@ potentially overlapping sequence gaps."### };
     (transport_drops) => { r###"Packet losses reported by the transport."### };
     (interrupted) => { r###"Whether monitoring was interrupted before normal completion."### };
     (delivery) => { r###"Interarrival measurements when metrics are enabled."### };
-    (inspect_file) => { r###"Read a file and summarize its records, message types, timing and
-losses."### };
+    (inspect_file) => { api_text!(r###"Read a file and summarize its records, message types, timing and
+losses.
+
+Read the completion flag and any failure before relying on the counts."###, r###"Read a file and summarize its records, message types, timing and
+losses.
+
+>>> import middy as md
+
+>>> md.write([md.SysEx(bytes([125, 1]))], 'patch.syx')
+>>> report = md.inspection.inspect_file('patch.syx', format='syx')
+>>> assert report.complete and report.records == 1
+
+Read the completion flag and any failure before relying on the counts.
+
+Keyword arguments
+
+    format
+        Choose 'archive', 'smf', 'syx' or 'clip' to match the input.
+    payload_limit
+        Maximum size of one payload in bytes.
+    preserve_unknown
+        Whether to keep unknown records as opaque data.
+    detail_limit
+        Maximum number of detailed entries to retain."###) };
     (Report) => { r###"Counts and bounded timing details for the observed input."### };
     (TimingSegment) => { r###"Timing statistics for one continuous portion of a source's history."### };
     (TimingDiagnostic) => { r###"Timing problem associated with a source and record position."### };
@@ -749,8 +1872,39 @@ losses."### };
     (record) => { r###"Record position where the problem was detected, when available."### };
     (Difference.record) => { r###"Zero-based record position. An absent position identifies the SMF
 header."### };
-    (compare_files) => { r###"Compare records from two sources and retain a bounded set of
-differences."### };
+    (compare_files) => { api_text!(r###"Compare records from two sources and retain a bounded set of
+differences."###, r###"Compare records from two sources and retain a bounded set of
+differences.
+
+>>> import middy as md
+
+>>> patch = md.SysEx(bytes([125, 1]))
+>>> md.write([patch], 'original.syx')
+>>> md.write([patch], 'copy.syx')
+>>> comparison = md.inspection.compare_files(
+...     'original.syx', 'copy.syx', format='syx'
+... )
+>>> assert comparison.equal
+
+Keyword arguments
+
+    format
+        Choose 'archive', 'smf', 'syx' or 'clip' to match the input.
+    source_map
+        Match stream identifiers in the left archive to identifiers in
+        the right archive.
+    clock_map
+        Correspondence between clock identities in the two sources.
+    ignore_timestamps
+        Exclude timestamp differences from the comparison.
+    tick_tolerance
+        Maximum permitted difference in tick positions.
+    payload_limit
+        Maximum size of one payload in bytes.
+    detail_limit
+        Maximum number of detailed entries to retain.
+    preserve_unknown
+        Whether to keep unknown records as opaque data."###) };
     (ComparisonReport) => { r###"Comparison outcome with separate completion and failure details for
 each file."### };
     (Difference) => { r###"Location and explanation of one mismatch."### };
@@ -779,12 +1933,21 @@ options."### };
     (Observer.new) => { r###"Begin accumulating observations with the specified limits."### };
     (types) => { r###"Message kinds to include in monitoring."### };
     (LossCounter) => { r###"Change in cumulative transport loss."### };
+    (Observer.channel_states) => { api_text!(r###"Read note observations for one source, group and channel."###, r###"Read note observations for one source, group and channel.
+
+Keyword arguments
+
+    channel
+        MIDI channel from 1 to 16 when assigned.
+    group
+        UMP group from 1 to 16 when present. Ungrouped MIDI has no
+        group."###) };
     ($owner:ident.$field:ident) => { inspection_doc!($field) };
     ($field:ident) => { fields_doc!($field) };
 }
 
 macro_rules! messages_doc {
-    (messages) => { r###"Build immutable MIDI messages and timed sequences. Channel numbers run
+    (messages) => { api_text!(r###"Build immutable MIDI messages and timed sequences. Channel numbers run
 from 1 through 16. An output can supply a missing channel. A message's
 timestamp, port, stream and packet span describe its origin and do not
 affect its wire encoding, equality or hashing. Transposition and builders
@@ -797,16 +1960,14 @@ let note = NoteOn::new(60)?.with_velocity(70)?.with_channel(2)?
     .with_stream("keyboard")?;
 println!("{:?}", note.transpose(12)?.encode()?);
 # Ok::<(), ValueError>(())
-```"### };
-    (python messages) => { r###"Build immutable MIDI messages and timed sequences. Channel numbers run
+```"###, r###"Build immutable MIDI messages and timed sequences. Channel numbers run
 from 1 through 16. An output can supply a missing channel. A message's
 timestamp, port, stream and packet span describe its origin and do not
 affect its wire encoding, equality or hashing. Transposition and builders
-preserve that information. Assign a channel before encoding directly."### };
-    (NoteOnOff) => { r###"Play one note for a duration. Numeric durations and start offsets in
+preserve that information. Assign a channel before encoding directly."###) };
+    (NoteOnOff) => { api_text!(r###"Play one note for a duration. Numeric durations and start offsets in
 Python are always seconds. Beat durations use the output tempo.
-Live input delivers separate attacks and releases."### };
-    (python NoteOnOff) => { r###"Play one note for a duration. Numeric durations and start offsets in
+Live input delivers separate attacks and releases."###, r###"Play one note for a duration. Numeric durations and start offsets in
 Python are always seconds. Beat durations use the output tempo.
 Live input delivers separate attacks and releases.
 
@@ -814,54 +1975,378 @@ Live input delivers separate attacks and releases.
 
 >>> note = md.NoteOnOff(0.5, "Db4")
 >>> beat = md.NoteOnOff("1 beat", md.notes.Cs4)
->>> assert note.note == beat.note"### };
-    (Chord) => { r###"Play notes relative to a common start. Each note keeps its own offset
-and duration."### };
-    (Rest) => { r###"Advance playback by a duration without sending a message."### };
-    (Message) => { r###"Common interface for MIDI messages. Construct a concrete message such as
+>>> assert note.note == beat.note
+
+Keyword arguments
+
+    velocity
+        Attack velocity from 0 to 127. Defaults to 90.
+    channel
+        MIDI channel from 1 to 16 when assigned.
+    start
+        Delay before the note sounds, in seconds or explicit beats."###) };
+    (Chord) => { api_text!(r###"Play notes relative to a common start. Each note keeps its own offset
+and duration."###, r###"Play notes relative to a common start. Each note keeps its own offset
+and duration.
+
+>>> import middy as md
+
+>>> chord = md.Chord(
+...     md.NoteOnOff(0.5, 'C4'),
+...     md.NoteOnOff(0.5, 'E4'),
+...     md.NoteOnOff(0.5, 'G4'),
+... )
+>>> assert len(chord.notes) == 3"###) };
+    (Rest) => { api_text!(r###"Advance playback by a duration without sending a message."###, r###"Advance playback by a duration without sending a message.
+
+>>> import middy as md
+
+>>> with md.testing.Output(bpm=120) as output:
+...     output.send(md.Rest('1 beat'))
+...     assert output.clock.now_ns == 500_000_000"###) };
+    (Message) => { api_text!(r###"Common interface for MIDI messages. Construct a concrete message such as
 NoteOn. Messages compare by their musical content, ignoring provenance.
 
-In Rust, use the message's `with_*` methods to change individual fields."### };
-    (python Message) => { r###"Common interface for MIDI messages. Construct a concrete message such as
+In Rust, use the message's `with_*` methods to change individual fields."###, r###"Common interface for MIDI messages. Construct a concrete message such as
 NoteOn. Messages compare by their musical content, ignoring provenance.
 
-In Python, call replace on a concrete message to copy it with changed fields."### };
-    (NoteOn) => { r###"Start a note with an attack velocity. MIDI 1 receivers interpret
-velocity zero as a release."### };
-    (NoteOff) => { r###"Release a note on its original channel, optionally specifying release
-velocity."### };
-    (PolyPressure) => { r###"Change aftertouch for one note on a channel."### };
-    (ControlChange) => { r###"Set a numbered controller on one channel."### };
-    (ProgramChange) => { r###"Select a program, optionally specifying the bank."### };
-    (ChannelPressure) => { r###"Set aftertouch for the whole channel."### };
-    (PitchBend) => { r###"Move pitch relative to the channel's current tuning. The receiver sets
-the bend range."### };
-    (ParameterSet) => { r###"Select a registered or nonregistered parameter and set its value."### };
-    (ParameterStep) => { r###"Select a parameter and request an increment or decrement."### };
+In Python, call replace on a concrete message to copy it with changed fields."###) };
+    (NoteOn) => { api_text!(r###"Start a note with an attack velocity. MIDI 1 receivers interpret
+velocity zero as a release.
+
+Use a matching NoteOff to release the note. For a fixed duration,
+use NoteOnOff instead."###, r###"Start a note with an attack velocity. MIDI 1 receivers interpret
+velocity zero as a release.
+
+Use a matching NoteOff to release the note. For a fixed duration,
+use NoteOnOff instead.
+
+>>> import middy as md
+
+>>> attack = md.NoteOn("Db4", velocity=80, channel=2)
+>>> release = md.NoteOff(attack.note, channel=attack.channel)
+>>> assert attack.note == md.notes.Cs4
+
+Keyword arguments
+
+    velocity
+        Attack velocity from 0 to 127 for MIDI 1 or 0 to 65535 for MIDI
+        2. Defaults to 90 or its scaled equivalent.
+    channel
+        MIDI channel from 1 to 16 when assigned.
+    version
+        MIDI protocol version, either 1 or 2.
+    group
+        UMP group from 1 to 16 when present. Ungrouped MIDI has no
+        group.
+    attribute_type
+        MIDI 2 note attribute code from 0 to 3. Zero means no attribute.
+    attribute_data
+        Sixteen-bit MIDI 2 value. Must be zero when attribute_type is
+        zero."###) };
+    (NoteOff) => { api_text!(r###"Release a note on its original channel, optionally specifying release
+velocity."###, r###"Release a note on its original channel, optionally specifying release
+velocity.
+
+Keyword arguments
+
+    velocity
+        Release velocity from 0 to 127 for MIDI 1 or 0 to 65535 for MIDI
+        2. Defaults to zero.
+    channel
+        MIDI channel from 1 to 16 when assigned.
+    version
+        MIDI protocol version, either 1 or 2.
+    group
+        UMP group from 1 to 16 when present. Ungrouped MIDI has no
+        group.
+    attribute_type
+        MIDI 2 note attribute code from 0 to 3. Zero means no attribute.
+    attribute_data
+        Sixteen-bit MIDI 2 value. Must be zero when attribute_type is
+        zero."###) };
+    (PolyPressure) => { api_text!(r###"Change aftertouch for one note on a channel."###, r###"Change aftertouch for one note on a channel.
+
+Keyword arguments
+
+    pressure
+        Aftertouch value in the message's native resolution.
+    channel
+        MIDI channel from 1 to 16 when assigned.
+    version
+        MIDI protocol version, either 1 or 2.
+    group
+        UMP group from 1 to 16 when present. Ungrouped MIDI has no
+        group."###) };
+    (ControlChange) => { api_text!(r###"Set a numbered controller on one channel."###, r###"Set a numbered controller on one channel.
+
+>>> import middy as md
+
+>>> sustain = md.ControlChange(64, 127, channel=1)
+>>> release = sustain.replace(value=0)
+>>> assert sustain.value == 127 and release.value == 0
+
+Keyword arguments
+
+    channel
+        MIDI channel from 1 to 16 when assigned.
+    version
+        MIDI protocol version, either 1 or 2.
+    group
+        UMP group from 1 to 16 when present. Ungrouped MIDI has no
+        group.
+    resolution
+        Value width in bits. Use 7 or 14 for MIDI 1 and 32 for MIDI 2."###) };
+    (ProgramChange) => { api_text!(r###"Select a program, optionally specifying the bank.
+
+Programs run from 1 to 128. To select a bank, supply both bank
+bytes. Send this message before the first note that needs the new sound."###, r###"Select a program, optionally specifying the bank.
+
+Programs run from 1 to 128. To select a bank, supply both bank
+bytes. Send this message before the first note that needs the new sound.
+
+Keyword arguments
+
+    channel
+        MIDI channel from 1 to 16 when assigned.
+    version
+        MIDI protocol version, either 1 or 2.
+    group
+        UMP group from 1 to 16 when present. Ungrouped MIDI has no
+        group.
+    bank_msb
+        Most significant seven bits of the bank selection.
+    bank_lsb
+        Least significant seven bits of the bank selection."###) };
+    (ChannelPressure) => { api_text!(r###"Set aftertouch for the whole channel."###, r###"Set aftertouch for the whole channel.
+
+Keyword arguments
+
+    pressure
+        Aftertouch value in the message's native resolution.
+    channel
+        MIDI channel from 1 to 16 when assigned.
+    version
+        MIDI protocol version, either 1 or 2.
+    group
+        UMP group from 1 to 16 when present. Ungrouped MIDI has no
+        group."###) };
+    (PitchBend) => { api_text!(r###"Move pitch relative to the channel's current tuning. The receiver sets
+the bend range."###, r###"Move pitch relative to the channel's current tuning. The receiver sets
+the bend range.
+
+Keyword arguments
+
+    value
+        Signed bend centered at zero. MIDI 1 spans −8192 to 8191. MIDI 2
+        uses a signed 32-bit value.
+    channel
+        MIDI channel from 1 to 16 when assigned.
+    version
+        MIDI protocol version, either 1 or 2.
+    group
+        UMP group from 1 to 16 when present. Ungrouped MIDI has no
+        group."###) };
+    (ParameterSet) => { api_text!(r###"Select a registered or nonregistered parameter and set its value."###, r###"Select a registered or nonregistered parameter and set its value.
+
+Keyword arguments
+
+    resolution
+        Number of bits used to represent the value.
+    channel
+        MIDI channel from 1 to 16 when assigned.
+    family
+        Namespace in which to interpret the parameter or controller.
+    group
+        UMP group from 1 to 16 when present. Ungrouped MIDI has no
+        group."###) };
+    (ParameterStep) => { api_text!(r###"Select a parameter and request an increment or decrement."###, r###"Select a parameter and request an increment or decrement.
+
+Keyword arguments
+
+    direction
+        Whether to increment or decrement the selected parameter.
+    channel
+        MIDI channel from 1 to 16 when assigned.
+    family
+        Namespace in which to interpret the parameter or controller.
+    group
+        UMP group from 1 to 16 when present. Ungrouped MIDI has no
+        group."###) };
     (ControllerFamily) => { r###"Choose the registered or assignable MIDI 2 controller namespace."### };
-    (PerNoteController) => { r###"Set a MIDI 2 controller for one note."### };
-    (PerNoteManagement) => { r###"Detach or reset MIDI 2 per-note controllers."### };
-    (ParameterController) => { r###"Set a MIDI 2 registered or assignable controller to an absolute value."### };
-    (RelativeParameterController) => { r###"Apply a signed change to a MIDI 2 controller."### };
-    (PerNotePitchBend) => { r###"Bend one MIDI 2 note independently of other notes on its channel."### };
-    (SysEx) => { r###"Seven-bit System Exclusive data without the F0 and F7 framing bytes."### };
-    (QuarterFrame) => { r###"Carry one of eight pieces of a MIDI Time Code position."### };
-    (SongPosition) => { r###"Set the playback position in units of six MIDI clocks."### };
-    (SongSelect) => { r###"Select a song by its seven-bit number."### };
-    (TuneRequest) => { r###"Ask the receiving instrument to tune its oscillators."### };
-    (TimingClock) => { r###"Advance the MIDI clock by one twenty-fourth of a quarter note."### };
-    (Start) => { r###"Start playback from the beginning."### };
-    (Continue) => { r###"Resume playback at the current song position."### };
-    (Stop) => { r###"Stop playback while retaining the current song position."### };
-    (ActiveSensing) => { r###"Signal that the MIDI connection is still active."### };
-    (SystemReset) => { r###"Ask the receiver to return to its initial state."### };
+    (PerNoteController) => { api_text!(r###"Set a MIDI 2 controller for one note."###, r###"Set a MIDI 2 controller for one note.
+
+Keyword arguments
+
+    group
+        UMP group from 1 to 16 when present. Ungrouped MIDI has no
+        group.
+    channel
+        MIDI channel from 1 to 16 when assigned.
+    note
+        Pitch addressed by the message, with middle C at MIDI number 60.
+    controller
+        MIDI controller number.
+    value
+        Numeric payload in the message's native resolution.
+    family
+        Namespace in which to interpret the parameter or controller."###) };
+    (PerNoteManagement) => { api_text!(r###"Detach or reset MIDI 2 per-note controllers."###, r###"Detach or reset MIDI 2 per-note controllers.
+
+Keyword arguments
+
+    group
+        UMP group from 1 to 16 when present. Ungrouped MIDI has no
+        group.
+    channel
+        MIDI channel from 1 to 16 when assigned.
+    note
+        Pitch addressed by the message, with middle C at MIDI number 60.
+    flags
+        Per-note controller reset and detach bits."###) };
+    (ParameterController) => { api_text!(r###"Set a MIDI 2 registered or assignable controller to an absolute value."###, r###"Set a MIDI 2 registered or assignable controller to an absolute value.
+
+Keyword arguments
+
+    group
+        UMP group from 1 to 16 when present. Ungrouped MIDI has no
+        group.
+    channel
+        MIDI channel from 1 to 16 when assigned.
+    bank
+        Bank containing the addressed controller.
+    index
+        Controller index within its bank.
+    value
+        Numeric payload in the message's native resolution.
+    family
+        Namespace in which to interpret the parameter or controller."###) };
+    (RelativeParameterController) => { api_text!(r###"Apply a signed change to a MIDI 2 controller."###, r###"Apply a signed change to a MIDI 2 controller.
+
+Keyword arguments
+
+    group
+        UMP group from 1 to 16 when present. Ungrouped MIDI has no
+        group.
+    channel
+        MIDI channel from 1 to 16 when assigned.
+    bank
+        Bank containing the addressed controller.
+    index
+        Controller index within its bank.
+    value
+        Numeric payload in the message's native resolution.
+    family
+        Namespace in which to interpret the parameter or controller."###) };
+    (PerNotePitchBend) => { api_text!(r###"Bend one MIDI 2 note independently of other notes on its channel."###, r###"Bend one MIDI 2 note independently of other notes on its channel.
+
+Keyword arguments
+
+    group
+        UMP group from 1 to 16 when present. Ungrouped MIDI has no
+        group.
+    channel
+        MIDI channel from 1 to 16 when assigned.
+    note
+        Pitch addressed by the message, with middle C at MIDI number 60.
+    value
+        Numeric payload in the message's native resolution."###) };
+    (SysEx) => { api_text!(r###"Seven-bit System Exclusive data without the F0 and F7 framing bytes."###, r###"Seven-bit System Exclusive data without the F0 and F7 framing bytes.
+
+>>> import middy as md
+
+>>> request = md.SysEx(bytes.fromhex('7E 7F 06 01'))
+>>> assert md.midi1.encode(request).hex() == 'f07e7f0601f7'
+
+Keyword arguments
+
+    group
+        UMP group from 1 to 16 when present. Ungrouped MIDI has no
+        group."###) };
+    (QuarterFrame) => { api_text!(r###"Carry one of eight pieces of a MIDI Time Code position."###, r###"Carry one of eight pieces of a MIDI Time Code position.
+
+Keyword arguments
+
+    group
+        UMP group from 1 to 16 when present. Ungrouped MIDI has no
+        group."###) };
+    (SongPosition) => { api_text!(r###"Set the playback position in units of six MIDI clocks."###, r###"Set the playback position in units of six MIDI clocks.
+
+Keyword arguments
+
+    group
+        UMP group from 1 to 16 when present. Ungrouped MIDI has no
+        group."###) };
+    (SongSelect) => { api_text!(r###"Select a song by its seven-bit number."###, r###"Select a song by its seven-bit number.
+
+Keyword arguments
+
+    group
+        UMP group from 1 to 16 when present. Ungrouped MIDI has no
+        group."###) };
+    (TuneRequest) => { api_text!(r###"Ask the receiving instrument to tune its oscillators."###, r###"Ask the receiving instrument to tune its oscillators.
+
+Keyword arguments
+
+    group
+        UMP group from 1 to 16 when present. Ungrouped MIDI has no
+        group."###) };
+    (TimingClock) => { api_text!(r###"Advance the MIDI clock by one twenty-fourth of a quarter note."###, r###"Advance the MIDI clock by one twenty-fourth of a quarter note.
+
+Keyword arguments
+
+    group
+        UMP group from 1 to 16 when present. Ungrouped MIDI has no
+        group."###) };
+    (Start) => { api_text!(r###"Start playback from the beginning."###, r###"Start playback from the beginning.
+
+Keyword arguments
+
+    group
+        UMP group from 1 to 16 when present. Ungrouped MIDI has no
+        group."###) };
+    (Continue) => { api_text!(r###"Resume playback at the current song position."###, r###"Resume playback at the current song position.
+
+Keyword arguments
+
+    group
+        UMP group from 1 to 16 when present. Ungrouped MIDI has no
+        group."###) };
+    (Stop) => { api_text!(r###"Stop playback while retaining the current song position."###, r###"Stop playback while retaining the current song position.
+
+Keyword arguments
+
+    group
+        UMP group from 1 to 16 when present. Ungrouped MIDI has no
+        group."###) };
+    (ActiveSensing) => { api_text!(r###"Signal that the MIDI connection is still active."###, r###"Signal that the MIDI connection is still active.
+
+Keyword arguments
+
+    group
+        UMP group from 1 to 16 when present. Ungrouped MIDI has no
+        group."###) };
+    (SystemReset) => { api_text!(r###"Ask the receiver to return to its initial state."###, r###"Ask the receiver to return to its initial state.
+
+Keyword arguments
+
+    group
+        UMP group from 1 to 16 when present. Ungrouped MIDI has no
+        group."###) };
     (duration) => { r###"Length in seconds or explicitly specified beats."### };
     (start) => { r###"Delay from the sequence or chord origin to the attack."### };
     (bend) => { r###"Return a note with a pitch change in semitones at an offset from its
 attack."### };
     (notes) => { r###"Notes sharing this chord's time origin."### };
-    (transpose) => { r###"Shift note addresses by semitones. Reject pitches outside MIDI numbers
-0 through 127. Leave other messages unchanged."### };
+    (transpose) => { api_text!(r###"Shift note addresses by semitones. Reject pitches outside MIDI numbers
+0 through 127. Leave other messages unchanged."###, r###"Shift note addresses by semitones. Reject pitches outside MIDI numbers
+0 through 127. Leave other messages unchanged.
+
+>>> import middy as md
+
+>>> low = md.NoteOn('C3', channel=2)
+>>> high = low.transpose('1 octave')
+>>> assert high.note == md.notes.C4 and high.channel == 2"###) };
     (port) => { r###"Description of the port that supplied this message, if known."### };
     (span) => { r###"First and last packets contributing to the message."### };
     (attribute_type) => { r###"MIDI 2 code specifying how to interpret the note attribute."### };
@@ -934,11 +2419,24 @@ macro_rules! metrics_doc {
     (metrics) => { r###"Measure delivery intervals and queue pressure without storing each sample."### };
     (Distribution) => { r###"Snapshot of a histogram with nanosecond bounds and one overflow
 bucket."### };
-    (Histogram) => { r###"Accumulate a fixed-size distribution of durations in nanoseconds."### };
+    (Histogram) => { api_text!(r###"Accumulate a fixed-size distribution of durations in nanoseconds."###, r###"Accumulate a fixed-size distribution of durations in nanoseconds.
+
+>>> import middy as md
+
+>>> intervals = md.metrics.Histogram()
+>>> intervals.observe(1000)
+>>> intervals.observe(2000)
+>>> report = intervals.snapshot()
+>>> assert report.count == 2 and report.maximum_ns == 2000"###) };
     (Histogram.observe) => { r###"Add one duration in nanoseconds to the histogram."### };
     (Pressure) => { r###"Admission counts and peak reservations for a bounded recorder."### };
     (DeliveryReport) => { r###"Event count and interarrival times over the observation period."### };
-    (Delivery) => { r###"Track delivery times relative to a starting time in nanoseconds."### };
+    (Delivery) => { api_text!(r###"Track delivery times relative to a starting time in nanoseconds."###, r###"Track delivery times relative to a starting time in nanoseconds.
+
+Keyword arguments
+
+    start_ns
+        Beginning of the measurement interval in nanoseconds."###) };
     (Delivery.observe) => { r###"Record the arrival of an event on the same clock as the start time."### };
     (accepted_records) => { r###"Records admitted by the recorder."### };
     (capacity_rejections) => { r###"Records refused because a capacity limit was reached."### };
@@ -963,7 +2461,7 @@ nanoseconds."### };
 macro_rules! midi_doc {
     (midi) => { r###"Discover ports, receive messages or raw packets and send timed sequences.
 Choose a backend and wire encoding before opening a connection."### };
-    (Input) => { r###"Follow all inputs by default. A substring or glob follows every match.
+    (Input) => { api_text!(r###"Follow all inputs by default. A substring or glob follows every match.
 An empty list follows none. Empty strings are invalid. Unmatched patterns
 can match later arrivals. Use connect with a port from the current scan
 to select a single endpoint.
@@ -994,8 +2492,7 @@ Input::new().raw().unwrap().record(std::time::Duration::ZERO);
 use middy::midi::Input;
 use std::path::Path;
 Input::new().raw().unwrap().start_recording(Some(Path::new("rec.middy")), &Default::default());
-```"### };
-    (python Input) => { r###"Follow all inputs by default. A substring or glob follows every match.
+```"###, r###"Follow all inputs by default. A substring or glob follows every match.
 An empty list follows none. Empty strings are invalid. Unmatched patterns
 can match later arrivals. Use connect with a port from the current scan
 to select a single endpoint.
@@ -1005,8 +2502,54 @@ or receive to wait for one item with an optional timeout. All three report
 terminal failures. If opening implicitly fails, the input retains the
 failure and closes. Create a new input to try again.
 Callbacks and attached recording share a bounded dispatcher. Raw input
-delivers packets and cannot filter channels or record decoded events."### };
-    (Output) => { r###"Open the first output by default. A substring or glob follows every match.
+delivers packets and cannot filter channels or record decoded events.
+
+Read one item with a timeout. Use a context manager to close the input
+even if processing fails.
+
+    >>> import middy as md
+    >>> with md.Input() as source:
+    ...     item = source.receive(timeout='500 ms')
+
+Use Input(raw=True) to work with packets. To keep messages and loss
+reports in order, iterate over source.items().
+
+Keyword arguments
+
+    raw
+        Deliver received packets before decoding them into messages.
+    channel
+        Channel selection for incoming messages. Diagnostics always
+        pass.
+    port
+        Port selection patterns supplied when the connection was
+        configured.
+    encoding
+        Wire representation. Defaults to Encoding.Midi1Bytes. Use
+        Encoding.Ump for Universal MIDI Packets.
+    backend
+        MIDI implementation used to communicate with the operating
+        system.
+    timestamps
+        Time base for incoming packets. Defaults to
+        TimestampMode.Absolute.
+    subprocess
+        Whether a separate worker process owns the native transport.
+    subprocess_worker
+        Implementation selected for the worker process.
+    subprocess_executable
+        Explicit worker executable, if configured.
+    timeout
+        Worker operation timeout in seconds.
+    receive_byte_limit
+        Byte budget for incoming data.
+    packet_limit
+        Maximum queued raw packets.
+    event_limit
+        Maximum queued events after decoding and filtering.
+    sysex_limit
+        Maximum SysEx payload size in bytes."###) };
+    (Output) => { api_text!(r###"Open the first output by default. A substring or glob follows every match.
 An empty list selects none. Sending fails while no endpoint matches.
 Empty strings are invalid. Use connect for one endpoint from ports.
 
@@ -1030,16 +2573,53 @@ output.send([
 output.close()?;
 # Ok(())
 # }
-```"### };
-    (python Output) => { r###"Open the first output by default. A substring or glob follows every match.
+```"###, r###"Open the first output by default. A substring or glob follows every match.
 An empty list selects none. Sending fails while no endpoint matches.
 Empty strings are invalid. Use connect for one endpoint from ports.
 
 An explicit output channel overrides MIDI 1 message channels. Otherwise
 assigned channels survive and unassigned channels use channel 1. Raw
 packets and native UMP values keep their addresses. Call close explicitly
-to detect cleanup errors."### };
-    (Output.send) => { r###"Send MIDI messages or sequences in order. Wait for playback to finish
+to detect cleanup errors.
+
+Play middle C for one beat, then close the connection.
+
+    >>> import middy as md
+    >>> with md.Output(bpm=120) as output:
+    ...     report = output.send(md.NoteOnOff('1 beat', 'C4'))
+
+Set port to a name or pattern to choose a destination. To select an
+exact endpoint from a scan, call ports() and connect() on the same
+output before sending.
+
+Keyword arguments
+
+    channel
+        MIDI channel from 1 to 16 when assigned.
+    bpm
+        Tempo in beats per minute for durations expressed in beats.
+    sequence_limit
+        Maximum number of items allowed in a bounded playback sequence.
+    sequence_byte_limit
+        Byte budget for a playback sequence.
+    port
+        Port selection patterns supplied when the connection was
+        configured.
+    encoding
+        Wire representation. Defaults to Encoding.Midi1Bytes. Use
+        Encoding.Ump for Universal MIDI Packets.
+    backend
+        MIDI implementation used to communicate with the operating
+        system.
+    subprocess
+        Whether a separate worker process owns the native transport.
+    subprocess_worker
+        Implementation selected for the worker process.
+    subprocess_executable
+        Explicit worker executable, if configured.
+    timeout
+        Worker operation timeout in seconds."###) };
+    (Output.send) => { api_text!(r###"Send MIDI messages or sequences in order. Wait for playback to finish
 before returning.
 
 Beat durations use the tempo in effect when playback begins.
@@ -1060,8 +2640,7 @@ Use Duration for elapsed time and Beats for musical time.
 Tuples group up to twelve sources, preserving iterable boundaries and
 checking consecutive scalar values together before transmission.
 Use send_with to specify playback options. PlaybackError retains the
-cause and progress."### };
-    (python Output.send) => { r###"Send MIDI messages or sequences in order. Wait for playback to finish
+cause and progress."###, r###"Send MIDI messages or sequences in order. Wait for playback to finish
 before returning.
 
 Play middle C for half a second.
@@ -1136,33 +2715,69 @@ Raises
 
 See also
 
-    NoteOnOff, Chord, Rest, Reader, PlaybackReport, Output.silence"### };
+    NoteOnOff, Chord, Rest, Reader, PlaybackReport, Output.silence"###) };
     (Input.channel) => { r###"Channel selection for incoming messages. Diagnostics always pass."### };
     (raw) => { r###"Deliver received packets before decoding them into messages."### };
     (packet_limit) => { r###"Maximum queued raw packets."### };
     (event_limit) => { r###"Maximum queued events after decoding and filtering."### };
     (sysex_limit) => { r###"Maximum SysEx payload size in bytes."### };
-    (timestamps) => { r###"Time base selected for incoming packets."### };
+    (timestamps) => { r###"Time base for incoming packets. Defaults to TimestampMode.Absolute."### };
     (receive_byte_limit) => { r###"Byte budget for incoming data."### };
     (ports) => { r###"Scan for available ports. A new scan invalidates this client's older
-snapshots."### };
-    (connect) => { r###"Open one endpoint from the client's port snapshot."### };
-    (Input.open) => { r###"Start following inputs that match the configured port patterns."### };
-    (Output.open) => { r###"Open the configured destination immediately."### };
+snapshots.
+
+Use the same client to scan and connect. Choose a port by its name
+and pass the port object to connect()."### };
+    (connect) => { r###"Open one endpoint from the client's port snapshot.
+
+Use a port returned by this client's most recent call to ports().
+To follow ports as they appear, configure a name pattern and call open()."### };
+    (Input.open) => { api_text!(r###"Start following inputs that match the configured port patterns."###, r###"Start following inputs that match the configured port patterns.
+
+Omit the callback to use receive() or iterate over the input. If you
+provide a callback, return promptly. Slow callbacks delay later items.
+Close the input from the controlling thread.
+
+Keyword arguments
+
+    callback
+        Function called for each input item. Omit to read from the queue
+        yourself."###) };
+    (Output.open) => { r###"Open the configured destination immediately.
+
+Open explicitly to detect connection errors before playback. Otherwise
+send() opens the destination when it has something to send."### };
     (create_virtual) => { r###"Create a named virtual endpoint on a backend that supports it."### };
     (close) => { r###"Close the connection and release its transport resources."### };
     (items) => { r###"Yield messages or raw packets and stream diagnostics, raising on
 terminal failure."### };
-    (receive) => { r###"Wait for an input item. A timeout returns no item. Cancellation raises
-an error without consuming input."### };
+    (receive) => { api_text!(r###"Wait for the next input item. Use a zero timeout to poll.
+
+A timeout returns no item. Cancellation returns an error without
+consuming input."###, r###"Wait for the next input item. Use a zero timeout to poll.
+
+    >>> import middy as md
+    >>> with md.Input() as source:
+    ...     item = source.receive(timeout=0)
+
+Returns
+
+    A message or diagnostic, or a packet in raw mode. A timeout
+    returns None.
+
+Raises
+
+    InterruptedError
+        Cancellation was requested. The queued item remains available.
+
+See also
+
+    Input.items, Input.open, Cancellation"###) };
     (last_packet_time) => { r###"Most recent packet arrival at the host, independent of filters or
 consumption."### };
-    (silence) => { r###"Send All Sound Off on all 16 channels in UMP group 1 by default.
+    (silence) => { api_text!(r###"Send All Sound Off on all 16 channels in UMP group 1 by default.
 
-Use silence_with to select channels or a different group."### };
-    (python silence) => { r###"Send All Sound Off on all 16 channels in UMP group 1 by default.
-
-Pass channels or group to change the selection."### };
+Use silence_with to select channels or a different group."###, r###"Send All Sound Off on all 16 channels in UMP group 1 by default."###) };
     (port) => { r###"Port selection patterns supplied when the connection was configured."### };
     (sequence_limit) => { r###"Maximum number of items allowed in a bounded playback sequence."### };
     (sequence_byte_limit) => { r###"Byte budget for a playback sequence."### };
@@ -1171,14 +2786,24 @@ Pass channels or group to change the selection."### };
     (subprocess_executable) => { r###"Explicit worker executable, if configured."### };
     (timeout) => { r###"Worker operation timeout in seconds."### };
     (worker_failure) => { r###"Terminal worker or broadcast failure, if any, including after close."### };
-    (Recording) => { r###"Captured records and final report. Iteration raises an I/O error after
+    (Recording) => { api_text!(r###"Captured records and final report. Iteration raises an I/O error after
 the retained records if capture is incomplete. Access records directly
-to recover the retained prefix."### };
+to recover the retained prefix."###, r###"Captured records and final report. Iteration raises an I/O error after
+the retained records if capture is incomplete. Access records directly
+to recover the retained prefix.
+
+Keyword arguments
+
+    records
+        Records captured in memory, in arrival order.
+    report
+        Final status and counters for the capture."###) };
     (AttachedRecording) => { r###"Access to an attached recording's status and captured records."### };
-    (record) => { r###"Capture to memory for a duration after opening, then close and drain
-accepted packets. The 65,536-record and 8 MiB limits include clock and
-stream declarations. Receive failures become discontinuities. Save the
-result with write.
+    (record) => { api_text!(r###"Record to memory for the given duration, then close the input and
+drain accepted packets.
+
+The 65,536-record and 8 MiB limits include clock and stream declarations.
+Receive failures become discontinuities.
 
 ```no_run
 use middy::midi::{Input, Output};
@@ -1190,18 +2815,73 @@ let [port] = ports.as_slice() else { return Err("select one input".into()) };
 Output::new().send(input.connect(port)?.record(Duration::from_secs(10))?)?;
 # Ok(())
 # }
-```"### };
-    (python record) => { r###"Capture to memory for a duration after opening, then close and drain
-accepted packets. The 65,536-record and 8 MiB limits include clock and
-stream declarations. Receive failures become discontinuities. Save the
-result with write."### };
-    (start_recording) => { r###"Record independently of receive calls. Limits bound retained memory
-records or the background file queue. Best-effort writing, descriptor
-limits and overwrite apply to paths."### };
+```"###, r###"Record to memory for the given duration, then close the input and
+drain accepted packets.
+
+Record a ten-second take from one connected port. Pick the port from
+the latest scan before starting.
+
+    >>> import middy as md
+    >>> source = md.Input()
+    >>> ports = source.ports()
+    >>> if len(ports) == 1:
+    ...     take = source.connect(ports[0]).record('10 seconds')
+    ...     md.write(take, 'take.middy')
+    >>> source.close()
+
+Returns
+
+    A Recording. Check its report before replaying or saving the take.
+    Access records directly to inspect a partial capture.
+
+Raises
+
+    StateError
+        Recording requires decoded input without a callback.
+
+See also
+
+    Input.start_recording, Input.stop_recording, write
+
+The 65,536-record and 8 MiB limits include clock and stream declarations.
+Receive failures become discontinuities."###) };
+    (start_recording) => { api_text!(r###"Record incoming messages independently of calls to receive().
+
+Limits bound retained memory records or the background file queue.
+Best-effort writing, descriptor limits and overwrite apply to paths."###, r###"Record incoming messages independently of calls to receive().
+
+Save directly to an archive by passing a destination path.
+
+    >>> import middy as md
+    >>> with md.Input() as source:
+    ...     recording = source.start_recording('take.middy')
+    ...     item = source.receive(timeout='1 second')
+    ...     report = source.stop_recording()
+
+Limits bound retained memory records or the background file queue.
+Best-effort writing, descriptor limits and overwrite apply to paths.
+
+Returns
+
+    An AttachedRecording. For an in-memory capture, call take_records()
+    on that object after stop_recording().
+
+Raises
+
+    StateError
+        Raw inputs cannot record decoded messages.
+
+See also
+
+    Input.record, Input.stop_recording, AttachedRecording"###) };
     (stop_recording) => { r###"Finalize the attached recording and leave the input open. Include
 callbacks already admitted when stopping began. A zero timeout polls
 immediately. On timeout, retry to obtain the report for the same
-cutoff."### };
+cutoff.
+
+Read the returned RecordingReport before using the capture. For an
+in-memory recording, retrieve the records from the AttachedRecording
+returned by start_recording()."### };
     (recording_report) => { r###"Final status of the attached recording, when available."### };
     (records) => { r###"Records retained in memory after capture."### };
     (take_records) => { r###"Transfer ownership of the stopped memory capture once."### };
@@ -1214,9 +2894,16 @@ Unicode-normalized."### };
     (Encoding) => { r###"Choose MIDI 1 byte streams or Universal MIDI Packets."### };
     (Backend) => { r###"Native MIDI implementation available on a target platform."### };
     (TimestampMode) => { r###"Select the time base for incoming packet timestamps."### };
-    (UmpPacket) => { r###"Raw 32-bit words for transport. A send requires one or more complete
+    (UmpPacket) => { api_text!(r###"Raw 32-bit words for transport. A send requires one or more complete
 Universal MIDI Packets, each one to four words long. Use ump.decode
-for exactly one packet."### };
+for exactly one packet."###, r###"Raw 32-bit words for transport. A send requires one or more complete
+Universal MIDI Packets, each one to four words long. Use ump.decode
+for exactly one packet.
+
+Keyword arguments
+
+    words
+        Packet words in transmission order."###) };
     (words) => { r###"Packet words in transmission order."### };
     (compiled_backends) => { r###"List the backends included in this build without checking drivers,
 services or devices."### };
@@ -1281,16 +2968,151 @@ represent."### };
     (Packet) => { r###"A raw packet for the selected transport encoding."### };
     (mappings) => { r###"Clock conversions to use when scheduling timestamped messages."### };
     (allow_rounding) => { r###"Permit fractional nanosecond deadlines to be rounded."### };
+    (encoding) => { r###"Wire representation. Defaults to Encoding.Midi1Bytes. Use Encoding.Ump
+for Universal MIDI Packets."### };
+    (Input.connect) => { api_text!(r###"Open one endpoint from the client's port snapshot.
+
+Use a port returned by this client's most recent call to ports().
+To follow ports as they appear, configure a name pattern and call open()."###, r###"Open one endpoint from the client's port snapshot.
+
+Use a port returned by this client's most recent call to ports().
+To follow ports as they appear, configure a name pattern and call open().
+
+Keyword arguments
+
+    callback
+        Function called for each input item. Omit to read from the queue
+        yourself."###) };
+    (Input.create_virtual) => { api_text!(r###"Create a named virtual endpoint on a backend that supports it."###, r###"Create a named virtual endpoint on a backend that supports it.
+
+Keyword arguments
+
+    callback
+        Function called for each input item. Omit to read from the queue
+        yourself."###) };
+    (Input.receive) => { api_text!(r###"Wait for the next input item. Use a zero timeout to poll.
+
+A timeout returns no item. Cancellation returns an error without
+consuming input."###, r###"Wait for the next input item. Use a zero timeout to poll.
+
+    >>> import middy as md
+    >>> with md.Input() as source:
+    ...     item = source.receive(timeout=0)
+
+Keyword arguments
+
+    timeout
+        Seconds or a time expression. Use 0 to poll or None to wait
+        indefinitely.
+    cancel
+        Pass a Cancellation object. Call its cancel() method to stop the
+        operation.
+
+Returns
+
+    A message or diagnostic, or a packet in raw mode. A timeout
+    returns None.
+
+Raises
+
+    InterruptedError
+        Cancellation was requested. The queued item remains available.
+
+See also
+
+    Input.items, Input.open, Cancellation"###) };
+    (Input.start_recording) => { api_text!(r###"Record incoming messages independently of calls to receive().
+
+Limits bound retained memory records or the background file queue.
+Best-effort writing, descriptor limits and overwrite apply to paths."###, r###"Record incoming messages independently of calls to receive().
+
+Save directly to an archive by passing a destination path.
+
+    >>> import middy as md
+    >>> with md.Input() as source:
+    ...     recording = source.start_recording('take.middy')
+    ...     item = source.receive(timeout='1 second')
+    ...     report = source.stop_recording()
+
+Limits bound retained memory records or the background file queue.
+Best-effort writing, descriptor limits and overwrite apply to paths.
+
+Keyword arguments
+
+    destination
+        Path for the recording. Omit it to keep records in memory.
+    label
+        Human-readable label for the recorded stream.
+    best_effort
+        Permit capture to continue after losses that the archive can
+        represent.
+    overwrite
+        Whether to permit replacing an existing destination.
+    payload_limit
+        Maximum size of one payload in bytes.
+    descriptor_limit
+        Maximum number of retained stream and clock descriptors.
+    record_limit
+        Maximum number of retained or queued recording records.
+    byte_limit
+        Byte budget for the operation.
+    metrics
+        Whether to collect additional measurements for this operation.
+
+Returns
+
+    An AttachedRecording. For an in-memory capture, call take_records()
+    on that object after stop_recording().
+
+Raises
+
+    StateError
+        Raw inputs cannot record decoded messages.
+
+See also
+
+    Input.record, Input.stop_recording, AttachedRecording"###) };
+    (Input.stop_recording) => { api_text!(r###"Finalize the attached recording and leave the input open. Include
+callbacks already admitted when stopping began. A zero timeout polls
+immediately. On timeout, retry to obtain the report for the same
+cutoff.
+
+Read the returned RecordingReport before using the capture. For an
+in-memory recording, retrieve the records from the AttachedRecording
+returned by start_recording()."###, r###"Finalize the attached recording and leave the input open. Include
+callbacks already admitted when stopping began. A zero timeout polls
+immediately. On timeout, retry to obtain the report for the same
+cutoff.
+
+Read the returned RecordingReport before using the capture. For an
+in-memory recording, retrieve the records from the AttachedRecording
+returned by start_recording().
+
+Keyword arguments
+
+    timeout
+        Maximum wait for the writer to finish, in seconds or as a time
+        expression."###) };
+    (Output.silence) => { api_text!(r###"Send All Sound Off on all 16 channels in UMP group 1 by default.
+
+Use silence_with to select channels or a different group."###, r###"Send All Sound Off on all 16 channels in UMP group 1 by default.
+
+Keyword arguments
+
+    channels
+        Iterable of MIDI channels from 1 to 16. Omit to silence all
+        channels.
+    group
+        UMP group from 1 to 16. The default is group 1."###) };
     ($owner:ident.$field:ident) => { midi_doc!($field) };
     ($field:ident) => { fields_doc!($field) };
 }
 
 macro_rules! midi1_doc {
-    (midi1) => { r###"Encode and decode MIDI 1 byte streams, including running status and
+    (midi1) => { api_text!(r###"Encode and decode MIDI 1 byte streams, including running status and
 interleaved real-time messages. Standard MIDI Files have separate rules.
 Use one decoder per independent source. The byte rules follow the MIDI
-1.0 Detailed Specification 4.2.1, including Appendix A on running status."### };
-    (python midi1) => { r###"Encode and decode MIDI 1 byte streams, including running status and
+1.0 Detailed Specification 4.2.1, including Appendix A on running status."###, r###"Encode and decode MIDI 1 byte streams, including running status and
 interleaved real-time messages. Standard MIDI Files have separate rules.
 Use one decoder per independent source. The byte rules follow the MIDI
 1.0 Detailed Specification 4.2.1, including Appendix A on running status.
@@ -1298,12 +3120,36 @@ Use one decoder per independent source. The byte rules follow the MIDI
 >>> import middy as md
 
 >>> packet = md.midi1.encode(md.NoteOn("C4", 90, channel=1))
->>> assert packet == bytes([0x90, 60, 90])"### };
-    (encode) => { r###"Encode one primitive message without running-status compression.
-Channel messages need an assigned channel."### };
+>>> assert packet == bytes([0x90, 60, 90])"###) };
+    (encode) => { api_text!(r###"Encode one primitive message without running-status compression.
+Channel messages need an assigned channel."###, r###"Encode one primitive message without running-status compression.
+Channel messages need an assigned channel.
+
+>>> import middy as md
+
+>>> attack = md.NoteOn('C4', velocity=90, channel=1)
+>>> assert md.midi1.encode(attack) == bytes.fromhex('90 3C 5A')"###) };
     (expand) => { r###"Turn a compound command into the ordered messages needed on the wire."### };
-    (Decoder) => { r###"Decode successive byte chunks while retaining partial messages and
-running status."### };
+    (Decoder) => { api_text!(r###"Decode successive byte chunks while retaining partial messages and
+running status.
+
+Keep one decoder per input. A message can span calls to feed().
+Call finish() at end of input to check for an incomplete message."###, r###"Decode successive byte chunks while retaining partial messages and
+running status.
+
+Keep one decoder per input. A message can span calls to feed().
+Call finish() at end of input to check for an incomplete message.
+
+>>> import middy as md
+
+>>> decoder = md.midi1.Decoder()
+>>> assert decoder.feed(bytes.fromhex('90 3C')) == []
+>>> assert decoder.feed(bytes([90])) == [md.NoteOn('C4', 90, channel=1)]
+
+Keyword arguments
+
+    sysex_limit
+        Maximum amount of SysEx data retained in bytes."###) };
     (Diagnostic) => { r###"A stream problem with the byte offset where it was detected."### };
     (DiagnosticKind) => { r###"Classify malformed, interrupted, oversized or incomplete messages."### };
     (sysex_limit) => { r###"Maximum amount of SysEx data retained in bytes."### };
@@ -1337,15 +3183,54 @@ resetting the byte offset or emitting messages."### };
 macro_rules! mpe_doc {
     (mpe) => { r###"Use MIDI Polyphonic Expression to control individual voices on separate
 member channels. The zone manager carries controls shared by the zone."### };
-    (ZoneConfiguration) => { r###"Assign a number of member channels to the lower or upper zone manager."### };
+    (ZoneConfiguration) => { api_text!(r###"Assign a number of member channels to the lower or upper zone manager."###, r###"Assign a number of member channels to the lower or upper zone manager.
+
+Keyword arguments
+
+    manager_channel
+        Zone manager on channel 1 or 16.
+    members
+        Number of member channels in the zone.
+    group
+        UMP group from 1 to 16 when present. Ungrouped MIDI has no
+        group."###) };
     (Voice) => { r###"A note allocated to a member channel. Keep its identifier to release
 it through the same allocator. Allocation sends no MIDI."### };
     (Allocator.reset) => { r###"Forget local assignments after loss or reconfiguration. This does not
 silence a device."### };
-    (Allocator) => { r###"Assign voices to available member channels and account for sustain."### };
+    (Allocator) => { api_text!(r###"Assign voices to available member channels and account for sustain.
+
+Release a voice by its ID. Two attacks on the same pitch can occupy
+different channels."###, r###"Assign voices to available member channels and account for sustain.
+
+Release a voice by its ID. Two attacks on the same pitch can occupy
+different channels.
+
+>>> import middy as md
+
+>>> zone = md.mpe.ZoneConfiguration(manager_channel=1, members=2)
+>>> voices = md.mpe.Allocator(zone=zone)
+>>> voice = voices.allocate(note='C4', velocity=90)
+>>> release = voices.release(voice_id=voice.id, velocity=64)
+>>> assert release.channel == voice.channel
+
+Keyword arguments
+
+    zone
+        Zone configuration specifying the manager and its member
+        channels."###) };
     (NoteState) => { r###"Held and sustained note counts for a pitch."### };
     (ChannelState) => { r###"Notes and expressive controls observed on a member channel."### };
-    (Tracker) => { r###"Interpret incoming zone traffic and retain per-channel expression."### };
+    (Tracker) => { api_text!(r###"Interpret incoming zone traffic and retain per-channel expression."###, r###"Interpret incoming zone traffic and retain per-channel expression.
+
+Keyword arguments
+
+    zone
+        Zone configuration specifying the manager and its member
+        channels.
+    group
+        UMP group from 1 to 16 when present. Ungrouped MIDI has no
+        group."###) };
     (manager_channel) => { r###"Zone manager on channel 1 or 16."### };
     (members) => { r###"Number of member channels in the zone."### };
     (id) => { r###"Identifier distinguishing this voice from other attacks on the same
@@ -1367,6 +3252,43 @@ controller message."### };
     (ZoneConfiguration.new) => { r###"Check the zone manager and number of member channels."### };
     (Allocator.new) => { r###"Begin with all member channels available."### };
     (Tracker.new) => { r###"Select a zone and optional UMP group to observe."### };
+    (Allocator.allocate) => { api_text!(r###"Reserve a member channel and return the voice and its attack."###, r###"Reserve a member channel and return the voice and its attack.
+
+Keyword arguments
+
+    note
+        Pitch addressed by the message, with middle C at MIDI number 60.
+    velocity
+        Attack or release velocity in the message's native resolution."###) };
+    (Allocator.release) => { api_text!(r###"Release the identified voice and return its Note Off message."###, r###"Release the identified voice and return its Note Off message.
+
+Keyword arguments
+
+    voice_id
+        Identifier of the voice returned by allocate().
+    velocity
+        Attack or release velocity in the message's native resolution."###) };
+    (Allocator.set_sustain) => { api_text!(r###"Update the allocator's sustain state and return the corresponding
+controller message."###, r###"Update the allocator's sustain state and return the corresponding
+controller message.
+
+Keyword arguments
+
+    enabled
+        True to hold released voices until sustain is turned off."###) };
+    (Tracker.snapshot) => { api_text!(r###"Read the current expression and notes on one channel."###, r###"Read the current expression and notes on one channel.
+
+Keyword arguments
+
+    channel
+        MIDI channel from 1 to 16 when assigned."###) };
+    (Tracker.configure) => { api_text!(r###"Apply a new zone configuration to the tracker."###, r###"Apply a new zone configuration to the tracker.
+
+Keyword arguments
+
+    zone
+        Zone configuration specifying the manager and its member
+        channels."###) };
     ($owner:ident.$field:ident) => { mpe_doc!($field) };
     ($field:ident) => { fields_doc!($field) };
 }
@@ -1380,7 +3302,7 @@ The constants `C4` and `c4` both mean middle C. Use `s` for a sharp,
 `b` for a flat and an underscore for a negative octave. For example,
 `Cs4` and `Db4` both have MIDI number 61, and `C_1` has number 0.
 Constants cover naturals, single and double accidentals."### };
-    (Note) => { r###"An immutable MIDI pitch with a written spelling.
+    (Note) => { api_text!(r###"An immutable MIDI pitch with a written spelling.
 
 Notes compare, sort and hash by MIDI number. D♭4 and C♯4 are equal.
 Compare their names when the spelling matters. MIDI carries only the
@@ -1395,8 +3317,7 @@ assert_eq!(note.name(), "Db4");
 assert_eq!(note.to_string(), "C♯4");
 assert_eq!(note.transpose(12).unwrap(), notes::Db5);
 assert_eq!(note.distance(&notes::C4), 1);
-```"### };
-    (python Note) => { r###"An immutable MIDI pitch with a written spelling.
+```"###, r###"An immutable MIDI pitch with a written spelling.
 
 Notes compare, sort and hash by MIDI number. D♭4 and C♯4 are equal.
 Compare their names when the spelling matters. MIDI carries only the
@@ -1414,7 +3335,7 @@ middle C at C4. Use a `NoteNamer` to read a different octave convention.
 >>> assert note.name == "Db4"
 >>> assert str(note) == "C♯4"
 >>> assert note + 12 == md.notes.Db5
->>> assert note - md.notes.C4 == 1"### };
+>>> assert note - md.notes.C4 == 1"###) };
     (Note.new) => { r###"Create a note from a MIDI number, a name or another note.
 
 Numbers run from 0 to 127. Names use the default convention, with
@@ -1445,7 +3366,7 @@ For example, F𝄪4 becomes F##4."### };
     (Note.spell) => { r###"Keep the pitch and use the requested letter from A to G.
 Choose the octave that requires the fewest accidentals.
 For example, spelling G4 with the letter F gives F𝄪4."### };
-    (NoteNamer) => { r###"Read and display note names using one octave convention.
+    (NoteNamer) => { api_text!(r###"Read and display note names using one octave convention.
 
 The default namer uses Unicode sharps and calls middle C C4.
 Choose flats or ASCII to match a score or display. Only the middle C
@@ -1459,8 +3380,7 @@ let note = keyboard.parse("C#3").unwrap();
 assert_eq!(note.number(), 61);
 assert_eq!(keyboard.name(&note), "Db3");
 assert_eq!(notes::NAMER.name(&note), "C♯4");
-```"### };
-    (python NoteNamer) => { r###"Read and display note names using one octave convention.
+```"###, r###"Read and display note names using one octave convention.
 
 The default namer uses Unicode sharps and calls middle C C4.
 Choose flats or ASCII to match a score or display. Only the middle C
@@ -1475,7 +3395,17 @@ and whether to use Unicode accidentals.
 >>> note = keyboard.parse("C#3")
 >>> assert note.number == 61
 >>> assert keyboard(note) == "Db3"
->>> assert md.notes.namer(note) == "C♯4""### };
+>>> assert md.notes.namer(note) == "C♯4"
+
+Keyword arguments
+
+    middle_c
+        The octave number for MIDI note 60. The default is 4.
+    flats
+        Use flats for black keys when enabled. The default is sharps.
+    unicode
+        Use Unicode accidentals when enabled, or ASCII `#` and `b`
+        otherwise. The default is Unicode."###) };
     (NoteNamer.new) => { r###"Choose the octave of middle C (3, 4 or 5), whether to use flats
 and whether to use Unicode accidentals."### };
     (NoteNamer.middle_c) => { r###"The octave number for MIDI note 60. The default is 4."### };
@@ -1493,12 +3423,11 @@ The written name keeps the accidentals, with `s` converted to ♯ and
 an underscore before the octave converted to a minus sign. The final
 pitch must be in the MIDI range from 0 to 127."### };
     (namer) => { r###"The default namer uses Unicode sharps and calls middle C C4."### };
-    (Tracker) => { r###"Count attacks and matched releases and follow the pedals in an input stream.
+    (Tracker) => { api_text!(r###"Count attacks and matched releases and follow the pedals in an input stream.
 
 Feed items one at a time in arrival order. Counts are separate for each
 source, group, channel and MIDI version. It observes messages and cannot
-tell how many voices a synthesizer is sounding."### };
-    (python Tracker) => { r###"Count attacks and matched releases and follow the pedals in an input stream.
+tell how many voices a synthesizer is sounding."###, r###"Count attacks and matched releases and follow the pedals in an input stream.
 
 Feed items one at a time in arrival order. Counts are separate for each
 source, group, channel and MIDI version. It observes messages and cannot
@@ -1506,7 +3435,18 @@ tell how many voices a synthesizer is sounding.
 
 Start with empty counts. The positive detail limit bounds the number
 of sources and the number of channel records separately. The default
-is 128. New entries never displace existing ones."### };
+is 128. New entries never displace existing ones.
+
+>>> import middy as md
+
+>>> tracker = md.notes.Tracker()
+>>> tracker.feed(md.NoteOn('C4', channel=1).replace(stream='keys'))
+>>> assert tracker.snapshot().channels[0].notes[0].note == md.notes.C4
+
+Keyword arguments
+
+    detail_limit
+        Maximum number of detailed entries to retain."###) };
     (Tracker.new) => { r###"Start with empty counts. The positive detail limit bounds the number
 of sources and the number of channel records separately. The default
 is 128. New entries never displace existing ones."### };
@@ -1517,9 +3457,19 @@ A MIDI 1 Note On with zero velocity counts as a release. In MIDI 2 it
 counts as an attack."### };
     (Tracker.invalidate) => { r###"Discard the history for one source after a gap. Mark its counts
 uncertain without generating releases or sending MIDI."### };
-    (Tracker.channel_states) => { r###"Copy the observations for one source, group and channel, with a separate
+    (Tracker.channel_states) => { api_text!(r###"Copy the observations for one source, group and channel, with a separate
 entry for each MIDI version seen. An absent group selects ungrouped
-traffic. An unobserved address gives an empty list."### };
+traffic. An unobserved address gives an empty list."###, r###"Copy the observations for one source, group and channel, with a separate
+entry for each MIDI version seen. An absent group selects ungrouped
+traffic. An unobserved address gives an empty list.
+
+Keyword arguments
+
+    channel
+        MIDI channel from 1 to 16 when assigned.
+    group
+        UMP group from 1 to 16 when present. Ungrouped MIDI has no
+        group."###) };
     (Tracker.snapshot) => { r###"Copy all retained channel observations and counters into a report.
 Later input leaves this report unchanged."### };
     (Report) => { r###"A snapshot of the channels and counters in a tracker."### };
@@ -1555,12 +3505,83 @@ this trait."### };
 macro_rules! routing_doc {
     (routing) => { r###"Match incoming messages to named destinations. A queued delivery stays
 pending until the caller confirms it or reports failure."### };
-    (run) => { r###"Forward input in arrival order. Loss, overload or a failed send stops
-all routes. The caller retains the connections and handles cleanup."### };
-    (Route) => { r###"Select input by source, channel and group and optionally remap the
-destination address."### };
-    (Router) => { r###"Apply routes in order and queue deliveries within an event and byte
-budget."### };
+    (run) => { api_text!(r###"Forward input in arrival order. Loss, overload or a failed send stops
+all routes. The caller retains the connections and handles cleanup."###, r###"Forward input in arrival order. Loss, overload or a failed send stops
+all routes. The caller retains the connections and handles cleanup.
+
+Pass a Router, its input and a dictionary mapping each route's
+destination name to an output. Use preview_file() to try the same
+rules on a recording without sending anything.
+
+Keyword arguments
+
+    duration
+        How long to run, in seconds or as a time expression. Omit to run
+        until stopped.
+    cancel
+        Pass a Cancellation object. Call its cancel() method to stop the
+        operation.
+
+Returns
+
+    A Report with delivery counts and the reason routing stopped.
+    Check for an uncertain send before retrying.
+
+See also
+
+    Route, Router, preview_file"###) };
+    (Route) => { api_text!(r###"Select input by source, channel and group and optionally remap the
+destination address."###, r###"Select input by source, channel and group and optionally remap the
+destination address.
+
+Keyword arguments
+
+    name
+        Identifier used to attribute deliveries to this route.
+    source
+        Input stream selected by the route.
+    destination
+        Name of the output that should receive the message.
+    encoding
+        Wire representation, either MIDI 1 bytes or UMP words.
+    channel
+        MIDI channel from 1 to 16 when assigned.
+    group
+        UMP group from 1 to 16 when present. Ungrouped MIDI has no
+        group.
+    remap_channel
+        Replacement channel to apply after matching, when configured.
+    remap_group
+        Replacement UMP group to apply after matching, when configured.
+    include_nonchannel
+        Whether to route messages with no channel."###) };
+    (Router) => { api_text!(r###"Apply routes in order and queue deliveries within an event and byte
+budget."###, r###"Apply routes in order and queue deliveries within an event and byte
+budget.
+
+>>> import middy as md
+
+>>> route = md.routing.Route(
+...     name='piano', source='keys', destination='synth',
+...     encoding=md.Encoding.Midi1Bytes, remap_channel=2
+... )
+>>> router = md.routing.Router(routes=[route])
+>>> router.feed(md.NoteOn('C4', channel=1).replace(stream='keys'))
+>>> delivery = router.peek()
+>>> assert delivery.message.channel == 2
+>>> with md.testing.Output() as synth:
+...     synth.send(delivery.message)
+...     router.confirm(delivery.id)
+>>> assert router.snapshot().confirmed == 1
+
+Keyword arguments
+
+    routes
+        Ordered rules for matching and forwarding messages.
+    event_limit
+        Maximum queued deliveries.
+    byte_limit
+        Byte budget for the operation."###) };
     (Delivery) => { r###"One outgoing message with the route, destination and identifier needed
 for confirmation."### };
     (RouteReport) => { r###"Admission and confirmed delivery counts for one route."### };
@@ -1568,8 +3589,22 @@ for confirmation."### };
 uncertain send."### };
     (Preview) => { r###"Routing results and sample deliveries obtained without sending to
 devices."### };
-    (preview_file) => { r###"Apply routes to recorded input and keep a bounded set of example
-deliveries."### };
+    (preview_file) => { api_text!(r###"Apply routes to recorded input and keep a bounded set of example
+deliveries."###, r###"Apply routes to recorded input and keep a bounded set of example
+deliveries.
+
+Keyword arguments
+
+    routes
+        Ordered rules for matching and forwarding messages.
+    event_limit
+        Maximum queued deliveries.
+    byte_limit
+        Byte budget for the operation.
+    payload_limit
+        Maximum size of one payload in bytes.
+    detail_limit
+        Maximum number of detailed entries to retain."###) };
     (name) => { r###"Identifier used to attribute deliveries to this route."### };
     (source) => { r###"Input stream selected by the route."### };
     (destination) => { r###"Name of the output that should receive the message."### };
@@ -1612,19 +3647,124 @@ cleanup messages."### };
 macro_rules! smf_doc {
     (smf) => { r###"Read and write Standard MIDI Files. Preserve track numbers and absolute
 ticks when editing events. Use Timeline to convert ticks to elapsed time."### };
-    (Header) => { r###"File format, number of tracks and exact 16-bit timing division."### };
-    (Meta) => { r###"A meta event with its type byte and payload."### };
-    (SysExFragment) => { r###"One file fragment of a System Exclusive or escape event."### };
-    (UnknownChunk) => { r###"Unrecognized chunk retained with its original identifier and payload."### };
-    (Event) => { r###"A record located at a tick on a particular track."### };
-    (Reader) => { r###"Iterate over file events in track order."### };
-    (Writer) => { r###"Write track events using a supplied header."### };
+    (Header) => { api_text!(r###"File format, number of tracks and exact 16-bit timing division."###, r###"File format, number of tracks and exact 16-bit timing division.
+
+Keyword arguments
+
+    format
+        Standard MIDI File format number, 0, 1 or 2.
+    tracks
+        Track count declared by the header.
+    division
+        Raw timing field encoding ticks per quarter note or SMPTE
+        timing.
+    extra
+        Additional bytes preserved after the standard header fields."###) };
+    (Meta) => { api_text!(r###"A meta event with its type byte and payload."###, r###"A meta event with its type byte and payload.
+
+Keyword arguments
+
+    kind
+        Meta event type byte.
+    data
+        Payload bytes in transmission order."###) };
+    (SysExFragment) => { api_text!(r###"One file fragment of a System Exclusive or escape event."###, r###"One file fragment of a System Exclusive or escape event.
+
+Keyword arguments
+
+    status
+        Status byte identifying a SysEx start or escape fragment.
+    data
+        Payload bytes in transmission order."###) };
+    (UnknownChunk) => { api_text!(r###"Unrecognized chunk retained with its original identifier and payload."###, r###"Unrecognized chunk retained with its original identifier and payload.
+
+Keyword arguments
+
+    id
+        Four-byte chunk identifier.
+    data
+        Payload bytes in transmission order."###) };
+    (Event) => { api_text!(r###"A record located at a tick on a particular track."###, r###"A record located at a tick on a particular track.
+
+>>> import middy as md
+
+>>> event = md.smf.Event(track=0, tick=480, record=md.NoteOn('G3', channel=1))
+>>> higher = event.transpose(12)
+>>> assert higher.record.note == md.notes.G4 and higher.tick == 480
+
+Keyword arguments
+
+    track
+        Zero-based track number.
+    tick
+        Absolute tick within the track.
+    record
+        Message or file-specific data stored at this position."###) };
+    (Reader) => { api_text!(r###"Iterate over file events in track order."###, r###"Iterate over file events in track order.
+
+Keyword arguments
+
+    payload_limit
+        Maximum size of one payload in bytes."###) };
+    (Writer) => { api_text!(r###"Write track events using a supplied header."###, r###"Write track events using a supplied header.
+
+Keyword arguments
+
+    header
+        File header that defines track count and timing.
+    overwrite
+        Whether to permit replacing an existing destination.
+    payload_limit
+        Maximum size of one payload in bytes."###) };
     (ExportReport) => { r###"Conversion outcome, tick rounding error and resulting file events."### };
-    (export_event) => { r###"Convert a timestamped message to file events relative to an origin.
-Allow loss explicitly for inexact conversion."### };
-    (Timeline) => { r###"Resolve ticks against the division and tempo changes of a sequence."### };
-    (validate_meta) => { r###"Check a meta event's type and payload, reporting errors at the
-supplied offset."### };
+    (export_event) => { api_text!(r###"Convert a timestamped message to file events relative to an origin.
+Allow loss explicitly for inexact conversion."###, r###"Convert a timestamped message to file events relative to an origin.
+Allow loss explicitly for inexact conversion.
+
+Keyword arguments
+
+    header
+        File header that defines track count and timing.
+    origin
+        Timestamp used as the zero point for relative times.
+    track
+        Zero-based track number.
+    tempo
+        Quarter notes per minute or a tempo expression such as '120
+        bpm'.
+    mapping
+        Convert the event timestamp to the clock used by the origin.
+    allow_loss
+        Permit a conversion that loses precision."###) };
+    (Timeline) => { api_text!(r###"Resolve ticks against the division and tempo changes of a sequence."###, r###"Resolve ticks against the division and tempo changes of a sequence.
+
+Keyword arguments
+
+    stream
+        Identifier linking observations from the same source.
+    sequence
+        Select a sequence by its zero-based track number in a format 2
+        MIDI file.
+    payload_limit
+        Maximum size of one payload in bytes."###) };
+    (validate_meta) => { api_text!(r###"Check a meta event's type and payload, reporting errors at the
+supplied offset.
+
+An invalid payload raises an error. When validating a file, supply the
+offset so the diagnostic identifies the offending bytes."###, r###"Check a meta event's type and payload, reporting errors at the
+supplied offset.
+
+>>> import middy as md
+
+>>> md.smf.validate_meta(81, bytes.fromhex('07 A1 20'))
+
+An invalid payload raises an error. When validating a file, supply the
+offset so the diagnostic identifies the offending bytes.
+
+Keyword arguments
+
+    offset
+        Byte offset to include in a validation error."###) };
     (division) => { r###"Raw timing field encoding ticks per quarter note or SMPTE timing."### };
     (events) => { r###"File events produced by the conversion."### };
     (extra) => { r###"Additional bytes preserved after the standard header fields."### };
@@ -1664,13 +3804,53 @@ observation for that address."### };
 interpretation."### };
     (Category) => { r###"Group controls, performance, notes and system data for retention
 decisions."### };
-    (Scope) => { r###"Distinguish state by UMP group and MIDI protocol version."### };
-    (RetentionOptions) => { r###"Default retention policy and overrides for individual categories."### };
+    (Scope) => { api_text!(r###"Distinguish state by UMP group and MIDI protocol version."###, r###"Distinguish state by UMP group and MIDI protocol version.
+
+Keyword arguments
+
+    group
+        UMP group from 1 to 16 when present. Ungrouped MIDI has no
+        group.
+    version
+        MIDI protocol version, either 1 or 2."###) };
+    (RetentionOptions) => { api_text!(r###"Default retention policy and overrides for individual categories."###, r###"Default retention policy and overrides for individual categories.
+
+Keyword arguments
+
+    default
+        Retention used for categories without overrides.
+    categories
+        Explicit policy overrides indexed by category."###) };
     (effective) => { r###"Resolve the retention policy for the selected category."### };
     (scope) => { r###"Group and protocol version of this observation."### };
     (Snapshot) => { r###"Copy of the state retained across all observed addresses."### };
-    (Tracker) => { r###"Feed messages and diagnostics in arrival order, then inspect one
-address or take a snapshot."### };
+    (Tracker) => { api_text!(r###"Feed messages and diagnostics in arrival order, then inspect one
+address or take a snapshot."###, r###"Feed messages and diagnostics in arrival order, then inspect one
+address or take a snapshot.
+
+>>> import middy as md
+
+>>> tracker = md.state.Tracker()
+>>> tracker.feed(md.NoteOn('C4', channel=1))
+>>> note = tracker.note_state(md.state.Scope(), 1, 'C4')
+>>> assert note.held
+
+Keyword arguments
+
+    options
+        Choose which categories of state the tracker retains.
+    timecode_timeout
+        Time to wait for another timecode fragment, in seconds or as a
+        time expression."###) };
+    (Tracker.feed) => { api_text!(r###"Update the tracked state with one message or diagnostic. Return
+observations produced by the enabled interpreters."###, r###"Update the tracked state with one message or diagnostic. Return
+observations produced by the enabled interpreters.
+
+Keyword arguments
+
+    now_ns
+        Current time in nanoseconds from the same monotonic clock on
+        each call."###) };
     (poll) => { r###"Check for timed state changes, including timecode loss of lock."### };
     (set_timecode_timeout) => { r###"Set how long the tracker waits for further timecode input."### };
     (configure_mpe) => { r###"Apply a zone configuration for per-note expression tracking."### };
@@ -1739,13 +3919,20 @@ program."### };
     (categories) => { r###"Explicit policy overrides indexed by category."### };
     (Scope.new) => { r###"Check the group and MIDI protocol version together."### };
     (Tracker.new) => { r###"Initialize state tracking with the selected retention policy."### };
+    (Tracker.poll) => { api_text!(r###"Check for timed state changes, including timecode loss of lock."###, r###"Check for timed state changes, including timecode loss of lock.
+
+Keyword arguments
+
+    now_ns
+        Current time in nanoseconds from the same monotonic clock on
+        each call."###) };
     ($owner:ident.$field:ident) => { state_doc!($field) };
     ($field:ident) => { fields_doc!($field) };
 }
 
 macro_rules! sysex_doc {
     (sysex) => { r###"Request and capture opaque System Exclusive dumps from instruments."### };
-    (dump_sysex) => { r###"Request a dump or capture one triggered from the front panel without an
+    (dump_sysex) => { api_text!(r###"Request a dump or capture one triggered from the front panel without an
 output. Omit the model to discover exactly one supported identity using
 the output. An explicit model skips discovery and is required for manual
 capture.
@@ -1753,8 +3940,63 @@ capture.
 Connections stay open. Capture discards buffered events before reading.
 Manual capture cannot verify model identity or dump completeness.
 Do not receive concurrently on this input. Multiple identity replies
-never select a model. Inspect the result before saving a dump."### };
-    (models) => { r###"List known instrument models. Some support manual capture only."### };
+never select a model. Inspect the result before saving a dump."###, r###"Request a dump or capture one triggered from the front panel without an
+output. Omit the model to discover exactly one supported identity using
+the output. An explicit model skips discovery and is required for manual
+capture.
+
+Connections stay open. Capture discards buffered events before reading.
+Manual capture cannot verify model identity or dump completeness.
+Do not receive concurrently on this input. Multiple identity replies
+never select a model. Inspect the result before saving a dump.
+
+Choose a model with models(). For a manual transfer, start capture
+before sending the dump from the instrument's front panel.
+
+Keyword arguments
+
+    output
+        Output used to request the dump. Omit for a transfer started on
+        the instrument.
+    model
+        Selected instrument model, when known.
+    scope
+        Portion of the instrument memory requested for capture.
+    device_id
+        Device number to address. Omit to use the detected or model-
+        specific default.
+    timeout
+        Maximum wait in seconds or a time expression such as '500 ms'.
+    silence
+        Quiet interval used to detect the end of incoming traffic.
+    identity_timeout
+        Time allowed for device identification within the overall
+        timeout.
+    message_limit
+        Maximum number of messages to retain.
+    byte_limit
+        Byte budget for the operation.
+    payload_limit
+        Maximum size of one payload in bytes.
+    cancel
+        Pass a Cancellation object. Call its cancel() method to stop the
+        operation.
+
+Returns
+
+    A DumpReport. Check status and complete before saving messages
+    with md.write(report.messages, 'backup.syx'). Manual dumps require
+    independent verification.
+
+See also
+
+    models, universal.identify, write"###) };
+    (models) => { api_text!(r###"List known instrument models. Some support manual capture only."###, r###"List known instrument models. Some support manual capture only.
+
+>>> import middy as md
+
+>>> models = md.sysex.models()
+>>> assert all(isinstance(name, str) for name in models)"###) };
     (DumpReport) => { r###"Captured SysEx messages and transfer results. Completion covers the
 requested scope only. It cannot verify the sender's identity or
 whether a restore will work."### };
@@ -1769,17 +4011,16 @@ whether a restore will work."### };
 }
 
 macro_rules! testing_doc {
-    (testing) => { r###"Exercise input and playback in memory without MIDI devices, threads or
-real-time waits. The caller supplies packets and controls the clock."### };
-    (python testing) => { r###"Exercise input and playback in memory without MIDI devices, threads or
+    (testing) => { api_text!(r###"Exercise input and playback in memory without MIDI devices, threads or
+real-time waits. The caller supplies packets and controls the clock."###, r###"Exercise input and playback in memory without MIDI devices, threads or
 real-time waits. The caller supplies packets and controls the clock.
 
 >>> import middy as md
 
 >>> clock = md.testing.ManualClock()
 >>> clock.advance(500)
->>> assert clock.now_ns == 500"### };
-    (ManualClock) => { r###"A clock that advances without sleeping and records successful waits.
+>>> assert clock.now_ns == 500"###) };
+    (ManualClock) => { api_text!(r###"A clock that advances without sleeping and records successful waits.
 Clones share time and wait history.
 
 ```rust
@@ -1809,12 +4050,64 @@ assert_eq!(sent, expected);
 assert_eq!(clock.deadlines_ns(), &[0, 0, 20]);
 assert_eq!(report.max_lateness_ns, 7);
 # Ok::<(), Box<dyn std::error::Error>>(())
-```"### };
-    (python ManualClock) => { r###"A clock that advances without sleeping and records successful waits.
-Clones share time and wait history."### };
-    (Input) => { r###"A bounded input queue with packet injection and simulated loss."### };
+```"###, r###"A clock that advances without sleeping and records successful waits.
+Clones share time and wait history.
+
+Keyword arguments
+
+    now_ns
+        Current value of the manual clock in nanoseconds."###) };
+    (Input) => { api_text!(r###"A bounded input queue with packet injection and simulated loss."###, r###"A bounded input queue with packet injection and simulated loss.
+
+>>> import middy as md
+
+>>> with md.testing.Input(stream='keys') as source:
+...     clock = md.Clock(identity='test')
+...     source.inject(bytes.fromhex('90 3C 5A'), clock=clock)
+...     assert source.receive() == md.NoteOn('C4', 90, channel=1)
+
+Keyword arguments
+
+    stream
+        Identifier linking observations from the same source.
+    encoding
+        Wire representation, either MIDI 1 bytes or UMP words.
+    packet_limit
+        Maximum number of queued packets.
+    event_limit
+        Maximum number of queued events.
+    byte_limit
+        Byte budget for the operation.
+    sysex_limit
+        Maximum size of an assembled System Exclusive message in bytes."###) };
     (InputReport) => { r###"Current queue usage, loss counters and terminal state of a test input."### };
-    (Output) => { r###"Run normal playback with manual time and an in-memory packet sink."### };
+    (Output) => { api_text!(r###"Run normal playback with manual time and an in-memory packet sink."###, r###"Run normal playback with manual time and an in-memory packet sink.
+
+>>> import middy as md
+
+>>> with md.testing.Output() as output:
+...     output.send(md.NoteOnOff(0.5, 'C4'))
+...     assert output.clock.now_ns == 500_000_000
+...     assert output.take_packet() == bytes.fromhex('90 3C 5A')
+
+Keyword arguments
+
+    encoding
+        Wire representation, either MIDI 1 bytes or UMP words.
+    packet_limit
+        Maximum number of queued packets.
+    byte_limit
+        Byte budget for the operation.
+    clock
+        Manual clock used to schedule test playback.
+    channel
+        MIDI channel from 1 to 16 when assigned.
+    bpm
+        Tempo in beats per minute for durations expressed in beats.
+    sequence_limit
+        Maximum number of items in an untimed playback batch.
+    sequence_byte_limit
+        Maximum encoded size of an untimed playback batch in bytes."###) };
     (OutputReport) => { r###"Send attempts, accepted packets and remaining output queue usage."### };
     (now_ns) => { r###"Current value of the manual clock in nanoseconds."### };
     (deadlines_ns) => { r###"Requested playback deadlines in nanoseconds, in call order."### };
@@ -1829,7 +4122,10 @@ error."### };
     (fail) => { r###"Simulate a terminal input failure with the supplied reason."### };
     (clock) => { r###"Manual clock used to schedule test playback."### };
     (fail_next_send) => { r###"Make the next send fail, optionally simulating acceptance before
-failure."### };
+failure.
+
+After a failure, check snapshot() for attempted and accepted sends
+before deciding whether a retry could duplicate a message."### };
     (take_packet) => { r###"Remove the oldest retained packet, if any."### };
     (drain_packets) => { r###"Remove and return all retained packets in send order, even after
 close."### };
@@ -1854,6 +4150,45 @@ simulated failure."### };
     (with_sequence_limit) => { r###"Limit the number of playback items."### };
     (with_sequence_byte_limit) => { r###"Limit the bytes retained for playback."### };
     (fail_next_send_with) => { r###"Configure how the simulated send should fail."### };
+    (Input.inject) => { api_text!(r###"Offer a raw packet in the configured encoding and report acceptance.
+Malformed or partial messages are allowed."###, r###"Offer a raw packet in the configured encoding and report acceptance.
+Malformed or partial messages are allowed.
+
+Keyword arguments
+
+    clock
+        Source clock for the injected packet.
+    timestamp_ns
+        Arrival time in nanoseconds, if known."###) };
+    (Input.receive) => { api_text!(r###"Poll immediately, even for a positive timeout. Cancellation consumes
+nothing. On overflow, the accepted prefix precedes a terminal resource
+error."###, r###"Poll immediately, even for a positive timeout. Cancellation consumes
+nothing. On overflow, the accepted prefix precedes a terminal resource
+error.
+
+Keyword arguments
+
+    timeout
+        Polls immediately even if a positive timeout is supplied.
+    cancel
+        Pass a Cancellation object. Call its cancel() method to stop the
+        operation."###) };
+    (Output.fail_next_send) => { api_text!(r###"Make the next send fail, optionally simulating acceptance before
+failure.
+
+After a failure, check snapshot() for attempted and accepted sends
+before deciding whether a retry could duplicate a message."###, r###"Make the next send fail, optionally simulating acceptance before
+failure.
+
+After a failure, check snapshot() for attempted and accepted sends
+before deciding whether a retry could duplicate a message.
+
+Keyword arguments
+
+    accepted
+        Set True to simulate an error after the packet was accepted.
+    reason
+        Explanation of the reported outcome."###) };
     ($owner:ident.$field:ident) => { testing_doc!($field) };
     ($field:ident) => { fields_doc!($field) };
 }
@@ -1862,14 +4197,67 @@ macro_rules! timecode_doc {
     (timecode) => { r###"Decode MIDI Time Code positions from full-frame messages or a sequence
 of quarter frames."### };
     (FrameRate) => { r###"SMPTE frame numbering convention, including drop-frame timecode."### };
-    (FullFrame) => { r###"Universal SysEx message carrying a complete timecode position."### };
+    (FullFrame) => { api_text!(r###"Universal SysEx message carrying a complete timecode position."###, r###"Universal SysEx message carrying a complete timecode position.
+
+Keyword arguments
+
+    device_id
+        Universal SysEx device address. Value 127 addresses all devices.
+    rate
+        Frame rate and drop-frame convention.
+    hours
+        Hour of the timecode day.
+    minutes
+        Minute within the hour.
+    seconds
+        Second within the minute.
+    frames
+        Frame number within the second."###) };
     (decode) => { r###"Recognize a full-frame timecode message in a SysEx payload."### };
-    (Position) => { r###"Hours, minutes, seconds and frame number at a specified frame rate."### };
+    (Position) => { api_text!(r###"Hours, minutes, seconds and frame number at a specified frame rate."###, r###"Hours, minutes, seconds and frame number at a specified frame rate.
+
+>>> import middy as md
+
+>>> last = md.timecode.Position(
+...     rate=md.timecode.FrameRate.Fps24, hours=0, minutes=0, seconds=0, frames=23
+... )
+>>> assert last.advance(frames=1).seconds == 1
+
+Keyword arguments
+
+    rate
+        Frame rate and drop-frame convention.
+    hours
+        Hour of the timecode day.
+    minutes
+        Minute within the hour.
+    seconds
+        Second within the minute.
+    frames
+        Frame number within the second."###) };
     (AssemblyDiagnostic) => { r###"Reason that quarter-frame assembly was disrupted."### };
     (TimecodeObservation) => { r###"Encoded position and the position corrected for assembly delay."### };
     (AssemblyResult) => { r###"Result of processing timecode, including any diagnostic."### };
-    (Assembler) => { r###"Collect quarter-frame pieces in either direction and detect loss of
-lock."### };
+    (Assembler) => { api_text!(r###"Collect quarter-frame pieces in either direction and detect loss of
+lock."###, r###"Collect quarter-frame pieces in either direction and detect loss of
+lock.
+
+Keyword arguments
+
+    timeout
+        Maximum wait in seconds or a time expression such as '500 ms'.
+    group
+        UMP group from 1 to 16 when present. Ungrouped MIDI has no
+        group."###) };
+    (Assembler.feed) => { api_text!(r###"Supply the next message or diagnostic in arrival order. Return any
+timecode observations, including changes in lock."###, r###"Supply the next message or diagnostic in arrival order. Return any
+timecode observations, including changes in lock.
+
+Keyword arguments
+
+    now_ns
+        Current time in nanoseconds from the same monotonic clock on
+        each call."###) };
     (advance) => { r###"Move by a frame count using the position's frame numbering convention."### };
     (rate) => { r###"Frame rate and drop-frame convention."### };
     (hours) => { r###"Hour of the timecode day."### };
@@ -1895,6 +4283,19 @@ lock."### };
     (Assembler.new) => { r###"Set the timeout and optional group for quarter-frame assembly."### };
     (Position.new) => { r###"Validate the time and frame number at the supplied rate."### };
     (FullFrame.new) => { r###"Address a complete timecode position to a device."### };
+    (Position.advance) => { api_text!(r###"Move by a frame count using the position's frame numbering convention."###, r###"Move by a frame count using the position's frame numbering convention.
+
+Keyword arguments
+
+    frames
+        Frame number within the second."###) };
+    (Assembler.poll) => { api_text!(r###"Check for timecode timeout using the supplied time in nanoseconds."###, r###"Check for timecode timeout using the supplied time in nanoseconds.
+
+Keyword arguments
+
+    now_ns
+        Current time in nanoseconds from the same monotonic clock on
+        each call."###) };
     ($owner:ident.$field:ident) => { timecode_doc!($field) };
     ($field:ident) => { fields_doc!($field) };
 }
@@ -1902,13 +4303,53 @@ lock."### };
 macro_rules! topology_doc {
     (topology) => { r###"Compare successive port lists. Identical endpoint descriptions can occur
 more than once, so changes retain counts."### };
-    (Endpoint) => { r###"Description of one port including direction, backend and encoding."### };
+    (Endpoint) => { api_text!(r###"Description of one port including direction, backend and encoding."###, r###"Description of one port including direction, backend and encoding.
+
+Keyword arguments
+
+    backend
+        MIDI implementation used to communicate with the operating
+        system.
+    encoding
+        Wire representation, either MIDI 1 bytes or UMP words.
+    direction
+        Whether MIDI enters or leaves the client through this endpoint.
+    backend_id
+        Numeric identifier assigned by the backend.
+    name
+        Human-readable name supplied by the device or backend."###) };
     (PortCount) => { r###"Number of ports with the same endpoint description."### };
     (Change) => { r###"Addition or removal of one or more matching ports."### };
     (Delta) => { r###"Changes between two successive generations."### };
     (Report) => { r###"Current port counts with a bounded history of changes."### };
-    (Tracker) => { r###"Compare caller-supplied scans within the configured port and detail
-limits."### };
+    (Tracker) => { api_text!(r###"Compare caller-supplied scans within the configured port and detail
+limits.
+
+The first scan sets the baseline. Each later report compares a complete
+scan with the preceding one."###, r###"Compare caller-supplied scans within the configured port and detail
+limits.
+
+The first scan sets the baseline. Each later report compares a complete
+scan with the preceding one.
+
+>>> import middy as md
+
+>>> tracker = md.topology.Tracker()
+>>> keyboard = md.topology.Endpoint(
+...     backend='test', encoding=md.Encoding.Midi1Bytes,
+...     direction='input', backend_id=1, name='Keyboard'
+... )
+>>> tracker.observe([keyboard])
+>>> assert tracker.observe([]).last.removed == 1
+
+Keyword arguments
+
+    port_limit
+        Maximum number of ports per scan.
+    detail_limit
+        Maximum number of detailed entries to retain.
+    history_limit
+        Maximum number of changes retained in the history."###) };
     (direction) => { r###"Whether MIDI enters or leaves the client through this endpoint."### };
     (endpoint) => { r###"Description shared by the counted ports."### };
     (count) => { r###"Number of matching endpoints represented by this entry."### };
@@ -1941,10 +4382,37 @@ The translator cannot infer earlier bank, selector, routing or profile state."##
     (TranslationStatus) => { r###"Distinguish exact and quantized results from unsupported conversions
 or those needing more context."### };
     (Translation) => { r###"Outcome of translating one message, including any resulting messages."### };
-    (to_midi1) => { r###"Translate to MIDI 1. Enable loss explicitly to permit quantization."### };
-    (to_midi2) => { r###"Translate to MIDI 2 in the specified UMP group."### };
-    (scale_up) => { r###"Expand an unsigned MIDI value with exact integer Min-Center-Max
-scaling from M2-115-U 1.0.2."### };
+    (to_midi1) => { api_text!(r###"Translate to MIDI 1. Enable loss explicitly to permit quantization."###, r###"Translate to MIDI 1. Enable loss explicitly to permit quantization.
+
+Keyword arguments
+
+    allow_loss
+        Permit a conversion that loses precision."###) };
+    (to_midi2) => { api_text!(r###"Translate to MIDI 2 in the specified UMP group."###, r###"Translate to MIDI 2 in the specified UMP group.
+
+>>> import middy as md
+
+>>> attack = md.NoteOn('C4', 90, channel=1)
+>>> result = md.translation.to_midi2(attack, group=1)
+>>> assert result.converted and result.messages[0].version == 2
+
+Keyword arguments
+
+    group
+        UMP group from 1 to 16 when present. Ungrouped MIDI has no
+        group."###) };
+    (scale_up) => { api_text!(r###"Expand an unsigned MIDI value with exact integer Min-Center-Max
+scaling from M2-115-U 1.0.2."###, r###"Expand an unsigned MIDI value with exact integer Min-Center-Max
+scaling from M2-115-U 1.0.2.
+
+Keyword arguments
+
+    value
+        Unsigned integer in the source range.
+    source_bits
+        Bit depth of the original value.
+    destination_bits
+        Bit depth of the expanded value."###) };
     (converted) => { r###"Whether the translation produced a usable result."### };
     (status) => { r###"Precision of the result or the obstacle to conversion."### };
     (Exact) => { r###"The result preserves the musical value exactly."### };
@@ -2029,14 +4497,48 @@ process."### };
 macro_rules! tuning_doc {
     (tuning) => { r###"Represent pitches and exchange MIDI Tuning Standard (MTS) messages.
 Device IDs, tuning banks and program numbers run from 0 to 127."### };
-    (Pitch) => { r###"Represent a pitch by a semitone number and a fraction in units of
-1/16384 semitone. The all-ones value is reserved for NoChange."### };
+    (Pitch) => { api_text!(r###"Represent a pitch by a semitone number and a fraction in units of
+1/16384 semitone. The all-ones value is reserved for NoChange."###, r###"Represent a pitch by a semitone number and a fraction in units of
+1/16384 semitone. The all-ones value is reserved for NoChange.
+
+>>> import middy as md
+
+>>> concert_a = md.tuning.Pitch.from_frequency(frequency_hz=440)
+>>> assert concert_a.pitch.semitone == 69 and concert_a.pitch.fraction == 0
+
+Keyword arguments
+
+    semitone
+        Whole semitone component of the pitch.
+    fraction
+        Fourteen-bit fraction above the whole semitone."###) };
     (NoChange) => { r###"Leave the tuning of the addressed key unchanged."### };
-    (TuningTable) => { r###"One pitch or NoChange entry for each of the 128 MIDI keys."### };
-    (NoteTuning) => { r###"Pair a MIDI key with the pitch to apply to it."### };
-    (ScaleOffsets) => { r###"Twelve offsets from C through B. Seven-bit units are cents.
+    (TuningTable) => { api_text!(r###"One pitch or NoChange entry for each of the 128 MIDI keys."###, r###"One pitch or NoChange entry for each of the 128 MIDI keys.
+
+Keyword arguments
+
+    values
+        Ordered entries indexed by MIDI key or scale degree."###) };
+    (NoteTuning) => { api_text!(r###"Pair a MIDI key with the pitch to apply to it."###, r###"Pair a MIDI key with the pitch to apply to it.
+
+Keyword arguments
+
+    note
+        Pitch addressed by the message, with middle C at MIDI number 60.
+    pitch
+        Pitch assigned to the key or obtained by conversion."###) };
+    (ScaleOffsets) => { api_text!(r###"Twelve offsets from C through B. Seven-bit units are cents.
 Fourteen-bit units are 100/8192 cents, with a positive limit just
-below 100 cents."### };
+below 100 cents."###, r###"Twelve offsets from C through B. Seven-bit units are cents.
+Fourteen-bit units are 100/8192 cents, with a positive limit just
+below 100 cents.
+
+Keyword arguments
+
+    resolution
+        Number of bits used to represent the value.
+    values
+        Ordered entries indexed by MIDI key or scale degree."###) };
     (PitchConversion) => { r###"Quantized MTS pitch with its conversion error in cents."### };
     (ScaleConversion) => { r###"Quantized scale offsets with an error for each pitch class."### };
     (semitone) => { r###"Whole semitone component of the pitch."### };
@@ -2049,19 +4551,91 @@ error."### };
     (error_cents) => { r###"Difference introduced by quantization, in cents."### };
     (pitch) => { r###"Pitch assigned to the key or obtained by conversion."### };
     (offsets) => { r###"Tuning adjustments for the twelve pitch classes."### };
-    (BulkDumpRequest) => { r###"Request the contents of a tuning program."### };
-    (BulkDump) => { r###"Complete named tuning table for one program."### };
-    (ScaleOctaveDump) => { r###"Named scale offsets for a bank and program."### };
-    (NoteChange) => { r###"Retune selected keys in a program."### };
-    (ScaleOctaveChange) => { r###"Apply octave-repeating pitch offsets to selected channels."### };
+    (BulkDumpRequest) => { api_text!(r###"Request the contents of a tuning program."###, r###"Request the contents of a tuning program.
+
+Keyword arguments
+
+    device_id
+        Universal SysEx device address. Value 127 addresses all devices.
+    program
+        Zero-based tuning program number.
+    bank
+        Tuning bank number when using banked messages."###) };
+    (BulkDump) => { api_text!(r###"Complete named tuning table for one program."###, r###"Complete named tuning table for one program.
+
+Keyword arguments
+
+    device_id
+        Universal SysEx device address. Value 127 addresses all devices.
+    program
+        Zero-based tuning program number.
+    name
+        Name stored in the tuning dump.
+    table
+        Complete set of key tunings.
+    bank
+        Tuning bank number when using banked messages."###) };
+    (ScaleOctaveDump) => { api_text!(r###"Named scale offsets for a bank and program."###, r###"Named scale offsets for a bank and program.
+
+Keyword arguments
+
+    device_id
+        Universal SysEx device address. Value 127 addresses all devices.
+    bank
+        Tuning bank number when using banked messages.
+    program
+        Zero-based tuning program number.
+    name
+        Name stored in the tuning dump.
+    offsets
+        Tuning adjustments for the twelve pitch classes."###) };
+    (NoteChange) => { api_text!(r###"Retune selected keys in a program."###, r###"Retune selected keys in a program.
+
+Keyword arguments
+
+    device_id
+        Universal SysEx device address. Value 127 addresses all devices.
+    program
+        Zero-based tuning program number.
+    changes
+        Key and pitch assignments in message order.
+    bank
+        Tuning bank number when using banked messages.
+    realtime
+        Whether the message uses the real-time variant of MTS."###) };
+    (ScaleOctaveChange) => { api_text!(r###"Apply octave-repeating pitch offsets to selected channels."###, r###"Apply octave-repeating pitch offsets to selected channels.
+
+Keyword arguments
+
+    device_id
+        Universal SysEx device address. Value 127 addresses all devices.
+    realtime
+        Whether the message uses the real-time variant of MTS.
+    channels
+        Channels selected for the scale adjustment.
+    offsets
+        Tuning adjustments for the twelve pitch classes."###) };
     (ChecksumStatus) => { r###"Distinguish verified, invalid and inapplicable checksums."### };
     (Decoded) => { r###"Decoded MTS message with its checksum result."### };
     (decode) => { r###"Return no result for unknown forms and report malformed recognized
 messages as errors. Preserve structurally valid legacy dumps even if
 the checksum differs."### };
-    (note_changes) => { r###"Split changes into ordered batches of at most 127 keys. Unbanked
+    (note_changes) => { api_text!(r###"Split changes into ordered batches of at most 127 keys. Unbanked
 changes require real-time mode. Omitted keys stay unchanged and
-explicit NoChange entries are retained."### };
+explicit NoChange entries are retained."###, r###"Split changes into ordered batches of at most 127 keys. Unbanked
+changes require real-time mode. Omitted keys stay unchanged and
+explicit NoChange entries are retained.
+
+Keyword arguments
+
+    device_id
+        Universal SysEx device address. Value 127 addresses all devices.
+    program
+        Zero-based tuning program number.
+    realtime
+        Whether the message uses the real-time variant of MTS.
+    bank
+        Tuning bank number when using banked messages."###) };
     (bank) => { r###"Tuning bank number when using banked messages."### };
     (program) => { r###"Zero-based tuning program number."### };
     (name) => { r###"Name stored in the tuning dump."### };
@@ -2071,21 +4645,77 @@ explicit NoChange entries are retained."### };
     (realtime) => { r###"Whether the message uses the real-time variant of MTS."### };
     (checksum) => { r###"Verification result for this message's checksum."### };
     (message) => { r###"Structured tuning value recovered from SysEx."### };
-    (query) => { r###"Send once and receive until the query ends. The caller retains both MIDI 1
+    (query) => { api_text!(r###"Send once and receive until the query ends. The caller retains both MIDI 1
 connections. The queued receiver's stream must match the query's stream
 or be a slash-delimited ancestor or descendant. A stream mismatch leaves
 the query ready to use.
 
 Previously queued input is eligible. MTS has no transaction ID to
-distinguish an identical old dump from a new reply."### };
+distinguish an identical old dump from a new reply."###, r###"Send once and receive until the query ends. The caller retains both MIDI 1
+connections. The queued receiver's stream must match the query's stream
+or be a slash-delimited ancestor or descendant. A stream mismatch leaves
+the query ready to use.
+
+Previously queued input is eligible. MTS has no transaction ID to
+distinguish an identical old dump from a new reply.
+
+Keyword arguments
+
+    cancel
+        Pass a Cancellation object. Call its cancel() method to stop the
+        operation.
+
+Returns
+
+    A QueryReport. Check status before using the reply. A timeout
+    leaves both connections open.
+
+Raises
+
+    ValueError
+        The input stream does not match the query.
+
+See also
+
+    Query, BulkDumpRequest, ReplyTracker"###) };
     (RequestStatus) => { r###"Progress or outcome of waiting for a tuning reply."### };
-    (ReplyTracker) => { r###"Match replies to one outstanding unicast request using monotonic time.
+    (ReplyTracker) => { api_text!(r###"Match replies to one outstanding unicast request using monotonic time.
 An identical late or unsolicited reply is indistinguishable from a
-response."### };
-    (Decoder) => { r###"Observe tuning messages from live input or assembled SysEx data."### };
+response."###, r###"Match replies to one outstanding unicast request using monotonic time.
+An identical late or unsolicited reply is indistinguishable from a
+response.
+
+Keyword arguments
+
+    request
+        Bulk dump request whose device, program and bank identify the
+        reply.
+    now_ns
+        Current time in nanoseconds from the same monotonic clock on
+        each call.
+    timeout
+        Maximum wait in seconds or a time expression such as '500 ms'."###) };
+    (Decoder) => { api_text!(r###"Observe tuning messages from live input or assembled SysEx data."###, r###"Observe tuning messages from live input or assembled SysEx data.
+
+Keyword arguments
+
+    group
+        UMP group from 1 to 16 when present. Ungrouped MIDI has no
+        group."###) };
     (QueryReport) => { r###"Request progress, received reply and final status."### };
-    (Query) => { r###"Manage a single request, send confirmation, deadline and matching
-reply."### };
+    (Query) => { api_text!(r###"Manage a single request, send confirmation, deadline and matching
+reply."###, r###"Manage a single request, send confirmation, deadline and matching
+reply.
+
+Keyword arguments
+
+    request
+        Bulk dump request whose device, program and bank identify the
+        reply.
+    stream
+        Identifier linking observations from the same source.
+    timeout
+        Maximum wait in seconds or a time expression such as '500 ms'."###) };
     (status) => { r###"Current stage or terminal outcome of the request."### };
     (deadline_ns) => { r###"Reply deadline in nanoseconds on the caller's clock."### };
     (poll) => { r###"Check for expiry at the supplied time in nanoseconds."### };
@@ -2101,13 +4731,25 @@ reply."### };
     (write) => { r###"Save the captured reply to a file or binary stream."### };
     (convert) => { r###"Convert one uFor tuning key to MTS. Keys outside finite coverage raise
 KeyError."### };
-    (bulk_dump) => { r###"Build a 128-key tuning dump without opening ports. Omitted keys retain
-their tuning."### };
-    (python bulk_dump) => { r###"Build a 128-key tuning dump without opening ports. Omitted keys retain
+    (bulk_dump) => { api_text!(r###"Build a 128-key tuning dump without opening ports. Omitted keys retain
+their tuning."###, r###"Build a 128-key tuning dump without opening ports. Omitted keys retain
 their tuning.
 
 Unmapped uFor keys also keep their tuning. Invalid frequencies and
-evaluation errors propagate."### };
+evaluation errors propagate.
+
+Keyword arguments
+
+    notes
+        Keys to convert. Other keys keep their existing tuning.
+    device_id
+        Universal SysEx device address. Value 127 addresses all devices.
+    program
+        Zero-based tuning program number.
+    name
+        Name stored in the tuning dump.
+    bank
+        Tuning bank number when using banked messages."###) };
     (Pitch.new) => { r###"Check the semitone and fraction, rejecting the reserved NoChange
 encoding."### };
     (NoteTuning.new) => { r###"Associate one key with a pitch or the NoChange marker."### };
@@ -2132,6 +4774,44 @@ encoding."### };
     (Completed) => { r###"A matching reply arrived."### };
     (TimedOut) => { r###"The response window elapsed."### };
     (Cancelled) => { r###"The caller cancelled the request."### };
+    (Pitch.from_frequency) => { api_text!(r###"Find the representable pitch for a frequency and report the rounding
+error."###, r###"Find the representable pitch for a frequency and report the rounding
+error.
+
+Keyword arguments
+
+    frequency_hz
+        Frequency in hertz using A4 at 440 Hz as the reference."###) };
+    (Pitch.from_cents) => { api_text!(r###"Convert cents to protocol units and report the quantization error."###, r###"Convert cents to protocol units and report the quantization error.
+
+Keyword arguments
+
+    note
+        Pitch addressed by the message, with middle C at MIDI number 60.
+    cents
+        Signed offset from the specified note in cents."###) };
+    (ScaleOffsets.from_cents) => { api_text!(r###"Convert cents to protocol units and report the quantization error."###, r###"Convert cents to protocol units and report the quantization error.
+
+Keyword arguments
+
+    resolution
+        Number of bits used to represent the value.
+    cents
+        Twelve offsets in cents, ordered from C through B."###) };
+    (ReplyTracker.poll) => { api_text!(r###"Check for expiry at the supplied time in nanoseconds."###, r###"Check for expiry at the supplied time in nanoseconds.
+
+Keyword arguments
+
+    now_ns
+        Current time in nanoseconds from the same monotonic clock on
+        each call."###) };
+    (ReplyTracker.observe) => { api_text!(r###"Check whether the supplied message answers the outstanding request."###, r###"Check whether the supplied message answers the outstanding request.
+
+Keyword arguments
+
+    now_ns
+        Current time in nanoseconds from the same monotonic clock on
+        each call."###) };
     ($owner:ident.$field:ident) => { tuning_doc!($field) };
     ($field:ident) => { fields_doc!($field) };
 }
@@ -2142,17 +4822,104 @@ Use a Decoder for chunks that may split packets and an Assembler for
 data carried by multiple packets.
 Choose byte order explicitly when converting words for a transport or file."### };
     (Noop) => { r###"Utility packet with no musical effect."### };
-    (JrClock) => { r###"Jitter reduction clock value sent by the transmitter."### };
-    (JrTimestamp) => { r###"Jitter reduction timestamp for subsequent traffic."### };
-    (DeltaClockstampTicksPerQuarter) => { r###"Set the number of delta clockstamp ticks per quarter note."### };
-    (DeltaClockstamp) => { r###"Advance the sequence by a count of delta clockstamp ticks."### };
-    (SysEx7Packet) => { r###"A complete seven-bit SysEx payload or one fragment of it."### };
-    (SysEx8Packet) => { r###"Eight-bit SysEx data addressed by group and stream identifier."### };
-    (MixedDataSet) => { r###"Preserve the fourteen bytes after the data set identifier. One packet
-implies no acknowledgment of the transfer."### };
-    (FlexData) => { r###"Flexible data packet carrying timing, musical metadata or text."### };
-    (StreamMessage) => { r###"Stream-level endpoint, configuration or clip message."### };
-    (OpaquePacket) => { r###"Uninterpreted words retained for an unknown packet."### };
+    (JrClock) => { api_text!(r###"Jitter reduction clock value sent by the transmitter."###, r###"Jitter reduction clock value sent by the transmitter.
+
+Keyword arguments
+
+    ticks
+        Clock count in the units of this utility message."###) };
+    (JrTimestamp) => { api_text!(r###"Jitter reduction timestamp for subsequent traffic."###, r###"Jitter reduction timestamp for subsequent traffic.
+
+Keyword arguments
+
+    ticks
+        Clock count in the units of this utility message."###) };
+    (DeltaClockstampTicksPerQuarter) => { api_text!(r###"Set the number of delta clockstamp ticks per quarter note."###, r###"Set the number of delta clockstamp ticks per quarter note.
+
+Keyword arguments
+
+    ticks
+        Clock count in the units of this utility message."###) };
+    (DeltaClockstamp) => { api_text!(r###"Advance the sequence by a count of delta clockstamp ticks."###, r###"Advance the sequence by a count of delta clockstamp ticks.
+
+Keyword arguments
+
+    ticks
+        Clock count in the units of this utility message."###) };
+    (SysEx7Packet) => { api_text!(r###"A complete seven-bit SysEx payload or one fragment of it."###, r###"A complete seven-bit SysEx payload or one fragment of it.
+
+Keyword arguments
+
+    group
+        UMP group from 1 to 16 when present. Ungrouped MIDI has no
+        group.
+    format
+        Packet position within a complete or multipart message.
+    data
+        Payload bytes in transmission order."###) };
+    (SysEx8Packet) => { api_text!(r###"Eight-bit SysEx data addressed by group and stream identifier."###, r###"Eight-bit SysEx data addressed by group and stream identifier.
+
+Keyword arguments
+
+    group
+        UMP group from 1 to 16 when present. Ungrouped MIDI has no
+        group.
+    format
+        Packet position within a complete or multipart message.
+    stream_id
+        SysEx8 stream identifier within the group.
+    data
+        Payload bytes in transmission order.
+    aborted
+        Whether the sender terminated the SysEx8 transfer early."###) };
+    (MixedDataSet) => { api_text!(r###"Preserve the fourteen bytes after the data set identifier. One packet
+implies no acknowledgment of the transfer."###, r###"Preserve the fourteen bytes after the data set identifier. One packet
+implies no acknowledgment of the transfer.
+
+Keyword arguments
+
+    group
+        UMP group from 1 to 16 when present. Ungrouped MIDI has no
+        group.
+    header
+        Whether this packet begins a Mixed Data Set chunk.
+    mds_id
+        Identifier linking a Mixed Data Set header and its payload.
+    data
+        Payload bytes in transmission order."###) };
+    (FlexData) => { api_text!(r###"Flexible data packet carrying timing, musical metadata or text."###, r###"Flexible data packet carrying timing, musical metadata or text.
+
+Keyword arguments
+
+    group
+        UMP group from 1 to 16 when present. Ungrouped MIDI has no
+        group.
+    format
+        Packet position within a complete or multipart message.
+    channel
+        MIDI channel from 1 to 16 when assigned.
+    status_bank
+        Bank defining how to interpret the Flex Data status.
+    status
+        Message subtype within its packet family.
+    data
+        Three 32-bit data words."###) };
+    (StreamMessage) => { api_text!(r###"Stream-level endpoint, configuration or clip message."###, r###"Stream-level endpoint, configuration or clip message.
+
+Keyword arguments
+
+    format
+        Packet position within a complete or multipart message.
+    status
+        Message subtype within its packet family.
+    data
+        Payload bytes in transmission order."###) };
+    (OpaquePacket) => { api_text!(r###"Uninterpreted words retained for an unknown packet."###, r###"Uninterpreted words retained for an unknown packet.
+
+Keyword arguments
+
+    words
+        Original 32-bit words in packet order."###) };
     (ticks) => { r###"Clock count in the units of this utility message."### };
     (format) => { r###"Packet position within a complete or multipart message."### };
     (stream_id) => { r###"SysEx8 stream identifier within the group."### };
@@ -2162,47 +4929,269 @@ implies no acknowledgment of the transfer."### };
     (status_bank) => { r###"Bank defining how to interpret the Flex Data status."### };
     (status) => { r###"Message subtype within its packet family."### };
     (words) => { r###"Original 32-bit words in packet order."### };
-    (encode) => { r###"Encode one message as a sequence of UMP words."### };
-    (decode) => { r###"Decode a complete packet from its words."### };
+    (encode) => { api_text!(r###"Encode one message as a sequence of UMP words."###, r###"Encode one message as a sequence of UMP words.
+
+>>> import middy as md
+
+>>> attack = md.NoteOn('C4', 90, channel=1, group=2)
+>>> words = md.ump.encode(attack)
+>>> assert md.ump.decode(words) == attack"###) };
+    (decode) => { api_text!(r###"Decode a complete packet from its words."###, r###"Decode a complete packet from its words.
+
+Keyword arguments
+
+    preserve_unknown
+        Whether to keep unknown records as opaque data."###) };
     (word_count) => { r###"Determine packet length in words from the first word."### };
-    (bytes_to_words) => { r###"Interpret groups of four bytes using the selected byte order."### };
-    (words_to_bytes) => { r###"Serialize packet words using the selected byte order."### };
+    (bytes_to_words) => { api_text!(r###"Interpret groups of four bytes using the selected byte order."###, r###"Interpret groups of four bytes using the selected byte order.
+
+>>> import middy as md
+
+>>> data = bytes.fromhex('20 90 3C 5A')
+>>> assert md.ump.bytes_to_words(data, byteorder='big') == (0x20903C5A,)
+
+Keyword arguments
+
+    byteorder
+        Choose 'big' or 'little' for the byte order within each word."###) };
+    (words_to_bytes) => { api_text!(r###"Serialize packet words using the selected byte order."###, r###"Serialize packet words using the selected byte order.
+
+Keyword arguments
+
+    byteorder
+        Choose 'big' or 'little' for the byte order within each word."###) };
     (DecodeDiagnostic) => { r###"Location and cause of a packet decoding error."### };
-    (Decoder) => { r###"Retain incomplete packets between successive chunks of words."### };
+    (Decoder) => { api_text!(r###"Retain incomplete packets between successive chunks of words."###, r###"Retain incomplete packets between successive chunks of words.
+
+Keyword arguments
+
+    preserve_unknown
+        Whether to keep unknown records as opaque data."###) };
     (Decoder.feed) => { r###"Decode the next words and return messages and diagnostics in order."### };
     (word_offset) => { r###"Position of the problem in the input word stream."### };
     (DataKind) => { r###"Family of the assembled payload, such as SysEx7 or SysEx8."### };
     (AssemblyDiagnostic) => { r###"Cause of a failed or incomplete multipart transfer."### };
     (AssembledData) => { r###"Payload and addressing information recovered from one or more packets."### };
-    (Assembler) => { r###"Reconstruct multipart payloads within configured stream and byte
-limits."### };
+    (Assembler) => { api_text!(r###"Reconstruct multipart payloads within configured stream and byte
+limits."###, r###"Reconstruct multipart payloads within configured stream and byte
+limits.
+
+Keyword arguments
+
+    payload_limit
+        Maximum size of one payload in bytes.
+    byte_limit
+        Byte budget for the operation.
+    stream_limit
+        Maximum number of simultaneous assembly streams."###) };
     (kind) => { r###"Protocol family of the reconstructed data."### };
     (function_block) => { r###"Function block associated with the assembled data, if present."### };
     (text) => { r###"Decoded text for payloads carrying a string."### };
     (active_streams) => { r###"Number of partial transfers awaiting more packets."### };
     (retained_bytes) => { r###"Bytes currently buffered across partial transfers."### };
-    (Capabilities) => { r###"Protocol support and SysEx8 capacity of an endpoint."### };
+    (Capabilities) => { api_text!(r###"Protocol support and SysEx8 capacity of an endpoint."###, r###"Protocol support and SysEx8 capacity of an endpoint.
+
+Keyword arguments
+
+    midi1
+        Whether the endpoint supports MIDI 1.
+    midi2
+        Whether the endpoint supports MIDI 2.
+    sysex8_streams
+        Number of supported SysEx8 streams."###) };
     (midi1) => { r###"Whether the endpoint supports MIDI 1."### };
     (midi2) => { r###"Whether the endpoint supports MIDI 2."### };
     (sysex8_streams) => { r###"Number of supported SysEx8 streams."### };
     (supports) => { r###"Check declared capabilities. An absent answer means these declarations
 cannot establish support."### };
-    (packetize_sysex7) => { r###"Split seven-bit data into ordered SysEx7 packets for one group. The
-default payload limit is 1 MiB."### };
-    (packetize_sysex8) => { r###"Split bytes into SysEx8 packets for a group and stream. The default
-payload limit is 1 MiB."### };
-    (packetize_flex_text) => { r###"Encode text as one or more Flex Data packets."### };
-    (packetize_stream_text) => { r###"Encode text as one or more stream packets."### };
-    (tempo) => { r###"Build a Flex Data tempo message from beats per minute."### };
-    (time_signature) => { r###"Build a Flex Data time signature message."### };
-    (metronome) => { r###"Specify metronome clicks and accents in a Flex Data message."### };
-    (key_signature) => { r###"Specify a key signature for a group in a Flex Data message."### };
-    (endpoint_discovery) => { r###"Request selected endpoint information using a version and filter."### };
-    (endpoint_info) => { r###"Advertise endpoint protocol and function block information."### };
-    (device_identity) => { r###"Build a stream notification carrying the device identity."### };
-    (stream_configuration) => { r###"Build a stream configuration message for a selected protocol."### };
-    (function_block_discovery) => { r###"Request information about a function block."### };
-    (function_block_info) => { r###"Describe a function block and the groups it covers."### };
+    (packetize_sysex7) => { api_text!(r###"Split seven-bit data into ordered SysEx7 packets for one group. The
+default payload limit is 1 MiB."###, r###"Split seven-bit data into ordered SysEx7 packets for one group. The
+default payload limit is 1 MiB.
+
+Keyword arguments
+
+    payload_limit
+        Maximum size of one payload in bytes."###) };
+    (packetize_sysex8) => { api_text!(r###"Split bytes into SysEx8 packets for a group and stream. The default
+payload limit is 1 MiB."###, r###"Split bytes into SysEx8 packets for a group and stream. The default
+payload limit is 1 MiB.
+
+Keyword arguments
+
+    group
+        UMP group from 1 to 16 when present. Ungrouped MIDI has no
+        group.
+    stream_id
+        SysEx8 stream identifier within the group.
+    data
+        Payload bytes in transmission order.
+    payload_limit
+        Maximum size of one payload in bytes."###) };
+    (packetize_flex_text) => { api_text!(r###"Encode text as one or more Flex Data packets."###, r###"Encode text as one or more Flex Data packets.
+
+Keyword arguments
+
+    group
+        UMP group from 1 to 16 when present. Ungrouped MIDI has no
+        group.
+    channel
+        MIDI channel from 1 to 16 when assigned.
+    status_bank
+        Bank defining how to interpret the Flex Data status.
+    status
+        Message subtype within its packet family.
+    text
+        Text to encode across one or more packets."###) };
+    (packetize_stream_text) => { api_text!(r###"Encode text as one or more stream packets."###, r###"Encode text as one or more stream packets.
+
+Keyword arguments
+
+    status
+        Message subtype within its packet family.
+    function_block
+        Function block associated with the assembled data, if present.
+    text
+        Text to encode across one or more packets."###) };
+    (tempo) => { api_text!(r###"Build a Flex Data tempo message from beats per minute."###, r###"Build a Flex Data tempo message from beats per minute.
+
+Keyword arguments
+
+    group
+        UMP group from 1 to 16 when present. Ungrouped MIDI has no
+        group.
+    bpm
+        Tempo in beats per minute for durations expressed in beats."###) };
+    (time_signature) => { api_text!(r###"Build a Flex Data time signature message."###, r###"Build a Flex Data time signature message.
+
+Keyword arguments
+
+    group
+        UMP group from 1 to 16 when present. Ungrouped MIDI has no
+        group.
+    numerator
+        Number of beats per bar, from 1 to 256.
+    denominator_power
+        Power of two for the beat unit. Use 2 for a quarter note or 3
+        for an eighth.
+    thirtyseconds_per_quarter
+        Number of notated thirty-second notes per MIDI quarter note."###) };
+    (metronome) => { api_text!(r###"Specify metronome clicks and accents in a Flex Data message."###, r###"Specify metronome clicks and accents in a Flex Data message.
+
+Keyword arguments
+
+    group
+        UMP group from 1 to 16 when present. Ungrouped MIDI has no
+        group.
+    clocks_per_primary
+        MIDI clocks between primary metronome clicks.
+    accent1
+        First metronome accent pattern.
+    accent2
+        Second metronome accent pattern.
+    accent3
+        Third metronome accent pattern.
+    subdivision1
+        First level of metronome subdivision.
+    subdivision2
+        Second level of metronome subdivision."###) };
+    (key_signature) => { api_text!(r###"Specify a key signature for a group in a Flex Data message."###, r###"Specify a key signature for a group in a Flex Data message.
+
+Keyword arguments
+
+    group
+        UMP group from 1 to 16 when present. Ungrouped MIDI has no
+        group.
+    channel
+        MIDI channel from 1 to 16 when assigned.
+    sharps_flats
+        Signed key signature value, negative for flats and positive for
+        sharps.
+    tonic
+        Encoded tonic from 0 to 7."###) };
+    (endpoint_discovery) => { api_text!(r###"Request selected endpoint information using a version and filter."###, r###"Request selected endpoint information using a version and filter.
+
+Keyword arguments
+
+    major
+        Major UMP version number.
+    minor
+        Minor UMP version number.
+    filter
+        Bit mask selecting the information to request."###) };
+    (endpoint_info) => { api_text!(r###"Advertise endpoint protocol and function block information."###, r###"Advertise endpoint protocol and function block information.
+
+Keyword arguments
+
+    major
+        Major UMP version number.
+    minor
+        Minor UMP version number.
+    static_blocks
+        Whether the function block configuration is fixed.
+    function_blocks
+        Number of function blocks on the endpoint.
+    midi1
+        Whether the endpoint supports MIDI 1.
+    midi2
+        Whether the endpoint supports MIDI 2.
+    rx_jr
+        Receive support for jitter reduction timestamps.
+    tx_jr
+        Transmit support for jitter reduction timestamps."###) };
+    (device_identity) => { api_text!(r###"Build a stream notification carrying the device identity."###, r###"Build a stream notification carrying the device identity.
+
+Keyword arguments
+
+    manufacturer
+        Manufacturer identifier as one or three MIDI data bytes.
+    family
+        Device family code.
+    model
+        Model code within the device family.
+    revision
+        Four revision bytes supplied by the device."###) };
+    (stream_configuration) => { api_text!(r###"Build a stream configuration message for a selected protocol."###, r###"Build a stream configuration message for a selected protocol.
+
+Keyword arguments
+
+    request
+        True for a configuration request, False for a notification.
+    protocol
+        MIDI protocol selected for the stream.
+    rx_jr
+        Receive support for jitter reduction timestamps.
+    tx_jr
+        Transmit support for jitter reduction timestamps."###) };
+    (function_block_discovery) => { api_text!(r###"Request information about a function block."###, r###"Request information about a function block.
+
+Keyword arguments
+
+    block
+        Function block number.
+    filter
+        Bit mask selecting the information to request."###) };
+    (function_block_info) => { api_text!(r###"Describe a function block and the groups it covers."###, r###"Describe a function block and the groups it covers.
+
+Keyword arguments
+
+    active
+        Whether the function block is currently active.
+    block
+        Function block number.
+    ui_hint
+        Direction hint for displaying the block to a user.
+    midi1_port
+        MIDI 1 port compatibility code.
+    direction
+        Direction of MIDI traffic through the block.
+    first_group
+        First UMP group assigned to the block.
+    groups
+        Number of consecutive groups assigned to the block.
+    midi_ci_version
+        MIDI-CI version supported by this block.
+    sysex8_streams
+        Number of supported SysEx8 streams."###) };
     (start_of_clip) => { r###"Mark the start of the clip sequence."### };
     (end_of_clip) => { r###"Mark the end of the clip sequence."### };
     (UmpValue) => { r###"A message with a UMP wire representation."### };
@@ -2245,15 +5234,89 @@ payload limit is 1 MiB."### };
 macro_rules! universal_doc {
     (universal) => { r###"Construct and recognize universal System Exclusive messages for device
 identification, master volume and master tuning."### };
-    (identify) => { r###"Send one identity request and collect raw replies through the timeout.
+    (identify) => { api_text!(r###"Send one identity request and collect raw replies through the timeout.
 The connections stay open. Buffered input is discarded. Repeated replies
-are retained. The operation neither selects a device model nor retries."### };
+are retained. The operation neither selects a device model nor retries."###, r###"Send one identity request and collect raw replies through the timeout.
+The connections stay open. Buffered input is discarded. Repeated replies
+are retained. The operation neither selects a device model nor retries.
+
+Use a dedicated input connected to the instrument's reply port.
+The default device ID requests identification from all devices.
+
+Keyword arguments
+
+    device_id
+        Universal SysEx device address. Value 127 addresses all devices.
+    timeout
+        Maximum wait in seconds or a time expression such as '500 ms'.
+    message_limit
+        Maximum number of messages to retain.
+    byte_limit
+        Byte budget for the operation.
+    payload_limit
+        Maximum size of one payload in bytes.
+    cancel
+        Pass a Cancellation object. Call its cancel() method to stop the
+        operation.
+
+Returns
+
+    An IdentityReport. Check the status and the number of replies
+    before assuming which device responded.
+
+See also
+
+    IdentityRequest, IdentityReply, decode"###) };
     (IdentityReport) => { r###"Raw replies, ignored input count and final inquiry status."### };
-    (IdentityRequest) => { r###"Ask a device or all devices to identify themselves."### };
-    (IdentityReply) => { r###"Manufacturer, family, model and revision reported by a device."### };
-    (MasterVolume) => { r###"Set the device's master volume using a 14-bit value."### };
-    (MasterFineTuning) => { r###"Set overall fine tuning with a 14-bit value centered at 8192."### };
-    (MasterCoarseTuning) => { r###"Shift the device's tuning by whole semitones."### };
+    (IdentityRequest) => { api_text!(r###"Ask a device or all devices to identify themselves."###, r###"Ask a device or all devices to identify themselves.
+
+>>> import middy as md
+
+>>> request = md.universal.IdentityRequest(device_id=127)
+>>> assert md.midi1.encode(request) == bytes.fromhex('F0 7E 7F 06 01 F7')
+
+Keyword arguments
+
+    device_id
+        Universal SysEx device address. Value 127 addresses all devices."###) };
+    (IdentityReply) => { api_text!(r###"Manufacturer, family, model and revision reported by a device."###, r###"Manufacturer, family, model and revision reported by a device.
+
+Keyword arguments
+
+    device_id
+        Universal SysEx device address. Value 127 addresses all devices.
+    manufacturer
+        Manufacturer identifier as one or three MIDI data bytes.
+    family
+        Device family code assigned by the manufacturer.
+    model
+        Model code within the device family.
+    revision
+        Four revision bytes supplied by the device."###) };
+    (MasterVolume) => { api_text!(r###"Set the device's master volume using a 14-bit value."###, r###"Set the device's master volume using a 14-bit value.
+
+Keyword arguments
+
+    device_id
+        Universal SysEx device address. Value 127 addresses all devices.
+    value
+        Fourteen-bit value carried by the command."###) };
+    (MasterFineTuning) => { api_text!(r###"Set overall fine tuning with a 14-bit value centered at 8192."###, r###"Set overall fine tuning with a 14-bit value centered at 8192.
+
+Keyword arguments
+
+    device_id
+        Universal SysEx device address. Value 127 addresses all devices.
+    value
+        Fourteen-bit value carried by the command."###) };
+    (MasterCoarseTuning) => { api_text!(r###"Shift the device's tuning by whole semitones."###, r###"Shift the device's tuning by whole semitones.
+
+Keyword arguments
+
+    device_id
+        Universal SysEx device address. Value 127 addresses all devices.
+    semitones
+        Signed coarse tuning offset in semitones."###) };
     (decode) => { r###"Recognize a supported universal message in SysEx data."### };
     (family) => { r###"Device family code assigned by the manufacturer."### };
     (model) => { r###"Model code within the device family."### };

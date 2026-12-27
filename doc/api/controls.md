@@ -30,9 +30,25 @@ order. Use a separate interpreter for each source and reset it after loss.
 ## Pitch and parameter commands
 
 - `normalize_pitch_bend` Map MIDI 1 pitch bend from −8192 through 8191 onto −1 through 1 with zero at the center.
+
+```python
+import middy as md
+
+assert md.controls.normalize_pitch_bend(value=8191) == 1
+assert md.controls.pitch_bend_from_normalized(value=-1) == -8192
+```
+
 - `pitch_bend_from_normalized` Convert a normalized bend to a MIDI 1 pitch bend value. Ties round upward.
 - `pitch_bend_from_ratio` Convert an exact normalized ratio with a positive denominator to a MIDI 1 pitch bend value. Ties round upward.
 - `pitch_bend_sensitivity` Set the pitch bend range in semitones and cents.
+
+```python
+import middy as md
+
+bend = md.controls.pitch_bend_sensitivity(channel=1, semitones=2, cents=0)
+assert bend.parameter == 0 and bend.value == 256
+```
+
 - `channel_fine_tuning` Set fine tuning for one channel using the registered parameter.
 - `channel_coarse_tuning` Adjust one channel's tuning by whole semitones.
 - `tuning_program` Select a tuning program for the channel.
@@ -113,3 +129,19 @@ order. Use a separate interpreter for each source and reset it after loss.
 - `OmniOn` Receive on all channels.
 - `MonoMode` Request monophonic operation.
 - `PolyMode` Request polyphonic operation.
+
+## Python arguments
+
+- `argument.numerator` Signed numerator of the normalized bend.
+- `argument.denominator` Positive denominator at least as large as the absolute numerator.
+- `argument.pitch_bend_sensitivity.semitones` Whole semitones of bend range, from 0 to 127.
+- `argument.channel_coarse_tuning.semitones` Signed tuning adjustment in whole semitones.
+- `argument.cents` Additional cents of bend range, from 0 to 127.
+- `argument.program` Tuning program number from 0 to 127.
+- `argument.bank` Tuning bank number from 0 to 127.
+- `argument.enabled` True to connect the keyboard to its local sound generator.
+- `argument.channels` Number of channels from 1 to 16, or 0 for the receiver's voice count.
+- `argument.normalize_pitch_bend.value` Signed MIDI 1 bend from −8192 to 8191.
+- `argument.pitch_bend_from_normalized.value` Bend from −1 to 1, with 0 at the center.
+- `argument.channel_fine_tuning.value` Signed adjustment from −8192 to 8191, with 0 at concert pitch.
+- `argument.modulation_depth_range.value` Fourteen-bit range for the modulation depth.

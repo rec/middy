@@ -1,6 +1,12 @@
 #![doc = include_str!("overview.md")]
 #![deny(missing_docs)]
 
+macro_rules! api_text {
+    ($rust:literal, $python:literal) => {
+        $rust
+    };
+}
+
 #[macro_use]
 #[rustfmt::skip]
 mod api_docs;

@@ -17,6 +17,11 @@ from ._clients import _PlaybackOutput
 class ManualClock:
     """A clock that advances without sleeping and records successful waits.
     Clones share time and wait history.
+
+    Keyword arguments
+
+        now_ns
+            Current value of the manual clock in nanoseconds.
     """
     def __init__(self, *, now_ns: int | str = 0) -> None: ...
     @property
@@ -31,7 +36,30 @@ class ManualClock:
         """
 
 class Input:
-    """A bounded input queue with packet injection and simulated loss."""
+    """A bounded input queue with packet injection and simulated loss.
+
+    >>> import middy as md
+
+    >>> with md.testing.Input(stream='keys') as source:
+    ...     clock = md.Clock(identity='test')
+    ...     source.inject(bytes.fromhex('90 3C 5A'), clock=clock)
+    ...     assert source.receive() == md.NoteOn('C4', 90, channel=1)
+
+    Keyword arguments
+
+        stream
+            Identifier linking observations from the same source.
+        encoding
+            Wire representation, either MIDI 1 bytes or UMP words.
+        packet_limit
+            Maximum number of queued packets.
+        event_limit
+            Maximum number of queued events.
+        byte_limit
+            Byte budget for the operation.
+        sysex_limit
+            Maximum size of an assembled System Exclusive message in bytes.
+    """
     def __init__(
         self,
         *,
@@ -51,6 +79,13 @@ class Input:
     ) -> bool:
         """Offer a raw packet in the configured encoding and report acceptance.
         Malformed or partial messages are allowed.
+
+        Keyword arguments
+
+            clock
+                Source clock for the injected packet.
+            timestamp_ns
+                Arrival time in nanoseconds, if known.
         """
     def receive(
         self,
@@ -61,6 +96,14 @@ class Input:
         """Poll immediately, even for a positive timeout. Cancellation consumes
         nothing. On overflow, the accepted prefix precedes a terminal resource
         error.
+
+        Keyword arguments
+
+            timeout
+                Polls immediately even if a positive timeout is supplied.
+            cancel
+                Pass a Cancellation object. Call its cancel() method to stop the
+                operation.
         """
     def lose(self, count: int) -> None:
         """Simulate a gap of the given number of packets."""
@@ -120,7 +163,31 @@ class InputReport:
 class Output(_PlaybackOutput):
     """Run normal playback with manual time and an in-memory packet sink.
 
-    bpm  Tempo in beats per minute for durations expressed in beats.
+    >>> import middy as md
+
+    >>> with md.testing.Output() as output:
+    ...     output.send(md.NoteOnOff(0.5, 'C4'))
+    ...     assert output.clock.now_ns == 500_000_000
+    ...     assert output.take_packet() == bytes.fromhex('90 3C 5A')
+
+    Keyword arguments
+
+        encoding
+            Wire representation, either MIDI 1 bytes or UMP words.
+        packet_limit
+            Maximum number of queued packets.
+        byte_limit
+            Byte budget for the operation.
+        clock
+            Manual clock used to schedule test playback.
+        channel
+            MIDI channel from 1 to 16 when assigned.
+        bpm
+            Tempo in beats per minute for durations expressed in beats.
+        sequence_limit
+            Maximum number of items in an untimed playback batch.
+        sequence_byte_limit
+            Maximum encoded size of an untimed playback batch in bytes.
     """
     @property
     def bpm(self) -> int | float | None:
@@ -148,6 +215,16 @@ class Output(_PlaybackOutput):
     ) -> None:
         """Make the next send fail, optionally simulating acceptance before
         failure.
+
+        After a failure, check snapshot() for attempted and accepted sends
+        before deciding whether a retry could duplicate a message.
+
+        Keyword arguments
+
+            accepted
+                Set True to simulate an error after the packet was accepted.
+            reason
+                Explanation of the reported outcome.
         """
     def take_packet(self) -> bytes | midi.UmpPacket | None:
         """Remove the oldest retained packet, if any."""

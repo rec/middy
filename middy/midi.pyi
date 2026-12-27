@@ -73,6 +73,11 @@ class UmpPacket:
     """Raw 32-bit words for transport. A send requires one or more complete
     Universal MIDI Packets, each one to four words long. Use ump.decode
     for exactly one packet.
+
+    Keyword arguments
+
+        words
+            Packet words in transmission order.
     """
     def __init__(self, *, words: list[int] | tuple[int, ...]) -> None: ...
     @property
@@ -199,6 +204,13 @@ class Recording:
     """Captured records and final report. Iteration raises an I/O error after
     the retained records if capture is incomplete. Access records directly
     to recover the retained prefix.
+
+    Keyword arguments
+
+        records
+            Records captured in memory, in arrival order.
+        report
+            Final status and counters for the capture.
     """
 
     records: list[_Record]
@@ -235,23 +247,51 @@ class Input[T = events.InputItem](ResourceModel):
     Callbacks and attached recording share a bounded dispatcher. Raw input
     delivers packets and cannot filter channels or record decoded events.
 
-    raw  Deliver received packets before decoding them into messages.
-    channel  Channel selection for incoming messages. Diagnostics always
-        pass.
-    packet_limit  Maximum queued raw packets.
-    event_limit  Maximum queued events after decoding and filtering.
-    sysex_limit  Maximum SysEx payload size in bytes.
-    timestamps  Time base selected for incoming packets.
-    receive_byte_limit  Byte budget for incoming data.
-    port  Port selection patterns supplied when the connection was
-        configured.
-    encoding  Wire representation, either MIDI 1 bytes or UMP words.
-    backend  MIDI implementation used to communicate with the operating
-        system.
-    subprocess  Whether a separate worker process owns the native transport.
-    subprocess_worker  Implementation selected for the worker process.
-    subprocess_executable  Explicit worker executable, if configured.
-    timeout  Worker operation timeout in seconds.
+    Read one item with a timeout. Use a context manager to close the input
+    even if processing fails.
+
+        >>> import middy as md
+        >>> with md.Input() as source:
+        ...     item = source.receive(timeout='500 ms')
+
+    Use Input(raw=True) to work with packets. To keep messages and loss
+    reports in order, iterate over source.items().
+
+    Keyword arguments
+
+        raw
+            Deliver received packets before decoding them into messages.
+        channel
+            Channel selection for incoming messages. Diagnostics always
+            pass.
+        port
+            Port selection patterns supplied when the connection was
+            configured.
+        encoding
+            Wire representation. Defaults to Encoding.Midi1Bytes. Use
+            Encoding.Ump for Universal MIDI Packets.
+        backend
+            MIDI implementation used to communicate with the operating
+            system.
+        timestamps
+            Time base for incoming packets. Defaults to
+            TimestampMode.Absolute.
+        subprocess
+            Whether a separate worker process owns the native transport.
+        subprocess_worker
+            Implementation selected for the worker process.
+        subprocess_executable
+            Explicit worker executable, if configured.
+        timeout
+            Worker operation timeout in seconds.
+        receive_byte_limit
+            Byte budget for incoming data.
+        packet_limit
+            Maximum queued raw packets.
+        event_limit
+            Maximum queued events after decoding and filtering.
+        sysex_limit
+            Maximum SysEx payload size in bytes.
     """
 
     raw: bool
@@ -330,14 +370,43 @@ class Input[T = events.InputItem](ResourceModel):
         self,
         duration: float | str,
     ) -> Recording:
-        """Capture to memory for a duration after opening, then close and drain
-        accepted packets. The 65,536-record and 8 MiB limits include clock and
-        stream declarations. Receive failures become discontinuities. Save the
-        result with write.
+        """Record to memory for the given duration, then close the input and
+        drain accepted packets.
+
+        Record a ten-second take from one connected port. Pick the port from
+        the latest scan before starting.
+
+            >>> import middy as md
+            >>> source = md.Input()
+            >>> ports = source.ports()
+            >>> if len(ports) == 1:
+            ...     take = source.connect(ports[0]).record('10 seconds')
+            ...     md.write(take, 'take.middy')
+            >>> source.close()
+
+        Returns
+
+            A Recording. Check its report before replaying or saving the take.
+            Access records directly to inspect a partial capture.
+
+        Raises
+
+            StateError
+                Recording requires decoded input without a callback.
+
+        See also
+
+            Input.start_recording, Input.stop_recording, write
+
+        The 65,536-record and 8 MiB limits include clock and stream declarations.
+        Receive failures become discontinuities.
         """
     def ports(self) -> list[Port]:
         """Scan for available ports. A new scan invalidates this client's older
         snapshots.
+
+        Use the same client to scan and connect. Choose a port by its name
+        and pass the port object to connect().
         """
     @property
     def worker_failure(self) -> Exception | None:
@@ -345,13 +414,41 @@ class Input[T = events.InputItem](ResourceModel):
     def connect(
         self, port: Port, callback: Callable[[T], object] | None = None
     ) -> Input[T]:
-        """Open one endpoint from the client's port snapshot."""
+        """Open one endpoint from the client's port snapshot.
+
+        Use a port returned by this client's most recent call to ports().
+        To follow ports as they appear, configure a name pattern and call open().
+
+        Keyword arguments
+
+            callback
+                Function called for each input item. Omit to read from the queue
+                yourself.
+        """
     def open(self, callback: Callable[[T], object] | None = None) -> Input[T]:
-        """Start following inputs that match the configured port patterns."""
+        """Start following inputs that match the configured port patterns.
+
+        Omit the callback to use receive() or iterate over the input. If you
+        provide a callback, return promptly. Slow callbacks delay later items.
+        Close the input from the controlling thread.
+
+        Keyword arguments
+
+            callback
+                Function called for each input item. Omit to read from the queue
+                yourself.
+        """
     def create_virtual(
         self, name: str, callback: Callable[[T], object] | None = None
     ) -> Input[T]:
-        """Create a named virtual endpoint on a backend that supports it."""
+        """Create a named virtual endpoint on a backend that supports it.
+
+        Keyword arguments
+
+            callback
+                Function called for each input item. Omit to read from the queue
+                yourself.
+        """
     def __enter__(self) -> Input[T]: ...
     def __exit__(
         self,
@@ -402,8 +499,34 @@ class Input[T = events.InputItem](ResourceModel):
         timeout: float | str | None = None,
         cancel: events.Cancellation | None = None,
     ) -> T | None:
-        """Wait for an input item. A timeout returns no item. Cancellation raises
-        an error without consuming input.
+        """Wait for the next input item. Use a zero timeout to poll.
+
+            >>> import middy as md
+            >>> with md.Input() as source:
+            ...     item = source.receive(timeout=0)
+
+        Keyword arguments
+
+            timeout
+                Seconds or a time expression. Use 0 to poll or None to wait
+                indefinitely.
+            cancel
+                Pass a Cancellation object. Call its cancel() method to stop the
+                operation.
+
+        Returns
+
+            A message or diagnostic, or a packet in raw mode. A timeout
+            returns None.
+
+        Raises
+
+            InterruptedError
+                Cancellation was requested. The queued item remains available.
+
+        See also
+
+            Input.items, Input.open, Cancellation
         """
     def start_recording(
         self,
@@ -418,15 +541,70 @@ class Input[T = events.InputItem](ResourceModel):
         byte_limit: int | str = 8_388_608,
         metrics: bool = False,
     ) -> AttachedRecording:
-        """Record independently of receive calls. Limits bound retained memory
-        records or the background file queue. Best-effort writing, descriptor
-        limits and overwrite apply to paths.
+        """Record incoming messages independently of calls to receive().
+
+        Save directly to an archive by passing a destination path.
+
+            >>> import middy as md
+            >>> with md.Input() as source:
+            ...     recording = source.start_recording('take.middy')
+            ...     item = source.receive(timeout='1 second')
+            ...     report = source.stop_recording()
+
+        Limits bound retained memory records or the background file queue.
+        Best-effort writing, descriptor limits and overwrite apply to paths.
+
+        Keyword arguments
+
+            destination
+                Path for the recording. Omit it to keep records in memory.
+            label
+                Human-readable label for the recorded stream.
+            best_effort
+                Permit capture to continue after losses that the archive can
+                represent.
+            overwrite
+                Whether to permit replacing an existing destination.
+            payload_limit
+                Maximum size of one payload in bytes.
+            descriptor_limit
+                Maximum number of retained stream and clock descriptors.
+            record_limit
+                Maximum number of retained or queued recording records.
+            byte_limit
+                Byte budget for the operation.
+            metrics
+                Whether to collect additional measurements for this operation.
+
+        Returns
+
+            An AttachedRecording. For an in-memory capture, call take_records()
+            on that object after stop_recording().
+
+        Raises
+
+            StateError
+                Raw inputs cannot record decoded messages.
+
+        See also
+
+            Input.record, Input.stop_recording, AttachedRecording
         """
     def stop_recording(self, *, timeout: float | str = 5.0) -> archive.RecordingReport:
         """Finalize the attached recording and leave the input open. Include
         callbacks already admitted when stopping began. A zero timeout polls
         immediately. On timeout, retry to obtain the report for the same
         cutoff.
+
+        Read the returned RecordingReport before using the capture. For an
+        in-memory recording, retrieve the records from the AttachedRecording
+        returned by start_recording().
+
+        Keyword arguments
+
+            timeout
+                Maximum wait for the writer to finish, in seconds or as a time
+                expression.
         """
     def close(self) -> None:
         """Close the connection and release its transport resources."""
@@ -441,20 +619,43 @@ class Output(ResourceModel, frozen=False):
     packets and native UMP values keep their addresses. Call close explicitly
     to detect cleanup errors.
 
-    channel  MIDI channel from 1 to 16 when assigned.
-    bpm  Tempo in beats per minute for durations expressed in beats.
-    sequence_limit  Maximum number of items allowed in a bounded playback
-        sequence.
-    sequence_byte_limit  Byte budget for a playback sequence.
-    port  Port selection patterns supplied when the connection was
-        configured.
-    encoding  Wire representation, either MIDI 1 bytes or UMP words.
-    backend  MIDI implementation used to communicate with the operating
-        system.
-    subprocess  Whether a separate worker process owns the native transport.
-    subprocess_worker  Implementation selected for the worker process.
-    subprocess_executable  Explicit worker executable, if configured.
-    timeout  Worker operation timeout in seconds.
+    Play middle C for one beat, then close the connection.
+
+        >>> import middy as md
+        >>> with md.Output(bpm=120) as output:
+        ...     report = output.send(md.NoteOnOff('1 beat', 'C4'))
+
+    Set port to a name or pattern to choose a destination. To select an
+    exact endpoint from a scan, call ports() and connect() on the same
+    output before sending.
+
+    Keyword arguments
+
+        channel
+            MIDI channel from 1 to 16 when assigned.
+        bpm
+            Tempo in beats per minute for durations expressed in beats.
+        sequence_limit
+            Maximum number of items allowed in a bounded playback sequence.
+        sequence_byte_limit
+            Byte budget for a playback sequence.
+        port
+            Port selection patterns supplied when the connection was
+            configured.
+        encoding
+            Wire representation. Defaults to Encoding.Midi1Bytes. Use
+            Encoding.Ump for Universal MIDI Packets.
+        backend
+            MIDI implementation used to communicate with the operating
+            system.
+        subprocess
+            Whether a separate worker process owns the native transport.
+        subprocess_worker
+            Implementation selected for the worker process.
+        subprocess_executable
+            Explicit worker executable, if configured.
+        timeout
+            Worker operation timeout in seconds.
     """
     @property
     def channel(self) -> int | None:
@@ -476,7 +677,9 @@ class Output(ResourceModel, frozen=False):
         """Port selection patterns supplied when the connection was configured."""
     @property
     def encoding(self) -> Encoding:
-        """Wire representation, either MIDI 1 bytes or UMP words."""
+        """Wire representation. Defaults to Encoding.Midi1Bytes. Use Encoding.Ump
+        for Universal MIDI Packets.
+        """
     @property
     def backend(self) -> Backend | None:
         """MIDI implementation used to communicate with the operating system."""
@@ -612,19 +815,36 @@ class Output(ResourceModel, frozen=False):
     def silence(self, channels: Iterable[int] | None = None, *, group: int = 1) -> None:
         """Send All Sound Off on all 16 channels in UMP group 1 by default.
 
-        Pass channels or group to change the selection.
+        Keyword arguments
+
+            channels
+                Iterable of MIDI channels from 1 to 16. Omit to silence all
+                channels.
+            group
+                UMP group from 1 to 16. The default is group 1.
         """
     def ports(self) -> list[Port]:
         """Scan for available ports. A new scan invalidates this client's older
         snapshots.
+
+        Use the same client to scan and connect. Choose a port by its name
+        and pass the port object to connect().
         """
     @property
     def worker_failure(self) -> Exception | None:
         """Terminal worker or broadcast failure, if any, including after close."""
     def connect(self, port: Port) -> Output:
-        """Open one endpoint from the client's port snapshot."""
+        """Open one endpoint from the client's port snapshot.
+
+        Use a port returned by this client's most recent call to ports().
+        To follow ports as they appear, configure a name pattern and call open().
+        """
     def open(self) -> Output:
-        """Open the configured destination immediately."""
+        """Open the configured destination immediately.
+
+        Open explicitly to detect connection errors before playback. Otherwise
+        send() opens the destination when it has something to send.
+        """
     def create_virtual(self, name: str) -> Output:
         """Create a named virtual endpoint on a backend that supports it."""
     def __enter__(self) -> Output: ...

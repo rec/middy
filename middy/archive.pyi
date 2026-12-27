@@ -10,7 +10,17 @@ from typing import BinaryIO
 from . import events, messages, metrics
 
 class Stream:
-    """Declare a source by identifier, label and optional clock identity."""
+    """Declare a source by identifier, label and optional clock identity.
+
+    Keyword arguments
+
+        id
+            Stream identifier referenced by subsequent records.
+        label
+            Human-readable stream description.
+        clock_identity
+            Identifier of the clock used by this stream, when known.
+    """
     def __init__(
         self, *, id: str, label: str, clock_identity: str | None = None
     ) -> None: ...
@@ -24,10 +34,22 @@ class Stream:
     def clock_identity(self) -> str | None:
         """Identifier of the clock used by this stream, when known."""
     def replace(self, **changes: object) -> Stream:
-        """Return a validated copy with the specified fields changed."""
+        """Return a validated copy with the specified fields changed. Pass the
+        new values by field name. Other fields keep their values.
+        """
 
 class Gap:
-    """Record known loss from one stream and its cause."""
+    """Record known loss from one stream and its cause.
+
+    Keyword arguments
+
+        stream
+            Identifier linking observations from the same source.
+        lost
+            Number of missing items reported by the source.
+        reason
+            Explanation of the reported outcome.
+    """
     def __init__(self, *, stream: str, lost: int, reason: str) -> None: ...
     @property
     def stream(self) -> str:
@@ -39,10 +61,20 @@ class Gap:
     def reason(self) -> str:
         """Explanation of the reported outcome."""
     def replace(self, **changes: object) -> Gap:
-        """Return a validated copy with the specified fields changed."""
+        """Return a validated copy with the specified fields changed. Pass the
+        new values by field name. Other fields keep their values.
+        """
 
 class Discontinuity:
-    """Mark a break in stream history without claiming an exact loss count."""
+    """Mark a break in stream history without claiming an exact loss count.
+
+    Keyword arguments
+
+        stream
+            Identifier linking observations from the same source.
+        reason
+            Explanation of the reported outcome.
+    """
     def __init__(self, *, stream: str, reason: str) -> None: ...
     @property
     def stream(self) -> str:
@@ -51,10 +83,24 @@ class Discontinuity:
     def reason(self) -> str:
         """Explanation of the reported outcome."""
     def replace(self, **changes: object) -> Discontinuity:
-        """Return a validated copy with the specified fields changed."""
+        """Return a validated copy with the specified fields changed. Pass the
+        new values by field name. Other fields keep their values.
+        """
 
 class Metadata:
-    """Named bytes associated with an archive, stream or timestamp."""
+    """Named bytes associated with an archive, stream or timestamp.
+
+    Keyword arguments
+
+        key
+            Name identifying the metadata payload.
+        data
+            Payload bytes in transmission order.
+        stream
+            Identifier linking observations from the same source.
+        timestamp
+            Time of the event on its source clock, when known.
+    """
     def __init__(
         self,
         *,
@@ -76,10 +122,20 @@ class Metadata:
     def timestamp(self) -> events.Timestamp | None:
         """Time of the event on its source clock, when known."""
     def replace(self, **changes: object) -> Metadata:
-        """Return a validated copy with the specified fields changed."""
+        """Return a validated copy with the specified fields changed. Pass the
+        new values by field name. Other fields keep their values.
+        """
 
 class Opaque:
-    """Unrecognized record retained for a lossless round trip."""
+    """Unrecognized record retained for a lossless round trip.
+
+    Keyword arguments
+
+        kind
+            Numeric record tag preserved from the archive.
+        data
+            Payload bytes in transmission order.
+    """
     def __init__(self, *, kind: int, data: bytes | bytearray | memoryview) -> None: ...
     @property
     def kind(self) -> int:
@@ -88,10 +144,30 @@ class Opaque:
     def data(self) -> bytes:
         """Payload bytes in transmission order."""
     def replace(self, **changes: object) -> Opaque:
-        """Return a validated copy with the specified fields changed."""
+        """Return a validated copy with the specified fields changed. Pass the
+        new values by field name. Other fields keep their values.
+        """
 
 class Reader:
-    """Read records in file order and verify how the capture ended."""
+    """Read records in file order and verify how the capture ended.
+
+    >>> import middy as md
+
+    >>> title = md.archive.Metadata(key='title', data=b'Rehearsal')
+    >>> md.write([title], 'take.middy')
+    >>> with md.archive.Reader('take.middy') as reader:
+    ...     assert list(reader) == [title]
+    ...     assert reader.complete
+
+    Keyword arguments
+
+        payload_limit
+            Maximum size of one payload in bytes.
+        descriptor_limit
+            Maximum number of retained stream and clock descriptors.
+        preserve_unknown
+            Whether to keep unknown records as opaque data.
+    """
     def __init__(
         self,
         source: str | PathLike[str] | BinaryIO,
@@ -136,6 +212,15 @@ class Reader:
 class Writer:
     """Write archive records in order, declaring clocks and streams before
     use.
+
+    Keyword arguments
+
+        overwrite
+            Whether to permit replacing an existing destination.
+        payload_limit
+            Maximum size of one payload in bytes.
+        descriptor_limit
+            Maximum number of retained stream and clock descriptors.
     """
     def __init__(
         self,
@@ -159,6 +244,13 @@ class Writer:
     def finish(self, *, complete: bool = True, reason: str = "") -> None:
         """Write the completion status and failure reason. After rejecting a
         record, an intact stream can still take an incomplete trailer.
+
+        Keyword arguments
+
+            complete
+                Whether processing reached a successful end.
+            reason
+                Explanation of the reported outcome.
         """
 
 class RecordingReport:
@@ -184,6 +276,35 @@ class RecordingReport:
 class Recorder:
     """Capture to memory or disk. Record and byte limits bound retained
     memory records or queued file records.
+
+    Use Input.start_recording() to record directly from a port. Use a
+    Recorder when your application supplies the records. Call stop() to
+    finish the recording and inspect the report before using the result.
+
+    Keyword arguments
+
+        destination
+            Path for the recording. Omit it to keep records in memory.
+        clock
+            Clock that defines the origin and units of the timestamps.
+        stream
+            Identifier linking observations from the same source.
+        label
+            Human-readable stream description.
+        best_effort
+            Allow gaps in the recording if the writer falls behind.
+        overwrite
+            Whether to permit replacing an existing destination.
+        payload_limit
+            Maximum size of one payload in bytes.
+        descriptor_limit
+            Maximum number of retained stream and clock descriptors.
+        record_limit
+            Maximum number of records in memory or waiting to be written.
+        byte_limit
+            Byte budget for the operation.
+        metrics
+            Collect additional timing and resource measurements.
     """
     def take_records(
         self,
@@ -273,4 +394,10 @@ class Recorder:
     def failure(self) -> str | None:
         """Failure that interrupted processing, if any."""
     def stop(self, *, timeout: float | str = 5.0) -> RecordingReport:
-        """Stop accepting input and return the final recording report."""
+        """Stop accepting input and return the final recording report.
+
+        Keyword arguments
+
+            timeout
+                Maximum wait in seconds or a time expression such as '500 ms'.
+        """

@@ -87,7 +87,7 @@ impl UmpPacket {
     }
 }
 
-#[doc = events_doc!(python Clock)]
+#[doc = events_doc!(Clock)]
 #[pyclass(frozen, module = "middy.events")]
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub struct Clock {

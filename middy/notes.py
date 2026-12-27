@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import _core, events
+from . import _core, _help, events
 
 __all__ = [
     "ChannelState",
@@ -40,6 +40,7 @@ _core.populate_notes(sys.modules[__name__])
 del sys, _core, events
 
 
+@_help.public_class
 class NoteNamer(BaseModel, frozen=True):
     """Read and display note names using one octave convention.
 
@@ -57,6 +58,16 @@ class NoteNamer(BaseModel, frozen=True):
     >>> assert note.number == 61
     >>> assert keyboard(note) == "Db3"
     >>> assert md.notes.namer(note) == "C♯4"
+
+    Keyword arguments
+
+        middle_c
+            The octave number for MIDI note 60. The default is 4.
+        flats
+            Use flats for black keys when enabled. The default is sharps.
+        unicode
+            Use Unicode accidentals when enabled, or ASCII `#` and `b`
+            otherwise. The default is Unicode.
     """
 
     middle_c: int = Field(default=4, ge=3, le=5)

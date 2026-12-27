@@ -9,10 +9,31 @@ Send one identity request and collect raw replies through the timeout.
 The connections stay open. Buffered input is discarded. Repeated replies
 are retained. The operation neither selects a device model nor retries.
 
+<!-- python -->
+Use a dedicated input connected to the instrument's reply port.
+The default device ID requests identification from all devices.
+
+Returns
+
+    An IdentityReport. Check the status and the number of replies
+    before assuming which device responded.
+
+See also
+
+    IdentityRequest, IdentityReply, decode
+
 ## Identity and tuning
 
 - `IdentityReport` Raw replies, ignored input count and final inquiry status.
 - `IdentityRequest` Ask a device or all devices to identify themselves.
+
+```python
+import middy as md
+
+request = md.universal.IdentityRequest(device_id=127)
+assert md.midi1.encode(request) == bytes.fromhex('F0 7E 7F 06 01 F7')
+```
+
 - `IdentityReply` Manufacturer, family, model and revision reported by a device.
 - `MasterVolume` Set the device's master volume using a 14-bit value.
 - `MasterFineTuning` Set overall fine tuning with a 14-bit value centered at 8192.

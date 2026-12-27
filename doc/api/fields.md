@@ -16,7 +16,7 @@ These terms recur across modules. A class can describe a more specific use.
 - `last_index` Index of the last input contributing to this observation.
 - `first_timestamp` Timestamp of the first contributing input, when available.
 - `last_timestamp` Timestamp of the last contributing input, when available.
-- `replace` Return a validated copy with the specified fields changed.
+- `replace` Return a validated copy with the specified fields changed. Pass the new values by field name. Other fields keep their values.
 - `reset` Discard accumulated state before processing a new stream.
 - `snapshot` Return the current observations without clearing them.
 - `complete` Whether processing reached a successful end.
@@ -78,3 +78,28 @@ These terms recur across modules. A class can describe a more specific use.
 - `pending_start` Input offset where the current incomplete message began.
 - `Reader.new` Start reading from the supplied stream at its current position.
 - `Writer.new` Start writing to the supplied stream and emit the format header.
+
+## Python arguments
+
+- `argument.destination` Path for the recording. Omit it to keep records in memory.
+- `argument.best_effort` Allow gaps in the recording if the writer falls behind.
+- `argument.record_limit` Maximum number of records in memory or waiting to be written.
+- `argument.metrics` Collect additional timing and resource measurements.
+- `argument.cancel` Pass a Cancellation object. Call its cancel() method to stop the operation.
+- `argument.timeout` Maximum wait in seconds or a time expression such as '500 ms'.
+- `argument.now_ns` Current time in nanoseconds from the same monotonic clock on each call.
+- `argument.include_configuration` Include configuration messages that precede the clip sequence.
+- `argument.sysex_limit` Maximum size of an assembled System Exclusive message in bytes.
+- `argument.sequence` Select a sequence by its zero-based track number in a format 2 MIDI file.
+- `argument.duration` How long to run, in seconds or as a time expression. Omit to run until stopped.
+- `argument.allow_rounding` Permit rounding when the exact result falls between integers.
+- `argument.allow_loss` Permit a conversion that loses precision.
+- `argument.packet_limit` Maximum number of queued packets.
+- `argument.event_limit` Maximum number of queued events.
+- `argument.sequence_limit` Maximum number of items in an untimed playback batch.
+- `argument.sequence_byte_limit` Maximum encoded size of an untimed playback batch in bytes.
+- `argument.port_limit` Maximum number of ports per scan.
+- `argument.history_limit` Maximum number of changes retained in the history.
+- `argument.subprocess` Run native MIDI operations in a separate process.
+- `argument.subprocess_worker` Choose the 'python' or 'rust' worker.
+- `argument.subprocess_executable` Path to the worker executable, if supplied.

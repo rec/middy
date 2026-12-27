@@ -35,9 +35,30 @@ assert note.note == beat.note
 Play notes relative to a common start. Each note keeps its own offset
 and duration.
 
+```python
+import middy as md
+
+chord = md.Chord(
+    md.NoteOnOff(0.5, 'C4'),
+    md.NoteOnOff(0.5, 'E4'),
+    md.NoteOnOff(0.5, 'G4'),
+)
+assert len(chord.notes) == 3
+```
+
+
 ## Rest
 
 Advance playback by a duration without sending a message.
+
+```python
+import middy as md
+
+with md.testing.Output(bpm=120) as output:
+    output.send(md.Rest('1 beat'))
+    assert output.clock.now_ns == 500_000_000
+```
+
 
 ## Message
 
@@ -53,10 +74,35 @@ In Rust, use the message's `with_*` methods to change individual fields.
 ## Channel messages
 
 - `NoteOn` Start a note with an attack velocity. MIDI 1 receivers interpret velocity zero as a release.
+
+Use a matching NoteOff to release the note. For a fixed duration,
+use NoteOnOff instead.
+
+```python
+import middy as md
+
+attack = md.NoteOn("Db4", velocity=80, channel=2)
+release = md.NoteOff(attack.note, channel=attack.channel)
+assert attack.note == md.notes.Cs4
+```
+
 - `NoteOff` Release a note on its original channel, optionally specifying release velocity.
 - `PolyPressure` Change aftertouch for one note on a channel.
 - `ControlChange` Set a numbered controller on one channel.
+
+```python
+import middy as md
+
+sustain = md.ControlChange(64, 127, channel=1)
+release = sustain.replace(value=0)
+assert sustain.value == 127 and release.value == 0
+```
+
 - `ProgramChange` Select a program, optionally specifying the bank.
+
+Programs run from 1 to 128. To select a bank, supply both bank
+bytes. Send this message before the first note that needs the new sound.
+
 - `ChannelPressure` Set aftertouch for the whole channel.
 - `PitchBend` Move pitch relative to the channel's current tuning. The receiver sets the bend range.
 - `ParameterSet` Select a registered or nonregistered parameter and set its value.
@@ -71,6 +117,14 @@ In Rust, use the message's `with_*` methods to change individual fields.
 ## System messages
 
 - `SysEx` Seven-bit System Exclusive data without the F0 and F7 framing bytes.
+
+```python
+import middy as md
+
+request = md.SysEx(bytes.fromhex('7E 7F 06 01'))
+assert md.midi1.encode(request).hex() == 'f07e7f0601f7'
+```
+
 - `QuarterFrame` Carry one of eight pieces of a MIDI Time Code position.
 - `SongPosition` Set the playback position in units of six MIDI clocks.
 - `SongSelect` Select a song by its seven-bit number.
@@ -89,6 +143,15 @@ In Rust, use the message's `with_*` methods to change individual fields.
 - `bend` Return a note with a pitch change in semitones at an offset from its attack.
 - `notes` Notes sharing this chord's time origin.
 - `transpose` Shift note addresses by semitones. Reject pitches outside MIDI numbers 0 through 127. Leave other messages unchanged.
+
+```python
+import middy as md
+
+low = md.NoteOn('C3', channel=2)
+high = low.transpose('1 octave')
+assert high.note == md.notes.C4 and high.channel == 2
+```
+
 - `port` Description of the port that supplied this message, if known.
 - `span` First and last packets contributing to the message.
 - `attribute_type` MIDI 2 code specifying how to interpret the note attribute.
@@ -152,3 +215,14 @@ In Rust, use the message's `with_*` methods to change individual fields.
 - `NoteOnOff.new` Pair a pitch with an elapsed duration or explicit beat count.
 - `Rest.new` Wait for the given elapsed duration or beat count.
 - `Chord.new` Combine notes without changing their relative offsets.
+
+## Python arguments
+
+- `argument.NoteOn.velocity` Attack velocity from 0 to 127 for MIDI 1 or 0 to 65535 for MIDI 2. Defaults to 90 or its scaled equivalent.
+- `argument.NoteOff.velocity` Release velocity from 0 to 127 for MIDI 1 or 0 to 65535 for MIDI 2. Defaults to zero.
+- `argument.NoteOnOff.velocity` Attack velocity from 0 to 127. Defaults to 90.
+- `argument.NoteOnOff.start` Delay before the note sounds, in seconds or explicit beats.
+- `argument.PitchBend.value` Signed bend centered at zero. MIDI 1 spans −8192 to 8191. MIDI 2 uses a signed 32-bit value.
+- `argument.ControlChange.resolution` Value width in bits. Use 7 or 14 for MIDI 1 and 32 for MIDI 2.
+- `argument.attribute_type` MIDI 2 note attribute code from 0 to 3. Zero means no attribute.
+- `argument.attribute_data` Sixteen-bit MIDI 2 value. Must be zero when attribute_type is zero.

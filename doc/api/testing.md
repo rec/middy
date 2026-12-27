@@ -43,8 +43,28 @@ assert_eq!(report.max_lateness_ns, 7);
 ```
 
 - `Input` A bounded input queue with packet injection and simulated loss.
+
+```python
+import middy as md
+
+with md.testing.Input(stream='keys') as source:
+    clock = md.Clock(identity='test')
+    source.inject(bytes.fromhex('90 3C 5A'), clock=clock)
+    assert source.receive() == md.NoteOn('C4', 90, channel=1)
+```
+
 - `InputReport` Current queue usage, loss counters and terminal state of a test input.
 - `Output` Run normal playback with manual time and an in-memory packet sink.
+
+```python
+import middy as md
+
+with md.testing.Output() as output:
+    output.send(md.NoteOnOff(0.5, 'C4'))
+    assert output.clock.now_ns == 500_000_000
+    assert output.take_packet() == bytes.fromhex('90 3C 5A')
+```
+
 - `OutputReport` Send attempts, accepted packets and remaining output queue usage.
 - `now_ns` Current value of the manual clock in nanoseconds.
 - `deadlines_ns` Requested playback deadlines in nanoseconds, in call order.
@@ -55,6 +75,10 @@ assert_eq!(report.max_lateness_ns, 7);
 - `fail` Simulate a terminal input failure with the supplied reason.
 - `clock` Manual clock used to schedule test playback.
 - `fail_next_send` Make the next send fail, optionally simulating acceptance before failure.
+
+After a failure, check snapshot() for attempted and accepted sends
+before deciding whether a retry could duplicate a message.
+
 - `take_packet` Remove the oldest retained packet, if any.
 - `drain_packets` Remove and return all retained packets in send order, even after close.
 - `queued_bytes` Bytes currently held in the queue.
@@ -80,3 +104,10 @@ assert_eq!(report.max_lateness_ns, 7);
 - `with_sequence_limit` Limit the number of playback items.
 - `with_sequence_byte_limit` Limit the bytes retained for playback.
 - `fail_next_send_with` Configure how the simulated send should fail.
+
+## Python arguments
+
+- `argument.timestamp_ns` Arrival time in nanoseconds, if known.
+- `argument.Input.inject.clock` Source clock for the injected packet.
+- `argument.accepted` Set True to simulate an error after the packet was accepted.
+- `argument.Input.receive.timeout` Polls immediately even if a positive timeout is supplied.

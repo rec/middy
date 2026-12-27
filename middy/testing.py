@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING
 
 from pydantic import PrivateAttr
 
-from . import _core, events, messages, midi, ump
+from . import _core, _help, events, messages, midi, ump
 from ._clients import _OutputState, _PlaybackOutput
 
 _core.populate_testing(sys.modules[__name__])
@@ -25,10 +25,35 @@ else:
     _PacketOutput = sys.modules[__name__]._PacketOutput
 
 
+@_help.public_class
 class Output(_PlaybackOutput, frozen=True):
     """Run normal playback with manual time and an in-memory packet sink.
 
-    bpm  Tempo in beats per minute for durations expressed in beats.
+    >>> import middy as md
+
+    >>> with md.testing.Output() as output:
+    ...     output.send(md.NoteOnOff(0.5, 'C4'))
+    ...     assert output.clock.now_ns == 500_000_000
+    ...     assert output.take_packet() == bytes.fromhex('90 3C 5A')
+
+    Keyword arguments
+
+        encoding
+            Wire representation, either MIDI 1 bytes or UMP words.
+        packet_limit
+            Maximum number of queued packets.
+        byte_limit
+            Byte budget for the operation.
+        clock
+            Manual clock used to schedule test playback.
+        channel
+            MIDI channel from 1 to 16 when assigned.
+        bpm
+            Tempo in beats per minute for durations expressed in beats.
+        sequence_limit
+            Maximum number of items in an untimed playback batch.
+        sequence_byte_limit
+            Maximum encoded size of an untimed playback batch in bytes.
     """
 
     _sink: _PacketOutput = PrivateAttr()
@@ -75,6 +100,16 @@ class Output(_PlaybackOutput, frozen=True):
     ) -> None:
         """Make the next send fail, optionally simulating acceptance before
         failure.
+
+        After a failure, check snapshot() for attempted and accepted sends
+        before deciding whether a retry could duplicate a message.
+
+        Keyword arguments
+
+            accepted
+                Set True to simulate an error after the packet was accepted.
+            reason
+                Explanation of the reported outcome.
         """
         self._sink.fail_next_send(accepted=accepted, reason=reason)
 

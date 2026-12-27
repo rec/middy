@@ -11,7 +11,13 @@ from . import events, messages
 from .notes import Note
 
 class GmMode(messages.Message):
-    """Request GM1, GM2 or deactivation of General MIDI mode."""
+    """Request GM1, GM2 or deactivation of General MIDI mode.
+
+    Keyword arguments
+
+        device_id
+            Universal SysEx device address. Value 127 addresses all devices.
+    """
     def __init__(
         self, mode: Literal["gm1", "gm2", "off"], *, device_id: int
     ) -> None: ...
@@ -31,7 +37,9 @@ class GmMode(messages.Message):
         span: events.SourceSpan | None = ...,
         port: events.PortInfo | None = ...,
     ) -> GmMode:
-        """Return a validated copy with the specified fields changed."""
+        """Return a validated copy with the specified fields changed. Pass the
+        new values by field name. Other fields keep their values.
+        """
 
 class Program:
     """Melodic patch with its instrument family and bank selection."""
@@ -85,15 +93,49 @@ GM1_DRUM_CHANNEL: int
 GM2_ON_SETTLING_NS: int
 
 def programs(*, version: Literal[1, 2] = 1) -> list[Program]:
-    """List the melodic programs defined for the selected GM version."""
+    """List the melodic programs defined for the selected GM version.
+
+    Keyword arguments
+
+        version
+            General MIDI level, either 1 or 2.
+    """
 
 @overload
 def program(*, program: int, bank_lsb: None = None) -> Program:
-    """Look up a melodic program, optionally selecting a bank variation."""
+    """Look up a melodic program, optionally selecting a bank variation.
+
+    >>> import middy as md
+
+    >>> piano = md.gm.program(program=1)
+    >>> change = md.ProgramChange(piano.program, channel=1)
+    >>> assert md.midi1.encode(change) == bytes.fromhex('C0 00')
+
+    Keyword arguments
+
+        program
+            Program number from 1 to 128.
+        bank_lsb
+            Least significant seven bits of the bank selection.
+    """
 
 @overload
 def program(*, program: int, bank_lsb: int) -> Program | None:
-    """Look up a melodic program, optionally selecting a bank variation."""
+    """Look up a melodic program, optionally selecting a bank variation.
+
+    >>> import middy as md
+
+    >>> piano = md.gm.program(program=1)
+    >>> change = md.ProgramChange(piano.program, channel=1)
+    >>> assert md.midi1.encode(change) == bytes.fromhex('C0 00')
+
+    Keyword arguments
+
+        program
+            Program number from 1 to 128.
+        bank_lsb
+            Least significant seven bits of the bank selection.
+    """
 
 def find_programs(name: str) -> list[Program]:
     """Search the melodic program names."""
@@ -107,15 +149,50 @@ def find_drum_kits(name: str) -> list[DrumKit]:
 def percussion(
     *, note: int | str | Note, program: int | None = None
 ) -> Percussion | None:
-    """Look up the percussion sound assigned to a note."""
+    """Look up the percussion sound assigned to a note.
+
+    >>> import middy as md
+
+    >>> kick = md.gm.percussion(note='C2')
+    >>> assert kick.note == md.notes.C2
+
+    Keyword arguments
+
+        note
+            Pitch addressed by the message, with middle C at MIDI number 60.
+        program
+            Program number from 1 to 128.
+    """
 
 def decode(
     message: messages.SysEx, *, max_entries: int = 1024
 ) -> GmMode | ControllerDestination | KeyBasedControl | GlobalParameterControl | None:
-    """Recognize a General MIDI System Exclusive message."""
+    """Recognize a General MIDI System Exclusive message.
+
+    Keyword arguments
+
+        max_entries
+            Maximum number of entries for this message layout.
+    """
 
 class ControllerDestination(messages.Message):
-    """Assign a controller source to sound parameters."""
+    """Assign a controller source to sound parameters.
+
+    Keyword arguments
+
+        device_id
+            Universal SysEx device address. Value 127 addresses all devices.
+        channel
+            MIDI channel from 1 to 16 when assigned.
+        source
+            Controller source selected for assignment.
+        controller
+            MIDI controller number.
+        entries
+            Parameter and value pairs in message order.
+        max_entries
+            Maximum number of entries for this message layout.
+    """
     def __init__(
         self,
         *,
@@ -145,10 +222,26 @@ class ControllerDestination(messages.Message):
     def max_entries(self) -> int:
         """Maximum number of entries for this message layout."""
     def replace(self, **changes: object) -> ControllerDestination:
-        """Return a validated copy with the specified fields changed."""
+        """Return a validated copy with the specified fields changed. Pass the
+        new values by field name. Other fields keep their values.
+        """
 
 class KeyBasedControl(messages.Message):
-    """Apply control values to one key on a channel."""
+    """Apply control values to one key on a channel.
+
+    Keyword arguments
+
+        device_id
+            Universal SysEx device address. Value 127 addresses all devices.
+        channel
+            MIDI channel from 1 to 16 when assigned.
+        note
+            Pitch addressed by the message, with middle C at MIDI number 60.
+        entries
+            Parameter and value pairs in message order.
+        max_entries
+            Maximum number of entries for this message layout.
+    """
     def __init__(
         self,
         *,
@@ -174,12 +267,29 @@ class KeyBasedControl(messages.Message):
     def max_entries(self) -> int:
         """Maximum number of entries for this message layout."""
     def replace(self, **changes: object) -> KeyBasedControl:
-        """Return a validated copy with the specified fields changed."""
+        """Return a validated copy with the specified fields changed. Pass the
+        new values by field name. Other fields keep their values.
+        """
 
 class GlobalParameterControl(messages.Message):
     """Address global effects through a slot path. IDs use big-endian base
     128 and values use little-endian base 128. Byte tuples preserve all
     protocol widths.
+
+    Keyword arguments
+
+        device_id
+            Universal SysEx device address. Value 127 addresses all devices.
+        slot_path
+            Ordered effect slot identifiers.
+        parameter_width
+            Number of data bytes in each parameter identifier.
+        value_width
+            Number of data bytes in each parameter value.
+        entries
+            Parameter and value pairs in message order.
+        max_entries
+            Maximum number of entries for this message layout.
     """
     def __init__(
         self,
@@ -211,14 +321,36 @@ class GlobalParameterControl(messages.Message):
     def max_entries(self) -> int:
         """Maximum number of entries for this message layout."""
     def replace(self, **changes: object) -> GlobalParameterControl:
-        """Return a validated copy with the specified fields changed."""
+        """Return a validated copy with the specified fields changed. Pass the
+        new values by field name. Other fields keep their values.
+        """
 
 def reverb_parameter(
     *, device_id: int, parameter: int, value: int
 ) -> GlobalParameterControl:
-    """Construct a reverb command for GM2 effect slot 257."""
+    """Construct a reverb command for GM2 effect slot 257.
+
+    Keyword arguments
+
+        device_id
+            Universal SysEx device address. Value 127 addresses all devices.
+        parameter
+            Parameter number within the selected family.
+        value
+            Effect parameter value.
+    """
 
 def chorus_parameter(
     *, device_id: int, parameter: int, value: int
 ) -> GlobalParameterControl:
-    """Construct a chorus command for GM2 effect slot 258."""
+    """Construct a chorus command for GM2 effect slot 258.
+
+    Keyword arguments
+
+        device_id
+            Universal SysEx device address. Value 127 addresses all devices.
+        parameter
+            Parameter number within the selected family.
+        value
+            Effect parameter value.
+    """

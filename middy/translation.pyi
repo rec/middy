@@ -37,12 +37,40 @@ class Translation:
         """Messages in transmission order."""
 
 def to_midi1(message: Message, *, allow_loss: bool = False) -> Translation:
-    """Translate to MIDI 1. Enable loss explicitly to permit quantization."""
+    """Translate to MIDI 1. Enable loss explicitly to permit quantization.
+
+    Keyword arguments
+
+        allow_loss
+            Permit a conversion that loses precision.
+    """
 
 def to_midi2(message: Message, *, group: int) -> Translation:
-    """Translate to MIDI 2 in the specified UMP group."""
+    """Translate to MIDI 2 in the specified UMP group.
+
+    >>> import middy as md
+
+    >>> attack = md.NoteOn('C4', 90, channel=1)
+    >>> result = md.translation.to_midi2(attack, group=1)
+    >>> assert result.converted and result.messages[0].version == 2
+
+    Keyword arguments
+
+        group
+            UMP group from 1 to 16 when present. Ungrouped MIDI has no
+            group.
+    """
 
 def scale_up(*, value: int, source_bits: int, destination_bits: int) -> int:
     """Expand an unsigned MIDI value with exact integer Min-Center-Max
     scaling from M2-115-U 1.0.2.
+
+    Keyword arguments
+
+        value
+            Unsigned integer in the source range.
+        source_bits
+            Bit depth of the original value.
+        destination_bits
+            Bit depth of the expanded value.
     """

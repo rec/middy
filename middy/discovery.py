@@ -7,21 +7,45 @@ from typing import Literal, Self
 
 from pydantic import Field, PrivateAttr, field_validator
 
-from . import _core, _units, midi, topology
+from . import _core, _help, _units, midi, topology
 from ._resource import ResourceModel
 
 
+@_help.public_class
 class Poller(ResourceModel, frozen=True):
     """Compare input and output scans with the previous generation. Configure
     the encoding, backend and history limits before polling. Scans run in
     subprocesses by default.
 
-    encoding  Wire representation, either MIDI 1 bytes or UMP words.
-    backend  MIDI implementation used to communicate with the operating
-        system.
-    port_limit  Maximum number of ports per scan.
-    detail_limit  Maximum number of changes retained for one scan.
-    history_limit  Maximum number of deltas kept in the report.
+    >>> import middy as md
+
+    >>> with md.discovery.Poller(encoding=md.Encoding.Midi1Bytes) as ports:
+    ...     assert ports.snapshot().generation == 0
+
+    Call poll() to scan for ports. Read snapshot() between scans to inspect
+    the most recent result without contacting the backend.
+
+    Keyword arguments
+
+        encoding
+            Wire representation, either MIDI 1 bytes or UMP words.
+        backend
+            MIDI implementation used to communicate with the operating
+            system.
+        subprocess
+            Run native MIDI operations in a separate process.
+        subprocess_worker
+            Choose the 'python' or 'rust' worker.
+        subprocess_executable
+            Path to the worker executable, if supplied.
+        timeout
+            Maximum wait in seconds or a time expression such as '500 ms'.
+        port_limit
+            Maximum number of ports per scan.
+        detail_limit
+            Maximum number of changes retained for one scan.
+        history_limit
+            Maximum number of deltas kept in the report.
     """
 
     encoding: midi.Encoding

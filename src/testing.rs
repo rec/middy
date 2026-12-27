@@ -7,7 +7,7 @@ use pyo3::exceptions::{PyInterruptedError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyInt, PyTuple};
 
-#[doc = testing_doc!(python ManualClock)]
+#[doc = testing_doc!(ManualClock)]
 #[pyclass(module = "middy.testing")]
 pub(crate) struct ManualClock {
     pub(crate) value: testing::ManualClock,

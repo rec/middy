@@ -135,6 +135,16 @@ class NoteNamer(BaseModel, frozen=True):
     >>> assert note.number == 61
     >>> assert keyboard(note) == "Db3"
     >>> assert md.notes.namer(note) == "C♯4"
+
+    Keyword arguments
+
+        middle_c
+            The octave number for MIDI note 60. The default is 4.
+        flats
+            Use flats for black keys when enabled. The default is sharps.
+        unicode
+            Use Unicode accidentals when enabled, or ASCII `#` and `b`
+            otherwise. The default is Unicode.
     """
 
     middle_c: int = 4
@@ -173,6 +183,17 @@ class Tracker:
     Start with empty counts. The positive detail limit bounds the number
     of sources and the number of channel records separately. The default
     is 128. New entries never displace existing ones.
+
+    >>> import middy as md
+
+    >>> tracker = md.notes.Tracker()
+    >>> tracker.feed(md.NoteOn('C4', channel=1).replace(stream='keys'))
+    >>> assert tracker.snapshot().channels[0].notes[0].note == md.notes.C4
+
+    Keyword arguments
+
+        detail_limit
+            Maximum number of detailed entries to retain.
     """
     def __init__(self, *, detail_limit: int = 128) -> None:
         """Start with empty counts. The positive detail limit bounds the number
@@ -196,6 +217,14 @@ class Tracker:
         """Copy the observations for one source, group and channel, with a separate
         entry for each MIDI version seen. An absent group selects ungrouped
         traffic. An unobserved address gives an empty list.
+
+        Keyword arguments
+
+            channel
+                MIDI channel from 1 to 16 when assigned.
+            group
+                UMP group from 1 to 16 when present. Ungrouped MIDI has no
+                group.
         """
     def snapshot(self) -> Report:
         """Copy all retained channel observations and counters into a report.

@@ -8,6 +8,15 @@ The translator cannot infer earlier bank, selector, routing or profile state.
 - `Translation` Outcome of translating one message, including any resulting messages.
 - `to_midi1` Translate to MIDI 1. Enable loss explicitly to permit quantization.
 - `to_midi2` Translate to MIDI 2 in the specified UMP group.
+
+```python
+import middy as md
+
+attack = md.NoteOn('C4', 90, channel=1)
+result = md.translation.to_midi2(attack, group=1)
+assert result.converted and result.messages[0].version == 2
+```
+
 - `scale_up` Expand an unsigned MIDI value with exact integer Min-Center-Max scaling from M2-115-U 1.0.2.
 - `converted` Whether the translation produced a usable result.
 - `status` Precision of the result or the obstacle to conversion.
@@ -19,3 +28,9 @@ The translator cannot infer earlier bank, selector, routing or profile state.
 - `Unsupported` No conversion is available for this message.
 - `ProfileDependent` Conversion depends on the receiver's profile.
 - `ContextRequired` Conversion requires additional stream state.
+
+## Python arguments
+
+- `argument.source_bits` Bit depth of the original value.
+- `argument.destination_bits` Bit depth of the expanded value.
+- `argument.value` Unsigned integer in the source range.

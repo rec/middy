@@ -12,12 +12,29 @@ standardized bank address.
 - `Percussion` Percussion instrument assigned to a MIDI note.
 - `programs` List the melodic programs defined for the selected GM version.
 - `program` Look up a melodic program, optionally selecting a bank variation.
+
+```python
+import middy as md
+
+piano = md.gm.program(program=1)
+change = md.ProgramChange(piano.program, channel=1)
+assert md.midi1.encode(change) == bytes.fromhex('C0 00')
+```
+
 - `Program.program` Program Change number for this patch.
 - `DrumKit.program` Program Change number for this kit.
 - `find_programs` Search the melodic program names.
 - `drum_kits` List the available GM drum kits.
 - `find_drum_kits` Search the drum kit names.
 - `percussion` Look up the percussion sound assigned to a note.
+
+```python
+import middy as md
+
+kick = md.gm.percussion(note='C2')
+assert kick.note == md.notes.C2
+```
+
 - `decode` Recognize a General MIDI System Exclusive message.
 - `ControllerDestination` Assign a controller source to sound parameters.
 - `KeyBasedControl` Apply control values to one key on a channel.
@@ -47,3 +64,9 @@ standardized bank address.
 - `ControllerDestination.new` Map a source to a bounded list of destination parameters.
 - `KeyBasedControl.new` Validate controller assignments for a particular key and channel.
 - `GlobalParameterControl.new` Validate the effect path and the width of every parameter and value.
+
+## Python arguments
+
+- `argument.version` General MIDI level, either 1 or 2.
+- `argument.program` Program number from 1 to 128.
+- `argument.value` Effect parameter value.

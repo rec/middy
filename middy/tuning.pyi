@@ -15,6 +15,18 @@ from .notes import Note
 class Pitch:
     """Represent a pitch by a semitone number and a fraction in units of
     1/16384 semitone. The all-ones value is reserved for NoChange.
+
+    >>> import middy as md
+
+    >>> concert_a = md.tuning.Pitch.from_frequency(frequency_hz=440)
+    >>> assert concert_a.pitch.semitone == 69 and concert_a.pitch.fraction == 0
+
+    Keyword arguments
+
+        semitone
+            Whole semitone component of the pitch.
+        fraction
+            Fourteen-bit fraction above the whole semitone.
     """
     def __init__(self, *, semitone: int, fraction: int) -> None: ...
     @property
@@ -30,12 +42,27 @@ class Pitch:
     def from_frequency(*, frequency_hz: float | str) -> PitchConversion:
         """Find the representable pitch for a frequency and report the rounding
         error.
+
+        Keyword arguments
+
+            frequency_hz
+                Frequency in hertz using A4 at 440 Hz as the reference.
         """
     @staticmethod
     def from_cents(*, note: int | str | Note, cents: float | str) -> PitchConversion:
-        """Convert cents to protocol units and report the quantization error."""
+        """Convert cents to protocol units and report the quantization error.
+
+        Keyword arguments
+
+            note
+                Pitch addressed by the message, with middle C at MIDI number 60.
+            cents
+                Signed offset from the specified note in cents.
+        """
     def replace(self, *, semitone: int = ..., fraction: int = ...) -> Pitch:
-        """Return a validated copy with the specified fields changed."""
+        """Return a validated copy with the specified fields changed. Pass the
+        new values by field name. Other fields keep their values.
+        """
     def __eq__(self, other: object) -> bool: ...
     def __hash__(self) -> int: ...
 
@@ -46,7 +73,13 @@ class NoChange:
     def __hash__(self) -> int: ...
 
 class TuningTable:
-    """One pitch or NoChange entry for each of the 128 MIDI keys."""
+    """One pitch or NoChange entry for each of the 128 MIDI keys.
+
+    Keyword arguments
+
+        values
+            Ordered entries indexed by MIDI key or scale degree.
+    """
     def __init__(
         self, *, values: list[Pitch | NoChange] | tuple[Pitch | NoChange, ...]
     ) -> None: ...
@@ -56,12 +89,22 @@ class TuningTable:
     def replace(
         self, *, values: list[Pitch | NoChange] | tuple[Pitch | NoChange, ...] = ...
     ) -> TuningTable:
-        """Return a validated copy with the specified fields changed."""
+        """Return a validated copy with the specified fields changed. Pass the
+        new values by field name. Other fields keep their values.
+        """
     def __eq__(self, other: object) -> bool: ...
     def __hash__(self) -> int: ...
 
 class NoteTuning:
-    """Pair a MIDI key with the pitch to apply to it."""
+    """Pair a MIDI key with the pitch to apply to it.
+
+    Keyword arguments
+
+        note
+            Pitch addressed by the message, with middle C at MIDI number 60.
+        pitch
+            Pitch assigned to the key or obtained by conversion.
+    """
     def __init__(self, *, note: int | str | Note, pitch: Pitch | NoChange) -> None: ...
     @property
     def note(self) -> Note:
@@ -72,7 +115,9 @@ class NoteTuning:
     def replace(
         self, *, note: int | str | Note = ..., pitch: Pitch | NoChange = ...
     ) -> NoteTuning:
-        """Return a validated copy with the specified fields changed."""
+        """Return a validated copy with the specified fields changed. Pass the
+        new values by field name. Other fields keep their values.
+        """
     def __eq__(self, other: object) -> bool: ...
     def __hash__(self) -> int: ...
 
@@ -80,6 +125,13 @@ class ScaleOffsets:
     """Twelve offsets from C through B. Seven-bit units are cents.
     Fourteen-bit units are 100/8192 cents, with a positive limit just
     below 100 cents.
+
+    Keyword arguments
+
+        resolution
+            Number of bits used to represent the value.
+        values
+            Ordered entries indexed by MIDI key or scale degree.
     """
     def __init__(
         self, *, resolution: int, values: list[int] | tuple[int, ...]
@@ -94,11 +146,21 @@ class ScaleOffsets:
     def from_cents(
         *, resolution: int, cents: list[float | str] | tuple[float | str, ...]
     ) -> ScaleConversion:
-        """Convert cents to protocol units and report the quantization error."""
+        """Convert cents to protocol units and report the quantization error.
+
+        Keyword arguments
+
+            resolution
+                Number of bits used to represent the value.
+            cents
+                Twelve offsets in cents, ordered from C through B.
+        """
     def replace(
         self, *, resolution: int = ..., values: list[int] | tuple[int, ...] = ...
     ) -> ScaleOffsets:
-        """Return a validated copy with the specified fields changed."""
+        """Return a validated copy with the specified fields changed. Pass the
+        new values by field name. Other fields keep their values.
+        """
     def __eq__(self, other: object) -> bool: ...
     def __hash__(self) -> int: ...
 
@@ -125,7 +187,17 @@ class ScaleConversion:
     def __hash__(self) -> int: ...
 
 class BulkDumpRequest(messages.Message):
-    """Request the contents of a tuning program."""
+    """Request the contents of a tuning program.
+
+    Keyword arguments
+
+        device_id
+            Universal SysEx device address. Value 127 addresses all devices.
+        program
+            Zero-based tuning program number.
+        bank
+            Tuning bank number when using banked messages.
+    """
     def __init__(
         self, *, device_id: int, program: int, bank: int | None = None
     ) -> None: ...
@@ -149,12 +221,28 @@ class BulkDumpRequest(messages.Message):
         span: events.SourceSpan | None = ...,
         port: events.PortInfo | None = ...,
     ) -> BulkDumpRequest:
-        """Return a validated copy with the specified fields changed."""
+        """Return a validated copy with the specified fields changed. Pass the
+        new values by field name. Other fields keep their values.
+        """
     def __eq__(self, other: object) -> bool: ...
     def __hash__(self) -> int: ...
 
 class BulkDump(messages.Message):
-    """Complete named tuning table for one program."""
+    """Complete named tuning table for one program.
+
+    Keyword arguments
+
+        device_id
+            Universal SysEx device address. Value 127 addresses all devices.
+        program
+            Zero-based tuning program number.
+        name
+            Name stored in the tuning dump.
+        table
+            Complete set of key tunings.
+        bank
+            Tuning bank number when using banked messages.
+    """
     def __init__(
         self,
         *,
@@ -192,12 +280,28 @@ class BulkDump(messages.Message):
         span: events.SourceSpan | None = ...,
         port: events.PortInfo | None = ...,
     ) -> BulkDump:
-        """Return a validated copy with the specified fields changed."""
+        """Return a validated copy with the specified fields changed. Pass the
+        new values by field name. Other fields keep their values.
+        """
     def __eq__(self, other: object) -> bool: ...
     def __hash__(self) -> int: ...
 
 class ScaleOctaveDump(messages.Message):
-    """Named scale offsets for a bank and program."""
+    """Named scale offsets for a bank and program.
+
+    Keyword arguments
+
+        device_id
+            Universal SysEx device address. Value 127 addresses all devices.
+        bank
+            Tuning bank number when using banked messages.
+        program
+            Zero-based tuning program number.
+        name
+            Name stored in the tuning dump.
+        offsets
+            Tuning adjustments for the twelve pitch classes.
+    """
     def __init__(
         self,
         *,
@@ -235,12 +339,28 @@ class ScaleOctaveDump(messages.Message):
         span: events.SourceSpan | None = ...,
         port: events.PortInfo | None = ...,
     ) -> ScaleOctaveDump:
-        """Return a validated copy with the specified fields changed."""
+        """Return a validated copy with the specified fields changed. Pass the
+        new values by field name. Other fields keep their values.
+        """
     def __eq__(self, other: object) -> bool: ...
     def __hash__(self) -> int: ...
 
 class NoteChange(messages.Message):
-    """Retune selected keys in a program."""
+    """Retune selected keys in a program.
+
+    Keyword arguments
+
+        device_id
+            Universal SysEx device address. Value 127 addresses all devices.
+        program
+            Zero-based tuning program number.
+        changes
+            Key and pitch assignments in message order.
+        bank
+            Tuning bank number when using banked messages.
+        realtime
+            Whether the message uses the real-time variant of MTS.
+    """
     def __init__(
         self,
         *,
@@ -278,12 +398,26 @@ class NoteChange(messages.Message):
         span: events.SourceSpan | None = ...,
         port: events.PortInfo | None = ...,
     ) -> NoteChange:
-        """Return a validated copy with the specified fields changed."""
+        """Return a validated copy with the specified fields changed. Pass the
+        new values by field name. Other fields keep their values.
+        """
     def __eq__(self, other: object) -> bool: ...
     def __hash__(self) -> int: ...
 
 class ScaleOctaveChange(messages.Message):
-    """Apply octave-repeating pitch offsets to selected channels."""
+    """Apply octave-repeating pitch offsets to selected channels.
+
+    Keyword arguments
+
+        device_id
+            Universal SysEx device address. Value 127 addresses all devices.
+        realtime
+            Whether the message uses the real-time variant of MTS.
+        channels
+            Channels selected for the scale adjustment.
+        offsets
+            Tuning adjustments for the twelve pitch classes.
+    """
     def __init__(
         self,
         *,
@@ -316,7 +450,9 @@ class ScaleOctaveChange(messages.Message):
         span: events.SourceSpan | None = ...,
         port: events.PortInfo | None = ...,
     ) -> ScaleOctaveChange:
-        """Return a validated copy with the specified fields changed."""
+        """Return a validated copy with the specified fields changed. Pass the
+        new values by field name. Other fields keep their values.
+        """
     def __eq__(self, other: object) -> bool: ...
     def __hash__(self) -> int: ...
 
@@ -358,6 +494,17 @@ class ReplyTracker:
     """Match replies to one outstanding unicast request using monotonic time.
     An identical late or unsolicited reply is indistinguishable from a
     response.
+
+    Keyword arguments
+
+        request
+            Bulk dump request whose device, program and bank identify the
+            reply.
+        now_ns
+            Current time in nanoseconds from the same monotonic clock on
+            each call.
+        timeout
+            Maximum wait in seconds or a time expression such as '500 ms'.
     """
     def __init__(
         self,
@@ -373,7 +520,14 @@ class ReplyTracker:
     def deadline_ns(self) -> int:
         """Reply deadline in nanoseconds on the caller's clock."""
     def poll(self, *, now_ns: int | str) -> RequestStatus:
-        """Check for expiry at the supplied time in nanoseconds."""
+        """Check for expiry at the supplied time in nanoseconds.
+
+        Keyword arguments
+
+            now_ns
+                Current time in nanoseconds from the same monotonic clock on
+                each call.
+        """
     def cancel(self) -> RequestStatus:
         """Request cancellation of the current operation."""
     def observe(
@@ -386,10 +540,24 @@ class ReplyTracker:
         *,
         now_ns: int | str,
     ) -> bool:
-        """Check whether the supplied message answers the outstanding request."""
+        """Check whether the supplied message answers the outstanding request.
+
+        Keyword arguments
+
+            now_ns
+                Current time in nanoseconds from the same monotonic clock on
+                each call.
+        """
 
 class Decoder:
-    """Observe tuning messages from live input or assembled SysEx data."""
+    """Observe tuning messages from live input or assembled SysEx data.
+
+    Keyword arguments
+
+        group
+            UMP group from 1 to 16 when present. Ungrouped MIDI has no
+            group.
+    """
     def __init__(self, *, group: int | None = None) -> None: ...
     def feed(self, item: events.InputItem) -> list[events.Observation]:
         """Process the next input in arrival order and return its observations."""
@@ -430,6 +598,16 @@ class QueryReport:
 class Query:
     """Manage a single request, send confirmation, deadline and matching
     reply.
+
+    Keyword arguments
+
+        request
+            Bulk dump request whose device, program and bank identify the
+            reply.
+        stream
+            Identifier linking observations from the same source.
+        timeout
+            Maximum wait in seconds or a time expression such as '500 ms'.
     """
     def __init__(
         self,
@@ -474,6 +652,19 @@ def bulk_dump[T: int | str | Note](
 
     Unmapped uFor keys also keep their tuning. Invalid frequencies and
     evaluation errors propagate.
+
+    Keyword arguments
+
+        notes
+            Keys to convert. Other keys keep their existing tuning.
+        device_id
+            Universal SysEx device address. Value 127 addresses all devices.
+        program
+            Zero-based tuning program number.
+        name
+            Name stored in the tuning dump.
+        bank
+            Tuning bank number when using banked messages.
     """
 
 def note_changes(
@@ -487,6 +678,17 @@ def note_changes(
     """Split changes into ordered batches of at most 127 keys. Unbanked
     changes require real-time mode. Omitted keys stay unchanged and
     explicit NoChange entries are retained.
+
+    Keyword arguments
+
+        device_id
+            Universal SysEx device address. Value 127 addresses all devices.
+        program
+            Zero-based tuning program number.
+        realtime
+            Whether the message uses the real-time variant of MTS.
+        bank
+            Tuning bank number when using banked messages.
     """
 
 def query(
@@ -503,6 +705,26 @@ def query(
 
     Previously queued input is eligible. MTS has no transaction ID to
     distinguish an identical old dump from a new reply.
+
+    Keyword arguments
+
+        cancel
+            Pass a Cancellation object. Call its cancel() method to stop the
+            operation.
+
+    Returns
+
+        A QueryReport. Check status before using the reply. A timeout
+        leaves both connections open.
+
+    Raises
+
+        ValueError
+            The input stream does not match the query.
+
+    See also
+
+        Query, BulkDumpRequest, ReplyTracker
     """
 
 def _ufor_tuning_type() -> type[Tuning]: ...

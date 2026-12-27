@@ -8,12 +8,31 @@ ticks when editing events. Use Timeline to convert ticks to elapsed time.
 - `SysExFragment` One file fragment of a System Exclusive or escape event.
 - `UnknownChunk` Unrecognized chunk retained with its original identifier and payload.
 - `Event` A record located at a tick on a particular track.
+
+```python
+import middy as md
+
+event = md.smf.Event(track=0, tick=480, record=md.NoteOn('G3', channel=1))
+higher = event.transpose(12)
+assert higher.record.note == md.notes.G4 and higher.tick == 480
+```
+
 - `Reader` Iterate over file events in track order.
 - `Writer` Write track events using a supplied header.
 - `ExportReport` Conversion outcome, tick rounding error and resulting file events.
 - `export_event` Convert a timestamped message to file events relative to an origin. Allow loss explicitly for inexact conversion.
 - `Timeline` Resolve ticks against the division and tempo changes of a sequence.
 - `validate_meta` Check a meta event's type and payload, reporting errors at the supplied offset.
+
+```python
+import middy as md
+
+md.smf.validate_meta(81, bytes.fromhex('07 A1 20'))
+```
+
+An invalid payload raises an error. When validating a file, supply the
+offset so the diagnostic identifies the offending bytes.
+
 - `division` Raw timing field encoding ticks per quarter note or SMPTE timing.
 - `events` File events produced by the conversion.
 - `extra` Additional bytes preserved after the standard header fields.
@@ -41,3 +60,10 @@ ticks when editing events. Use Timeline to convert ticks to elapsed time.
 - `Chunk` Unrecognized chunk with its original identifier.
 - `Timeline.new` Build a time converter for the supplied header and sequence.
 - `vlq` Encode a file value as a variable-length quantity.
+
+## Python arguments
+
+- `argument.tempo` Quarter notes per minute or a tempo expression such as '120 bpm'.
+- `argument.mapping` Convert the event timestamp to the clock used by the origin.
+- `argument.offset` Byte offset to include in a validation error.
+- `argument.header` File header that defines track count and timing.

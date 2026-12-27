@@ -12,6 +12,19 @@ access. An ungrouped route uses MIDI 1 bytes. A route with an explicit
 group uses UMP SysEx7. The report counts complete action handoffs and
 identifies a partial or interrupted send as uncertain.
 
+<!-- python -->
+Pass a new Browser, its input and the output for the route. Use a
+dedicated receiver so another consumer cannot take a discovery reply.
+
+Returns
+
+    A BrowseReport. Check status and uncertain_token before deciding
+    whether to start another discovery.
+
+See also
+
+    Browser, Session, Route
+
 ## Management messages
 
 - `Address` Select one channel, a group or the entire function block.
@@ -60,6 +73,23 @@ identifies a partial or interrupted send as uncertain.
 - `Observation` Session event associated with a peer, message or pending action.
 - `Session` Drive MIDI-CI management explicitly by feeding input, polling deadlines and reporting sends.
 - `Browser` Coordinate discovery and endpoint inquiries over one route.
+
+Drive discovery manually with start(), report_send(), feed() and poll(),
+or let browse() handle the exchange on open connections.
+
+```python
+import middy as md
+
+identity = md.ci.Identity(
+    manufacturer=bytes([125, 0, 0]), family=1, model=1, revision=bytes(4)
+)
+browser = md.ci.Browser(
+    local_muid=1, identity=identity,
+    route=md.ci.Route(input='keys', output='synth')
+)
+assert len(browser.start(0)) == 1
+```
+
 - `BrowseReport` Peers found and progress of outgoing actions during a browse.
 - `BrowseDiagnostic` Problem encountered during discovery or endpoint inquiry.
 - `active` Whether this session can still participate in exchanges.
@@ -114,3 +144,13 @@ identifies a partial or interrupted send as uncertain.
 - `Observe` Information for the caller that requires no transmission.
 - `Browser.new` Set the local identity, route and discovery limits before starting.
 - `Options.cancel` Optional cancellation request checked while browsing.
+
+## Python arguments
+
+- `argument.peer_limit` Maximum number of peers to track.
+- `argument.exchange_limit` Maximum number of outstanding exchanges.
+- `argument.reply_byte_limit` Maximum number of reply bytes to retain.
+- `argument.sent` True if the outgoing action was handed off successfully.
+- `argument.discovery_timeout` How long to collect discovery replies, in seconds or as a time expression.
+- `argument.endpoint_timeout` How long to wait for each endpoint reply, in seconds or as a time expression.
+- `argument.channel` Channel number from 1 to 16.

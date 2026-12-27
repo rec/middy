@@ -10,12 +10,13 @@ from collections.abc import Callable
 from time import monotonic_ns
 from typing import TYPE_CHECKING
 
-from . import _core, archive, events, notes, smf
+from . import _core, _help, archive, events, notes, smf
 
 if TYPE_CHECKING:
     from . import inspection, midi, testing
 
 
+@_help.function
 def run(
     monitor: inspection.Monitor,
     receiver: midi.Input | testing.Input,
@@ -31,6 +32,29 @@ def run(
 
     Known loss resets interpretation and monitoring continues. Terminal
     failures raise an error. Take a snapshot to inspect progress afterward.
+
+    Keyword arguments
+
+        callback
+            Function called for each monitor entry. Keep it short and do not
+            reenter the monitor.
+        duration
+            How long to run, in seconds or as a time expression. Omit to run
+            until stopped.
+        cancel
+            Pass a Cancellation object. Call its cancel() method to stop the
+            operation.
+        metrics
+            Collect additional timing and resource measurements.
+
+    Returns
+
+        A MonitorReport. Compare the number of messages that passed the
+        filters with any loss reported by the input.
+
+    See also
+
+        Monitor.feed, Monitor.snapshot, inspect_file
     """
     from ._clients import Input
 

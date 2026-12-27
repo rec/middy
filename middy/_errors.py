@@ -4,16 +4,19 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, cast
 
+from . import _help
 from .midi import MidiError, SendError
 
 if TYPE_CHECKING:
     from .events import PortInfo
 
 
+@_help.public_class
 class WorkerTimeoutError(MidiError, TimeoutError):
     """A MIDI worker operation exceeded its deadline."""
 
 
+@_help.public_class
 class BroadcastSendError(SendError):
     """Broadcast interrupted at one port. Check completed ports before
     retrying.
@@ -47,6 +50,7 @@ class BroadcastSendError(SendError):
         return str(self.args[0])
 
 
+@_help.public_class
 class CompoundSendError(SendError):
     """A compound send failed. Some component messages may have reached the
     device.
