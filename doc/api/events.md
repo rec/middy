@@ -5,8 +5,11 @@ on a particular clock. Use an explicit mapping to compare different clocks.
 
 ## Clock
 
-Define the length of one tick as a fraction of a second. The default tick
-is one nanosecond. The resolution describes what the clock can distinguish.
+Define the length of one tick as a fraction of a second. The resolution
+describes what the clock can distinguish.
+
+<!-- python -->
+In Python, the default tick is one nanosecond.
 
 ```python
 import middy as md
@@ -60,7 +63,7 @@ assert stamp.seconds.denominator == 2
 
 - `with_gap` Yield each untimestamped item followed by a delay, including the last.
 - `Cancellation` Share a cancellation request between a caller and a running operation.
-- `wait_for` Wait up to the supplied duration and report whether cancellation occurred.
+- `wait_for` Return true if the wait finishes without cancellation. Return false if already cancelled or cancelled during the wait.
 - `ClockMapping` Convert source time to target time by scaling it and adding an offset.
 - `source` Clock whose timestamps are being converted.
 - `target` Clock used for the result.

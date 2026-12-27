@@ -26,7 +26,7 @@ Archive version 2 uses big-endian fields and CRC-32/ISO-HDLC frames.
 - `RecordingReport` Capture status, record counts and optional pressure measurements.
 - `Recorder` Capture to memory or disk. Record and byte limits bound retained memory records or queued file records.
 - `Recorder.records` Captured records after stopping a memory recorder, absent otherwise.
-- `record` Offer one item and report whether the recorder accepted it.
+- `record` Offer one item and report whether the recorder accepted it. Declare each stream and clock before its first use, including child streams. File writes run in the background. Check the report from stop for errors.
 - `pressure` Queue admission and peak usage when metrics are enabled.
 - `gap_records` Count of gap records, independent of how many items each gap represents.
 - `take_records` Transfer the stopped memory capture once.

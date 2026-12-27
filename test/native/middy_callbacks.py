@@ -1,10 +1,15 @@
 """Python callables used by the private Rust native-thread callback driver."""
 
+from __future__ import annotations
+
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from threading import Event, get_ident
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 from unittest.mock import patch
+
+if TYPE_CHECKING:
+    from middy import events
 
 
 class ReceivedPacket(Protocol):
@@ -157,3 +162,87 @@ class InspectingError(Exception):
     def __init__(self, source: FailureSource) -> None:
         super().__init__("inspection while normalizing")
         self.observed = source.failure
+
+
+class AdmittingDriver(Protocol):
+    @property
+    def admitted(self) -> int: ...
+
+
+class RecordingConnection:
+    closed = False
+    dropped_packets = 0
+    worker_failure = None
+    last_packet_time = None
+    driver: AdmittingDriver
+
+    def __init__(self, deliver: Callable[[events.ReceivedPacket], object]) -> None:
+        from middy import events, midi
+
+        self.deliver = deliver
+        self.clock = events.Clock(
+            identity="callback-test",
+            backend=midi.Backend.CoreMidi,
+            mode=midi.TimestampMode.Absolute,
+        )
+
+    @property
+    def admitted(self) -> int:
+        return self.driver.admitted
+
+    def close(self) -> None:
+        self.closed = True
+
+
+class RecordingInput:
+    connection: RecordingConnection
+
+    def create_virtual(
+        self,
+        name: str,
+        deliver: Callable[[events.ReceivedPacket], object],
+        identity: str,
+    ) -> RecordingConnection:
+        self.connection = RecordingConnection(deliver)
+        return self.connection
+
+
+class RecordingCutoff:
+    def __init__(self) -> None:
+        from middy import midi
+
+        native = RecordingInput()
+        with patch("middy._native.Input", return_value=native):
+            self.input = midi.Input().create_virtual("recording-cutoff")
+        self.connection = native.connection
+        self.recording = self.input.start_recording()
+
+    def packet(self, note: int, sequence: int) -> events.ReceivedPacket:
+        from middy import events
+
+        return events.ReceivedPacket(
+            sequence=sequence,
+            timestamp_ns=sequence + 1,
+            clock=self.connection.clock,
+            packet=bytes([0x90, note, 100]),
+        )
+
+    def poll(self) -> None:
+        try:
+            self.input.stop_recording(timeout=0)
+        except TimeoutError:
+            assert self.input.recording_report is None
+        else:
+            raise AssertionError("recording stopped before the admitted callback ran")
+
+    def verify(self) -> None:
+        from middy import messages
+
+        assert self.input.stop_recording(timeout=0).complete
+        assert self.recording.records is not None
+        assert [
+            r.note for r in self.recording.records if isinstance(r, messages.NoteOn)
+        ] == [60]
+        assert self.input.receive(timeout=0) == messages.NoteOn(60, 100, 1)
+        assert self.input.receive(timeout=0) == messages.NoteOn(62, 100, 1)
+        self.input.close()

@@ -2,6 +2,9 @@
 
 A graded series of examples.
 
+[Install for Python](../README.md#install-for-python) ·
+[Test without MIDI equipment](testing.md)
+
 ## 1. Play middle C for half a second
 
 ```python
@@ -45,11 +48,18 @@ There's all sorts of filtering and things, look to the docs for details.
 
 ## 4. Transpose a keyboard up an octave
 
+Replace `Keyboard` and `Synth` with the exact names of your input and output ports.
+Keep the synth's returning MIDI traffic out of the selected input to avoid feedback.
+
 ```python
 import middy as md
 
-with md.Input() as input, md.Output() as output:
-    for m in input:
+source = md.Input()
+output = md.Output()
+keyboard, = (p for p in source.ports() if p.name == 'Keyboard')
+synth, = (p for p in output.ports() if p.name == 'Synth')
+with source.connect(keyboard), output.connect(synth):
+    for m in source:
         output.send(m.transpose('1 octave'))
 ```
 
@@ -62,8 +72,12 @@ import sys
 
 import middy as md
 
-with md.Input() as input, md.Output() as output:
-    for m in input.items():
+source = md.Input()
+output = md.Output()
+keyboard, = (p for p in source.ports() if p.name == 'Keyboard')
+synth, = (p for p in output.ports() if p.name == 'Synth')
+with source.connect(keyboard), output.connect(synth):
+    for m in source.items():
         if isinstance(m, md.Message):
             output.send(m.transpose('1 octave'))
         else:
@@ -72,15 +86,20 @@ with md.Input() as input, md.Output() as output:
 
 ## 5. Split a keyboard into bass and lead
 
+Select the keyboard and synth the same way. Set the keyboard to send on channel 1.
 
 ```python
 import middy as md
 
-with md.Output() as out:
+source = md.Input(channel=1)
+output = md.Output()
+keyboard, = (p for p in source.ports() if p.name == 'Keyboard')
+synth, = (p for p in output.ports() if p.name == 'Synth')
+with source.connect(keyboard), output.connect(synth) as out:
     out.send(md.ProgramChange(34, channel=2))
     out.send(md.ProgramChange(81, channel=3))
 
-    for m in md.Input(channel=1):
+    for m in source:
         if isinstance(m, (md.NoteOn, md.NoteOff, md.PolyPressure)):
             if m.note < 60:
                 # Below middle C goes to channel 2
@@ -144,6 +163,7 @@ with md.Reader('song.mid') as song:
 
 A timed capture saves traffic without checking the instrument’s dump format.
 For a verified backup, use the model-specific request below.
+Connect only the instrument to back up, or select its input explicitly.
 
 ```python
 import middy as md
@@ -153,6 +173,9 @@ port, = source.ports()
 md.write(source.connect(port).record('30 s'), 'backup.syx')
 ```
 
+Restoring can overwrite presets. Check that the file belongs to the intended
+instrument and replace `VL70 Synth` with that instrument's exact output port name.
+
 ```python
 import middy as md
 
@@ -161,11 +184,15 @@ SYSEX_WAIT = '100 ms'
 # a few milliseconds to a second and conceivably more.
 # Check your manual!
 
-with md.Reader('backup.syx') as backup, md.Output() as output:
+output = md.Output()
+target, = (p for p in output.ports() if p.name == 'VL70 Synth')
+with md.Reader('backup.syx') as backup, output.connect(target):
     output.send(md.events.with_gap(backup, SYSEX_WAIT))
 ```
 
 ### Request or capture an opaque instrument dump
+
+Select the input and output ports connected to the same VL70-m.
 
 ```python
 import middy as md
@@ -248,6 +275,7 @@ Connect a MIDI-CI device in both directions. This sends Discovery and Product
 Instance ID inquiries, then prints the complete inventory report. The local
 identity below is explicitly experimental, using manufacturer ID 0x7D; it does
 not identify a commercial product. A fresh local MUID is generated for each scan.
+Replace `Device MIDI Out` and `Device MIDI In` with the exact port names.
 
 ```python
 from secrets import randbelow
@@ -257,7 +285,11 @@ import middy as md
 identity = md.ci.Identity(
     manufacturer=b'\x7d\x00\x00', family=1, model=1, revision=b'\x00' * 4
 )
-with md.Input() as receiver, md.Output() as output:
+receiver = md.Input()
+output = md.Output()
+source, = (p for p in receiver.ports() if p.name == 'Device MIDI Out')
+target, = (p for p in output.ports() if p.name == 'Device MIDI In')
+with receiver.connect(source), output.connect(target):
     browser = md.ci.Browser(
         local_muid=randbelow(md.ci.MAX_MUID + 1),
         identity=identity,
@@ -281,13 +313,18 @@ for report fields and options.
 
 ## Live routing with progress reports
 
-For a managed route, forward ten seconds from all inputs to the first output,
-remapping channel messages to channel 2:
+Forward ten seconds from one keyboard to one synth, remapping channel messages
+to channel 2. Replace `Keyboard` and `Synth` with the exact port names. Keep the
+synth's returning MIDI traffic out of the selected input.
 
 ```python
 import middy as md
 
-with md.Input() as source, md.Output() as destination:
+source = md.Input()
+destination = md.Output()
+keyboard, = (p for p in source.ports() if p.name == 'Keyboard')
+synth, = (p for p in destination.ports() if p.name == 'Synth')
+with source.connect(keyboard), destination.connect(synth):
     router = md.routing.Router(routes=[md.routing.Route(
         name='keys', source=source.stream, destination='synth',
         encoding=md.Encoding.Midi1Bytes, remap_channel=2,
@@ -523,8 +560,8 @@ import middy as md
 tracker = md.mpe.Tracker(zone=md.mpe.ZoneConfiguration(manager_channel=1, members=2))
 source = md.Input()
 with source.connect(source.ports()[0]):
-    for message in source:
-        for observation in tracker.feed(message):
+    for item in source.items():
+        for observation in tracker.feed(item):
             print(observation)
 ```
 
@@ -566,8 +603,8 @@ Both report malformed tuning through the same decoding errors.
 ## Follow MIDI timecode
 
 Timecode assembly uses an explicit monotonic host clock for its timeout; received
-message timestamps remain provenance. `poll(now_ns=...)` checks for timeout during
-silence, and `locked` reports whether a continuous running sequence was observed.
+message timestamps remain provenance. Poll at intervals even when there is no
+input, so the assembler can report loss of lock during silence.
 
 ```python
 from time import monotonic_ns
@@ -577,8 +614,13 @@ import middy as md
 assembler = md.timecode.Assembler(timeout='100 ms')
 source = md.Input()
 with source.connect(source.ports()[0]):
-    for message in source:
-        for observation in assembler.feed(message, now_ns=monotonic_ns()):
+    while True:
+        item = source.receive(timeout='20 ms')
+        now = monotonic_ns()
+        observations = assembler.poll(now_ns=now)
+        if item is not None:
+            observations.extend(assembler.feed(item, now_ns=now))
+        for observation in observations:
             print(observation)
 ```
 

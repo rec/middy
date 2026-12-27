@@ -78,6 +78,8 @@ pub struct Callback {
     drained: Condvar,
     failed: AtomicBool,
     discarded: AtomicU64,
+    #[cfg(test)]
+    before_attach: Mutex<Option<tests::AdmissionGate>>,
 }
 
 impl Callback {
@@ -103,11 +105,14 @@ impl Callback {
                 last_packet_time: None,
                 accepting: true,
                 active: 0,
+                admitted: 0,
                 failure: None,
             }),
             drained: Condvar::new(),
             failed: AtomicBool::new(false),
             discarded: AtomicU64::new(0),
+            #[cfg(test)]
+            before_attach: Mutex::new(None),
         })
     }
 
@@ -122,6 +127,12 @@ impl Callback {
         self.discarded.load(Ordering::Relaxed)
     }
 
+    pub fn admitted(&self) -> Option<u64> {
+        let state = self.recover(self.state.lock());
+        // A failed conversion or callback cannot acknowledge its admission.
+        state.failure.is_none().then_some(state.admitted)
+    }
+
     pub fn deliver(&self, make_packet: impl FnOnce(Python<'_>) -> PyResult<Py<PyAny>>) {
         let _delivery = {
             let mut state = self.recover(self.state.lock());
@@ -130,8 +141,15 @@ impl Callback {
                 return;
             }
             state.active += 1;
+            state.admitted += 1;
             Delivery { callback: self }
         };
+
+        #[cfg(test)]
+        if let Some((admitted, resume)) = self.before_attach.lock().unwrap().take() {
+            admitted.send(()).unwrap();
+            resume.recv_timeout(tests::DEADLINE).unwrap();
+        }
 
         // The shutdown registry disables and drains this gate before finalization.
         Python::try_attach(|py| {
@@ -162,18 +180,11 @@ impl Callback {
                 )
             };
             let callable = callable.bind(py);
-            match clock
-                .bind(py)
-                .call0()
-                .and_then(|value| value.extract::<f64>())
-            {
-                Ok(time) => self.recover(self.state.lock()).last_packet_time = Some(time),
-                Err(error) => {
-                    error.write_unraisable(py, Some(callable));
-                    return;
-                }
-            }
-            let result = make_packet(py).and_then(|packet| callable.call1((packet,))).and_then(|value| {
+            let result = clock.bind(py).call0().and_then(|value| {
+                let time = value.extract::<f64>()?;
+                self.recover(self.state.lock()).last_packet_time = Some(time);
+                make_packet(py)
+            }).and_then(|packet| callable.call1((packet,))).and_then(|value| {
                 if value.is_none() || !value.is_instance(result_types.bind(py))? {
                     return Ok(());
                 }
@@ -282,6 +293,7 @@ struct DispatchState {
     last_packet_time: Option<f64>,
     accepting: bool,
     active: usize,
+    admitted: u64,
     failure: Option<Py<PyAny>>,
 }
 
@@ -335,7 +347,8 @@ mod tests {
     use crate::state::Client;
 
     static TEST_LOCK: Mutex<()> = Mutex::new(());
-    const DEADLINE: Duration = Duration::from_secs(5);
+    pub(super) const DEADLINE: Duration = Duration::from_secs(5);
+    pub(super) type AdmissionGate = (mpsc::Sender<()>, mpsc::Receiver<()>);
 
     // Private driver: its worker calls the actual bridge on a native thread.
     // It never initializes or simulates an OS MIDI backend.
@@ -347,6 +360,11 @@ mod tests {
 
     #[pymethods]
     impl InputDriver {
+        #[getter]
+        fn admitted(&self) -> Option<u64> {
+            self.callback.admitted()
+        }
+
         fn close(&self, py: Python<'_>) -> PyResult<()> {
             check_blocking_thread()?;
             self.resource.retire();
@@ -381,6 +399,7 @@ mod tests {
 
     enum Command {
         Emit(i64, Vec<u8>, mpsc::Sender<()>),
+        EmitPacket(Py<PyAny>, mpsc::Sender<()>),
         Stop,
     }
 
@@ -452,6 +471,10 @@ mod tests {
                                 deliver_packet(&callback, timestamp, &bytes);
                                 let _ = done.send(());
                             }
+                            Command::EmitPacket(packet, done) => {
+                                callback.deliver(|_| Ok(packet));
+                                let _ = done.send(());
+                            }
                             Command::Stop => break,
                         }
                     }
@@ -476,6 +499,45 @@ mod tests {
             .send(Command::Emit(timestamp, bytes, done))
             .unwrap();
         receiver
+    }
+
+    #[test]
+    fn recording_stop_includes_callback_admitted_before_python() {
+        let _test = TEST_LOCK.lock().unwrap();
+        Python::initialize();
+        Python::attach(|py| {
+            let fixture = fixtures(py)
+                .getattr("RecordingCutoff")
+                .unwrap()
+                .call0()
+                .unwrap();
+            let connection = fixture.getattr("connection").unwrap();
+            let (driver, commands) = driver(py, &connection.getattr("deliver").unwrap(), None);
+            connection.setattr("driver", driver.clone_ref(py)).unwrap();
+            let (admitted, waiting) = mpsc::channel();
+            let (resume, gate) = mpsc::channel();
+            *driver.get().callback.before_attach.lock().unwrap() = Some((admitted, gate));
+            let (done, delivered) = mpsc::channel();
+            let packet = fixture.call_method1("packet", (60, 0)).unwrap().unbind();
+            commands
+                .send(Command::EmitPacket(packet, done.clone()))
+                .unwrap();
+            waiting.recv_timeout(DEADLINE).unwrap();
+            let result = fixture.call_method0("poll");
+            let _ = resume.send(());
+            result.map_err(|error| error.display(py)).unwrap();
+            let packet = fixture.call_method1("packet", (62, 1)).unwrap().unbind();
+            commands.send(Command::EmitPacket(packet, done)).unwrap();
+            py.detach(move || {
+                delivered.recv_timeout(DEADLINE).unwrap();
+                delivered.recv_timeout(DEADLINE).unwrap();
+            });
+            fixture
+                .call_method0("verify")
+                .map_err(|error| error.display(py))
+                .unwrap();
+            driver.get().close(py).unwrap();
+        });
     }
 
     #[test]

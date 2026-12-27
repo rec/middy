@@ -12,7 +12,7 @@ use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyDict, PyInt, PyTuple};
 
-#[doc = messages_doc!(Message)]
+#[doc = messages_doc!(python Message)]
 #[pyclass(frozen, subclass, module = "middy.messages")]
 #[derive(Clone, Default)]
 pub(crate) struct Message {

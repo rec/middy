@@ -79,7 +79,7 @@ identifies a partial or interrupted send as uncertain.
 - `feed` Supply complete SysEx from the selected route and group at the given time. Assemble UMP SysEx7 before feeding the session.
 - `poll` Process expired deadlines at the supplied time in nanoseconds.
 - `reset` End outstanding exchanges and record the reason.
-- `restart` Begin again with a new local MUID and time origin.
+- `restart` Begin again with a fresh local MUID. Continue using the same monotonic clock, even after reset.
 - `respond` Prepare a response to an incoming management request.
 - `start` Begin browsing and return the first outgoing actions.
 - `stop` End browsing with the supplied reason.

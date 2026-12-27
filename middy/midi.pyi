@@ -70,7 +70,10 @@ class TimestampMode:
     Off: ClassVar[TimestampMode]
 
 class UmpPacket:
-    """A single Universal MIDI Packet containing one to four 32-bit words."""
+    """Raw 32-bit words for transport. A send requires one or more complete
+    Universal MIDI Packets, each one to four words long. Use ump.decode
+    for exactly one packet.
+    """
     def __init__(self, *, words: list[int] | tuple[int, ...]) -> None: ...
     @property
     def words(self) -> tuple[int, ...]:
@@ -225,7 +228,10 @@ class Input[T = events.InputItem](ResourceModel):
     can match later arrivals. Use connect with a port from the current scan
     to select a single endpoint.
 
-    Iteration yields messages. Use items to include stream diagnostics.
+    Decoded iteration yields messages. Use items to include stream diagnostics,
+    or receive to wait for one item with an optional timeout. All three report
+    terminal failures. If opening implicitly fails, the input retains the
+    failure and closes. Create a new input to try again.
     Callbacks and attached recording share a bounded dispatcher. Raw input
     delivers packets and cannot filter channels or record decoded events.
 
@@ -417,8 +423,10 @@ class Input[T = events.InputItem](ResourceModel):
         limits and overwrite apply to paths.
         """
     def stop_recording(self, *, timeout: float | str = 5.0) -> archive.RecordingReport:
-        """Finalize the attached recording and leave the input open. On timeout,
-        retry to obtain the final report.
+        """Finalize the attached recording and leave the input open. Include
+        callbacks already admitted when stopping began. A zero timeout polls
+        immediately. On timeout, retry to obtain the report for the same
+        cutoff.
         """
     def close(self) -> None:
         """Close the connection and release its transport resources."""
@@ -505,6 +513,12 @@ class Output(ResourceModel, frozen=False):
         | messages.Chord
         | messages.Rest
         | messages.Message
+        | events.Clock
+        | archive.Stream
+        | archive.Metadata
+        | archive.Gap
+        | archive.Discontinuity
+        | archive.Opaque
         | bytes
         | bytearray
         | memoryview
@@ -546,7 +560,7 @@ class Output(ResourceModel, frozen=False):
             >>> output.close()
 
         Each argument can be a MIDI message, a NoteOnOff, a Chord, a Rest,
-        raw MIDI bytes, a UMP packet or an iterable of these.
+        raw MIDI bytes, a UMP packet, an archive record or an iterable of these.
 
         Numeric durations and offsets are always in seconds. You can also use
         strings such as '500 ms' or '1 beat'.
@@ -555,8 +569,15 @@ class Output(ResourceModel, frozen=False):
         To preserve relative timing, pass timestamped messages together in
         one iterable. Keep untimestamped messages in a separate iterable.
 
-        The output opens automatically when needed and stays open for later
-        calls. Sending an empty sequence opens no ports.
+        Playback checks each untimed sequence against the item and byte limits
+        before sending it. Timestamped sequences stream one message at a time,
+        so a later error can leave earlier messages already sent. Clock, stream
+        and metadata records are skipped. Gaps, discontinuities and unknown
+        archive records stop playback with an error.
+
+        The output opens when the first sequence containing packets is prepared,
+        before waiting for its first packet. It stays open for later calls.
+        Empty sequences and rests alone open no ports.
 
         Keyword arguments
 
@@ -617,8 +638,8 @@ class Output(ResourceModel, frozen=False):
     def closed(self) -> bool:
         """Whether the resource has been closed."""
     def close(self) -> None:
-        """Release held notes and restore pitch bend, pressure and CC 1, 64, 66
-        and 67 changed by confirmed sends, separately for each UMP group.
-        Leave other controls and programs alone. Close the transport even if
-        cleanup fails.
+        """Release held notes, center pitch bend and reset pressure and CC 1, 64,
+        66 and 67 to zero where confirmed sends changed them. Track each UMP
+        group separately. Leave other controls and programs alone. Close the
+        transport even if cleanup fails.
         """

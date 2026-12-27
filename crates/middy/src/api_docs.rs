@@ -52,10 +52,10 @@ macro_rules! fields_doc {
     (records) => { r###"Number of records processed."### };
     (messages) => { r###"Messages in transmission order."### };
     (close) => { r###"Release owned resources. Borrowed streams remain open."### };
-    (Output.close) => { r###"Release held notes and restore pitch bend, pressure and CC 1, 64, 66
-and 67 changed by confirmed sends, separately for each UMP group.
-Leave other controls and programs alone. Close the transport even if
-cleanup fails."### };
+    (Output.close) => { r###"Release held notes, center pitch bend and reset pressure and CC 1, 64,
+66 and 67 to zero where confirmed sends changed them. Track each UMP
+group separately. Leave other controls and programs alone. Close the
+transport even if cleanup fails."### };
     (finish) => { r###"Finish the stream and check for incomplete data."### };
     (feed) => { r###"Process the next input in arrival order and return its observations."### };
     (payload_limit) => { r###"Maximum size of one payload in bytes."### };
@@ -104,7 +104,10 @@ record, an intact stream can still take an incomplete trailer."### };
     (Recorder) => { r###"Capture to memory or disk. Record and byte limits bound retained
 memory records or queued file records."### };
     (Recorder.records) => { r###"Captured records after stopping a memory recorder, absent otherwise."### };
-    (record) => { r###"Offer one item and report whether the recorder accepted it."### };
+    (record) => { r###"Offer one item and report whether the recorder accepted it. Declare
+each stream and clock before its first use, including child streams.
+File writes run in the background. Check the report from stop for
+errors."### };
     (pressure) => { r###"Queue admission and peak usage when metrics are enabled."### };
     (gap_records) => { r###"Count of gap records, independent of how many items each gap
 represents."### };
@@ -203,7 +206,8 @@ deadlines and reporting sends."### };
 time. Assemble UMP SysEx7 before feeding the session."### };
     (poll) => { r###"Process expired deadlines at the supplied time in nanoseconds."### };
     (reset) => { r###"End outstanding exchanges and record the reason."### };
-    (restart) => { r###"Begin again with a new local MUID and time origin."### };
+    (restart) => { r###"Begin again with a fresh local MUID. Continue using the same monotonic
+clock, even after reset."### };
     (respond) => { r###"Prepare a response to an incoming management request."### };
     (start) => { r###"Begin browsing and return the first outgoing actions."### };
     (stop) => { r###"End browsing with the supplied reason."### };
@@ -379,7 +383,16 @@ sounding."### };
 macro_rules! discovery_doc {
     (discovery) => { r###"Poll for port changes on demand. Construction starts no MIDI clients."### };
     (Poller) => { r###"Compare input and output scans with the previous generation. Configure
-the encoding, backend and history limits before polling."### };
+the encoding, backend and history limits before polling. Scans run in
+subprocesses by default.
+
+Rust looks for `middy-worker` on PATH. From a middy checkout, run
+`cargo install --path crates/middy --bin middy-worker` to install it.
+Use `with_subprocess_options` to set a different path, or call
+`with_subprocess(false)?` before the first poll to scan in the calling process."### };
+    (python Poller) => { r###"Compare input and output scans with the previous generation. Configure
+the encoding, backend and history limits before polling. Scans run in
+subprocesses by default."### };
     (poll) => { r###"Scan for ports and return the updated topology report. A failed scan
 preserves the last complete snapshot."### };
     (snapshot) => { r###"Return the last report without scanning the system again."### };
@@ -451,10 +464,12 @@ source and Sender for outgoing messages."### };
 macro_rules! events_doc {
     (events) => { r###"Associate MIDI data with its source and clock. A timestamp counts ticks
 on a particular clock. Use an explicit mapping to compare different clocks."### };
-    (Clock) => { r###"Define the length of one tick as a fraction of a second. The default tick
-is one nanosecond. The resolution describes what the clock can distinguish."### };
-    (python Clock) => { r###"Define the length of one tick as a fraction of a second. The default tick
-is one nanosecond. The resolution describes what the clock can distinguish.
+    (Clock) => { r###"Define the length of one tick as a fraction of a second. The resolution
+describes what the clock can distinguish."### };
+    (python Clock) => { r###"Define the length of one tick as a fraction of a second. The resolution
+describes what the clock can distinguish.
+
+In Python, the default tick is one nanosecond.
 
 >>> import middy as md
 
@@ -500,8 +515,8 @@ encoding."### };
     (value) => { r###"Interpreted result produced by the observer."### };
     (with_gap) => { r###"Yield each untimestamped item followed by a delay, including the last."### };
     (Cancellation) => { r###"Share a cancellation request between a caller and a running operation."### };
-    (wait_for) => { r###"Wait up to the supplied duration and report whether cancellation
-occurred."### };
+    (wait_for) => { r###"Return true if the wait finishes without cancellation. Return false if
+already cancelled or cancelled during the wait."### };
     (ClockMapping) => { r###"Convert source time to target time by scaling it and adding an offset."### };
     (source) => { r###"Clock whose timestamps are being converted."### };
     (target) => { r###"Clock used for the result."### };
@@ -578,9 +593,14 @@ filenames. SYX output keeps SysEx messages, discards timing and other
 traffic and rejects recorded gaps and discontinuities.
 Use .mid or .midi for Standard MIDI Files, .clip or .midi2 for clips,
 .syx for SysEx and .middy for archives."### };
-    (Reader) => { r###"Choose ordinary, merged or timed iteration before reading. All views
-share one cursor. Closing the reader invalidates its views and leaves
-borrowed streams open."### };
+    (Reader) => { r###"Choose ordinary, merged or timed iteration before reading.
+
+In Rust, calling `merged` or `timed` consumes the reader and returns the
+selected iterator."### };
+    (python Reader) => { r###"Choose ordinary, merged or timed iteration before reading.
+
+In Python, all views share one cursor. Closing the reader invalidates its
+views and leaves borrowed streams open."### };
     (Writer) => { r###"Write records incrementally. Overwriting an existing path replaces it
 immediately. Use the module's write function to defer replacement until
 the whole file has been written successfully.
@@ -613,7 +633,8 @@ terminal error."### };
 
 macro_rules! gm_doc {
     (gm) => { r###"Look up General MIDI patches and percussion by name or MIDI number.
-Program numbers use the wire convention from 0 to 127.
+Program numbers run from 1 to 128, as in ProgramChange. The corresponding
+wire values run from 0 to 127.
 Opening a port never selects a mode or bank. GM1 programs have no
 standardized bank address."### };
     (GmMode) => { r###"Request GM1, GM2 or deactivation of General MIDI mode."### };
@@ -799,7 +820,12 @@ and duration."### };
     (Rest) => { r###"Advance playback by a duration without sending a message."### };
     (Message) => { r###"Common interface for MIDI messages. Construct a concrete message such as
 NoteOn. Messages compare by their musical content, ignoring provenance.
-Use replace on a concrete message to copy it with changed fields."### };
+
+In Rust, use the message's `with_*` methods to change individual fields."### };
+    (python Message) => { r###"Common interface for MIDI messages. Construct a concrete message such as
+NoteOn. Messages compare by their musical content, ignoring provenance.
+
+In Python, call replace on a concrete message to copy it with changed fields."### };
     (NoteOn) => { r###"Start a note with an attack velocity. MIDI 1 receivers interpret
 velocity zero as a release."### };
     (NoteOff) => { r###"Release a note on its original channel, optionally specifying release
@@ -847,7 +873,8 @@ attack."### };
     (index) => { r###"Controller index within its bank."### };
     (message_type) => { r###"Quarter-frame piece number from 0 to 7."### };
     (position) => { r###"Number of six-clock units since the start of the song."### };
-    (program) => { r###"Zero-based program number from 0 to 127."### };
+    (program) => { r###"Program number from 1 to 128. Encoding subtracts one to produce the
+wire value from 0 to 127."### };
     (song) => { r###"Song number from 0 to 127."### };
     (value) => { r###"Numeric payload in the message's native resolution."### };
     (PrimitiveMessage) => { r###"A single message that can be encoded directly."### };
@@ -878,7 +905,7 @@ metadata."### };
     (with_resolution) => { r###"Choose the number of bits for the controller or parameter."### };
     (with_family) => { r###"Select the parameter or controller namespace."### };
     (with_direction) => { r###"Select an increment or decrement."### };
-    (with_program) => { r###"Select the zero-based program number."### };
+    (with_program) => { r###"Select a program from 1 to 128."### };
     (with_bank) => { r###"Supply the bank to select before changing program."### };
     (without_bank) => { r###"Send only the program selection."### };
     (with_controller) => { r###"Change the addressed controller."### };
@@ -941,7 +968,10 @@ An empty list follows none. Empty strings are invalid. Unmatched patterns
 can match later arrivals. Use connect with a port from the current scan
 to select a single endpoint.
 
-Iteration yields messages. Use items to include stream diagnostics.
+Decoded iteration yields messages. Use items to include stream diagnostics,
+or receive to wait for one item with an optional timeout. All three report
+terminal failures. If opening implicitly fails, the input retains the
+failure and closes. Create a new input to try again.
 Callbacks and attached recording share a bounded dispatcher. Raw input
 delivers packets and cannot filter channels or record decoded events.
 
@@ -970,7 +1000,10 @@ An empty list follows none. Empty strings are invalid. Unmatched patterns
 can match later arrivals. Use connect with a port from the current scan
 to select a single endpoint.
 
-Iteration yields messages. Use items to include stream diagnostics.
+Decoded iteration yields messages. Use items to include stream diagnostics,
+or receive to wait for one item with an optional timeout. All three report
+terminal failures. If opening implicitly fails, the input retains the
+failure and closes. Create a new input to try again.
 Callbacks and attached recording share a bounded dispatcher. Raw input
 delivers packets and cannot filter channels or record decoded events."### };
     (Output) => { r###"Open the first output by default. A substring or glob follows every match.
@@ -1013,9 +1046,17 @@ Beat durations use the tempo in effect when playback begins.
 To preserve relative timing, pass timestamped messages together in
 one iterable. Keep untimestamped messages in a separate iterable.
 
-The output opens automatically when needed and stays open for later
-calls. Sending an empty sequence opens no ports.
+Playback checks each untimed sequence against the item and byte limits
+before sending it. Timestamped sequences stream one message at a time,
+so a later error can leave earlier messages already sent. Clock, stream
+and metadata records are skipped. Gaps, discontinuities and unknown
+archive records stop playback with an error.
 
+The output opens when the first sequence containing packets is prepared,
+before waiting for its first packet. It stays open for later calls.
+Empty sequences and rests alone open no ports.
+
+Use Duration for elapsed time and Beats for musical time.
 Tuples group up to twelve sources, preserving iterable boundaries and
 checking consecutive scalar values together before transmission.
 Use send_with to specify playback options. PlaybackError retains the
@@ -1048,7 +1089,7 @@ Play a MIDI file with its original timing.
     >>> output.close()
 
 Each argument can be a MIDI message, a NoteOnOff, a Chord, a Rest,
-raw MIDI bytes, a UMP packet or an iterable of these.
+raw MIDI bytes, a UMP packet, an archive record or an iterable of these.
 
 Numeric durations and offsets are always in seconds. You can also use
 strings such as '500 ms' or '1 beat'.
@@ -1057,8 +1098,15 @@ Beat durations use the tempo in effect when playback begins.
 To preserve relative timing, pass timestamped messages together in
 one iterable. Keep untimestamped messages in a separate iterable.
 
-The output opens automatically when needed and stays open for later
-calls. Sending an empty sequence opens no ports.
+Playback checks each untimed sequence against the item and byte limits
+before sending it. Timestamped sequences stream one message at a time,
+so a later error can leave earlier messages already sent. Clock, stream
+and metadata records are skipped. Gaps, discontinuities and unknown
+archive records stop playback with an error.
+
+The output opens when the first sequence containing packets is prepared,
+before waiting for its first packet. It stays open for later calls.
+Empty sequences and rests alone open no ports.
 
 Keyword arguments
 
@@ -1150,8 +1198,10 @@ result with write."### };
     (start_recording) => { r###"Record independently of receive calls. Limits bound retained memory
 records or the background file queue. Best-effort writing, descriptor
 limits and overwrite apply to paths."### };
-    (stop_recording) => { r###"Finalize the attached recording and leave the input open. On timeout,
-retry to obtain the final report."### };
+    (stop_recording) => { r###"Finalize the attached recording and leave the input open. Include
+callbacks already admitted when stopping began. A zero timeout polls
+immediately. On timeout, retry to obtain the report for the same
+cutoff."### };
     (recording_report) => { r###"Final status of the attached recording, when available."### };
     (records) => { r###"Records retained in memory after capture."### };
     (take_records) => { r###"Transfer ownership of the stopped memory capture once."### };
@@ -1164,7 +1214,9 @@ Unicode-normalized."### };
     (Encoding) => { r###"Choose MIDI 1 byte streams or Universal MIDI Packets."### };
     (Backend) => { r###"Native MIDI implementation available on a target platform."### };
     (TimestampMode) => { r###"Select the time base for incoming packet timestamps."### };
-    (UmpPacket) => { r###"A single Universal MIDI Packet containing one to four 32-bit words."### };
+    (UmpPacket) => { r###"Raw 32-bit words for transport. A send requires one or more complete
+Universal MIDI Packets, each one to four words long. Use ump.decode
+for exactly one packet."### };
     (words) => { r###"Packet words in transmission order."### };
     (compiled_backends) => { r###"List the backends included in this build without checking drivers,
 services or devices."### };

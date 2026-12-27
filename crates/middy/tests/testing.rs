@@ -18,7 +18,9 @@ fn cancelled_waits_and_overflow_leave_playback_time_unchanged() {
     assert!(matches!(clock.advance(2), Err(Error::Invalid(_))));
     assert_eq!(clock.now_ns(), u64::MAX - 1);
     let cancel = Cancellation::default();
+    assert!(cancel.wait_for(Duration::ZERO));
     cancel.cancel();
+    assert!(!cancel.wait_for(Duration::ZERO));
     assert!(!clock.wait_until(u64::MAX, &cancel).unwrap());
     assert_eq!(clock.now_ns(), u64::MAX - 1);
     assert!(clock.deadlines_ns().is_empty());

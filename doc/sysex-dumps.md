@@ -59,9 +59,9 @@ and `moog/subsequent-37`.
 
 ## Restore
 
-**Restoring can overwrite presets.** Enable SysEx reception and check the
-required delay before sending. Replace `VL70` with part of the intended
-output port's name. The search must match exactly one port.
+**Restoring can overwrite presets.** Confirm the backup belongs to the
+intended instrument. Enable SysEx reception, check the required delay and
+replace `VL70 Synth` with the exact output port name. The name must identify one port.
 
 ```python
 import middy as md
@@ -72,7 +72,7 @@ SYSEX_WAIT = '100 ms'
 # Check your manual!
 
 output = md.Output()
-target, = (p for p in output.ports() if 'VL70' in p.name)
+target, = (p for p in output.ports() if p.name == 'VL70 Synth')
 with md.Reader('backup.syx') as backup, output.connect(target):
     output.send(md.events.with_gap(backup, SYSEX_WAIT))
 ```

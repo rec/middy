@@ -27,6 +27,7 @@ pub struct RecordingReport {
 struct Admission {
     pending: VecDeque<(Record, usize)>,
     captured: Option<Vec<Record>>,
+    validator: Option<archive::Writer<io::Sink>>,
     diagnostic_failure: Option<String>,
     used: usize,
     records: usize,
@@ -100,6 +101,7 @@ impl Recorder {
                 "recording descriptors must be clocks or streams",
             ));
         }
+        let mut validator = archive::Writer::new(io::sink(), payload_limit)?;
         let mut used = 0usize;
         for descriptor in &descriptors {
             let size = archive::payload_size(descriptor)?;
@@ -109,6 +111,7 @@ impl Recorder {
             {
                 return Err(invalid(0, "recording descriptors exceed memory limits"));
             }
+            validator.write(descriptor)?;
             used += size;
         }
         let records = descriptors.len();
@@ -117,6 +120,7 @@ impl Recorder {
                 state: Mutex::new(Admission {
                     pending: VecDeque::new(),
                     captured: Some(descriptors),
+                    validator: Some(validator),
                     diagnostic_failure: None,
                     used,
                     records,
@@ -213,6 +217,7 @@ impl Recorder {
             state: Mutex::new(Admission {
                 pending: VecDeque::new(),
                 captured: None,
+                validator: None,
                 diagnostic_failure: None,
                 used: 0,
                 records: 0,
@@ -337,6 +342,10 @@ impl Recorder {
             self.shared.changed.notify_all();
             return false;
         }
+        if let Some(Err(error)) = s.validator.as_mut().map(|writer| writer.write(&record)) {
+            s.set_failure(error.to_string());
+            return false;
+        }
         s.used += size;
         s.records += 1;
         if self.is_memory() {
@@ -394,6 +403,7 @@ impl Recorder {
         s.stopping = true;
         self.shared.changed.notify_all();
         if s.result.is_none() && self.memory {
+            s.validator = None;
             let captured = s.captured.as_ref().expect("memory recorder");
             let records = captured.len() as u64;
             let gap_records = captured

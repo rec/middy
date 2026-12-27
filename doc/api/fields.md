@@ -52,7 +52,7 @@ These terms recur across modules. A class can describe a more specific use.
 - `records` Number of records processed.
 - `messages` Messages in transmission order.
 - `close` Release owned resources. Borrowed streams remain open.
-- `Output.close` Release held notes and restore pitch bend, pressure and CC 1, 64, 66 and 67 changed by confirmed sends, separately for each UMP group. Leave other controls and programs alone. Close the transport even if cleanup fails.
+- `Output.close` Release held notes, center pitch bend and reset pressure and CC 1, 64, 66 and 67 to zero where confirmed sends changed them. Track each UMP group separately. Leave other controls and programs alone. Close the transport even if cleanup fails.
 - `finish` Finish the stream and check for incomplete data.
 - `feed` Process the next input in arrival order and return its observations.
 

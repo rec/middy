@@ -77,7 +77,8 @@ class Rest:
 class Message:
     """Common interface for MIDI messages. Construct a concrete message such as
     NoteOn. Messages compare by their musical content, ignoring provenance.
-    Use replace on a concrete message to copy it with changed fields.
+
+    In Python, call replace on a concrete message to copy it with changed fields.
     """
     def transpose(self, semitones: int | str) -> Self:
         """Shift note addresses by semitones. Reject pitches outside MIDI numbers
@@ -359,7 +360,9 @@ class ProgramChange(Message):
         """MIDI channel from 1 to 16 when assigned."""
     @property
     def program(self) -> int:
-        """Zero-based program number from 0 to 127."""
+        """Program number from 1 to 128. Encoding subtracts one to produce the
+        wire value from 0 to 127.
+        """
     def replace(
         self,
         *,

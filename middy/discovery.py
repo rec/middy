@@ -13,7 +13,8 @@ from ._resource import ResourceModel
 
 class Poller(ResourceModel, frozen=True):
     """Compare input and output scans with the previous generation. Configure
-    the encoding, backend and history limits before polling.
+    the encoding, backend and history limits before polling. Scans run in
+    subprocesses by default.
 
     encoding  Wire representation, either MIDI 1 bytes or UMP words.
     backend  MIDI implementation used to communicate with the operating

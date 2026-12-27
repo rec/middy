@@ -17,6 +17,7 @@ from middy import (
     Chord,
     NoteOnOff,
     _native,
+    archive,
     controls,
     events,
     messages,
@@ -367,6 +368,20 @@ def test_call_schedules_cumulative_delays_including_trailing_time(
         )
     assert deadlines == [0, 300_000_000, 600_000_000, 1_600_000_000]
     assert len(transport.packets()) == 6
+
+
+def test_first_packet_sequence_opens_after_wait_only_source_before_its_own_rest(
+    transport: NativeConnection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clock = testing.ManualClock()
+    opened: list[int] = []
+    transport.before_open = lambda: opened.append(clock.now_ns)
+    output = midi.Output()
+    monkeypatch.setattr(output, "_playback_clock", clock)
+    output.send([messages.Rest(1)], [messages.Rest(2), messages.NoteOn(60)])
+    assert opened == [1_000_000_000]
+    assert clock.now_ns == 3_000_000_000
+    output.close()
 
 
 def test_delay_only_call_waits_without_sending(transport: NativeConnection) -> None:
@@ -763,7 +778,7 @@ def test_output_distinguishes_no_channel_from_explicit_channel_one(
 def test_client_play_infers_origin_and_closes_reader_and_output(
     transport: NativeConnection, tmp_path: Path
 ) -> None:
-    from middy import archive, events
+    from middy import events
 
     clock = events.Clock(identity="capture")
     path = tmp_path / "rec.middy"
@@ -914,7 +929,7 @@ def test_fractional_timestamp_requires_permission_even_with_exact_final_deadline
 def test_empty_playback_does_not_initialize_transport(
     monkeypatch: pytest.MonkeyPatch, run_in_subprocess: bool, declarations: bool
 ) -> None:
-    from middy import _native, archive, events
+    from middy import _native, events
 
     def fail_initialization(*args: object, **kwargs: object) -> None:
         raise AssertionError("empty playback opened a MIDI client")
@@ -930,6 +945,19 @@ def test_empty_playback_does_not_initialize_transport(
     assert report.sent_events == 0
     assert not output.closed
     output.close()
+
+
+def test_scalar_archive_records_share_preflight_with_adjacent_messages() -> None:
+    with testing.Output() as output:
+        clock = events.Clock(identity="keys")
+        stream = archive.Stream(id="a", label="keys")
+        assert output.send(clock, stream).sent_events == 0
+        gap = archive.Gap(stream="a", lost=1, reason="lost")
+        with pytest.raises(events.PlaybackError, match="input loss") as failure:
+            output.send(messages.NoteOn(60), stream, gap)
+        assert failure.value.report.sent_events == 0
+        assert output.drain_packets() == []
+        assert output.send(clock, stream, messages.NoteOn(60)).sent_events == 1
 
 
 def test_send_combines_notes_recorded_timing_and_immediate_messages(

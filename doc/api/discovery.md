@@ -2,7 +2,14 @@
 
 Poll for port changes on demand. Construction starts no MIDI clients.
 
-- `Poller` Compare input and output scans with the previous generation. Configure the encoding, backend and history limits before polling.
+- `Poller` Compare input and output scans with the previous generation. Configure the encoding, backend and history limits before polling. Scans run in subprocesses by default.
+
+<!-- rust -->
+Rust looks for `middy-worker` on PATH. From a middy checkout, run
+`cargo install --path crates/middy --bin middy-worker` to install it.
+Use `with_subprocess_options` to set a different path, or call
+`with_subprocess(false)?` before the first poll to scan in the calling process.
+
 - `poll` Scan for ports and return the updated topology report. A failed scan preserves the last complete snapshot.
 - `snapshot` Return the last report without scanning the system again.
 - `close` Release the owned input and output clients.

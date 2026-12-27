@@ -18,7 +18,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 To choose a synth, replace `Output::new()` with
 `Output::new().with_port("Synth")?`. Every matching output receives the notes.
-Call `open()?` to connect to the configured destination before sending, or
+Call `open()?` to connect to the configured destinations before sending, or
 `connect(&port)?` to open a single endpoint from `ports()?`.
 
 You can specify middle C as `60`, `"C4"` or `middy::notes::C4`.
@@ -27,13 +27,15 @@ If your keyboard calls middle C C3, use a `NoteNamer` to read and display its na
 ```rust
 use middy::{Note, NoteNamer};
 
-let keyboard = NoteNamer::new(3, true, false)?;
-let note = keyboard.parse("Db3")?;
-assert_eq!(note, Note::new(61)?);
-assert_eq!(note.name(), "Db3");
-assert_eq!(note.to_string(), "C♯4");
-assert_eq!(keyboard.name(&note), "Db3");
-# Ok::<(), middy::messages::ValueError>(())
+fn main() -> Result<(), middy::messages::ValueError> {
+    let keyboard = NoteNamer::new(3, true, false)?;
+    let note = keyboard.parse("Db3")?;
+    assert_eq!(note, Note::new(61)?);
+    assert_eq!(note.name(), "Db3");
+    assert_eq!(note.to_string(), "C♯4");
+    assert_eq!(keyboard.name(&note), "Db3");
+    Ok(())
+}
 ```
 
 ## Play in beats

@@ -402,7 +402,9 @@ class Session:
     def reset(self, *, reason: str) -> list[Action | Observation]:
         """End outstanding exchanges and record the reason."""
     def restart(self, *, local_muid: int, now_ns: int | str) -> None:
-        """Begin again with a new local MUID and time origin."""
+        """Begin again with a fresh local MUID. Continue using the same monotonic
+        clock, even after reset.
+        """
     def respond(
         self, message: Message, *, now_ns: int | str, timeout: float | str
     ) -> Action:

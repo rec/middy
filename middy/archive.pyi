@@ -236,6 +236,21 @@ class Recorder:
         byte_limit: int | str = 8_388_608,
         metrics: bool = False,
     ) -> None: ...
+    @staticmethod
+    def _for_input(
+        destination: str | PathLike[str] | None,
+        *,
+        clock: events.Clock,
+        stream: str,
+        label: str,
+        best_effort: bool,
+        overwrite: bool,
+        payload_limit: int | str,
+        descriptor_limit: int,
+        record_limit: int,
+        byte_limit: int | str,
+        metrics: bool,
+    ) -> Recorder: ...
     def _record_item(self, item: object) -> None: ...
     def record(
         self,
@@ -247,7 +262,11 @@ class Recorder:
         | Discontinuity
         | Metadata,
     ) -> bool:
-        """Offer one item and report whether the recorder accepted it."""
+        """Offer one item and report whether the recorder accepted it. Declare
+        each stream and clock before its first use, including child streams.
+        File writes run in the background. Check the report from stop for
+        errors.
+        """
     def fail(self, reason: str) -> None:
         """Mark the recording incomplete with the supplied reason."""
     @property

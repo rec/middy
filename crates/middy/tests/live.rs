@@ -505,7 +505,14 @@ fn memory_recording_retains_the_accepted_prefix_on_exhaustion() {
         label: String::new(),
         clock_identity: None,
     };
-    let message = Record::Event(Box::new(event(1)));
+    let message = Record::Event(Box::new(
+        event(1)
+            .with_metadata(middy::messages::Metadata {
+                stream: Some("s".into()),
+                ..Default::default()
+            })
+            .unwrap(),
+    ));
     let size = archive::payload_size(&stream).unwrap() + archive::payload_size(&message).unwrap();
     for (records, bytes) in [(2, usize::MAX), (8, size)] {
         let recorder = recording::Recorder::memory_with_limits(

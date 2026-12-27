@@ -13,7 +13,7 @@ from itertools import chain
 from os import PathLike
 from pathlib import Path
 from queue import Empty, Full
-from threading import Lock, RLock, Thread
+from threading import Condition, Lock, RLock, Thread
 from time import monotonic
 from types import TracebackType
 from typing import TYPE_CHECKING, Annotated, Literal, Self, cast
@@ -176,7 +176,10 @@ class Input[T = events.InputItem](_Client, frozen=True):
     can match later arrivals. Use connect with a port from the current scan
     to select a single endpoint.
 
-    Iteration yields messages. Use items to include stream diagnostics.
+    Decoded iteration yields messages. Use items to include stream diagnostics,
+    or receive to wait for one item with an optional timeout. All three report
+    terminal failures. If opening implicitly fails, the input retains the
+    failure and closes. Create a new input to try again.
     Callbacks and attached recording share a bounded dispatcher. Raw input
     delivers packets and cannot filter channels or record decoded events.
 
@@ -211,6 +214,7 @@ class Input[T = events.InputItem](_Client, frozen=True):
 
     _native_client: _native.Input | None = PrivateAttr(default=None)
     _opening: _InputState[T] | None = PrivateAttr(default=None)
+    _open_failure: Exception | None = PrivateAttr(default=None)
     _connection: _InputState[T] | None = PrivateAttr(default=None)
     _channels: frozenset[int | None] | None = PrivateAttr(default=None)
 
@@ -412,12 +416,24 @@ class Input[T = events.InputItem](_Client, frozen=True):
         """Yield messages or raw packets and stream diagnostics, raising on
         terminal failure.
         """
+        if self._connection is None and self._closed and self._open_failure is None:
+            return
+        yield from self._receive_connection().items()
+
+    def _receive_connection(self) -> _InputState[T]:
+        if self._open_failure is not None:
+            raise self._open_failure.with_traceback(None)
         if self._connection is None:
-            if self._closed:
-                return
-            self.__enter__()
+            try:
+                self.__enter__()
+            except (midi.StateError, midi.CallbackThreadError):
+                raise
+            except INPUT_ERRORS as error:
+                self._open_failure = error
+                self.close()
+                raise
         assert self._connection is not None
-        yield from self._connection.items()
+        return self._connection
 
     @property
     def closed(self) -> bool:
@@ -460,10 +476,7 @@ class Input[T = events.InputItem](_Client, frozen=True):
         )
         if cancel is not None and cancel.cancelled:
             raise InterruptedError("MIDI receive cancelled")
-        if self._connection is None:
-            self.__enter__()
-        assert self._connection is not None
-        return self._connection.receive(timeout=seconds, cancel=cancel)
+        return self._receive_connection().receive(timeout=seconds, cancel=cancel)
 
     def start_recording(
         self,
@@ -504,8 +517,10 @@ class Input[T = events.InputItem](_Client, frozen=True):
         return AttachedRecording(recorder)
 
     def stop_recording(self, *, timeout: float | str = 5.0) -> archive.RecordingReport:
-        """Finalize the attached recording and leave the input open. On timeout,
-        retry to obtain the final report.
+        """Finalize the attached recording and leave the input open. Include
+        callbacks already admitted when stopping began. A zero timeout polls
+        immediately. On timeout, retry to obtain the report for the same
+        cutoff.
         """
         if self._connection is None:
             raise midi.StateError("no recording is attached")
@@ -550,7 +565,7 @@ class Input[T = events.InputItem](_Client, frozen=True):
     def failure(self) -> BaseException | None:
         """Failure that interrupted processing, if any."""
         if self._connection is None:
-            return None
+            return self._open_failure
         return self._connection.failure
 
     @property
@@ -640,6 +655,12 @@ class _PlaybackOutput(ResourceModel, frozen=True):
         | messages.Chord
         | messages.Rest
         | messages.Message
+        | events.Clock
+        | archive.Stream
+        | archive.Metadata
+        | archive.Gap
+        | archive.Discontinuity
+        | archive.Opaque
         | bytes
         | bytearray
         | memoryview
@@ -681,7 +702,7 @@ class _PlaybackOutput(ResourceModel, frozen=True):
             >>> output.close()
 
         Each argument can be a MIDI message, a NoteOnOff, a Chord, a Rest,
-        raw MIDI bytes, a UMP packet or an iterable of these.
+        raw MIDI bytes, a UMP packet, an archive record or an iterable of these.
 
         Numeric durations and offsets are always in seconds. You can also use
         strings such as '500 ms' or '1 beat'.
@@ -690,8 +711,15 @@ class _PlaybackOutput(ResourceModel, frozen=True):
         To preserve relative timing, pass timestamped messages together in
         one iterable. Keep untimestamped messages in a separate iterable.
 
-        The output opens automatically when needed and stays open for later
-        calls. Sending an empty sequence opens no ports.
+        Playback checks each untimed sequence against the item and byte limits
+        before sending it. Timestamped sequences stream one message at a time,
+        so a later error can leave earlier messages already sent. Clock, stream
+        and metadata records are skipped. Gaps, discontinuities and unknown
+        archive records stop playback with an error.
+
+        The output opens when the first sequence containing packets is prepared,
+        before waiting for its first packet. It stays open for later calls.
+        Empty sequences and rests alone open no ports.
 
         Keyword arguments
 
@@ -736,16 +764,25 @@ class _PlaybackOutput(ResourceModel, frozen=True):
             if not self._send_lock.acquire(blocking=False):
                 raise midi.StateError("output is already sending")
             sending = True
-            timeline = _playback.timeline(
-                self, values, origin, mappings, allow_rounding, cancel, beat_period
-            )
-            if cancel is None or not cancel.cancelled:
-                first = next(timeline, None)
-                if first is not None:
-                    if first[1] is not None:
+
+            def schedule() -> Iterator[tuple[int, object, bool, int | None]]:
+                timeline = _playback.timeline(
+                    self, values, origin, mappings, allow_rounding, cancel, beat_period
+                )
+                for step in timeline:
+                    if step[1] is not None:
+                        if cancel is not None and cancel.cancelled:
+                            return
                         self.__enter__()
-                    return chain([first], timeline)
-            return timeline
+                        yield step
+                        yield from timeline
+                        return
+                    yield step
+
+            # Prepare the first sequence before the scheduler starts its clock.
+            steps = schedule()
+            first = next(steps, None)
+            return steps if first is None else chain([first], steps)
 
         try:
             return _native.output_sequence(
@@ -830,10 +867,10 @@ class _PlaybackOutput(ResourceModel, frozen=True):
         )
 
     def close(self) -> None:
-        """Release held notes and restore pitch bend, pressure and CC 1, 64, 66
-        and 67 changed by confirmed sends, separately for each UMP group.
-        Leave other controls and programs alone. Close the transport even if
-        cleanup fails.
+        """Release held notes, center pitch bend and reset pressure and CC 1, 64,
+        66 and 67 to zero where confirmed sends changed them. Track each UMP
+        group separately. Leave other controls and programs alone. Close the
+        transport even if cleanup fails.
         """
         _native.check_thread()
         with self._initialization:
@@ -960,10 +997,10 @@ class Output(_Client, _PlaybackOutput, frozen=True):
         return self
 
     def close(self) -> None:
-        """Release held notes and restore pitch bend, pressure and CC 1, 64, 66
-        and 67 changed by confirmed sends, separately for each UMP group.
-        Leave other controls and programs alone. Close the transport even if
-        cleanup fails.
+        """Release held notes, center pitch bend and reset pressure and CC 1, 64,
+        66 and 67 to zero where confirmed sends changed them. Track each UMP
+        group separately. Leave other controls and programs alone. Close the
+        transport even if cleanup fails.
         """
         try:
             super().close()
@@ -991,6 +1028,10 @@ class _InputTransport:
             isinstance(self._native, _native.AllInputConnection)
             and self._native.pending
         )
+
+    @property
+    def admitted(self) -> int | None:
+        return 0 if self._native is None else self._native.admitted
 
     @property
     def closed(self) -> bool:
@@ -1204,7 +1245,7 @@ class _InputState[T = events.InputItem]:
     _decoder: events.PacketDecoder | None
     _bridge: _native.CallbackBridge | None
     _queue: ReceiveQueue[T]
-    _lock: LockType
+    _lock: Condition
     _closing: bool
     _failure: BaseException | None
     _recorder: archive.Recorder | None
@@ -1215,6 +1256,8 @@ class _InputState[T = events.InputItem]:
     _ignored_on_close: int
     _recording_report: archive.RecordingReport | None
     _recording_stopping: bool
+    _recording_cutoff: tuple[int, int] | None
+    _delivered: int
     _last_packet_time: float | None
     _callback_cleanup_started: bool
     _close_lock: RLock
@@ -1247,7 +1290,7 @@ class _InputState[T = events.InputItem]:
         connection._queue = ReceiveQueue[T](
             client.receive_byte_limit, capacity=client.event_limit, size_of=input_size
         )
-        connection._lock = Lock()
+        connection._lock = Condition(Lock())
         connection._closing = False
         connection._failure = None
         connection._recorder = None
@@ -1262,6 +1305,8 @@ class _InputState[T = events.InputItem]:
         connection._ignored_on_close = 0
         connection._recording_report = None
         connection._recording_stopping = False
+        connection._recording_cutoff = None
+        connection._delivered = 0
         connection._last_packet_time = None
         connection._callback_cleanup_started = False
         connection._close_lock = RLock()
@@ -1387,6 +1432,10 @@ class _InputState[T = events.InputItem]:
             if gap is not None:
                 items.insert(0, gap)
             self._accept(items)
+            self._delivered += 1
+            cutoff = self._recording_cutoff
+            if cutoff is not None and self._delivered == cutoff[0]:
+                self._end_recording_admission(cutoff[1])
         self._deliver_callbacks(items)
 
     def _deliver_callbacks(
@@ -1402,7 +1451,7 @@ class _InputState[T = events.InputItem]:
                     with self._lock:
                         self._failure = failure
                         self._closing = True
-                        if self._recorder is not None:
+                        if self._recorder is not None and not self._recording_stopping:
                             self._recorder.fail(str(failure))
                     self._schedule_callback_close()
                     break
@@ -1442,10 +1491,14 @@ class _InputState[T = events.InputItem]:
             if item is not None:
                 yield item
 
-    def _trailing_loss(self) -> events.StreamDiagnostic | None:
+    def _trailing_loss(
+        self, dropped: int | None = None
+    ) -> events.StreamDiagnostic | None:
         if self._all:
             return None
-        lost = max(0, self.dropped_packets - self._known_lost) + self._ignored_on_close
+        if dropped is None:
+            dropped = self.dropped_packets
+        lost = max(0, dropped - self._known_lost) + self._ignored_on_close
         if lost == 0:
             return None
         self._ignored_on_close = 0
@@ -1511,7 +1564,7 @@ class _InputState[T = events.InputItem]:
                 raise midi.StateError("recording is already active or input is closed")
             self._recording_starting = True
         try:
-            recorder = archive.Recorder(
+            recorder = archive.Recorder._for_input(
                 destination,
                 clock=self.clock,
                 stream=self._stream,
@@ -1546,22 +1599,30 @@ class _InputState[T = events.InputItem]:
             with self._lock:
                 self._recording_starting = False
 
-    def _final_loss(self) -> events.StreamDiagnostic | None:
+    def _final_loss(self, dropped: int) -> events.StreamDiagnostic | None:
         assert self._raw is not None
-        diagnostic = self._trailing_loss()
+        diagnostic = self._trailing_loss(dropped)
         if diagnostic is not None:
             self._accept([diagnostic])
-        if self._all and (
-            self._raw.dropped_packets > self._known_lost or self._ignored_on_close
-        ):
-            if self._recorder is not None:
+        if self._recorder is not None and not self._recording_stopping:
+            if self._all and (dropped > self._known_lost or self._ignored_on_close):
                 self._recorder.fail("known input loss at recording/close boundary")
-        if (
-            failure := self._raw.worker_failure
-        ) is not None and self._recorder is not None:
-            self._recorder.fail(str(failure))
+            if (failure := self._raw.worker_failure) is not None:
+                self._recorder.fail(str(failure))
         self._ignored_on_close = 0
         return diagnostic
+
+    def _end_recording_admission(self, dropped: int) -> None:
+        recorder = self._recorder
+        assert recorder is not None
+        self._final_loss(dropped)
+        if self._decoder is not None and (
+            self._decoder.pending or self._raw is not None and self._raw.pending
+        ):
+            recorder.fail("recording ended with an unfinished message")
+        self._recording_stopping = True
+        self._recording_cutoff = None
+        self._lock.notify_all()
 
     def stop_recording(self, *, timeout: float | str = 5.0) -> archive.RecordingReport:
         _native.check_thread()
@@ -1570,13 +1631,29 @@ class _InputState[T = events.InputItem]:
             recorder = self._recorder
             if recorder is None:
                 raise midi.StateError("no recording is attached")
-            if not self._recording_stopping:
-                self._final_loss()
-                if self._decoder is not None and (
-                    self._decoder.pending or self._raw is not None and self._raw.pending
-                ):
-                    recorder.fail("recording ended with an unfinished message")
-                self._recording_stopping = True
+            if not self._recording_stopping and self._recording_cutoff is None:
+                assert self._raw is not None
+                # The transport serializes delivery and counts admission before
+                # entering Python, so the final admitted callback seals the prefix.
+                admitted = self._raw.admitted
+                dropped = self._raw.dropped_packets
+                if admitted is None or admitted <= self._delivered:
+                    self._end_recording_admission(dropped)
+                else:
+                    self._recording_cutoff = (admitted, dropped)
+            if self._recording_cutoff is not None:
+                assert self._raw is not None
+                deadline = monotonic() + timeout
+                while self._recording_cutoff is not None and self._recorder is recorder:
+                    if self._raw.admitted is None:
+                        self._end_recording_admission(self._recording_cutoff[1])
+                        break
+                    remaining = deadline - monotonic()
+                    if remaining <= 0:
+                        raise TimeoutError("timed out draining recording input")
+                    # A native conversion failure cannot notify this condition.
+                    self._lock.wait(min(remaining, 0.05))
+                timeout = max(0.0, deadline - monotonic())
         return self._finish_recording(recorder, timeout)
 
     def _finish_recording(
@@ -1608,7 +1685,8 @@ class _InputState[T = events.InputItem]:
                 with self._lock:
                     self._closing = True
                     final_items: list[events.InputItem] = []
-                    if (loss := self._final_loss()) is not None:
+                    loss = self._final_loss(self._raw.dropped_packets)
+                    if loss is not None:
                         final_items.append(loss)
                     if self._decoder is not None:
                         truncated = list(self._decoder.finish())
@@ -1616,9 +1694,11 @@ class _InputState[T = events.InputItem]:
                         final_items.extend(truncated)
                     recorder = self._recorder
                     if recorder is not None:
-                        if failure is not None:
+                        if failure is not None and not self._recording_stopping:
                             recorder.fail(str(failure))
                         self._recording_stopping = True
+                        self._recording_cutoff = None
+                        self._lock.notify_all()
                 if self._bridge is not None:
                     self._deliver_callbacks(final_items)
                     self._bridge.retire()
