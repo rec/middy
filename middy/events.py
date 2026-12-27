@@ -6,7 +6,7 @@ import sys
 from collections.abc import Iterable, Iterator
 from typing import TYPE_CHECKING
 
-from . import _core, messages, ump
+from . import _core, _help, messages, ump
 
 _core.populate_events(sys.modules[__name__])
 
@@ -18,8 +18,16 @@ if TYPE_CHECKING:
 type InputItem = messages.Message | StreamDiagnostic
 
 
+@_help.function
 def with_gap[T](items: Iterable[T], gap: float | str) -> Iterator[T | messages.Rest]:
-    """Yield each untimestamped item followed by a delay, including the last."""
+    """Yield each untimestamped item followed by a delay, including the last.
+
+    >>> import middy as md
+
+    >>> messages = [md.Start(), md.Stop()]
+    >>> sequence = list(md.events.with_gap(messages, '10 ms'))
+    >>> assert len(sequence) == 4 and isinstance(sequence[-1], md.Rest)
+    """
     rest = messages.Rest(gap)
     for i in items:
         if isinstance(i, messages.Message) and i.timestamp is not None:

@@ -9,7 +9,7 @@ from math import isfinite
 from time import monotonic_ns
 from typing import TYPE_CHECKING
 
-from . import _core, events, tuning
+from . import _core, _help, events, tuning
 from .notes import Note
 
 if TYPE_CHECKING:
@@ -22,6 +22,7 @@ _core.populate_tuning(sys.modules[__name__])
 del sys
 
 
+@_help.function
 def bulk_dump[T: int | str | Note](
     source: Tuning,
     *,
@@ -36,6 +37,19 @@ def bulk_dump[T: int | str | Note](
 
     Unmapped uFor keys also keep their tuning. Invalid frequencies and
     evaluation errors propagate.
+
+    Keyword arguments
+
+        notes
+            Keys to convert. Other keys keep their existing tuning.
+        device_id
+            Universal SysEx device address. Value 127 addresses all devices.
+        program
+            Zero-based tuning program number.
+        name
+            Name stored in the tuning dump.
+        bank
+            Tuning bank number when using banked messages.
     """
     if not isinstance(source, _ufor_tuning_type()):
         raise TypeError("source must be a Tuning")
@@ -55,6 +69,7 @@ def bulk_dump[T: int | str | Note](
     )
 
 
+@_help.function
 def convert(source: Tuning, note: int | str | Note) -> tuning.NoteTuning:
     """Convert one uFor tuning key to MTS. Keys outside finite coverage raise
     KeyError.
@@ -79,6 +94,7 @@ def convert(source: Tuning, note: int | str | Note) -> tuning.NoteTuning:
     return tuning.NoteTuning(note=pitch_note, pitch=pitch)
 
 
+@_help.function
 def query(
     query: tuning.Query,
     receiver: midi.Input | testing.Input,
@@ -93,6 +109,26 @@ def query(
 
     Previously queued input is eligible. MTS has no transaction ID to
     distinguish an identical old dump from a new reply.
+
+    Keyword arguments
+
+        cancel
+            Pass a Cancellation object. Call its cancel() method to stop the
+            operation.
+
+    Returns
+
+        A QueryReport. Check status before using the reply. A timeout
+        leaves both connections open.
+
+    Raises
+
+        ValueError
+            The input stream does not match the query.
+
+    See also
+
+        Query, BulkDumpRequest, ReplyTracker
     """
     return _core.run_tuning(
         query,

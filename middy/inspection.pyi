@@ -24,11 +24,52 @@ def run(
 
     Known loss resets interpretation and monitoring continues. Terminal
     failures raise an error. Take a snapshot to inspect progress afterward.
+
+    Keyword arguments
+
+        callback
+            Function called for each monitor entry. Keep it short and do not
+            reenter the monitor.
+        duration
+            How long to run, in seconds or as a time expression. Omit to run
+            until stopped.
+        cancel
+            Pass a Cancellation object. Call its cancel() method to stop the
+            operation.
+        metrics
+            Collect additional timing and resource measurements.
+
+    Returns
+
+        A MonitorReport. Compare the number of messages that passed the
+        filters with any loss reported by the input.
+
+    See also
+
+        Monitor.feed, Monitor.snapshot, inspect_file
     """
 
 class Monitor:
     """Filter incoming traffic and optionally retain interpretations and
     timing metrics.
+
+    Keyword arguments
+
+        stream
+            Identifier linking observations from the same source.
+        clock
+            Clock that defines the origin and units of the timestamps.
+        encoding
+            Wire representation, either MIDI 1 bytes or UMP words.
+        types
+            Message kinds to include in monitoring.
+        channel
+            MIDI channel from 1 to 16 when assigned.
+        group
+            UMP group from 1 to 16 when present. Ungrouped MIDI has no
+            group.
+        detail_limit
+            Maximum number of detailed entries to retain.
     """
     def __init__(
         self,
@@ -104,6 +145,25 @@ def inspect_file(
 ) -> Report:
     """Read a file and summarize its records, message types, timing and
     losses.
+
+    >>> import middy as md
+
+    >>> md.write([md.SysEx(bytes([125, 1]))], 'patch.syx')
+    >>> report = md.inspection.inspect_file('patch.syx', format='syx')
+    >>> assert report.complete and report.records == 1
+
+    Read the completion flag and any failure before relying on the counts.
+
+    Keyword arguments
+
+        format
+            Choose 'archive', 'smf', 'syx' or 'clip' to match the input.
+        payload_limit
+            Maximum size of one payload in bytes.
+        preserve_unknown
+            Whether to keep unknown records as opaque data.
+        detail_limit
+            Maximum number of detailed entries to retain.
     """
 
 class Report:
@@ -229,6 +289,36 @@ def compare_files(
 ) -> ComparisonReport:
     """Compare records from two sources and retain a bounded set of
     differences.
+
+    >>> import middy as md
+
+    >>> patch = md.SysEx(bytes([125, 1]))
+    >>> md.write([patch], 'original.syx')
+    >>> md.write([patch], 'copy.syx')
+    >>> comparison = md.inspection.compare_files(
+    ...     'original.syx', 'copy.syx', format='syx'
+    ... )
+    >>> assert comparison.equal
+
+    Keyword arguments
+
+        format
+            Choose 'archive', 'smf', 'syx' or 'clip' to match the input.
+        source_map
+            Match stream identifiers in the left archive to identifiers in
+            the right archive.
+        clock_map
+            Correspondence between clock identities in the two sources.
+        ignore_timestamps
+            Exclude timestamp differences from the comparison.
+        tick_tolerance
+            Maximum permitted difference in tick positions.
+        payload_limit
+            Maximum size of one payload in bytes.
+        detail_limit
+            Maximum number of detailed entries to retain.
+        preserve_unknown
+            Whether to keep unknown records as opaque data.
     """
 
 class ComparisonReport:
@@ -275,11 +365,30 @@ class Difference:
         """Explanation of the reported outcome."""
 
 class Observer:
-    """Accumulate an inspection report from caller-supplied input."""
+    """Accumulate an inspection report from caller-supplied input.
+
+    Keyword arguments
+
+        stream
+            Identifier linking observations from the same source.
+        clock
+            Clock that defines the origin and units of the timestamps.
+        detail_limit
+            Maximum number of detailed entries to retain.
+    """
     def channel_states(
         self, *, channel: int, group: int | None = None
     ) -> list[notes.ChannelState]:
-        """Read note observations for one source, group and channel."""
+        """Read note observations for one source, group and channel.
+
+        Keyword arguments
+
+            channel
+                MIDI channel from 1 to 16 when assigned.
+            group
+                UMP group from 1 to 16 when present. Ungrouped MIDI has no
+                group.
+        """
     def __init__(
         self, *, stream: str, clock: events.Clock, detail_limit: int = 128
     ) -> None: ...

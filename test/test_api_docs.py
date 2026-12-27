@@ -4,13 +4,13 @@ import ast
 import re
 from importlib import import_module
 from importlib.util import module_from_spec, spec_from_file_location
-from inspect import getdoc, signature
+from inspect import Parameter, getdoc, isfunction, signature
 from pathlib import Path
 from types import ModuleType
 
 import pytest
 
-from middy import Output, PlaybackReport, notes
+from middy import NoteNamer, Output, PlaybackReport, UmpPacket, notes, testing
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = spec_from_file_location("generate_docs", ROOT / "scripts/generate_docs.py")
@@ -36,6 +36,17 @@ def test_send_help_uses_public_module_and_short_signature() -> None:
         "allow_rounding=False, metrics=False)"
     )
     assert "values" in send.__annotations__
+
+
+def test_namer_instance_keeps_its_call_signature() -> None:
+    assert list(signature(NoteNamer()).parameters) == ["note"]
+
+
+def test_packet_help_preserves_the_return_choices() -> None:
+    assert (
+        signature(testing.Output.take_packet).return_annotation
+        == bytes | UmpPacket | None
+    )
 
 
 def test_each_notes_section_has_a_rust_target() -> None:
@@ -78,6 +89,10 @@ def compare_docs(module: ModuleType, tree: ast.Module) -> list[str]:
             continue
         runtime = getattr(module, cls.name)
         key = f"{module.__name__}.{cls.name}"
+        if runtime.__module__ != module.__name__:
+            errors.append(f"{key} in {runtime.__module__}")
+        if isfunction(runtime) or hasattr(runtime, "model_fields"):
+            check_signature(runtime)
         if not ast.get_docstring(cls) or getdoc(runtime) != ast.get_docstring(cls):
             errors.append(key)
         if not isinstance(cls, ast.ClassDef):
@@ -102,9 +117,19 @@ def compare_docs(module: ModuleType, tree: ast.Module) -> list[str]:
                         getdoc(c.replace) == doc for c in runtime.__subclasses__()
                     )
                     continue
-                if not doc or doc != getdoc(getattr(runtime, member.name, None)):
+                attr = getattr(runtime, member.name, None)
+                if isfunction(attr):
+                    check_signature(attr)
+                if not doc or doc != getdoc(attr):
                     errors.append(f"{key}.{member.name}")
     return errors
+
+
+def check_signature(value: object) -> None:
+    assert callable(value)
+    assert not value.__module__.startswith("middy._")
+    for parameter in signature(value).parameters.values():
+        assert parameter.annotation is Parameter.empty, value
 
 
 @pytest.mark.parametrize(
@@ -118,7 +143,10 @@ def compare_docs(module: ModuleType, tree: ast.Module) -> list[str]:
     ],
     ids=lambda value: value.stem if isinstance(value, Path) else "example",
 )
-def test_python_examples(source: Path, example: str) -> None:
+def test_python_examples(
+    source: Path, example: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
     exec(compile(example, str(source), "exec"), {})
 
 

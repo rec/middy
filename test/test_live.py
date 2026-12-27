@@ -3,6 +3,8 @@
 import gc
 import weakref
 from collections.abc import Callable, Iterable, Iterator
+from doctest import DocTestParser, DocTestRunner
+from inspect import getdoc
 from io import BytesIO
 from pathlib import Path
 from threading import Event, Thread
@@ -710,6 +712,29 @@ def iterable_input(
 
     monkeypatch.setattr(_native, "Input", Client)
     return callbacks
+
+
+@pytest.mark.parametrize(
+    "target",
+    [midi.Input, midi.Input.receive, midi.Input.record, midi.Input.start_recording],
+)
+def test_input_help_examples(
+    target: object,
+    iterable_input: list[Callable[[events.ReceivedPacket], object]],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from middy import _clients
+
+    doc = getdoc(target)
+    assert doc
+    monkeypatch.chdir(tmp_path)
+    if target is midi.Input.record:
+        ticks = iter([100.0, 100.0, 100.0, 110.0])
+        monkeypatch.setattr(_clients, "monotonic", lambda: next(ticks, 110.0))
+    example = DocTestParser().get_doctest(doc, {}, "Input", "midi.md", 0)
+    result = DocTestRunner().run(example)
+    assert result.attempted and not result.failed
 
 
 def test_direct_input_iteration_opens_all_ports_and_leaves_input_open(

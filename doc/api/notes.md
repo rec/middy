@@ -188,6 +188,15 @@ Feed items one at a time in arrival order. Counts are separate for each
 source, group, channel and MIDI version. It observes messages and cannot
 tell how many voices a synthesizer is sounding.
 
+```python
+import middy as md
+
+tracker = md.notes.Tracker()
+tracker.feed(md.NoteOn('C4', channel=1).replace(stream='keys'))
+assert tracker.snapshot().channels[0].notes[0].note == md.notes.C4
+```
+
+
 ### new
 
 Start with empty counts. The positive detail limit bounds the number

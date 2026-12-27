@@ -20,11 +20,27 @@ Archive version 2 uses big-endian fields and CRC-32/ISO-HDLC frames.
 ## Reading and recording
 
 - `Reader` Read records in file order and verify how the capture ended.
+
+```python
+import middy as md
+
+title = md.archive.Metadata(key='title', data=b'Rehearsal')
+md.write([title], 'take.middy')
+with md.archive.Reader('take.middy') as reader:
+    assert list(reader) == [title]
+    assert reader.complete
+```
+
 - `Writer` Write archive records in order, declaring clocks and streams before use.
 - `write` Append one record to the archive.
 - `finish` Write the completion status and failure reason. After rejecting a record, an intact stream can still take an incomplete trailer.
 - `RecordingReport` Capture status, record counts and optional pressure measurements.
 - `Recorder` Capture to memory or disk. Record and byte limits bound retained memory records or queued file records.
+
+Use Input.start_recording() to record directly from a port. Use a
+Recorder when your application supplies the records. Call stop() to
+finish the recording and inspect the report before using the result.
+
 - `Recorder.records` Captured records after stopping a memory recorder, absent otherwise.
 - `record` Offer one item and report whether the recorder accepted it. Declare each stream and clock before its first use, including child streams. File writes run in the background. Check the report from stop for errors.
 - `pressure` Queue admission and peak usage when metrics are enabled.

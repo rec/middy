@@ -46,15 +46,16 @@ def song(format: int = 1, division: int = 480) -> bytes:
     return stream.getvalue()
 
 
-def test_output_send_help_examples(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("target", [md.Output, md.Output.send])
+def test_output_help_examples(
+    target: object, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    doc = getdoc(md.Output.send)
+    doc = getdoc(target)
     assert doc
     monkeypatch.chdir(tmp_path)
     (tmp_path / "song.mid").write_bytes(song())
     monkeypatch.setattr(md, "Output", testing.Output)
-    example = DocTestParser().get_doctest(doc, {}, "Output.send", "midi.md", 0)
+    example = DocTestParser().get_doctest(doc, {}, "Output", "midi.md", 0)
     result = DocTestRunner().run(example)
     assert result.attempted and not result.failed
 

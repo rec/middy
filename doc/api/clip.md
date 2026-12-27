@@ -6,6 +6,20 @@ and configuration messages explicitly.
 - `Entry` One clip message with its sequence location and tick when known.
 - `Reader` Iterate over clip entries in file order.
 - `Writer` Write a clip from an ordered sequence of UMP messages.
+
+```python
+import middy as md
+
+writer = md.clip.Writer('empty.clip')
+writer.write(md.ump.DeltaClockstamp(ticks=0))
+writer.write(md.ump.DeltaClockstampTicksPerQuarter(ticks=480))
+writer.write(md.ump.DeltaClockstamp(ticks=0))
+writer.write(md.ump.start_of_clip())
+writer.write(md.ump.DeltaClockstamp(ticks=0))
+writer.write(md.ump.end_of_clip())
+writer.finish()
+```
+
 - `Timeline` Convert clip timing into timestamped input items, optionally including configuration.
 - `in_sequence` Whether this message belongs to the clip sequence.
 - `message` Message carried by the entry.

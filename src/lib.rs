@@ -1,3 +1,18 @@
+// Rustdoc treats indented Python help sections as Rust code blocks.
+#[cfg(doc)]
+macro_rules! api_text {
+    ($rust:literal, $python:literal) => {
+        $rust
+    };
+}
+
+#[cfg(not(doc))]
+macro_rules! api_text {
+    ($rust:literal, $python:literal) => {
+        $python
+    };
+}
+
 #[macro_use]
 #[rustfmt::skip]
 #[allow(unused_macros)]

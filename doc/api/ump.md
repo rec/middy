@@ -31,9 +31,26 @@ Choose byte order explicitly when converting words for a transport or file.
 ## Encoding and assembly
 
 - `encode` Encode one message as a sequence of UMP words.
+
+```python
+import middy as md
+
+attack = md.NoteOn('C4', 90, channel=1, group=2)
+words = md.ump.encode(attack)
+assert md.ump.decode(words) == attack
+```
+
 - `decode` Decode a complete packet from its words.
 - `word_count` Determine packet length in words from the first word.
 - `bytes_to_words` Interpret groups of four bytes using the selected byte order.
+
+```python
+import middy as md
+
+data = bytes.fromhex('20 90 3C 5A')
+assert md.ump.bytes_to_words(data, byteorder='big') == (0x20903C5A,)
+```
+
 - `words_to_bytes` Serialize packet words using the selected byte order.
 - `DecodeDiagnostic` Location and cause of a packet decoding error.
 - `Decoder` Retain incomplete packets between successive chunks of words.
@@ -108,3 +125,40 @@ Choose byte order explicitly when converting words for a transport or file.
 - `Truncated` Input ended with an unfinished transfer.
 - `AssemblyItem` Completed data or a diagnostic from assembly.
 - `Data` Reassembled data ready for interpretation.
+
+## Python arguments
+
+- `argument.byteorder` Choose 'big' or 'little' for the byte order within each word.
+- `argument.numerator` Number of beats per bar, from 1 to 256.
+- `argument.denominator_power` Power of two for the beat unit. Use 2 for a quarter note or 3 for an eighth.
+- `argument.thirtyseconds_per_quarter` Number of notated thirty-second notes per MIDI quarter note.
+- `argument.clocks_per_primary` MIDI clocks between primary metronome clicks.
+- `argument.accent1` First metronome accent pattern.
+- `argument.accent2` Second metronome accent pattern.
+- `argument.accent3` Third metronome accent pattern.
+- `argument.subdivision1` First level of metronome subdivision.
+- `argument.subdivision2` Second level of metronome subdivision.
+- `argument.sharps_flats` Signed key signature value, negative for flats and positive for sharps.
+- `argument.tonic` Encoded tonic from 0 to 7.
+- `argument.major` Major UMP version number.
+- `argument.minor` Minor UMP version number.
+- `argument.filter` Bit mask selecting the information to request.
+- `argument.static_blocks` Whether the function block configuration is fixed.
+- `argument.function_blocks` Number of function blocks on the endpoint.
+- `argument.rx_jr` Receive support for jitter reduction timestamps.
+- `argument.tx_jr` Transmit support for jitter reduction timestamps.
+- `argument.family` Device family code.
+- `argument.model` Model code within the device family.
+- `argument.protocol` MIDI protocol selected for the stream.
+- `argument.request` True for a configuration request, False for a notification.
+- `argument.block` Function block number.
+- `argument.active` Whether the function block is currently active.
+- `argument.ui_hint` Direction hint for displaying the block to a user.
+- `argument.midi1_port` MIDI 1 port compatibility code.
+- `argument.direction` Direction of MIDI traffic through the block.
+- `argument.first_group` First UMP group assigned to the block.
+- `argument.groups` Number of consecutive groups assigned to the block.
+- `argument.midi_ci_version` MIDI-CI version supported by this block.
+- `argument.stream_limit` Maximum number of simultaneous assembly streams.
+- `argument.text` Text to encode across one or more packets.
+- `argument.FlexData.data` Three 32-bit data words.

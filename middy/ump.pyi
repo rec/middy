@@ -13,46 +13,91 @@ class Noop(Message):
     """Utility packet with no musical effect."""
     def __init__(self) -> None: ...
     def replace(self, **changes: object) -> Noop:
-        """Return a validated copy with the specified fields changed."""
+        """Return a validated copy with the specified fields changed. Pass the
+        new values by field name. Other fields keep their values.
+        """
 
 class JrClock(Message):
-    """Jitter reduction clock value sent by the transmitter."""
+    """Jitter reduction clock value sent by the transmitter.
+
+    Keyword arguments
+
+        ticks
+            Clock count in the units of this utility message.
+    """
     def __init__(self, *, ticks: int | str) -> None: ...
     @property
     def ticks(self) -> int:
         """Clock count in the units of this utility message."""
     def replace(self, **changes: object) -> JrClock:
-        """Return a validated copy with the specified fields changed."""
+        """Return a validated copy with the specified fields changed. Pass the
+        new values by field name. Other fields keep their values.
+        """
 
 class JrTimestamp(Message):
-    """Jitter reduction timestamp for subsequent traffic."""
+    """Jitter reduction timestamp for subsequent traffic.
+
+    Keyword arguments
+
+        ticks
+            Clock count in the units of this utility message.
+    """
     def __init__(self, *, ticks: int | str) -> None: ...
     @property
     def ticks(self) -> int:
         """Clock count in the units of this utility message."""
     def replace(self, **changes: object) -> JrTimestamp:
-        """Return a validated copy with the specified fields changed."""
+        """Return a validated copy with the specified fields changed. Pass the
+        new values by field name. Other fields keep their values.
+        """
 
 class DeltaClockstampTicksPerQuarter(Message):
-    """Set the number of delta clockstamp ticks per quarter note."""
+    """Set the number of delta clockstamp ticks per quarter note.
+
+    Keyword arguments
+
+        ticks
+            Clock count in the units of this utility message.
+    """
     def __init__(self, *, ticks: int | str) -> None: ...
     @property
     def ticks(self) -> int:
         """Clock count in the units of this utility message."""
     def replace(self, **changes: object) -> DeltaClockstampTicksPerQuarter:
-        """Return a validated copy with the specified fields changed."""
+        """Return a validated copy with the specified fields changed. Pass the
+        new values by field name. Other fields keep their values.
+        """
 
 class DeltaClockstamp(Message):
-    """Advance the sequence by a count of delta clockstamp ticks."""
+    """Advance the sequence by a count of delta clockstamp ticks.
+
+    Keyword arguments
+
+        ticks
+            Clock count in the units of this utility message.
+    """
     def __init__(self, *, ticks: int | str) -> None: ...
     @property
     def ticks(self) -> int:
         """Clock count in the units of this utility message."""
     def replace(self, **changes: object) -> DeltaClockstamp:
-        """Return a validated copy with the specified fields changed."""
+        """Return a validated copy with the specified fields changed. Pass the
+        new values by field name. Other fields keep their values.
+        """
 
 class SysEx7Packet(Message):
-    """A complete seven-bit SysEx payload or one fragment of it."""
+    """A complete seven-bit SysEx payload or one fragment of it.
+
+    Keyword arguments
+
+        group
+            UMP group from 1 to 16 when present. Ungrouped MIDI has no
+            group.
+        format
+            Packet position within a complete or multipart message.
+        data
+            Payload bytes in transmission order.
+    """
     def __init__(
         self, *, group: int, format: int, data: bytes | bytearray | memoryview
     ) -> None: ...
@@ -66,10 +111,27 @@ class SysEx7Packet(Message):
     def data(self) -> bytes:
         """Payload bytes in transmission order."""
     def replace(self, **changes: object) -> SysEx7Packet:
-        """Return a validated copy with the specified fields changed."""
+        """Return a validated copy with the specified fields changed. Pass the
+        new values by field name. Other fields keep their values.
+        """
 
 class SysEx8Packet(Message):
-    """Eight-bit SysEx data addressed by group and stream identifier."""
+    """Eight-bit SysEx data addressed by group and stream identifier.
+
+    Keyword arguments
+
+        group
+            UMP group from 1 to 16 when present. Ungrouped MIDI has no
+            group.
+        format
+            Packet position within a complete or multipart message.
+        stream_id
+            SysEx8 stream identifier within the group.
+        data
+            Payload bytes in transmission order.
+        aborted
+            Whether the sender terminated the SysEx8 transfer early.
+    """
     def __init__(
         self,
         *,
@@ -95,11 +157,25 @@ class SysEx8Packet(Message):
     def aborted(self) -> bool:
         """Whether the sender terminated the SysEx8 transfer early."""
     def replace(self, **changes: object) -> SysEx8Packet:
-        """Return a validated copy with the specified fields changed."""
+        """Return a validated copy with the specified fields changed. Pass the
+        new values by field name. Other fields keep their values.
+        """
 
 class MixedDataSet(Message):
     """Preserve the fourteen bytes after the data set identifier. One packet
     implies no acknowledgment of the transfer.
+
+    Keyword arguments
+
+        group
+            UMP group from 1 to 16 when present. Ungrouped MIDI has no
+            group.
+        header
+            Whether this packet begins a Mixed Data Set chunk.
+        mds_id
+            Identifier linking a Mixed Data Set header and its payload.
+        data
+            Payload bytes in transmission order.
     """
     def __init__(
         self,
@@ -122,10 +198,29 @@ class MixedDataSet(Message):
     def data(self) -> bytes:
         """Payload bytes in transmission order."""
     def replace(self, **changes: object) -> MixedDataSet:
-        """Return a validated copy with the specified fields changed."""
+        """Return a validated copy with the specified fields changed. Pass the
+        new values by field name. Other fields keep their values.
+        """
 
 class FlexData(Message):
-    """Flexible data packet carrying timing, musical metadata or text."""
+    """Flexible data packet carrying timing, musical metadata or text.
+
+    Keyword arguments
+
+        group
+            UMP group from 1 to 16 when present. Ungrouped MIDI has no
+            group.
+        format
+            Packet position within a complete or multipart message.
+        channel
+            MIDI channel from 1 to 16 when assigned.
+        status_bank
+            Bank defining how to interpret the Flex Data status.
+        status
+            Message subtype within its packet family.
+        data
+            Three 32-bit data words.
+    """
     def __init__(
         self,
         *,
@@ -155,10 +250,22 @@ class FlexData(Message):
     def data(self) -> tuple[int, ...]:
         """Payload bytes in transmission order."""
     def replace(self, **changes: object) -> FlexData:
-        """Return a validated copy with the specified fields changed."""
+        """Return a validated copy with the specified fields changed. Pass the
+        new values by field name. Other fields keep their values.
+        """
 
 class StreamMessage(Message):
-    """Stream-level endpoint, configuration or clip message."""
+    """Stream-level endpoint, configuration or clip message.
+
+    Keyword arguments
+
+        format
+            Packet position within a complete or multipart message.
+        status
+            Message subtype within its packet family.
+        data
+            Payload bytes in transmission order.
+    """
     def __init__(
         self, *, format: int, status: int, data: bytes | bytearray | memoryview
     ) -> None: ...
@@ -172,16 +279,26 @@ class StreamMessage(Message):
     def data(self) -> bytes:
         """Payload bytes in transmission order."""
     def replace(self, **changes: object) -> StreamMessage:
-        """Return a validated copy with the specified fields changed."""
+        """Return a validated copy with the specified fields changed. Pass the
+        new values by field name. Other fields keep their values.
+        """
 
 class OpaquePacket(Message):
-    """Uninterpreted words retained for an unknown packet."""
+    """Uninterpreted words retained for an unknown packet.
+
+    Keyword arguments
+
+        words
+            Original 32-bit words in packet order.
+    """
     def __init__(self, *, words: list[int] | tuple[int, ...]) -> None: ...
     @property
     def words(self) -> tuple[int, ...]:
         """Original 32-bit words in packet order."""
     def replace(self, **changes: object) -> OpaquePacket:
-        """Return a validated copy with the specified fields changed."""
+        """Return a validated copy with the specified fields changed. Pass the
+        new values by field name. Other fields keep their values.
+        """
 
 class DecodeDiagnostic:
     """Location and cause of a packet decoding error."""
@@ -193,7 +310,13 @@ class DecodeDiagnostic:
         """Explanation of the reported outcome."""
 
 class Decoder:
-    """Retain incomplete packets between successive chunks of words."""
+    """Retain incomplete packets between successive chunks of words.
+
+    Keyword arguments
+
+        preserve_unknown
+            Whether to keep unknown records as opaque data.
+    """
     def __init__(self, *, preserve_unknown: bool = False) -> None: ...
     def feed(
         self, words: list[int] | tuple[int, ...]
@@ -255,7 +378,17 @@ class AssembledData:
         """Decoded text for payloads carrying a string."""
 
 class Capabilities:
-    """Protocol support and SysEx8 capacity of an endpoint."""
+    """Protocol support and SysEx8 capacity of an endpoint.
+
+    Keyword arguments
+
+        midi1
+            Whether the endpoint supports MIDI 1.
+        midi2
+            Whether the endpoint supports MIDI 2.
+        sysex8_streams
+            Number of supported SysEx8 streams.
+    """
     def __init__(self, *, midi1: bool, midi2: bool, sysex8_streams: int) -> None: ...
     @property
     def midi1(self) -> bool:
@@ -271,23 +404,55 @@ class Capabilities:
         cannot establish support.
         """
     def replace(self, **changes: object) -> Capabilities:
-        """Return a validated copy with the specified fields changed."""
+        """Return a validated copy with the specified fields changed. Pass the
+        new values by field name. Other fields keep their values.
+        """
 
 def encode(message: Message) -> tuple[int, ...]:
-    """Encode one message as a sequence of UMP words."""
+    """Encode one message as a sequence of UMP words.
+
+    >>> import middy as md
+
+    >>> attack = md.NoteOn('C4', 90, channel=1, group=2)
+    >>> words = md.ump.encode(attack)
+    >>> assert md.ump.decode(words) == attack
+    """
 
 def decode(
     words: list[int] | tuple[int, ...], *, preserve_unknown: bool = False
 ) -> Message:
-    """Decode a complete packet from its words."""
+    """Decode a complete packet from its words.
+
+    Keyword arguments
+
+        preserve_unknown
+            Whether to keep unknown records as opaque data.
+    """
 
 def bytes_to_words(
     data: bytes | bytearray | memoryview, *, byteorder: str
 ) -> tuple[int, ...]:
-    """Interpret groups of four bytes using the selected byte order."""
+    """Interpret groups of four bytes using the selected byte order.
+
+    >>> import middy as md
+
+    >>> data = bytes.fromhex('20 90 3C 5A')
+    >>> assert md.ump.bytes_to_words(data, byteorder='big') == (0x20903C5A,)
+
+    Keyword arguments
+
+        byteorder
+            Choose 'big' or 'little' for the byte order within each word.
+    """
 
 def words_to_bytes(words: list[int] | tuple[int, ...], *, byteorder: str) -> bytes:
-    """Serialize packet words using the selected byte order."""
+    """Serialize packet words using the selected byte order.
+
+    Keyword arguments
+
+        byteorder
+            Choose 'big' or 'little' for the byte order within each word.
+    """
 
 def packetize_sysex7(
     message: messages.SysEx,
@@ -296,6 +461,11 @@ def packetize_sysex7(
 ) -> list[SysEx7Packet]:
     """Split seven-bit data into ordered SysEx7 packets for one group. The
     default payload limit is 1 MiB.
+
+    Keyword arguments
+
+        payload_limit
+            Maximum size of one payload in bytes.
     """
 
 def packetize_sysex8(
@@ -307,20 +477,66 @@ def packetize_sysex8(
 ) -> list[SysEx8Packet]:
     """Split bytes into SysEx8 packets for a group and stream. The default
     payload limit is 1 MiB.
+
+    Keyword arguments
+
+        group
+            UMP group from 1 to 16 when present. Ungrouped MIDI has no
+            group.
+        stream_id
+            SysEx8 stream identifier within the group.
+        data
+            Payload bytes in transmission order.
+        payload_limit
+            Maximum size of one payload in bytes.
     """
 
 def packetize_flex_text(
     *, group: int, channel: int | None, status_bank: int, status: int, text: str
 ) -> list[FlexData]:
-    """Encode text as one or more Flex Data packets."""
+    """Encode text as one or more Flex Data packets.
+
+    Keyword arguments
+
+        group
+            UMP group from 1 to 16 when present. Ungrouped MIDI has no
+            group.
+        channel
+            MIDI channel from 1 to 16 when assigned.
+        status_bank
+            Bank defining how to interpret the Flex Data status.
+        status
+            Message subtype within its packet family.
+        text
+            Text to encode across one or more packets.
+    """
 
 def packetize_stream_text(
     *, status: int, function_block: int | None, text: str
 ) -> list[StreamMessage]:
-    """Encode text as one or more stream packets."""
+    """Encode text as one or more stream packets.
+
+    Keyword arguments
+
+        status
+            Message subtype within its packet family.
+        function_block
+            Function block associated with the assembled data, if present.
+        text
+            Text to encode across one or more packets.
+    """
 
 def tempo(*, group: int, bpm: float | str) -> FlexData:
-    """Build a Flex Data tempo message from beats per minute."""
+    """Build a Flex Data tempo message from beats per minute.
+
+    Keyword arguments
+
+        group
+            UMP group from 1 to 16 when present. Ungrouped MIDI has no
+            group.
+        bpm
+            Tempo in beats per minute for durations expressed in beats.
+    """
 
 def time_signature(
     *,
@@ -329,7 +545,21 @@ def time_signature(
     denominator_power: int,
     thirtyseconds_per_quarter: int,
 ) -> FlexData:
-    """Build a Flex Data time signature message."""
+    """Build a Flex Data time signature message.
+
+    Keyword arguments
+
+        group
+            UMP group from 1 to 16 when present. Ungrouped MIDI has no
+            group.
+        numerator
+            Number of beats per bar, from 1 to 256.
+        denominator_power
+            Power of two for the beat unit. Use 2 for a quarter note or 3
+            for an eighth.
+        thirtyseconds_per_quarter
+            Number of notated thirty-second notes per MIDI quarter note.
+    """
 
 def metronome(
     *,
@@ -341,15 +571,58 @@ def metronome(
     subdivision1: int,
     subdivision2: int,
 ) -> FlexData:
-    """Specify metronome clicks and accents in a Flex Data message."""
+    """Specify metronome clicks and accents in a Flex Data message.
+
+    Keyword arguments
+
+        group
+            UMP group from 1 to 16 when present. Ungrouped MIDI has no
+            group.
+        clocks_per_primary
+            MIDI clocks between primary metronome clicks.
+        accent1
+            First metronome accent pattern.
+        accent2
+            Second metronome accent pattern.
+        accent3
+            Third metronome accent pattern.
+        subdivision1
+            First level of metronome subdivision.
+        subdivision2
+            Second level of metronome subdivision.
+    """
 
 def key_signature(
     *, group: int, channel: int | None, sharps_flats: int, tonic: int
 ) -> FlexData:
-    """Specify a key signature for a group in a Flex Data message."""
+    """Specify a key signature for a group in a Flex Data message.
+
+    Keyword arguments
+
+        group
+            UMP group from 1 to 16 when present. Ungrouped MIDI has no
+            group.
+        channel
+            MIDI channel from 1 to 16 when assigned.
+        sharps_flats
+            Signed key signature value, negative for flats and positive for
+            sharps.
+        tonic
+            Encoded tonic from 0 to 7.
+    """
 
 def endpoint_discovery(*, major: int, minor: int, filter: int) -> StreamMessage:
-    """Request selected endpoint information using a version and filter."""
+    """Request selected endpoint information using a version and filter.
+
+    Keyword arguments
+
+        major
+            Major UMP version number.
+        minor
+            Minor UMP version number.
+        filter
+            Bit mask selecting the information to request.
+    """
 
 def endpoint_info(
     *,
@@ -362,7 +635,27 @@ def endpoint_info(
     rx_jr: bool,
     tx_jr: bool,
 ) -> StreamMessage:
-    """Advertise endpoint protocol and function block information."""
+    """Advertise endpoint protocol and function block information.
+
+    Keyword arguments
+
+        major
+            Major UMP version number.
+        minor
+            Minor UMP version number.
+        static_blocks
+            Whether the function block configuration is fixed.
+        function_blocks
+            Number of function blocks on the endpoint.
+        midi1
+            Whether the endpoint supports MIDI 1.
+        midi2
+            Whether the endpoint supports MIDI 2.
+        rx_jr
+            Receive support for jitter reduction timestamps.
+        tx_jr
+            Transmit support for jitter reduction timestamps.
+    """
 
 def device_identity(
     *,
@@ -371,15 +664,47 @@ def device_identity(
     model: int,
     revision: bytes | bytearray | memoryview,
 ) -> StreamMessage:
-    """Build a stream notification carrying the device identity."""
+    """Build a stream notification carrying the device identity.
+
+    Keyword arguments
+
+        manufacturer
+            Manufacturer identifier as one or three MIDI data bytes.
+        family
+            Device family code.
+        model
+            Model code within the device family.
+        revision
+            Four revision bytes supplied by the device.
+    """
 
 def stream_configuration(
     *, request: bool, protocol: int, rx_jr: bool, tx_jr: bool
 ) -> StreamMessage:
-    """Build a stream configuration message for a selected protocol."""
+    """Build a stream configuration message for a selected protocol.
+
+    Keyword arguments
+
+        request
+            True for a configuration request, False for a notification.
+        protocol
+            MIDI protocol selected for the stream.
+        rx_jr
+            Receive support for jitter reduction timestamps.
+        tx_jr
+            Transmit support for jitter reduction timestamps.
+    """
 
 def function_block_discovery(*, block: int, filter: int) -> StreamMessage:
-    """Request information about a function block."""
+    """Request information about a function block.
+
+    Keyword arguments
+
+        block
+            Function block number.
+        filter
+            Bit mask selecting the information to request.
+    """
 
 def function_block_info(
     *,
@@ -393,7 +718,29 @@ def function_block_info(
     midi_ci_version: int,
     sysex8_streams: int,
 ) -> StreamMessage:
-    """Describe a function block and the groups it covers."""
+    """Describe a function block and the groups it covers.
+
+    Keyword arguments
+
+        active
+            Whether the function block is currently active.
+        block
+            Function block number.
+        ui_hint
+            Direction hint for displaying the block to a user.
+        midi1_port
+            MIDI 1 port compatibility code.
+        direction
+            Direction of MIDI traffic through the block.
+        first_group
+            First UMP group assigned to the block.
+        groups
+            Number of consecutive groups assigned to the block.
+        midi_ci_version
+            MIDI-CI version supported by this block.
+        sysex8_streams
+            Number of supported SysEx8 streams.
+    """
 
 def start_of_clip() -> StreamMessage:
     """Mark the start of the clip sequence."""
@@ -404,6 +751,15 @@ def end_of_clip() -> StreamMessage:
 class Assembler:
     """Reconstruct multipart payloads within configured stream and byte
     limits.
+
+    Keyword arguments
+
+        payload_limit
+            Maximum size of one payload in bytes.
+        byte_limit
+            Byte budget for the operation.
+        stream_limit
+            Maximum number of simultaneous assembly streams.
     """
     def __init__(
         self,

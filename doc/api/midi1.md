@@ -13,8 +13,28 @@ assert packet == bytes([0x90, 60, 90])
 ```
 
 - `encode` Encode one primitive message without running-status compression. Channel messages need an assigned channel.
+
+```python
+import middy as md
+
+attack = md.NoteOn('C4', velocity=90, channel=1)
+assert md.midi1.encode(attack) == bytes.fromhex('90 3C 5A')
+```
+
 - `expand` Turn a compound command into the ordered messages needed on the wire.
 - `Decoder` Decode successive byte chunks while retaining partial messages and running status.
+
+Keep one decoder per input. A message can span calls to feed().
+Call finish() at end of input to check for an incomplete message.
+
+```python
+import middy as md
+
+decoder = md.midi1.Decoder()
+assert decoder.feed(bytes.fromhex('90 3C')) == []
+assert decoder.feed(bytes([90])) == [md.NoteOn('C4', 90, channel=1)]
+```
+
 - `Diagnostic` A stream problem with the byte offset where it was detected.
 - `DiagnosticKind` Classify malformed, interrupted, oversized or incomplete messages.
 - `sysex_limit` Maximum amount of SysEx data retained in bytes.

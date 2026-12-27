@@ -10,7 +10,20 @@ from . import events, messages, translation
 from .events import Rational
 
 class Header:
-    """File format, number of tracks and exact 16-bit timing division."""
+    """File format, number of tracks and exact 16-bit timing division.
+
+    Keyword arguments
+
+        format
+            Standard MIDI File format number, 0, 1 or 2.
+        tracks
+            Track count declared by the header.
+        division
+            Raw timing field encoding ticks per quarter note or SMPTE
+            timing.
+        extra
+            Additional bytes preserved after the standard header fields.
+    """
     def __init__(
         self,
         *,
@@ -32,10 +45,20 @@ class Header:
     def extra(self) -> bytes:
         """Additional bytes preserved after the standard header fields."""
     def replace(self, **changes: object) -> Header:
-        """Return a validated copy with the specified fields changed."""
+        """Return a validated copy with the specified fields changed. Pass the
+        new values by field name. Other fields keep their values.
+        """
 
 class Meta:
-    """A meta event with its type byte and payload."""
+    """A meta event with its type byte and payload.
+
+    Keyword arguments
+
+        kind
+            Meta event type byte.
+        data
+            Payload bytes in transmission order.
+    """
     def __init__(self, *, kind: int, data: bytes | bytearray | memoryview) -> None: ...
     @property
     def kind(self) -> int:
@@ -44,10 +67,20 @@ class Meta:
     def data(self) -> bytes:
         """Payload bytes in transmission order."""
     def replace(self, **changes: object) -> Meta:
-        """Return a validated copy with the specified fields changed."""
+        """Return a validated copy with the specified fields changed. Pass the
+        new values by field name. Other fields keep their values.
+        """
 
 class SysExFragment:
-    """One file fragment of a System Exclusive or escape event."""
+    """One file fragment of a System Exclusive or escape event.
+
+    Keyword arguments
+
+        status
+            Status byte identifying a SysEx start or escape fragment.
+        data
+            Payload bytes in transmission order.
+    """
     def __init__(
         self, *, status: int, data: bytes | bytearray | memoryview
     ) -> None: ...
@@ -58,10 +91,20 @@ class SysExFragment:
     def data(self) -> bytes:
         """Payload bytes in transmission order."""
     def replace(self, **changes: object) -> SysExFragment:
-        """Return a validated copy with the specified fields changed."""
+        """Return a validated copy with the specified fields changed. Pass the
+        new values by field name. Other fields keep their values.
+        """
 
 class UnknownChunk:
-    """Unrecognized chunk retained with its original identifier and payload."""
+    """Unrecognized chunk retained with its original identifier and payload.
+
+    Keyword arguments
+
+        id
+            Four-byte chunk identifier.
+        data
+            Payload bytes in transmission order.
+    """
     def __init__(self, *, id: bytes, data: bytes | bytearray | memoryview) -> None: ...
     @property
     def id(self) -> bytes:
@@ -70,10 +113,28 @@ class UnknownChunk:
     def data(self) -> bytes:
         """Payload bytes in transmission order."""
     def replace(self, **changes: object) -> UnknownChunk:
-        """Return a validated copy with the specified fields changed."""
+        """Return a validated copy with the specified fields changed. Pass the
+        new values by field name. Other fields keep their values.
+        """
 
 class Event:
-    """A record located at a tick on a particular track."""
+    """A record located at a tick on a particular track.
+
+    >>> import middy as md
+
+    >>> event = md.smf.Event(track=0, tick=480, record=md.NoteOn('G3', channel=1))
+    >>> higher = event.transpose(12)
+    >>> assert higher.record.note == md.notes.G4 and higher.tick == 480
+
+    Keyword arguments
+
+        track
+            Zero-based track number.
+        tick
+            Absolute tick within the track.
+        record
+            Message or file-specific data stored at this position.
+    """
     def __init__(
         self,
         *,
@@ -98,10 +159,18 @@ class Event:
         pitches outside MIDI numbers 0 through 127.
         """
     def replace(self, **changes: object) -> Event:
-        """Return a validated copy with the specified fields changed."""
+        """Return a validated copy with the specified fields changed. Pass the
+        new values by field name. Other fields keep their values.
+        """
 
 class Reader:
-    """Iterate over file events in track order."""
+    """Iterate over file events in track order.
+
+    Keyword arguments
+
+        payload_limit
+            Maximum size of one payload in bytes.
+    """
     def __init__(
         self,
         source: str | PathLike[str] | BinaryIO,
@@ -119,7 +188,17 @@ class Reader:
         """Release owned resources. Borrowed streams remain open."""
 
 class Writer:
-    """Write track events using a supplied header."""
+    """Write track events using a supplied header.
+
+    Keyword arguments
+
+        header
+            File header that defines track count and timing.
+        overwrite
+            Whether to permit replacing an existing destination.
+        payload_limit
+            Maximum size of one payload in bytes.
+    """
     def __init__(
         self,
         destination: str | PathLike[str] | BinaryIO,
@@ -160,10 +239,37 @@ def export_event(
 ) -> ExportReport:
     """Convert a timestamped message to file events relative to an origin.
     Allow loss explicitly for inexact conversion.
+
+    Keyword arguments
+
+        header
+            File header that defines track count and timing.
+        origin
+            Timestamp used as the zero point for relative times.
+        track
+            Zero-based track number.
+        tempo
+            Quarter notes per minute or a tempo expression such as '120
+            bpm'.
+        mapping
+            Convert the event timestamp to the clock used by the origin.
+        allow_loss
+            Permit a conversion that loses precision.
     """
 
 class Timeline:
-    """Resolve ticks against the division and tempo changes of a sequence."""
+    """Resolve ticks against the division and tempo changes of a sequence.
+
+    Keyword arguments
+
+        stream
+            Identifier linking observations from the same source.
+        sequence
+            Select a sequence by its zero-based track number in a format 2
+            MIDI file.
+        payload_limit
+            Maximum size of one payload in bytes.
+    """
     def __init__(
         self,
         header: Header,
@@ -190,4 +296,16 @@ def validate_meta(
 ) -> None:
     """Check a meta event's type and payload, reporting errors at the
     supplied offset.
+
+    >>> import middy as md
+
+    >>> md.smf.validate_meta(81, bytes.fromhex('07 A1 20'))
+
+    An invalid payload raises an error. When validating a file, supply the
+    offset so the diagnostic identifies the offending bytes.
+
+    Keyword arguments
+
+        offset
+            Byte offset to include in a validation error.
     """

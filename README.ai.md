@@ -317,6 +317,14 @@ Mark example blocks with `python` or `rust`. For language-specific prose
 use `<!-- python -->` or `<!-- rust -->` before the relevant paragraphs.
 Use `<!-- shared -->` to resume common text and `<!-- reference -->` for
 details that belong only in the Markdown reference.
+The generator lists keyword-only and optional parameters in signature
+order. It reuses field descriptions unless you add an entry such as
+``- `argument.timeout` Maximum wait in seconds.`` Use
+`argument.Input.receive.timeout` to describe a specific use. The module
+reference takes precedence over shared fields. Put a Python example in
+a fenced block to test it in a temporary directory. Examples that need
+device access use an in-memory test fixture and prompts in the reference.
+
 Run `just docs` to regenerate the text, then `just check-docs` to
 check the examples and the installed docstrings. Commit the generated
 files with the reference.

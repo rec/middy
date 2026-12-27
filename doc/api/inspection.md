@@ -13,6 +13,16 @@ notifications. Callbacks must not reenter the monitor.
 Known loss resets interpretation and monitoring continues. Terminal
 failures raise an error. Take a snapshot to inspect progress afterward.
 
+<!-- python -->
+Returns
+
+    A MonitorReport. Compare the number of messages that passed the
+    filters with any loss reported by the input.
+
+See also
+
+    Monitor.feed, Monitor.snapshot, inspect_file
+
 ## Live monitoring
 
 - `Monitor` Filter incoming traffic and optionally retain interpretations and timing metrics.
@@ -40,6 +50,17 @@ failures raise an error. Take a snapshot to inspect progress afterward.
 ## Records and timing
 
 - `inspect_file` Read a file and summarize its records, message types, timing and losses.
+
+```python
+import middy as md
+
+md.write([md.SysEx(bytes([125, 1]))], 'patch.syx')
+report = md.inspection.inspect_file('patch.syx', format='syx')
+assert report.complete and report.records == 1
+```
+
+Read the completion flag and any failure before relying on the counts.
+
 - `Report` Counts and bounded timing details for the observed input.
 - `TimingSegment` Timing statistics for one continuous portion of a source's history.
 - `TimingDiagnostic` Timing problem associated with a source and record position.
@@ -74,6 +95,19 @@ failures raise an error. Take a snapshot to inspect progress afterward.
 ## Comparing files
 
 - `compare_files` Compare records from two sources and retain a bounded set of differences.
+
+```python
+import middy as md
+
+patch = md.SysEx(bytes([125, 1]))
+md.write([patch], 'original.syx')
+md.write([patch], 'copy.syx')
+comparison = md.inspection.compare_files(
+    'original.syx', 'copy.syx', format='syx'
+)
+assert comparison.equal
+```
+
 - `ComparisonReport` Comparison outcome with separate completion and failure details for each file.
 - `Difference` Location and explanation of one mismatch.
 - `equal` Whether the inputs compared equal under the selected rules.
@@ -102,3 +136,9 @@ failures raise an error. Take a snapshot to inspect progress afterward.
 - `Observer.new` Begin accumulating observations with the specified limits.
 - `types` Message kinds to include in monitoring.
 - `LossCounter` Change in cumulative transport loss.
+
+## Python arguments
+
+- `argument.format` Choose 'archive', 'smf', 'syx' or 'clip' to match the input.
+- `argument.callback` Function called for each monitor entry. Keep it short and do not reenter the monitor.
+- `argument.source_map` Match stream identifiers in the left archive to identifiers in the right archive.

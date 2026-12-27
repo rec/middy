@@ -12,7 +12,7 @@ use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyDict, PyInt, PyTuple};
 
-#[doc = messages_doc!(python Message)]
+#[doc = messages_doc!(Message)]
 #[pyclass(frozen, subclass, module = "middy.messages")]
 #[derive(Clone, Default)]
 pub(crate) struct Message {
@@ -1206,7 +1206,7 @@ pub(crate) fn value_hash(value: &impl Hash) -> u64 {
     hasher.finish()
 }
 
-#[doc = messages_doc!(python NoteOnOff)]
+#[doc = messages_doc!(NoteOnOff)]
 #[pyclass(frozen, module = "middy.messages")]
 struct NoteOnOff {
     duration: Py<PyAny>,

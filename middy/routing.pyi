@@ -18,11 +18,55 @@ def run(
 ) -> Report:
     """Forward input in arrival order. Loss, overload or a failed send stops
     all routes. The caller retains the connections and handles cleanup.
+
+    Pass a Router, its input and a dictionary mapping each route's
+    destination name to an output. Use preview_file() to try the same
+    rules on a recording without sending anything.
+
+    Keyword arguments
+
+        duration
+            How long to run, in seconds or as a time expression. Omit to run
+            until stopped.
+        cancel
+            Pass a Cancellation object. Call its cancel() method to stop the
+            operation.
+
+    Returns
+
+        A Report with delivery counts and the reason routing stopped.
+        Check for an uncertain send before retrying.
+
+    See also
+
+        Route, Router, preview_file
     """
 
 class Route:
     """Select input by source, channel and group and optionally remap the
     destination address.
+
+    Keyword arguments
+
+        name
+            Identifier used to attribute deliveries to this route.
+        source
+            Input stream selected by the route.
+        destination
+            Name of the output that should receive the message.
+        encoding
+            Wire representation, either MIDI 1 bytes or UMP words.
+        channel
+            MIDI channel from 1 to 16 when assigned.
+        group
+            UMP group from 1 to 16 when present. Ungrouped MIDI has no
+            group.
+        remap_channel
+            Replacement channel to apply after matching, when configured.
+        remap_group
+            Replacement UMP group to apply after matching, when configured.
+        include_nonchannel
+            Whether to route messages with no channel.
     """
     def __init__(
         self,
@@ -68,6 +112,30 @@ class Route:
 class Router:
     """Apply routes in order and queue deliveries within an event and byte
     budget.
+
+    >>> import middy as md
+
+    >>> route = md.routing.Route(
+    ...     name='piano', source='keys', destination='synth',
+    ...     encoding=md.Encoding.Midi1Bytes, remap_channel=2
+    ... )
+    >>> router = md.routing.Router(routes=[route])
+    >>> router.feed(md.NoteOn('C4', channel=1).replace(stream='keys'))
+    >>> delivery = router.peek()
+    >>> assert delivery.message.channel == 2
+    >>> with md.testing.Output() as synth:
+    ...     synth.send(delivery.message)
+    ...     router.confirm(delivery.id)
+    >>> assert router.snapshot().confirmed == 1
+
+    Keyword arguments
+
+        routes
+            Ordered rules for matching and forwarding messages.
+        event_limit
+            Maximum queued deliveries.
+        byte_limit
+            Byte budget for the operation.
     """
     def __init__(
         self,
@@ -203,4 +271,17 @@ def preview_file(
 ) -> Preview:
     """Apply routes to recorded input and keep a bounded set of example
     deliveries.
+
+    Keyword arguments
+
+        routes
+            Ordered rules for matching and forwarding messages.
+        event_limit
+            Maximum queued deliveries.
+        byte_limit
+            Byte budget for the operation.
+        payload_limit
+            Maximum size of one payload in bytes.
+        detail_limit
+            Maximum number of detailed entries to retain.
     """

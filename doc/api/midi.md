@@ -17,6 +17,18 @@ failure and closes. Create a new input to try again.
 Callbacks and attached recording share a bounded dispatcher. Raw input
 delivers packets and cannot filter channels or record decoded events.
 
+<!-- python -->
+Read one item with a timeout. Use a context manager to close the input
+even if processing fails.
+
+    >>> import middy as md
+    >>> with md.Input() as source:
+    ...     item = source.receive(timeout='500 ms')
+
+Use Input(raw=True) to work with packets. To keep messages and loss
+reports in order, iterate over source.items().
+
+
 <!-- rust -->
 ```no_run
 use middy::midi::Input;
@@ -50,6 +62,18 @@ An explicit output channel overrides MIDI 1 message channels. Otherwise
 assigned channels survive and unassigned channels use channel 1. Raw
 packets and native UMP values keep their addresses. Call close explicitly
 to detect cleanup errors.
+
+<!-- python -->
+Play middle C for one beat, then close the connection.
+
+    >>> import middy as md
+    >>> with md.Output(bpm=120) as output:
+    ...     report = output.send(md.NoteOnOff('1 beat', 'C4'))
+
+Set port to a name or pattern to choose a destination. To select an
+exact endpoint from a scan, call ports() and connect() on the same
+output before sending.
+
 
 <!-- rust -->
 ```no_run
@@ -170,22 +194,61 @@ exhaustion reports cancellation. A source error still propagates.
 - `packet_limit` Maximum queued raw packets.
 - `event_limit` Maximum queued events after decoding and filtering.
 - `sysex_limit` Maximum SysEx payload size in bytes.
-- `timestamps` Time base selected for incoming packets.
+- `timestamps` Time base for incoming packets. Defaults to TimestampMode.Absolute.
 - `receive_byte_limit` Byte budget for incoming data.
 
 - `ports` Scan for available ports. A new scan invalidates this client's older snapshots.
+
+Use the same client to scan and connect. Choose a port by its name
+and pass the port object to connect().
+
 - `connect` Open one endpoint from the client's port snapshot.
+
+Use a port returned by this client's most recent call to ports().
+To follow ports as they appear, configure a name pattern and call open().
+
 - `Input.open` Start following inputs that match the configured port patterns.
+
+<!-- python -->
+Omit the callback to use receive() or iterate over the input. If you
+provide a callback, return promptly. Slow callbacks delay later items.
+Close the input from the controlling thread.
+
 - `Output.open` Open the configured destination immediately.
+
+Open explicitly to detect connection errors before playback. Otherwise
+send() opens the destination when it has something to send.
+
 - `create_virtual` Create a named virtual endpoint on a backend that supports it.
 - `close` Close the connection and release its transport resources.
 - `items` Yield messages or raw packets and stream diagnostics, raising on terminal failure.
-- `receive` Wait for an input item. A timeout returns no item. Cancellation raises an error without consuming input.
-- `last_packet_time` Most recent packet arrival at the host, independent of filters or consumption.
-- `silence` Send All Sound Off on all 16 channels in UMP group 1 by default.
+- `receive` Wait for the next input item. Use a zero timeout to poll.
 
 <!-- python -->
-Pass channels or group to change the selection.
+    >>> import middy as md
+    >>> with md.Input() as source:
+    ...     item = source.receive(timeout=0)
+
+Returns
+
+    A message or diagnostic, or a packet in raw mode. A timeout
+    returns None.
+
+Raises
+
+    InterruptedError
+        Cancellation was requested. The queued item remains available.
+
+See also
+
+    Input.items, Input.open, Cancellation
+
+<!-- rust -->
+A timeout returns no item. Cancellation returns an error without
+consuming input.
+
+- `last_packet_time` Most recent packet arrival at the host, independent of filters or consumption.
+- `silence` Send All Sound Off on all 16 channels in UMP group 1 by default.
 
 <!-- rust -->
 Use silence_with to select channels or a different group.
@@ -203,7 +266,38 @@ Use silence_with to select channels or a different group.
 
 - `Recording` Captured records and final report. Iteration raises an I/O error after the retained records if capture is incomplete. Access records directly to recover the retained prefix.
 - `AttachedRecording` Access to an attached recording's status and captured records.
-- `record` Capture to memory for a duration after opening, then close and drain accepted packets. The 65,536-record and 8 MiB limits include clock and stream declarations. Receive failures become discontinuities. Save the result with write.
+- `record` Record to memory for the given duration, then close the input and drain accepted packets.
+
+<!-- python -->
+Record a ten-second take from one connected port. Pick the port from
+the latest scan before starting.
+
+    >>> import middy as md
+    >>> source = md.Input()
+    >>> ports = source.ports()
+    >>> if len(ports) == 1:
+    ...     take = source.connect(ports[0]).record('10 seconds')
+    ...     md.write(take, 'take.middy')
+    >>> source.close()
+
+Returns
+
+    A Recording. Check its report before replaying or saving the take.
+    Access records directly to inspect a partial capture.
+
+Raises
+
+    StateError
+        Recording requires decoded input without a callback.
+
+See also
+
+    Input.start_recording, Input.stop_recording, write
+
+<!-- shared -->
+The 65,536-record and 8 MiB limits include clock and stream declarations.
+Receive failures become discontinuities.
+
 
 <!-- rust -->
 ```no_run
@@ -218,8 +312,42 @@ Output::new().send(input.connect(port)?.record(Duration::from_secs(10))?)?;
 # }
 ```
 
-- `start_recording` Record independently of receive calls. Limits bound retained memory records or the background file queue. Best-effort writing, descriptor limits and overwrite apply to paths.
+- `start_recording` Record incoming messages independently of calls to receive().
+
+<!-- python -->
+Save directly to an archive by passing a destination path.
+
+    >>> import middy as md
+    >>> with md.Input() as source:
+    ...     recording = source.start_recording('take.middy')
+    ...     item = source.receive(timeout='1 second')
+    ...     report = source.stop_recording()
+
+<!-- shared -->
+Limits bound retained memory records or the background file queue.
+Best-effort writing, descriptor limits and overwrite apply to paths.
+
+<!-- python -->
+Returns
+
+    An AttachedRecording. For an in-memory capture, call take_records()
+    on that object after stop_recording().
+
+Raises
+
+    StateError
+        Raw inputs cannot record decoded messages.
+
+See also
+
+    Input.record, Input.stop_recording, AttachedRecording
+
 - `stop_recording` Finalize the attached recording and leave the input open. Include callbacks already admitted when stopping began. A zero timeout polls immediately. On timeout, retry to obtain the report for the same cutoff.
+
+Read the returned RecordingReport before using the capture. For an
+in-memory recording, retrieve the records from the AttachedRecording
+returned by start_recording().
+
 - `recording_report` Final status of the attached recording, when available.
 - `records` Records retained in memory after capture.
 - `take_records` Transfer ownership of the stopped memory capture once.
@@ -299,3 +427,12 @@ Output::new().send(input.connect(port)?.record(Duration::from_secs(10))?)?;
 - `Packet` A raw packet for the selected transport encoding.
 - `mappings` Clock conversions to use when scheduling timestamped messages.
 - `allow_rounding` Permit fractional nanosecond deadlines to be rounded.
+
+## Python arguments
+
+- `argument.callback` Function called for each input item. Omit to read from the queue yourself.
+- `argument.channels` Iterable of MIDI channels from 1 to 16. Omit to silence all channels.
+- `argument.Input.receive.timeout` Seconds or a time expression. Use 0 to poll or None to wait indefinitely.
+- `argument.Input.stop_recording.timeout` Maximum wait for the writer to finish, in seconds or as a time expression.
+- `encoding` Wire representation. Defaults to Encoding.Midi1Bytes. Use Encoding.Ump for Universal MIDI Packets.
+- `argument.Output.silence.group` UMP group from 1 to 16. The default is group 1.

@@ -7,7 +7,22 @@ from typing import Literal
 from . import midi
 
 class Endpoint:
-    """Description of one port including direction, backend and encoding."""
+    """Description of one port including direction, backend and encoding.
+
+    Keyword arguments
+
+        backend
+            MIDI implementation used to communicate with the operating
+            system.
+        encoding
+            Wire representation, either MIDI 1 bytes or UMP words.
+        direction
+            Whether MIDI enters or leaves the client through this endpoint.
+        backend_id
+            Numeric identifier assigned by the backend.
+        name
+            Human-readable name supplied by the device or backend.
+    """
     @staticmethod
     def from_port(port: midi.Port) -> Endpoint:
         """Copy the identifying information from a discovered port."""
@@ -107,6 +122,28 @@ class Report:
 class Tracker:
     """Compare caller-supplied scans within the configured port and detail
     limits.
+
+    The first scan sets the baseline. Each later report compares a complete
+    scan with the preceding one.
+
+    >>> import middy as md
+
+    >>> tracker = md.topology.Tracker()
+    >>> keyboard = md.topology.Endpoint(
+    ...     backend='test', encoding=md.Encoding.Midi1Bytes,
+    ...     direction='input', backend_id=1, name='Keyboard'
+    ... )
+    >>> tracker.observe([keyboard])
+    >>> assert tracker.observe([]).last.removed == 1
+
+    Keyword arguments
+
+        port_limit
+            Maximum number of ports per scan.
+        detail_limit
+            Maximum number of detailed entries to retain.
+        history_limit
+            Maximum number of changes retained in the history.
     """
     def __init__(
         self,

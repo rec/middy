@@ -29,7 +29,16 @@ class Category(Enum):
     System = ...
 
 class Scope:
-    """Distinguish state by UMP group and MIDI protocol version."""
+    """Distinguish state by UMP group and MIDI protocol version.
+
+    Keyword arguments
+
+        group
+            UMP group from 1 to 16 when present. Ungrouped MIDI has no
+            group.
+        version
+            MIDI protocol version, either 1 or 2.
+    """
     def __init__(self, *, group: int | None = None, version: int = 1) -> None: ...
     @property
     def group(self) -> int | None:
@@ -39,7 +48,15 @@ class Scope:
         """MIDI protocol version, either 1 or 2."""
 
 class RetentionOptions:
-    """Default retention policy and overrides for individual categories."""
+    """Default retention policy and overrides for individual categories.
+
+    Keyword arguments
+
+        default
+            Retention used for categories without overrides.
+        categories
+            Explicit policy overrides indexed by category.
+    """
     def __init__(
         self,
         *,
@@ -282,6 +299,21 @@ class Snapshot:
 class Tracker:
     """Feed messages and diagnostics in arrival order, then inspect one
     address or take a snapshot.
+
+    >>> import middy as md
+
+    >>> tracker = md.state.Tracker()
+    >>> tracker.feed(md.NoteOn('C4', channel=1))
+    >>> note = tracker.note_state(md.state.Scope(), 1, 'C4')
+    >>> assert note.held
+
+    Keyword arguments
+
+        options
+            Choose which categories of state the tracker retains.
+        timecode_timeout
+            Time to wait for another timecode fragment, in seconds or as a
+            time expression.
     """
     def __init__(
         self,
@@ -295,9 +327,24 @@ class Tracker:
         *,
         now_ns: int | str | None = None,
     ) -> list[events.Observation]:
-        """Process the next input in arrival order and return its observations."""
+        """Update the tracked state with one message or diagnostic. Return
+        observations produced by the enabled interpreters.
+
+        Keyword arguments
+
+            now_ns
+                Current time in nanoseconds from the same monotonic clock on
+                each call.
+        """
     def poll(self, *, now_ns: int | str | None = None) -> list[events.Observation]:
-        """Check for timed state changes, including timecode loss of lock."""
+        """Check for timed state changes, including timecode loss of lock.
+
+        Keyword arguments
+
+            now_ns
+                Current time in nanoseconds from the same monotonic clock on
+                each call.
+        """
     def reset(self) -> None:
         """Discard accumulated state before processing a new stream."""
     def set_timecode_timeout(self, timeout: float | str) -> None:

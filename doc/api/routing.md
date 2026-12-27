@@ -4,8 +4,41 @@ Match incoming messages to named destinations. A queued delivery stays
 pending until the caller confirms it or reports failure.
 
 - `run` Forward input in arrival order. Loss, overload or a failed send stops all routes. The caller retains the connections and handles cleanup.
+
+<!-- python -->
+Pass a Router, its input and a dictionary mapping each route's
+destination name to an output. Use preview_file() to try the same
+rules on a recording without sending anything.
+
+Returns
+
+    A Report with delivery counts and the reason routing stopped.
+    Check for an uncertain send before retrying.
+
+See also
+
+    Route, Router, preview_file
+
 - `Route` Select input by source, channel and group and optionally remap the destination address.
 - `Router` Apply routes in order and queue deliveries within an event and byte budget.
+
+```python
+import middy as md
+
+route = md.routing.Route(
+    name='piano', source='keys', destination='synth',
+    encoding=md.Encoding.Midi1Bytes, remap_channel=2
+)
+router = md.routing.Router(routes=[route])
+router.feed(md.NoteOn('C4', channel=1).replace(stream='keys'))
+delivery = router.peek()
+assert delivery.message.channel == 2
+with md.testing.Output() as synth:
+    synth.send(delivery.message)
+    router.confirm(delivery.id)
+assert router.snapshot().confirmed == 1
+```
+
 - `Delivery` One outgoing message with the route, destination and identifier needed for confirmation.
 - `RouteReport` Admission and confirmed delivery counts for one route.
 - `Report` Queue state and delivery counts across all routes, including any uncertain send.
@@ -47,3 +80,7 @@ pending until the caller confirms it or reports failure.
 - `Router.new` Install the routes and bound pending deliveries by count and size.
 - `PreviewOptions` Queue, payload and sample limits for a file preview.
 - `event_limit` Maximum queued deliveries.
+
+## Python arguments
+
+- `argument.routes` Ordered rules for matching and forwarding messages.

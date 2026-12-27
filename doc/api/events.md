@@ -23,6 +23,15 @@ assert stamp.seconds.denominator == 2
 ## Time and provenance
 
 - `Timestamp` A count of ticks measured on one clock.
+
+```python
+import middy as md
+
+clock = md.Clock(identity='recorder', tick_denominator=1000)
+stamp = md.Timestamp(ticks=750, clock=clock)
+assert stamp.seconds.numerator == 3 and stamp.seconds.denominator == 4
+```
+
 - `PortInfo` Description of a source that can outlive the connection.
 - `PortInfo.from_port` Copy a port description with a fresh identity for this use.
 - `Clock.backend` Backend recorded with the clock. A saved clock may name a backend newer than the reader.
@@ -62,7 +71,27 @@ assert stamp.seconds.denominator == 2
 ## Scheduling playback
 
 - `with_gap` Yield each untimestamped item followed by a delay, including the last.
+
+```python
+import middy as md
+
+messages = [md.Start(), md.Stop()]
+sequence = list(md.events.with_gap(messages, '10 ms'))
+assert len(sequence) == 4 and isinstance(sequence[-1], md.Rest)
+```
+
 - `Cancellation` Share a cancellation request between a caller and a running operation.
+
+```python
+import middy as md
+
+cancel = md.Cancellation()
+cancel.cancel()
+with md.testing.Output() as output:
+    report = output.send(md.NoteOnOff(1, 'C4'), cancel=cancel)
+    assert report.cancelled and report.sent_events == 0
+```
+
 - `wait_for` Return true if the wait finishes without cancellation. Return false if already cancelled or cancelled during the wait.
 - `ClockMapping` Convert source time to target time by scaling it and adding an offset.
 - `source` Clock whose timestamps are being converted.
@@ -73,6 +102,20 @@ assert stamp.seconds.denominator == 2
 - `map_time` Convert a source timestamp to exact seconds on the target clock.
 - `PlannedEvent` Delay and rounding error for one scheduled event.
 - `PlaybackPlan` Calculate event deadlines relative to an origin using explicit clock mappings.
+
+Choose the first timestamp as the origin to start immediately, or
+an earlier timestamp to keep an initial delay. Supply a ClockMapping
+for events measured on another clock.
+
+```python
+import middy as md
+
+clock = md.Clock(identity='take', tick_denominator=1000)
+plan = md.events.PlaybackPlan(origin=md.Timestamp(ticks=100, clock=clock))
+attack = md.NoteOn('C4').replace(timestamp=md.Timestamp(ticks=350, clock=clock))
+assert plan.deadline(attack).delay_ns == 250_000_000
+```
+
 - `deadline` Resolve the timestamp of a message into a delay from the plan origin.
 - `delay_ns` Scheduled offset from the playback origin in nanoseconds.
 - `rounding_error_ns` Exact rounding error from using a whole number of nanoseconds.
@@ -129,3 +172,8 @@ assert stamp.seconds.denominator == 2
 - `trigger` Original failure that led to cleanup, if any.
 - `report` Progress recorded before the failure.
 - `play` Schedule events on the supplied clock and return delivery progress.
+
+## Python arguments
+
+- `argument.mappings` Clock mappings that convert incoming timestamps to the origin clock.
+- `argument.PlaybackPlan.allow_rounding` Permit rounding a deadline to the nearest whole nanosecond.

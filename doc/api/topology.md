@@ -9,6 +9,22 @@ more than once, so changes retain counts.
 - `Delta` Changes between two successive generations.
 - `Report` Current port counts with a bounded history of changes.
 - `Tracker` Compare caller-supplied scans within the configured port and detail limits.
+
+The first scan sets the baseline. Each later report compares a complete
+scan with the preceding one.
+
+```python
+import middy as md
+
+tracker = md.topology.Tracker()
+keyboard = md.topology.Endpoint(
+    backend='test', encoding=md.Encoding.Midi1Bytes,
+    direction='input', backend_id=1, name='Keyboard'
+)
+tracker.observe([keyboard])
+assert tracker.observe([]).last.removed == 1
+```
+
 - `direction` Whether MIDI enters or leaves the client through this endpoint.
 - `endpoint` Description shared by the counted ports.
 - `count` Number of matching endpoints represented by this entry.

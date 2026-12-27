@@ -19,7 +19,13 @@ class Address:
     FUNCTION_BLOCK: ClassVar[Address]
     @staticmethod
     def channel(*, channel: int) -> Address:
-        """Construct an address for one MIDI channel from 1 to 16."""
+        """Construct an address for one MIDI channel from 1 to 16.
+
+        Keyword arguments
+
+            channel
+                Channel number from 1 to 16.
+        """
     @property
     def channel_number(self) -> int | None:
         """Selected channel, absent for group and function block addresses."""
@@ -27,6 +33,17 @@ class Address:
 class Header:
     """Source and destination MUIDs, protocol version and address shared by
     MIDI-CI messages.
+
+    Keyword arguments
+
+        source_muid
+            Identifier of the participant sending this message.
+        destination_muid
+            Identifier of the recipient or the broadcast address.
+        version
+            MIDI-CI message format version.
+        address
+            Channel, group or function block addressed by the message.
     """
     def __init__(
         self,
@@ -49,10 +66,24 @@ class Header:
     def address(self) -> Address:
         """Channel, group or function block addressed by the message."""
     def replace(self, **changes: object) -> Header:
-        """Return a validated copy with the specified fields changed."""
+        """Return a validated copy with the specified fields changed. Pass the
+        new values by field name. Other fields keep their values.
+        """
 
 class Identity:
-    """Manufacturer, family, model and revision used for discovery."""
+    """Manufacturer, family, model and revision used for discovery.
+
+    Keyword arguments
+
+        manufacturer
+            Manufacturer identifier as one or three MIDI data bytes.
+        family
+            Manufacturer's device family number.
+        model
+            Model number within the family.
+        revision
+            Four revision bytes supplied by the device.
+    """
     def __init__(
         self,
         *,
@@ -74,10 +105,24 @@ class Identity:
     def revision(self) -> bytes:
         """Four revision bytes supplied by the device."""
     def replace(self, **changes: object) -> Identity:
-        """Return a validated copy with the specified fields changed."""
+        """Return a validated copy with the specified fields changed. Pass the
+        new values by field name. Other fields keep their values.
+        """
 
 class DiscoveryInfo:
-    """Identity and communication limits advertised by a participant."""
+    """Identity and communication limits advertised by a participant.
+
+    Keyword arguments
+
+        identity
+            Device identification supplied during discovery.
+        capabilities
+            Advertised MIDI-CI capability bits.
+        max_sysex
+            Maximum SysEx size the participant advertises, in bytes.
+        output_path
+            Output path identifier supplied by the sender, if present.
+    """
     def __init__(
         self,
         *,
@@ -99,10 +144,26 @@ class DiscoveryInfo:
     def output_path(self) -> int | None:
         """Output path identifier supplied by the sender, if present."""
     def replace(self, **changes: object) -> DiscoveryInfo:
-        """Return a validated copy with the specified fields changed."""
+        """Return a validated copy with the specified fields changed. Pass the
+        new values by field name. Other fields keep their values.
+        """
 
 class Notice:
-    """Details of a positive or negative acknowledgment."""
+    """Details of a positive or negative acknowledgment.
+
+    Keyword arguments
+
+        original
+            Message type being acknowledged.
+        status
+            Status code describing the acknowledgment.
+        status_data
+            Additional data associated with the status code.
+        details
+            Five detail bytes accompanying the status.
+        message_text
+            Raw seven-bit message text, including uninterpreted escapes.
+    """
     def __init__(
         self,
         *,
@@ -128,10 +189,22 @@ class Notice:
     def message_text(self) -> bytes:
         """Raw seven-bit message text, including uninterpreted escapes."""
     def replace(self, **changes: object) -> Notice:
-        """Return a validated copy with the specified fields changed."""
+        """Return a validated copy with the specified fields changed. Pass the
+        new values by field name. Other fields keep their values.
+        """
 
 class Discovery(Message):
-    """Announce the sender and request replies from peers."""
+    """Announce the sender and request replies from peers.
+
+    Keyword arguments
+
+        header
+            Common MIDI-CI addressing information.
+        info
+            Identity and capabilities from discovery.
+        extensions
+            Additional bytes retained from the management message.
+    """
     def __init__(
         self,
         *,
@@ -149,10 +222,24 @@ class Discovery(Message):
     def extensions(self) -> bytes:
         """Additional bytes retained from the management message."""
     def replace(self, **changes: object) -> Discovery:
-        """Return a validated copy with the specified fields changed."""
+        """Return a validated copy with the specified fields changed. Pass the
+        new values by field name. Other fields keep their values.
+        """
 
 class DiscoveryReply(Message):
-    """Advertise the responding participant's identity and capabilities."""
+    """Advertise the responding participant's identity and capabilities.
+
+    Keyword arguments
+
+        header
+            Common MIDI-CI addressing information.
+        info
+            Identity and capabilities from discovery.
+        function_block
+            Function block identified by the reply, if supplied.
+        extensions
+            Additional bytes retained from the management message.
+    """
     def __init__(
         self,
         *,
@@ -174,10 +261,20 @@ class DiscoveryReply(Message):
     def extensions(self) -> bytes:
         """Additional bytes retained from the management message."""
     def replace(self, **changes: object) -> DiscoveryReply:
-        """Return a validated copy with the specified fields changed."""
+        """Return a validated copy with the specified fields changed. Pass the
+        new values by field name. Other fields keep their values.
+        """
 
 class EndpointInquiry(Message):
-    """Request information about a particular endpoint."""
+    """Request information about a particular endpoint.
+
+    Keyword arguments
+
+        header
+            Common MIDI-CI addressing information.
+        extensions
+            Additional bytes retained from the management message.
+    """
     def __init__(
         self,
         *,
@@ -191,10 +288,22 @@ class EndpointInquiry(Message):
     def extensions(self) -> bytes:
         """Additional bytes retained from the management message."""
     def replace(self, **changes: object) -> EndpointInquiry:
-        """Return a validated copy with the specified fields changed."""
+        """Return a validated copy with the specified fields changed. Pass the
+        new values by field name. Other fields keep their values.
+        """
 
 class EndpointReply(Message):
-    """Supply the requested endpoint information."""
+    """Supply the requested endpoint information.
+
+    Keyword arguments
+
+        header
+            Common MIDI-CI addressing information.
+        product_instance_id
+            Product instance identifier reported by the endpoint.
+        extensions
+            Additional bytes retained from the management message.
+    """
     def __init__(
         self,
         *,
@@ -212,10 +321,22 @@ class EndpointReply(Message):
     def extensions(self) -> bytes:
         """Additional bytes retained from the management message."""
     def replace(self, **changes: object) -> EndpointReply:
-        """Return a validated copy with the specified fields changed."""
+        """Return a validated copy with the specified fields changed. Pass the
+        new values by field name. Other fields keep their values.
+        """
 
 class InvalidateMuid(Message):
-    """Notify participants that a MUID must be retired."""
+    """Notify participants that a MUID must be retired.
+
+    Keyword arguments
+
+        header
+            Common MIDI-CI addressing information.
+        target
+            MUID to invalidate.
+        extensions
+            Additional bytes retained from the management message.
+    """
     def __init__(
         self,
         *,
@@ -233,10 +354,22 @@ class InvalidateMuid(Message):
     def extensions(self) -> bytes:
         """Additional bytes retained from the management message."""
     def replace(self, **changes: object) -> InvalidateMuid:
-        """Return a validated copy with the specified fields changed."""
+        """Return a validated copy with the specified fields changed. Pass the
+        new values by field name. Other fields keep their values.
+        """
 
 class Ack(Message):
-    """Acknowledge a MIDI-CI message."""
+    """Acknowledge a MIDI-CI message.
+
+    Keyword arguments
+
+        header
+            Common MIDI-CI addressing information.
+        notice
+            Acknowledgment details, when present.
+        extensions
+            Additional bytes retained from the management message.
+    """
     def __init__(
         self,
         *,
@@ -254,10 +387,22 @@ class Ack(Message):
     def extensions(self) -> bytes:
         """Additional bytes retained from the management message."""
     def replace(self, **changes: object) -> Ack:
-        """Return a validated copy with the specified fields changed."""
+        """Return a validated copy with the specified fields changed. Pass the
+        new values by field name. Other fields keep their values.
+        """
 
 class Nak(Message):
-    """Report that a MIDI-CI message could not be handled."""
+    """Report that a MIDI-CI message could not be handled.
+
+    Keyword arguments
+
+        header
+            Common MIDI-CI addressing information.
+        notice
+            Acknowledgment details, when present.
+        extensions
+            Additional bytes retained from the management message.
+    """
     def __init__(
         self,
         *,
@@ -275,11 +420,23 @@ class Nak(Message):
     def extensions(self) -> bytes:
         """Additional bytes retained from the management message."""
     def replace(self, **changes: object) -> Nak:
-        """Return a validated copy with the specified fields changed."""
+        """Return a validated copy with the specified fields changed. Pass the
+        new values by field name. Other fields keep their values.
+        """
 
 class Route:
     """Pair an input stream and output destination with an optional UMP
     group.
+
+    Keyword arguments
+
+        input
+            Stream used for replies on this route.
+        output
+            Destination used for requests on this route.
+        group
+            UMP group from 1 to 16 when present. Ungrouped MIDI has no
+            group.
     """
     def __init__(
         self, *, input: str, output: str, group: int | None = None
@@ -294,7 +451,9 @@ class Route:
     def group(self) -> int | None:
         """UMP group from 1 to 16 when present. Ungrouped MIDI has no group."""
     def replace(self, **changes: object) -> Route:
-        """Return a validated copy with the specified fields changed."""
+        """Return a validated copy with the specified fields changed. Pass the
+        new values by field name. Other fields keep their values.
+        """
 
 class Peer:
     """Information learned about one remote MIDI-CI participant."""
@@ -347,6 +506,27 @@ class Observation:
 class Session:
     """Drive MIDI-CI management explicitly by feeding input, polling
     deadlines and reporting sends.
+
+    Keyword arguments
+
+        local_muid
+            Identifier used by the local participant.
+        identity
+            Device identification supplied during discovery.
+        route
+            Input and output path for the exchange.
+        output_path
+            Output path identifier supplied by the sender, if present.
+        function_block
+            Function block identified by the reply, if supplied.
+        max_sysex
+            Maximum SysEx size the participant advertises, in bytes.
+        peer_limit
+            Maximum number of peers to track.
+        exchange_limit
+            Maximum number of outstanding exchanges.
+        reply_byte_limit
+            Maximum number of reply bytes to retain.
     """
     def __init__(
         self,
@@ -377,15 +557,46 @@ class Session:
     def pending_count(self) -> int:
         """Number of outstanding requests."""
     def discover(self, *, now_ns: int | str, timeout: float | str = 3.0) -> Action:
-        """Prepare a discovery request and its response window."""
+        """Prepare a discovery request and its response window.
+
+        Keyword arguments
+
+            now_ns
+                Current time in nanoseconds from the same monotonic clock on
+                each call.
+            timeout
+                Maximum wait in seconds or a time expression such as '500 ms'.
+        """
     def inquire_endpoint(
         self, *, peer_muid: int, now_ns: int | str, timeout: float | str
     ) -> Action:
-        """Prepare an inquiry for a known peer's endpoint."""
+        """Prepare an inquiry for a known peer's endpoint.
+
+        Keyword arguments
+
+            peer_muid
+                Identifier of the remote participant, when known.
+            now_ns
+                Current time in nanoseconds from the same monotonic clock on
+                each call.
+            timeout
+                Maximum wait in seconds or a time expression such as '500 ms'.
+        """
     def report_send(
         self, *, token: int, sent: bool, now_ns: int | str
     ) -> list[Action | Observation]:
-        """Supply the outcome of handing an action to the output."""
+        """Supply the outcome of handing an action to the output.
+
+        Keyword arguments
+
+            token
+                Identifier correlating an outgoing action with its result.
+            sent
+                True if the outgoing action was handed off successfully.
+            now_ns
+                Current time in nanoseconds from the same monotonic clock on
+                each call.
+        """
     def feed(
         self,
         message: Message,
@@ -396,19 +607,60 @@ class Session:
     ) -> list[Action | Observation]:
         """Supply complete SysEx from the selected route and group at the given
         time. Assemble UMP SysEx7 before feeding the session.
+
+        Keyword arguments
+
+            input
+                Stream used for replies on this route.
+            group
+                UMP group from 1 to 16 when present. Ungrouped MIDI has no
+                group.
+            now_ns
+                Current time in nanoseconds from the same monotonic clock on
+                each call.
         """
     def poll(self, *, now_ns: int | str) -> list[Action | Observation]:
-        """Process expired deadlines at the supplied time in nanoseconds."""
+        """Process expired deadlines at the supplied time in nanoseconds.
+
+        Keyword arguments
+
+            now_ns
+                Current time in nanoseconds from the same monotonic clock on
+                each call.
+        """
     def reset(self, *, reason: str) -> list[Action | Observation]:
-        """End outstanding exchanges and record the reason."""
+        """End outstanding exchanges and record the reason.
+
+        Keyword arguments
+
+            reason
+                Explanation of the reported outcome.
+        """
     def restart(self, *, local_muid: int, now_ns: int | str) -> None:
         """Begin again with a fresh local MUID. Continue using the same monotonic
         clock, even after reset.
+
+        Keyword arguments
+
+            local_muid
+                Identifier used by the local participant.
+            now_ns
+                Current time in nanoseconds from the same monotonic clock on
+                each call.
         """
     def respond(
         self, message: Message, *, now_ns: int | str, timeout: float | str
     ) -> Action:
-        """Prepare a response to an incoming management request."""
+        """Prepare a response to an incoming management request.
+
+        Keyword arguments
+
+            now_ns
+                Current time in nanoseconds from the same monotonic clock on
+                each call.
+            timeout
+                Maximum wait in seconds or a time expression such as '500 ms'.
+        """
 
 def decode(
     message: SysEx,
@@ -428,7 +680,53 @@ def decode(
     """
 
 class Browser:
-    """Coordinate discovery and endpoint inquiries over one route."""
+    """Coordinate discovery and endpoint inquiries over one route.
+
+    Drive discovery manually with start(), report_send(), feed() and poll(),
+    or let browse() handle the exchange on open connections.
+
+    >>> import middy as md
+
+    >>> identity = md.ci.Identity(
+    ...     manufacturer=bytes([125, 0, 0]), family=1, model=1, revision=bytes(4)
+    ... )
+    >>> browser = md.ci.Browser(
+    ...     local_muid=1, identity=identity,
+    ...     route=md.ci.Route(input='keys', output='synth')
+    ... )
+    >>> assert len(browser.start(0)) == 1
+
+    Keyword arguments
+
+        local_muid
+            Identifier used by the local participant.
+        identity
+            Device identification supplied during discovery.
+        route
+            Input and output path for the exchange.
+        output_path
+            Output path identifier supplied by the sender, if present.
+        function_block
+            Function block identified by the reply, if supplied.
+        max_sysex
+            Maximum SysEx size the participant advertises, in bytes.
+        peer_limit
+            Maximum number of peers to track.
+        exchange_limit
+            Maximum number of outstanding exchanges.
+        reply_byte_limit
+            Maximum number of reply bytes to retain.
+        discovery_timeout
+            How long to collect discovery replies, in seconds or as a time
+            expression.
+        endpoint_timeout
+            How long to wait for each endpoint reply, in seconds or as a
+            time expression.
+        timeout
+            Maximum wait in seconds or a time expression such as '500 ms'.
+        detail_limit
+            Maximum number of detailed entries to retain.
+    """
     @property
     def route(self) -> Route:
         """Input and output path for the exchange."""
@@ -463,9 +761,31 @@ class Browser:
     ) -> list[Action]:
         """Supply complete SysEx from the selected route and group at the given
         time. Assemble UMP SysEx7 before feeding the session.
+
+        Keyword arguments
+
+            input
+                Stream used for replies on this route.
+            group
+                UMP group from 1 to 16 when present. Ungrouped MIDI has no
+                group.
+            now_ns
+                Current time in nanoseconds from the same monotonic clock on
+                each call.
         """
     def report_send(self, *, token: int, sent: bool, now_ns: int | str) -> list[Action]:
-        """Supply the outcome of handing an action to the output."""
+        """Supply the outcome of handing an action to the output.
+
+        Keyword arguments
+
+            token
+                Identifier correlating an outgoing action with its result.
+            sent
+                True if the outgoing action was handed off successfully.
+            now_ns
+                Current time in nanoseconds from the same monotonic clock on
+                each call.
+        """
     def stop(self, reason: str) -> None:
         """End browsing with the supplied reason."""
     def snapshot(self) -> BrowseReport:
@@ -532,4 +852,26 @@ def browse(
     access. An ungrouped route uses MIDI 1 bytes. A route with an explicit
     group uses UMP SysEx7. The report counts complete action handoffs and
     identifies a partial or interrupted send as uncertain.
+
+    Pass a new Browser, its input and the output for the route. Use a
+    dedicated receiver so another consumer cannot take a discovery reply.
+
+    Keyword arguments
+
+        cancel
+            Pass a Cancellation object. Call its cancel() method to stop the
+            operation.
+        payload_limit
+            Maximum size of one payload in bytes.
+        byte_limit
+            Byte budget for the operation.
+
+    Returns
+
+        A BrowseReport. Check status and uncertain_token before deciding
+        whether to start another discovery.
+
+    See also
+
+        Browser, Session, Route
     """

@@ -27,6 +27,15 @@ class NoteOnOff:
     >>> note = md.NoteOnOff(0.5, "Db4")
     >>> beat = md.NoteOnOff("1 beat", md.notes.Cs4)
     >>> assert note.note == beat.note
+
+    Keyword arguments
+
+        velocity
+            Attack velocity from 0 to 127. Defaults to 90.
+        channel
+            MIDI channel from 1 to 16 when assigned.
+        start
+            Delay before the note sounds, in seconds or explicit beats.
     """
     def __init__(
         self,
@@ -61,6 +70,15 @@ class NoteOnOff:
 class Chord:
     """Play notes relative to a common start. Each note keeps its own offset
     and duration.
+
+    >>> import middy as md
+
+    >>> chord = md.Chord(
+    ...     md.NoteOnOff(0.5, 'C4'),
+    ...     md.NoteOnOff(0.5, 'E4'),
+    ...     md.NoteOnOff(0.5, 'G4'),
+    ... )
+    >>> assert len(chord.notes) == 3
     """
     def __init__(self, *notes: NoteOnOff) -> None: ...
     @property
@@ -68,7 +86,14 @@ class Chord:
         """Notes sharing this chord's time origin."""
 
 class Rest:
-    """Advance playback by a duration without sending a message."""
+    """Advance playback by a duration without sending a message.
+
+    >>> import middy as md
+
+    >>> with md.testing.Output(bpm=120) as output:
+    ...     output.send(md.Rest('1 beat'))
+    ...     assert output.clock.now_ns == 500_000_000
+    """
     def __init__(self, duration: int | float | str) -> None: ...
     @property
     def duration(self) -> int | float | str:
@@ -83,6 +108,12 @@ class Message:
     def transpose(self, semitones: int | str) -> Self:
         """Shift note addresses by semitones. Reject pitches outside MIDI numbers
         0 through 127. Leave other messages unchanged.
+
+        >>> import middy as md
+
+        >>> low = md.NoteOn('C3', channel=2)
+        >>> high = low.transpose('1 octave')
+        >>> assert high.note == md.notes.C4 and high.channel == 2
         """
         ...
     @property
@@ -105,11 +136,40 @@ class Message:
         span: events.SourceSpan | None = ...,
         port: events.PortInfo | None = ...,
     ) -> Self:
-        """Return a validated copy with the specified fields changed."""
+        """Return a validated copy with the specified fields changed. Pass the
+        new values by field name. Other fields keep their values.
+        """
 
 class NoteOn(Message):
     """Start a note with an attack velocity. MIDI 1 receivers interpret
     velocity zero as a release.
+
+    Use a matching NoteOff to release the note. For a fixed duration,
+    use NoteOnOff instead.
+
+    >>> import middy as md
+
+    >>> attack = md.NoteOn("Db4", velocity=80, channel=2)
+    >>> release = md.NoteOff(attack.note, channel=attack.channel)
+    >>> assert attack.note == md.notes.Cs4
+
+    Keyword arguments
+
+        velocity
+            Attack velocity from 0 to 127 for MIDI 1 or 0 to 65535 for MIDI
+            2. Defaults to 90 or its scaled equivalent.
+        channel
+            MIDI channel from 1 to 16 when assigned.
+        version
+            MIDI protocol version, either 1 or 2.
+        group
+            UMP group from 1 to 16 when present. Ungrouped MIDI has no
+            group.
+        attribute_type
+            MIDI 2 note attribute code from 0 to 3. Zero means no attribute.
+        attribute_data
+            Sixteen-bit MIDI 2 value. Must be zero when attribute_type is
+            zero.
     """
     def __init__(
         self,
@@ -125,6 +185,12 @@ class NoteOn(Message):
     def transpose(self, semitones: int | str) -> NoteOn:
         """Shift note addresses by semitones. Reject pitches outside MIDI numbers
         0 through 127. Leave other messages unchanged.
+
+        >>> import middy as md
+
+        >>> low = md.NoteOn('C3', channel=2)
+        >>> high = low.transpose('1 octave')
+        >>> assert high.note == md.notes.C4 and high.channel == 2
         """
     @property
     def version(self) -> Literal[1, 2]:
@@ -162,10 +228,24 @@ class NoteOn(Message):
         span: events.SourceSpan | None = ...,
         port: events.PortInfo | None = ...,
     ) -> NoteOn:
-        """Return a validated copy with the specified fields changed."""
+        """Return a validated copy with the specified fields changed. Pass the
+        new values by field name. Other fields keep their values.
+        """
 
 class SysEx(Message):
-    """Seven-bit System Exclusive data without the F0 and F7 framing bytes."""
+    """Seven-bit System Exclusive data without the F0 and F7 framing bytes.
+
+    >>> import middy as md
+
+    >>> request = md.SysEx(bytes.fromhex('7E 7F 06 01'))
+    >>> assert md.midi1.encode(request).hex() == 'f07e7f0601f7'
+
+    Keyword arguments
+
+        group
+            UMP group from 1 to 16 when present. Ungrouped MIDI has no
+            group.
+    """
     def __init__(
         self, data: bytes | bytearray | memoryview, *, group: int | None = None
     ) -> None: ...
@@ -185,11 +265,31 @@ class SysEx(Message):
         span: events.SourceSpan | None = ...,
         port: events.PortInfo | None = ...,
     ) -> SysEx:
-        """Return a validated copy with the specified fields changed."""
+        """Return a validated copy with the specified fields changed. Pass the
+        new values by field name. Other fields keep their values.
+        """
 
 class NoteOff(Message):
     """Release a note on its original channel, optionally specifying release
     velocity.
+
+    Keyword arguments
+
+        velocity
+            Release velocity from 0 to 127 for MIDI 1 or 0 to 65535 for MIDI
+            2. Defaults to zero.
+        channel
+            MIDI channel from 1 to 16 when assigned.
+        version
+            MIDI protocol version, either 1 or 2.
+        group
+            UMP group from 1 to 16 when present. Ungrouped MIDI has no
+            group.
+        attribute_type
+            MIDI 2 note attribute code from 0 to 3. Zero means no attribute.
+        attribute_data
+            Sixteen-bit MIDI 2 value. Must be zero when attribute_type is
+            zero.
     """
     def __init__(
         self,
@@ -205,6 +305,12 @@ class NoteOff(Message):
     def transpose(self, semitones: int | str) -> NoteOff:
         """Shift note addresses by semitones. Reject pitches outside MIDI numbers
         0 through 127. Leave other messages unchanged.
+
+        >>> import middy as md
+
+        >>> low = md.NoteOn('C3', channel=2)
+        >>> high = low.transpose('1 octave')
+        >>> assert high.note == md.notes.C4 and high.channel == 2
         """
     @property
     def version(self) -> Literal[1, 2]:
@@ -242,10 +348,25 @@ class NoteOff(Message):
         span: events.SourceSpan | None = ...,
         port: events.PortInfo | None = ...,
     ) -> NoteOff:
-        """Return a validated copy with the specified fields changed."""
+        """Return a validated copy with the specified fields changed. Pass the
+        new values by field name. Other fields keep their values.
+        """
 
 class PolyPressure(Message):
-    """Change aftertouch for one note on a channel."""
+    """Change aftertouch for one note on a channel.
+
+    Keyword arguments
+
+        pressure
+            Aftertouch value in the message's native resolution.
+        channel
+            MIDI channel from 1 to 16 when assigned.
+        version
+            MIDI protocol version, either 1 or 2.
+        group
+            UMP group from 1 to 16 when present. Ungrouped MIDI has no
+            group.
+    """
     def __init__(
         self,
         note: int | str | Note,
@@ -283,10 +404,31 @@ class PolyPressure(Message):
         span: events.SourceSpan | None = ...,
         port: events.PortInfo | None = ...,
     ) -> PolyPressure:
-        """Return a validated copy with the specified fields changed."""
+        """Return a validated copy with the specified fields changed. Pass the
+        new values by field name. Other fields keep their values.
+        """
 
 class ControlChange(Message):
-    """Set a numbered controller on one channel."""
+    """Set a numbered controller on one channel.
+
+    >>> import middy as md
+
+    >>> sustain = md.ControlChange(64, 127, channel=1)
+    >>> release = sustain.replace(value=0)
+    >>> assert sustain.value == 127 and release.value == 0
+
+    Keyword arguments
+
+        channel
+            MIDI channel from 1 to 16 when assigned.
+        version
+            MIDI protocol version, either 1 or 2.
+        group
+            UMP group from 1 to 16 when present. Ungrouped MIDI has no
+            group.
+        resolution
+            Value width in bits. Use 7 or 14 for MIDI 1 and 32 for MIDI 2.
+    """
     def __init__(
         self,
         controller: int,
@@ -329,10 +471,30 @@ class ControlChange(Message):
         span: events.SourceSpan | None = ...,
         port: events.PortInfo | None = ...,
     ) -> ControlChange:
-        """Return a validated copy with the specified fields changed."""
+        """Return a validated copy with the specified fields changed. Pass the
+        new values by field name. Other fields keep their values.
+        """
 
 class ProgramChange(Message):
-    """Select a program, optionally specifying the bank."""
+    """Select a program, optionally specifying the bank.
+
+    Programs run from 1 to 128. To select a bank, supply both bank
+    bytes. Send this message before the first note that needs the new sound.
+
+    Keyword arguments
+
+        channel
+            MIDI channel from 1 to 16 when assigned.
+        version
+            MIDI protocol version, either 1 or 2.
+        group
+            UMP group from 1 to 16 when present. Ungrouped MIDI has no
+            group.
+        bank_msb
+            Most significant seven bits of the bank selection.
+        bank_lsb
+            Least significant seven bits of the bank selection.
+    """
     def __init__(
         self,
         program: int,
@@ -377,10 +539,25 @@ class ProgramChange(Message):
         span: events.SourceSpan | None = ...,
         port: events.PortInfo | None = ...,
     ) -> ProgramChange:
-        """Return a validated copy with the specified fields changed."""
+        """Return a validated copy with the specified fields changed. Pass the
+        new values by field name. Other fields keep their values.
+        """
 
 class ChannelPressure(Message):
-    """Set aftertouch for the whole channel."""
+    """Set aftertouch for the whole channel.
+
+    Keyword arguments
+
+        pressure
+            Aftertouch value in the message's native resolution.
+        channel
+            MIDI channel from 1 to 16 when assigned.
+        version
+            MIDI protocol version, either 1 or 2.
+        group
+            UMP group from 1 to 16 when present. Ungrouped MIDI has no
+            group.
+    """
     def __init__(
         self,
         pressure: int | None = None,
@@ -413,11 +590,26 @@ class ChannelPressure(Message):
         span: events.SourceSpan | None = ...,
         port: events.PortInfo | None = ...,
     ) -> ChannelPressure:
-        """Return a validated copy with the specified fields changed."""
+        """Return a validated copy with the specified fields changed. Pass the
+        new values by field name. Other fields keep their values.
+        """
 
 class PitchBend(Message):
     """Move pitch relative to the channel's current tuning. The receiver sets
     the bend range.
+
+    Keyword arguments
+
+        value
+            Signed bend centered at zero. MIDI 1 spans −8192 to 8191. MIDI 2
+            uses a signed 32-bit value.
+        channel
+            MIDI channel from 1 to 16 when assigned.
+        version
+            MIDI protocol version, either 1 or 2.
+        group
+            UMP group from 1 to 16 when present. Ungrouped MIDI has no
+            group.
     """
     def __init__(
         self,
@@ -451,10 +643,19 @@ class PitchBend(Message):
         span: events.SourceSpan | None = ...,
         port: events.PortInfo | None = ...,
     ) -> PitchBend:
-        """Return a validated copy with the specified fields changed."""
+        """Return a validated copy with the specified fields changed. Pass the
+        new values by field name. Other fields keep their values.
+        """
 
 class QuarterFrame(Message):
-    """Carry one of eight pieces of a MIDI Time Code position."""
+    """Carry one of eight pieces of a MIDI Time Code position.
+
+    Keyword arguments
+
+        group
+            UMP group from 1 to 16 when present. Ungrouped MIDI has no
+            group.
+    """
     def __init__(
         self, message_type: int, value: int, *, group: int | None = None
     ) -> None: ...
@@ -478,10 +679,19 @@ class QuarterFrame(Message):
         span: events.SourceSpan | None = ...,
         port: events.PortInfo | None = ...,
     ) -> QuarterFrame:
-        """Return a validated copy with the specified fields changed."""
+        """Return a validated copy with the specified fields changed. Pass the
+        new values by field name. Other fields keep their values.
+        """
 
 class SongPosition(Message):
-    """Set the playback position in units of six MIDI clocks."""
+    """Set the playback position in units of six MIDI clocks.
+
+    Keyword arguments
+
+        group
+            UMP group from 1 to 16 when present. Ungrouped MIDI has no
+            group.
+    """
     def __init__(self, position: int, *, group: int | None = None) -> None: ...
     @property
     def group(self) -> int | None:
@@ -499,10 +709,19 @@ class SongPosition(Message):
         span: events.SourceSpan | None = ...,
         port: events.PortInfo | None = ...,
     ) -> SongPosition:
-        """Return a validated copy with the specified fields changed."""
+        """Return a validated copy with the specified fields changed. Pass the
+        new values by field name. Other fields keep their values.
+        """
 
 class SongSelect(Message):
-    """Select a song by its seven-bit number."""
+    """Select a song by its seven-bit number.
+
+    Keyword arguments
+
+        group
+            UMP group from 1 to 16 when present. Ungrouped MIDI has no
+            group.
+    """
     def __init__(self, song: int, *, group: int | None = None) -> None: ...
     @property
     def group(self) -> int | None:
@@ -520,10 +739,19 @@ class SongSelect(Message):
         span: events.SourceSpan | None = ...,
         port: events.PortInfo | None = ...,
     ) -> SongSelect:
-        """Return a validated copy with the specified fields changed."""
+        """Return a validated copy with the specified fields changed. Pass the
+        new values by field name. Other fields keep their values.
+        """
 
 class TuneRequest(Message):
-    """Ask the receiving instrument to tune its oscillators."""
+    """Ask the receiving instrument to tune its oscillators.
+
+    Keyword arguments
+
+        group
+            UMP group from 1 to 16 when present. Ungrouped MIDI has no
+            group.
+    """
     def __init__(self, *, group: int | None = None) -> None: ...
     @property
     def group(self) -> int | None:
@@ -537,10 +765,19 @@ class TuneRequest(Message):
         span: events.SourceSpan | None = ...,
         port: events.PortInfo | None = ...,
     ) -> TuneRequest:
-        """Return a validated copy with the specified fields changed."""
+        """Return a validated copy with the specified fields changed. Pass the
+        new values by field name. Other fields keep their values.
+        """
 
 class TimingClock(Message):
-    """Advance the MIDI clock by one twenty-fourth of a quarter note."""
+    """Advance the MIDI clock by one twenty-fourth of a quarter note.
+
+    Keyword arguments
+
+        group
+            UMP group from 1 to 16 when present. Ungrouped MIDI has no
+            group.
+    """
     def __init__(self, *, group: int | None = None) -> None: ...
     @property
     def group(self) -> int | None:
@@ -554,10 +791,19 @@ class TimingClock(Message):
         span: events.SourceSpan | None = ...,
         port: events.PortInfo | None = ...,
     ) -> TimingClock:
-        """Return a validated copy with the specified fields changed."""
+        """Return a validated copy with the specified fields changed. Pass the
+        new values by field name. Other fields keep their values.
+        """
 
 class Start(Message):
-    """Start playback from the beginning."""
+    """Start playback from the beginning.
+
+    Keyword arguments
+
+        group
+            UMP group from 1 to 16 when present. Ungrouped MIDI has no
+            group.
+    """
     def __init__(self, *, group: int | None = None) -> None: ...
     @property
     def group(self) -> int | None:
@@ -571,10 +817,19 @@ class Start(Message):
         span: events.SourceSpan | None = ...,
         port: events.PortInfo | None = ...,
     ) -> Start:
-        """Return a validated copy with the specified fields changed."""
+        """Return a validated copy with the specified fields changed. Pass the
+        new values by field name. Other fields keep their values.
+        """
 
 class Continue(Message):
-    """Resume playback at the current song position."""
+    """Resume playback at the current song position.
+
+    Keyword arguments
+
+        group
+            UMP group from 1 to 16 when present. Ungrouped MIDI has no
+            group.
+    """
     def __init__(self, *, group: int | None = None) -> None: ...
     @property
     def group(self) -> int | None:
@@ -588,10 +843,19 @@ class Continue(Message):
         span: events.SourceSpan | None = ...,
         port: events.PortInfo | None = ...,
     ) -> Continue:
-        """Return a validated copy with the specified fields changed."""
+        """Return a validated copy with the specified fields changed. Pass the
+        new values by field name. Other fields keep their values.
+        """
 
 class Stop(Message):
-    """Stop playback while retaining the current song position."""
+    """Stop playback while retaining the current song position.
+
+    Keyword arguments
+
+        group
+            UMP group from 1 to 16 when present. Ungrouped MIDI has no
+            group.
+    """
     def __init__(self, *, group: int | None = None) -> None: ...
     @property
     def group(self) -> int | None:
@@ -605,10 +869,19 @@ class Stop(Message):
         span: events.SourceSpan | None = ...,
         port: events.PortInfo | None = ...,
     ) -> Stop:
-        """Return a validated copy with the specified fields changed."""
+        """Return a validated copy with the specified fields changed. Pass the
+        new values by field name. Other fields keep their values.
+        """
 
 class ActiveSensing(Message):
-    """Signal that the MIDI connection is still active."""
+    """Signal that the MIDI connection is still active.
+
+    Keyword arguments
+
+        group
+            UMP group from 1 to 16 when present. Ungrouped MIDI has no
+            group.
+    """
     def __init__(self, *, group: int | None = None) -> None: ...
     @property
     def group(self) -> int | None:
@@ -622,10 +895,19 @@ class ActiveSensing(Message):
         span: events.SourceSpan | None = ...,
         port: events.PortInfo | None = ...,
     ) -> ActiveSensing:
-        """Return a validated copy with the specified fields changed."""
+        """Return a validated copy with the specified fields changed. Pass the
+        new values by field name. Other fields keep their values.
+        """
 
 class SystemReset(Message):
-    """Ask the receiver to return to its initial state."""
+    """Ask the receiver to return to its initial state.
+
+    Keyword arguments
+
+        group
+            UMP group from 1 to 16 when present. Ungrouped MIDI has no
+            group.
+    """
     def __init__(self, *, group: int | None = None) -> None: ...
     @property
     def group(self) -> int | None:
@@ -639,10 +921,25 @@ class SystemReset(Message):
         span: events.SourceSpan | None = ...,
         port: events.PortInfo | None = ...,
     ) -> SystemReset:
-        """Return a validated copy with the specified fields changed."""
+        """Return a validated copy with the specified fields changed. Pass the
+        new values by field name. Other fields keep their values.
+        """
 
 class ParameterSet(Message):
-    """Select a registered or nonregistered parameter and set its value."""
+    """Select a registered or nonregistered parameter and set its value.
+
+    Keyword arguments
+
+        resolution
+            Number of bits used to represent the value.
+        channel
+            MIDI channel from 1 to 16 when assigned.
+        family
+            Namespace in which to interpret the parameter or controller.
+        group
+            UMP group from 1 to 16 when present. Ungrouped MIDI has no
+            group.
+    """
     def __init__(
         self,
         parameter: int,
@@ -685,10 +982,25 @@ class ParameterSet(Message):
         span: events.SourceSpan | None = ...,
         port: events.PortInfo | None = ...,
     ) -> ParameterSet:
-        """Return a validated copy with the specified fields changed."""
+        """Return a validated copy with the specified fields changed. Pass the
+        new values by field name. Other fields keep their values.
+        """
 
 class ParameterStep(Message):
-    """Select a parameter and request an increment or decrement."""
+    """Select a parameter and request an increment or decrement.
+
+    Keyword arguments
+
+        direction
+            Whether to increment or decrement the selected parameter.
+        channel
+            MIDI channel from 1 to 16 when assigned.
+        family
+            Namespace in which to interpret the parameter or controller.
+        group
+            UMP group from 1 to 16 when present. Ungrouped MIDI has no
+            group.
+    """
     def __init__(
         self,
         parameter: int,
@@ -726,10 +1038,29 @@ class ParameterStep(Message):
         span: events.SourceSpan | None = ...,
         port: events.PortInfo | None = ...,
     ) -> ParameterStep:
-        """Return a validated copy with the specified fields changed."""
+        """Return a validated copy with the specified fields changed. Pass the
+        new values by field name. Other fields keep their values.
+        """
 
 class PerNoteController(Message):
-    """Set a MIDI 2 controller for one note."""
+    """Set a MIDI 2 controller for one note.
+
+    Keyword arguments
+
+        group
+            UMP group from 1 to 16 when present. Ungrouped MIDI has no
+            group.
+        channel
+            MIDI channel from 1 to 16 when assigned.
+        note
+            Pitch addressed by the message, with middle C at MIDI number 60.
+        controller
+            MIDI controller number.
+        value
+            Numeric payload in the message's native resolution.
+        family
+            Namespace in which to interpret the parameter or controller.
+    """
     @property
     def version(self) -> Literal[2]:
         """MIDI protocol version, either 1 or 2."""
@@ -762,10 +1093,25 @@ class PerNoteController(Message):
     def family(self) -> ControllerFamily:
         """Namespace in which to interpret the parameter or controller."""
     def replace(self, **changes: object) -> PerNoteController:
-        """Return a validated copy with the specified fields changed."""
+        """Return a validated copy with the specified fields changed. Pass the
+        new values by field name. Other fields keep their values.
+        """
 
 class PerNoteManagement(Message):
-    """Detach or reset MIDI 2 per-note controllers."""
+    """Detach or reset MIDI 2 per-note controllers.
+
+    Keyword arguments
+
+        group
+            UMP group from 1 to 16 when present. Ungrouped MIDI has no
+            group.
+        channel
+            MIDI channel from 1 to 16 when assigned.
+        note
+            Pitch addressed by the message, with middle C at MIDI number 60.
+        flags
+            Per-note controller reset and detach bits.
+    """
     @property
     def version(self) -> Literal[2]:
         """MIDI protocol version, either 1 or 2."""
@@ -785,10 +1131,29 @@ class PerNoteManagement(Message):
     def flags(self) -> int:
         """Per-note controller reset and detach bits."""
     def replace(self, **changes: object) -> PerNoteManagement:
-        """Return a validated copy with the specified fields changed."""
+        """Return a validated copy with the specified fields changed. Pass the
+        new values by field name. Other fields keep their values.
+        """
 
 class ParameterController(Message):
-    """Set a MIDI 2 registered or assignable controller to an absolute value."""
+    """Set a MIDI 2 registered or assignable controller to an absolute value.
+
+    Keyword arguments
+
+        group
+            UMP group from 1 to 16 when present. Ungrouped MIDI has no
+            group.
+        channel
+            MIDI channel from 1 to 16 when assigned.
+        bank
+            Bank containing the addressed controller.
+        index
+            Controller index within its bank.
+        value
+            Numeric payload in the message's native resolution.
+        family
+            Namespace in which to interpret the parameter or controller.
+    """
     @property
     def version(self) -> Literal[2]:
         """MIDI protocol version, either 1 or 2."""
@@ -821,10 +1186,29 @@ class ParameterController(Message):
     def family(self) -> ControllerFamily:
         """Namespace in which to interpret the parameter or controller."""
     def replace(self, **changes: object) -> ParameterController:
-        """Return a validated copy with the specified fields changed."""
+        """Return a validated copy with the specified fields changed. Pass the
+        new values by field name. Other fields keep their values.
+        """
 
 class RelativeParameterController(Message):
-    """Apply a signed change to a MIDI 2 controller."""
+    """Apply a signed change to a MIDI 2 controller.
+
+    Keyword arguments
+
+        group
+            UMP group from 1 to 16 when present. Ungrouped MIDI has no
+            group.
+        channel
+            MIDI channel from 1 to 16 when assigned.
+        bank
+            Bank containing the addressed controller.
+        index
+            Controller index within its bank.
+        value
+            Numeric payload in the message's native resolution.
+        family
+            Namespace in which to interpret the parameter or controller.
+    """
     @property
     def version(self) -> Literal[2]:
         """MIDI protocol version, either 1 or 2."""
@@ -857,10 +1241,25 @@ class RelativeParameterController(Message):
     def family(self) -> ControllerFamily:
         """Namespace in which to interpret the parameter or controller."""
     def replace(self, **changes: object) -> RelativeParameterController:
-        """Return a validated copy with the specified fields changed."""
+        """Return a validated copy with the specified fields changed. Pass the
+        new values by field name. Other fields keep their values.
+        """
 
 class PerNotePitchBend(Message):
-    """Bend one MIDI 2 note independently of other notes on its channel."""
+    """Bend one MIDI 2 note independently of other notes on its channel.
+
+    Keyword arguments
+
+        group
+            UMP group from 1 to 16 when present. Ungrouped MIDI has no
+            group.
+        channel
+            MIDI channel from 1 to 16 when assigned.
+        note
+            Pitch addressed by the message, with middle C at MIDI number 60.
+        value
+            Numeric payload in the message's native resolution.
+    """
     @property
     def version(self) -> Literal[2]:
         """MIDI protocol version, either 1 or 2."""
@@ -880,4 +1279,6 @@ class PerNotePitchBend(Message):
     def value(self) -> int:
         """Numeric payload in the message's native resolution."""
     def replace(self, **changes: object) -> PerNotePitchBend:
-        """Return a validated copy with the specified fields changed."""
+        """Return a validated copy with the specified fields changed. Pass the
+        new values by field name. Other fields keep their values.
+        """

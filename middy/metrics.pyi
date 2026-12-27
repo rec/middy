@@ -24,7 +24,16 @@ class Distribution:
         """Sample counts in increasing duration order, ending with overflow."""
 
 class Histogram:
-    """Accumulate a fixed-size distribution of durations in nanoseconds."""
+    """Accumulate a fixed-size distribution of durations in nanoseconds.
+
+    >>> import middy as md
+
+    >>> intervals = md.metrics.Histogram()
+    >>> intervals.observe(1000)
+    >>> intervals.observe(2000)
+    >>> report = intervals.snapshot()
+    >>> assert report.count == 2 and report.maximum_ns == 2000
+    """
     def __init__(self) -> None: ...
     def observe(self, nanoseconds: int | str) -> None:
         """Add one duration in nanoseconds to the histogram."""
@@ -59,7 +68,13 @@ class DeliveryReport:
         """Distribution of time between consecutive arrivals."""
 
 class Delivery:
-    """Track delivery times relative to a starting time in nanoseconds."""
+    """Track delivery times relative to a starting time in nanoseconds.
+
+    Keyword arguments
+
+        start_ns
+            Beginning of the measurement interval in nanoseconds.
+    """
     def __init__(self, *, start_ns: int | str) -> None: ...
     def observe(self, now_ns: int | str) -> None:
         """Record the arrival of an event on the same clock as the start time."""

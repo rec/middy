@@ -7,10 +7,21 @@ of quarter frames.
 - `FullFrame` Universal SysEx message carrying a complete timecode position.
 - `decode` Recognize a full-frame timecode message in a SysEx payload.
 - `Position` Hours, minutes, seconds and frame number at a specified frame rate.
+
+```python
+import middy as md
+
+last = md.timecode.Position(
+    rate=md.timecode.FrameRate.Fps24, hours=0, minutes=0, seconds=0, frames=23
+)
+assert last.advance(frames=1).seconds == 1
+```
+
 - `AssemblyDiagnostic` Reason that quarter-frame assembly was disrupted.
 - `TimecodeObservation` Encoded position and the position corrected for assembly delay.
 - `AssemblyResult` Result of processing timecode, including any diagnostic.
 - `Assembler` Collect quarter-frame pieces in either direction and detect loss of lock.
+- `Assembler.feed` Supply the next message or diagnostic in arrival order. Return any timecode observations, including changes in lock.
 - `advance` Move by a frame count using the position's frame numbering convention.
 - `rate` Frame rate and drop-frame convention.
 - `hours` Hour of the timecode day.

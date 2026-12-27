@@ -6,7 +6,18 @@ from . import events, messages
 from .notes import Note
 
 class ZoneConfiguration(messages.Message):
-    """Assign a number of member channels to the lower or upper zone manager."""
+    """Assign a number of member channels to the lower or upper zone manager.
+
+    Keyword arguments
+
+        manager_channel
+            Zone manager on channel 1 or 16.
+        members
+            Number of member channels in the zone.
+        group
+            UMP group from 1 to 16 when present. Ungrouped MIDI has no
+            group.
+    """
     def __init__(
         self, *, manager_channel: int, members: int, group: int | None = None
     ) -> None: ...
@@ -30,7 +41,9 @@ class ZoneConfiguration(messages.Message):
         span: events.SourceSpan | None = ...,
         port: events.PortInfo | None = ...,
     ) -> ZoneConfiguration:
-        """Return a validated copy with the specified fields changed."""
+        """Return a validated copy with the specified fields changed. Pass the
+        new values by field name. Other fields keep their values.
+        """
     def __eq__(self, other: object) -> bool: ...
     def __hash__(self) -> int: ...
 
@@ -57,15 +70,54 @@ class Voice:
         """Attack message for the allocated channel."""
 
 class Allocator:
-    """Assign voices to available member channels and account for sustain."""
+    """Assign voices to available member channels and account for sustain.
+
+    Release a voice by its ID. Two attacks on the same pitch can occupy
+    different channels.
+
+    >>> import middy as md
+
+    >>> zone = md.mpe.ZoneConfiguration(manager_channel=1, members=2)
+    >>> voices = md.mpe.Allocator(zone=zone)
+    >>> voice = voices.allocate(note='C4', velocity=90)
+    >>> release = voices.release(voice_id=voice.id, velocity=64)
+    >>> assert release.channel == voice.channel
+
+    Keyword arguments
+
+        zone
+            Zone configuration specifying the manager and its member
+            channels.
+    """
     def __init__(self, *, zone: ZoneConfiguration) -> None: ...
     def allocate(self, *, note: int | str | Note, velocity: int) -> Voice:
-        """Reserve a member channel and return the voice and its attack."""
+        """Reserve a member channel and return the voice and its attack.
+
+        Keyword arguments
+
+            note
+                Pitch addressed by the message, with middle C at MIDI number 60.
+            velocity
+                Attack or release velocity in the message's native resolution.
+        """
     def release(self, *, voice_id: int, velocity: int) -> messages.NoteOff:
-        """Release the identified voice and return its Note Off message."""
+        """Release the identified voice and return its Note Off message.
+
+        Keyword arguments
+
+            voice_id
+                Identifier of the voice returned by allocate().
+            velocity
+                Attack or release velocity in the message's native resolution.
+        """
     def set_sustain(self, *, enabled: bool) -> messages.ControlChange:
         """Update the allocator's sustain state and return the corresponding
         controller message.
+
+        Keyword arguments
+
+            enabled
+                True to hold released voices until sustain is turned off.
         """
     def reset(self) -> None:
         """Forget local assignments after loss or reconfiguration. This does not
@@ -109,7 +161,17 @@ class ChannelState:
         """Whether expression cannot be attributed to a unique note."""
 
 class Tracker:
-    """Interpret incoming zone traffic and retain per-channel expression."""
+    """Interpret incoming zone traffic and retain per-channel expression.
+
+    Keyword arguments
+
+        zone
+            Zone configuration specifying the manager and its member
+            channels.
+        group
+            UMP group from 1 to 16 when present. Ungrouped MIDI has no
+            group.
+    """
     def __init__(
         self, *, zone: ZoneConfiguration, group: int | None = None
     ) -> None: ...
@@ -118,6 +180,19 @@ class Tracker:
     def reset(self) -> None:
         """Discard accumulated state before processing a new stream."""
     def snapshot(self, *, channel: int) -> ChannelState:
-        """Read the current expression and notes on one channel."""
+        """Read the current expression and notes on one channel.
+
+        Keyword arguments
+
+            channel
+                MIDI channel from 1 to 16 when assigned.
+        """
     def configure(self, *, zone: ZoneConfiguration) -> None:
-        """Apply a new zone configuration to the tracker."""
+        """Apply a new zone configuration to the tracker.
+
+        Keyword arguments
+
+            zone
+                Zone configuration specifying the manager and its member
+                channels.
+        """

@@ -10,7 +10,17 @@ from . import events
 from .messages import Message
 
 class Entry:
-    """One clip message with its sequence location and tick when known."""
+    """One clip message with its sequence location and tick when known.
+
+    Keyword arguments
+
+        tick
+            Position in clip ticks when a position is defined.
+        in_sequence
+            Whether this message belongs to the clip sequence.
+        message
+            Message carried by the entry.
+    """
     def __init__(
         self, *, tick: int | str | None, in_sequence: bool, message: Message
     ) -> None: ...
@@ -25,7 +35,13 @@ class Entry:
         """Message carried by the entry."""
 
 class Reader:
-    """Iterate over clip entries in file order."""
+    """Iterate over clip entries in file order.
+
+    Keyword arguments
+
+        preserve_unknown
+            Whether to keep unknown records as opaque data.
+    """
     def __init__(
         self, source: str | PathLike[str] | BinaryIO, *, preserve_unknown: bool = False
     ) -> None: ...
@@ -37,7 +53,24 @@ class Reader:
     def __next__(self) -> Entry: ...
 
 class Writer:
-    """Write a clip from an ordered sequence of UMP messages."""
+    """Write a clip from an ordered sequence of UMP messages.
+
+    >>> import middy as md
+
+    >>> writer = md.clip.Writer('empty.clip')
+    >>> writer.write(md.ump.DeltaClockstamp(ticks=0))
+    >>> writer.write(md.ump.DeltaClockstampTicksPerQuarter(ticks=480))
+    >>> writer.write(md.ump.DeltaClockstamp(ticks=0))
+    >>> writer.write(md.ump.start_of_clip())
+    >>> writer.write(md.ump.DeltaClockstamp(ticks=0))
+    >>> writer.write(md.ump.end_of_clip())
+    >>> writer.finish()
+
+    Keyword arguments
+
+        overwrite
+            Whether to permit replacing an existing destination.
+    """
     def __init__(
         self, destination: str | PathLike[str] | BinaryIO, *, overwrite: bool = False
     ) -> None: ...
@@ -51,6 +84,13 @@ class Writer:
 class Timeline:
     """Convert clip timing into timestamped input items, optionally including
     configuration.
+
+    Keyword arguments
+
+        stream
+            Identifier linking observations from the same source.
+        include_configuration
+            Include configuration messages that precede the clip sequence.
     """
     def __init__(self, *, stream: str, include_configuration: bool = False) -> None: ...
     @property

@@ -18,6 +18,16 @@ views and leaves borrowed streams open.
 In Rust, calling `merged` or `timed` consumes the reader and returns the
 selected iterator.
 
+```python
+import middy as md
+
+request = md.SysEx(bytes.fromhex('7E 7F 06 01'))
+md.write([request], 'request.syx')
+with md.Reader('request.syx') as reader:
+    assert list(reader) == [request]
+```
+
+
 ## Writer
 
 Write records incrementally. Overwriting an existing path replaces it
@@ -25,15 +35,61 @@ immediately. Use the module's write function to defer replacement until
 the whole file has been written successfully.
 Call finish to validate completion and report final write errors.
 
+```python
+import middy as md
+
+title = md.archive.Metadata(key='title', data=b'Sound check')
+with md.Writer('check.middy') as writer:
+    writer.write(title)
+```
+
+
 ## File operations
 
 - `write` Write records to a path. Overwrite replaces it after successful completion. A SYX backup needs at least one SysEx message.
+
+Choose the format with the filename extension. Use .mid for a Standard
+MIDI File, .clip for a MIDI Clip, .syx for System Exclusive messages or
+.middy for an archive.
+
+```python
+import middy as md
+
+request = md.SysEx(bytes.fromhex('7E 7F 06 01'))
+md.write([request], 'request.syx')
+with md.Reader('request.syx') as reader:
+    md.write(reader, 'copy.syx')
+```
+
+An existing destination is protected unless you enable overwrite.
+Use Writer to append records one at a time as they arrive.
+
 - `Writer.write` Append one record in the selected output format.
 - `Writer.finish` Finalize the file and record completion status where supported.
 - `MergedEvents` A single chronological view of Standard MIDI File tracks.
 - `TimedMessages` Messages and diagnostics with timing resolved against a common clock.
 - `merged` Select stable tick and track order before reading. Merging needs a seekable source and buffers one event per track.
+
+Use merged() to edit events at their original ticks. Use timed() for
+playback. Both consume the reader, so choose the view before iteration.
+
 - `timed` Resolve file timing without waiting in real time. SMF merging requires seeking. Clip configuration is included only on request.
+
+```python
+import middy as md
+
+header = md.smf.Header(format=0, tracks=1, division=480)
+events = [
+    md.smf.Event(track=0, tick=0, record=md.NoteOn('C4', channel=1)),
+    md.smf.Event(track=0, tick=480, record=md.NoteOff('C4', channel=1)),
+    md.smf.Event(track=0, tick=480, record=md.smf.Meta(kind=47, data=b'')),
+]
+md.write([header, *events], 'song.mid')
+with md.Reader('song.mid') as reader, md.testing.Output() as output:
+    report = output.send(reader.timed(stream='song'))
+    assert report.sent_events == 2
+```
+
 - `header` Standard MIDI File header when the source has one.
 
 ## Rust API
@@ -47,3 +103,9 @@ Call finish to validate completion and report final write errors.
 - `create` Open a destination for incremental writing.
 - `finish_with_status` Finalize a recovered prefix with a completion flag and the reader's terminal error.
 - `write_to` Write a record to the supplied writer.
+
+## Python arguments
+
+- `argument.track_limit` Maximum number of tracks to merge.
+- `argument.buffer_limit` Maximum memory for merging, in bytes or as a size expression.
+- `argument.format` File extension without the dot. Required for streams, inferred from a path.

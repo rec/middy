@@ -37,10 +37,49 @@ def identify(
     """Send one identity request and collect raw replies through the timeout.
     The connections stay open. Buffered input is discarded. Repeated replies
     are retained. The operation neither selects a device model nor retries.
+
+    Use a dedicated input connected to the instrument's reply port.
+    The default device ID requests identification from all devices.
+
+    Keyword arguments
+
+        device_id
+            Universal SysEx device address. Value 127 addresses all devices.
+        timeout
+            Maximum wait in seconds or a time expression such as '500 ms'.
+        message_limit
+            Maximum number of messages to retain.
+        byte_limit
+            Byte budget for the operation.
+        payload_limit
+            Maximum size of one payload in bytes.
+        cancel
+            Pass a Cancellation object. Call its cancel() method to stop the
+            operation.
+
+    Returns
+
+        An IdentityReport. Check the status and the number of replies
+        before assuming which device responded.
+
+    See also
+
+        IdentityRequest, IdentityReply, decode
     """
 
 class IdentityRequest(messages.Message):
-    """Ask a device or all devices to identify themselves."""
+    """Ask a device or all devices to identify themselves.
+
+    >>> import middy as md
+
+    >>> request = md.universal.IdentityRequest(device_id=127)
+    >>> assert md.midi1.encode(request) == bytes.fromhex('F0 7E 7F 06 01 F7')
+
+    Keyword arguments
+
+        device_id
+            Universal SysEx device address. Value 127 addresses all devices.
+    """
     def __init__(self, *, device_id: int) -> None: ...
     @property
     def device_id(self) -> int:
@@ -54,12 +93,28 @@ class IdentityRequest(messages.Message):
         span: events.SourceSpan | None = ...,
         port: events.PortInfo | None = ...,
     ) -> IdentityRequest:
-        """Return a validated copy with the specified fields changed."""
+        """Return a validated copy with the specified fields changed. Pass the
+        new values by field name. Other fields keep their values.
+        """
     def __eq__(self, other: object) -> bool: ...
     def __hash__(self) -> int: ...
 
 class IdentityReply(messages.Message):
-    """Manufacturer, family, model and revision reported by a device."""
+    """Manufacturer, family, model and revision reported by a device.
+
+    Keyword arguments
+
+        device_id
+            Universal SysEx device address. Value 127 addresses all devices.
+        manufacturer
+            Manufacturer identifier as one or three MIDI data bytes.
+        family
+            Device family code assigned by the manufacturer.
+        model
+            Model code within the device family.
+        revision
+            Four revision bytes supplied by the device.
+    """
     def __init__(
         self,
         *,
@@ -97,12 +152,22 @@ class IdentityReply(messages.Message):
         span: events.SourceSpan | None = ...,
         port: events.PortInfo | None = ...,
     ) -> IdentityReply:
-        """Return a validated copy with the specified fields changed."""
+        """Return a validated copy with the specified fields changed. Pass the
+        new values by field name. Other fields keep their values.
+        """
     def __eq__(self, other: object) -> bool: ...
     def __hash__(self) -> int: ...
 
 class MasterVolume(messages.Message):
-    """Set the device's master volume using a 14-bit value."""
+    """Set the device's master volume using a 14-bit value.
+
+    Keyword arguments
+
+        device_id
+            Universal SysEx device address. Value 127 addresses all devices.
+        value
+            Fourteen-bit value carried by the command.
+    """
     def __init__(self, *, device_id: int, value: int) -> None: ...
     @property
     def device_id(self) -> int:
@@ -120,12 +185,22 @@ class MasterVolume(messages.Message):
         span: events.SourceSpan | None = ...,
         port: events.PortInfo | None = ...,
     ) -> MasterVolume:
-        """Return a validated copy with the specified fields changed."""
+        """Return a validated copy with the specified fields changed. Pass the
+        new values by field name. Other fields keep their values.
+        """
     def __eq__(self, other: object) -> bool: ...
     def __hash__(self) -> int: ...
 
 class MasterFineTuning(messages.Message):
-    """Set overall fine tuning with a 14-bit value centered at 8192."""
+    """Set overall fine tuning with a 14-bit value centered at 8192.
+
+    Keyword arguments
+
+        device_id
+            Universal SysEx device address. Value 127 addresses all devices.
+        value
+            Fourteen-bit value carried by the command.
+    """
     def __init__(self, *, device_id: int, value: int) -> None: ...
     @property
     def device_id(self) -> int:
@@ -143,12 +218,22 @@ class MasterFineTuning(messages.Message):
         span: events.SourceSpan | None = ...,
         port: events.PortInfo | None = ...,
     ) -> MasterFineTuning:
-        """Return a validated copy with the specified fields changed."""
+        """Return a validated copy with the specified fields changed. Pass the
+        new values by field name. Other fields keep their values.
+        """
     def __eq__(self, other: object) -> bool: ...
     def __hash__(self) -> int: ...
 
 class MasterCoarseTuning(messages.Message):
-    """Shift the device's tuning by whole semitones."""
+    """Shift the device's tuning by whole semitones.
+
+    Keyword arguments
+
+        device_id
+            Universal SysEx device address. Value 127 addresses all devices.
+        semitones
+            Signed coarse tuning offset in semitones.
+    """
     def __init__(self, *, device_id: int, semitones: int | str) -> None: ...
     @property
     def device_id(self) -> int:
@@ -166,7 +251,9 @@ class MasterCoarseTuning(messages.Message):
         span: events.SourceSpan | None = ...,
         port: events.PortInfo | None = ...,
     ) -> MasterCoarseTuning:
-        """Return a validated copy with the specified fields changed."""
+        """Return a validated copy with the specified fields changed. Pass the
+        new values by field name. Other fields keep their values.
+        """
     def __eq__(self, other: object) -> bool: ...
     def __hash__(self) -> int: ...
 

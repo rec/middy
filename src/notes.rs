@@ -5,7 +5,7 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyInt, PyString};
 
-#[doc = notes_doc!(python Tracker)]
+#[doc = notes_doc!(Tracker)]
 #[pyclass(module = "middy.notes")]
 struct Tracker {
     value: middy::notes::Tracker,
@@ -169,7 +169,7 @@ pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<NoteState>()
 }
 
-#[doc = notes_doc!(python Note)]
+#[doc = notes_doc!(Note)]
 #[pyclass(frozen, weakref, module = "middy.notes")]
 pub(crate) struct Note {
     value: middy::Note,

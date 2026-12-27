@@ -17,6 +17,11 @@ from .messages import Message
 def encode(message: Message) -> bytes:
     """Encode one primitive message without running-status compression.
     Channel messages need an assigned channel.
+
+    >>> import middy as md
+
+    >>> attack = md.NoteOn('C4', velocity=90, channel=1)
+    >>> assert md.midi1.encode(attack) == bytes.fromhex('90 3C 5A')
     """
 
 def expand(
@@ -31,6 +36,20 @@ def expand(
 class Decoder:
     """Decode successive byte chunks while retaining partial messages and
     running status.
+
+    Keep one decoder per input. A message can span calls to feed().
+    Call finish() at end of input to check for an incomplete message.
+
+    >>> import middy as md
+
+    >>> decoder = md.midi1.Decoder()
+    >>> assert decoder.feed(bytes.fromhex('90 3C')) == []
+    >>> assert decoder.feed(bytes([90])) == [md.NoteOn('C4', 90, channel=1)]
+
+    Keyword arguments
+
+        sysex_limit
+            Maximum amount of SysEx data retained in bytes.
     """
     def __init__(self, *, sysex_limit: int | str = 1048576) -> None: ...
     @property

@@ -8,6 +8,14 @@ Device IDs, tuning banks and program numbers run from 0 to 127.
 Represent a pitch by a semitone number and a fraction in units of
 1/16384 semitone. The all-ones value is reserved for NoChange.
 
+```python
+import middy as md
+
+concert_a = md.tuning.Pitch.from_frequency(frequency_hz=440)
+assert concert_a.pitch.semitone == 69 and concert_a.pitch.fraction == 0
+```
+
+
 ## Pitch conversion
 
 - `NoChange` Leave the tuning of the addressed key unchanged.
@@ -56,6 +64,21 @@ the query ready to use.
 
 Previously queued input is eligible. MTS has no transaction ID to
 distinguish an identical old dump from a new reply.
+
+<!-- python -->
+Returns
+
+    A QueryReport. Check status before using the reply. A timeout
+    leaves both connections open.
+
+Raises
+
+    ValueError
+        The input stream does not match the query.
+
+See also
+
+    Query, BulkDumpRequest, ReplyTracker
 
 ## Request handling
 
@@ -112,3 +135,10 @@ evaluation errors propagate.
 - `Completed` A matching reply arrived.
 - `TimedOut` The response window elapsed.
 - `Cancelled` The caller cancelled the request.
+
+## Python arguments
+
+- `argument.Pitch.from_cents.cents` Signed offset from the specified note in cents.
+- `argument.ScaleOffsets.from_cents.cents` Twelve offsets in cents, ordered from C through B.
+- `argument.request` Bulk dump request whose device, program and bank identify the reply.
+- `argument.notes` Keys to convert. Other keys keep their existing tuning.

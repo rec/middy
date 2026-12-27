@@ -14,6 +14,17 @@ observation for that address.
 - `scope` Group and protocol version of this observation.
 - `Snapshot` Copy of the state retained across all observed addresses.
 - `Tracker` Feed messages and diagnostics in arrival order, then inspect one address or take a snapshot.
+
+```python
+import middy as md
+
+tracker = md.state.Tracker()
+tracker.feed(md.NoteOn('C4', channel=1))
+note = tracker.note_state(md.state.Scope(), 1, 'C4')
+assert note.held
+```
+
+- `Tracker.feed` Update the tracked state with one message or diagnostic. Return observations produced by the enabled interpreters.
 - `poll` Check for timed state changes, including timecode loss of lock.
 - `set_timecode_timeout` Set how long the tracker waits for further timecode input.
 - `configure_mpe` Apply a zone configuration for per-note expression tracking.
@@ -93,3 +104,8 @@ observation for that address.
 - `categories` Explicit policy overrides indexed by category.
 - `Scope.new` Check the group and MIDI protocol version together.
 - `Tracker.new` Initialize state tracking with the selected retention policy.
+
+## Python arguments
+
+- `argument.options` Choose which categories of state the tracker retains.
+- `argument.timecode_timeout` Time to wait for another timecode fragment, in seconds or as a time expression.
