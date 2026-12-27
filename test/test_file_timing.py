@@ -1,12 +1,15 @@
 """Standard files retain exact tempo/SMPTE time and require deliberate exports."""
 
 from contextlib import nullcontext
+from doctest import DocTestParser, DocTestRunner
+from inspect import getdoc
 from io import BytesIO
 from pathlib import Path
 from typing import Literal
 
 import pytest
 
+import middy as md
 from middy import (
     clip,
     events,
@@ -41,6 +44,19 @@ def song(format: int = 1, division: int = 480) -> bytes:
         writer.write(value)
     writer.finish()
     return stream.getvalue()
+
+
+def test_output_send_help_examples(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    doc = getdoc(md.Output.send)
+    assert doc
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "song.mid").write_bytes(song())
+    monkeypatch.setattr(md, "Output", testing.Output)
+    example = DocTestParser().get_doctest(doc, {}, "Output.send", "midi.md", 0)
+    result = DocTestRunner().run(example)
+    assert result.attempted and not result.failed
 
 
 @pytest.mark.parametrize("kind", ["merged", "smf", "clip"])

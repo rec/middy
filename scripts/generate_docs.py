@@ -143,9 +143,9 @@ def render(body: str, language: str) -> str:
             return indent(match[2], ">>> ")
         return match[0]
 
-    shared, *parts = re.split(r"<!-- (python|rust) -->", body)
+    shared, *parts = re.split(r"<!-- (python|rust|shared|reference) -->", body)
     for label, content in zip(parts[::2], parts[1::2], strict=True):
-        if label == language:
+        if label in (language, "shared"):
             shared += content
     text = re.sub(r"^```(python|rust)\n(.*?)\n```$", example, shared, flags=re.M | re.S)
     return re.sub(r"\n{3,}", "\n\n", text).strip()

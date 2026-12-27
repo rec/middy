@@ -518,14 +518,75 @@ class Output(ResourceModel, frozen=False):
         allow_rounding: bool = False,
         metrics: bool = False,
     ) -> events.PlaybackReport:
-        """Send values in sequence. PlaybackError retains the cause and progress.
+        """Send MIDI messages or sequences in order. Wait for playback to finish
+        before returning.
 
-        Numeric durations are seconds. Beat durations use the tempo at entry,
-        even if a source changes the tempo. Cancellation during a source pull
-        reports cancellation at normal exhaustion. A source error still propagates.
+        Play middle C for half a second.
 
-        Keep timestamped and untimestamped values in separate iterables. Each
-        timestamped source preserves relative timing. An empty send opens no ports.
+            >>> import middy as md
+            >>> output = md.Output()
+            >>> report = output.send(md.NoteOnOff(0.5, 'C4'))
+            >>> report.sent_events
+            2
+
+        Play a short melody at 120 beats per minute.
+
+            >>> output.bpm = 120
+            >>> report = output.send(
+            ...     md.NoteOnOff('1 beat', 'C4'),
+            ...     md.NoteOnOff('1 beat', 'D4'),
+            ...     md.Rest('1/2 beat'),
+            ...     md.NoteOnOff('2 beats', 'E4'),
+            ... )
+
+        Play a MIDI file with its original timing.
+
+            >>> with md.Reader('song.mid') as reader:
+            ...     report = output.send(reader.timed(stream='song'))
+            >>> output.close()
+
+        Each argument can be a MIDI message, a NoteOnOff, a Chord, a Rest,
+        raw MIDI bytes, a UMP packet or an iterable of these.
+
+        Numeric durations and offsets are always in seconds. You can also use
+        strings such as '500 ms' or '1 beat'.
+
+        Beat durations use the tempo in effect when playback begins.
+        To preserve relative timing, pass timestamped messages together in
+        one iterable. Keep untimestamped messages in a separate iterable.
+
+        The output opens automatically when needed and stays open for later
+        calls. Sending an empty sequence opens no ports.
+
+        Keyword arguments
+
+            origin
+                Start playback at this timestamp. The default is the first
+                timestamp in each timestamped sequence.
+            mappings
+                Clock mappings for timestamps from different clocks.
+            cancel
+                Pass a Cancellation object and call its cancel() method to
+                interrupt playback.
+            allow_rounding
+                Allow playback deadlines to be rounded to whole nanoseconds.
+            metrics
+                Collect a distribution of playback lateness.
+
+        Returns
+
+            A PlaybackReport with the number of events sent, timing information
+            and cancellation status.
+
+        Raises
+
+            PlaybackError
+                Playback failed. Inspect the exception's report for progress
+                and __cause__ for the original error.
+
+        See also
+
+            NoteOnOff, Chord, Rest, Reader, PlaybackReport, Output.silence
         """
     def silence(self, channels: Iterable[int] | None = None, *, group: int = 1) -> None:
         """Send All Sound Off on all 16 channels in UMP group 1 by default.
