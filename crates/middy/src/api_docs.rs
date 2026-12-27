@@ -169,8 +169,10 @@ Keyword arguments
     descriptor_limit
         Maximum number of retained stream and clock descriptors."###) };
     (write) => { r###"Append one record to the archive."### };
-    (finish) => { r###"Write the completion status and failure reason. After rejecting a
-record, an intact stream can still take an incomplete trailer."### };
+    (finish) => { r###"Write the completion status and failure reason. Allow 15 bytes plus
+the UTF-8 length of the reason. An oversized trailer closes the writer
+with an error. After rejecting a record, an intact stream can still
+take an incomplete trailer."### };
     (RecordingReport) => { r###"Capture status, record counts and optional pressure measurements."### };
     (RecordingReport.records) => { r###"Number of records retained in memory or written to the file, including
 declarations and any port metadata added by the archive writer."### };
@@ -179,12 +181,18 @@ memory records or queued file records.
 
 Use Input.start_recording() to record directly from a port. Use a
 Recorder when your application supplies the records. Call stop() to
-finish the recording and inspect the report before using the result."###, r###"Capture to memory or disk. Record and byte limits bound retained
+finish the recording and inspect the report before using the result.
+File recording requires a payload limit of at least 15 bytes for the trailer.
+The report keeps the full failure reason. The trailer stores as many complete
+UTF-8 characters as fit in the remaining bytes."###, r###"Capture to memory or disk. Record and byte limits bound retained
 memory records or queued file records.
 
 Use Input.start_recording() to record directly from a port. Use a
 Recorder when your application supplies the records. Call stop() to
 finish the recording and inspect the report before using the result.
+File recording requires a payload limit of at least 15 bytes for the trailer.
+The report keeps the full failure reason. The trailer stores as many complete
+UTF-8 characters as fit in the remaining bytes.
 
 Keyword arguments
 
@@ -234,9 +242,13 @@ applicable."### };
     (payload_size) => { r###"Determine the encoded record payload size in bytes."### };
     (Recorder.new) => { r###"Start a recorder with initial descriptors and bounded buffering."### };
     (memory_with_limits) => { r###"Retain a capture in memory within record and byte budgets."### };
-    (Writer.finish) => { api_text!(r###"Write the completion status and failure reason. After rejecting a
-record, an intact stream can still take an incomplete trailer."###, r###"Write the completion status and failure reason. After rejecting a
-record, an intact stream can still take an incomplete trailer.
+    (Writer.finish) => { api_text!(r###"Write the completion status and failure reason. Allow 15 bytes plus
+the UTF-8 length of the reason. An oversized trailer closes the writer
+with an error. After rejecting a record, an intact stream can still
+take an incomplete trailer."###, r###"Write the completion status and failure reason. Allow 15 bytes plus
+the UTF-8 length of the reason. An oversized trailer closes the writer
+with an error. After rejecting a record, an intact stream can still
+take an incomplete trailer.
 
 Keyword arguments
 
@@ -1404,8 +1416,9 @@ Keyword arguments
 
 macro_rules! files_doc {
     (files) => { r###"Detect input formats from file contents and select output formats from
-filenames. SYX output keeps SysEx messages, discards timing and other
-traffic and rejects recorded gaps and discontinuities.
+filenames. SYX output keeps MIDI 1 SysEx messages and discards timing and
+other traffic. It rejects UMP SysEx7 and SysEx8 packets, recorded gaps
+and discontinuities.
 Use .mid or .midi for Standard MIDI Files, .clip or .midi2 for clips,
 .syx for SysEx and .middy for archives.
 
@@ -1454,7 +1467,8 @@ Keyword arguments
     descriptor_limit
         Maximum number of retained stream and clock descriptors."###) };
     (write) => { api_text!(r###"Write records to a path. Overwrite replaces it after successful
-completion. A SYX backup needs at least one SysEx message.
+completion. A SYX backup needs at least one MIDI 1 SysEx message and
+rejects UMP SysEx packets.
 
 Choose the format with the filename extension. Use .mid for a Standard
 MIDI File, .clip for a MIDI Clip, .syx for System Exclusive messages or
@@ -1462,7 +1476,8 @@ MIDI File, .clip for a MIDI Clip, .syx for System Exclusive messages or
 
 An existing destination is protected unless you enable overwrite.
 Use Writer to append records one at a time as they arrive."###, r###"Write records to a path. Overwrite replaces it after successful
-completion. A SYX backup needs at least one SysEx message.
+completion. A SYX backup needs at least one MIDI 1 SysEx message and
+rejects UMP SysEx packets.
 
 Choose the format with the filename extension. Use .mid for a Standard
 MIDI File, .clip for a MIDI Clip, .syx for System Exclusive messages or
@@ -3600,10 +3615,16 @@ pending until the caller confirms it or reports failure."### };
     (run) => { api_text!(r###"Forward input in arrival order. Loss, overload or a failed send stops
 all routes. The caller retains the connections and handles cleanup.
 
-Deliveries already queued by Router.feed are sent before reading new input."###, r###"Forward input in arrival order. Loss, overload or a failed send stops
+Before sending anything or reading input, run looks up every configured
+destination, including those with no pending messages. If a name is missing,
+correct the mapping and retry with the same router. Deliveries already
+queued by Router.feed are sent before reading new input."###, r###"Forward input in arrival order. Loss, overload or a failed send stops
 all routes. The caller retains the connections and handles cleanup.
 
-Deliveries already queued by Router.feed are sent before reading new input.
+Before sending anything or reading input, run looks up every configured
+destination, including those with no pending messages. If a name is missing,
+correct the mapping and retry with the same router. Deliveries already
+queued by Router.feed are sent before reading new input.
 
 Pass a Router, its input and a dictionary mapping each route's
 destination name to an output. Use preview_file() to try the same

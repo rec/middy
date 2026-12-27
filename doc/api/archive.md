@@ -33,7 +33,7 @@ with md.archive.Reader('take.middy') as reader:
 
 - `Writer` Write archive records in order, declaring clocks and streams before use.
 - `write` Append one record to the archive.
-- `finish` Write the completion status and failure reason. After rejecting a record, an intact stream can still take an incomplete trailer.
+- `finish` Write the completion status and failure reason. Allow 15 bytes plus the UTF-8 length of the reason. An oversized trailer closes the writer with an error. After rejecting a record, an intact stream can still take an incomplete trailer.
 - `RecordingReport` Capture status, record counts and optional pressure measurements.
 - `RecordingReport.records` Number of records retained in memory or written to the file, including declarations and any port metadata added by the archive writer.
 - `Recorder` Capture to memory or disk. Record and byte limits bound retained memory records or queued file records.
@@ -41,6 +41,9 @@ with md.archive.Reader('take.middy') as reader:
 Use Input.start_recording() to record directly from a port. Use a
 Recorder when your application supplies the records. Call stop() to
 finish the recording and inspect the report before using the result.
+File recording requires a payload limit of at least 15 bytes for the trailer.
+The report keeps the full failure reason. The trailer stores as many complete
+UTF-8 characters as fit in the remaining bytes.
 
 - `Recorder.records` Captured records after stopping a memory recorder, absent otherwise.
 - `record` Offer one item and report whether the recorder accepted it. Declare each stream and clock before its first use, including child streams. File writes run in the background. Check the report from stop for errors.

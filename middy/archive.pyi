@@ -242,8 +242,10 @@ class Writer:
     ) -> None:
         """Append one record to the archive."""
     def finish(self, *, complete: bool = True, reason: str = "") -> None:
-        """Write the completion status and failure reason. After rejecting a
-        record, an intact stream can still take an incomplete trailer.
+        """Write the completion status and failure reason. Allow 15 bytes plus
+        the UTF-8 length of the reason. An oversized trailer closes the writer
+        with an error. After rejecting a record, an intact stream can still
+        take an incomplete trailer.
 
         Keyword arguments
 
@@ -282,6 +284,9 @@ class Recorder:
     Use Input.start_recording() to record directly from a port. Use a
     Recorder when your application supplies the records. Call stop() to
     finish the recording and inspect the report before using the result.
+    File recording requires a payload limit of at least 15 bytes for the trailer.
+    The report keeps the full failure reason. The trailer stores as many complete
+    UTF-8 characters as fit in the remaining bytes.
 
     Keyword arguments
 

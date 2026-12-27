@@ -164,10 +164,11 @@ impl Recorder {
         limits: archive::Limits,
         record_limit: usize,
         byte_limit: usize,
-    ) -> io::Result<archive::Writer<W>> {
+    ) -> io::Result<(archive::Writer<W>, usize)> {
         if record_limit == 0 || byte_limit == 0 {
             return Err(invalid(0, "recording limits must be positive"));
         }
+        let reason_limit = limits.recording_reason_limit()?;
         let mut writer = archive::Writer::new(writer, limits)?;
         for d in descriptors {
             if !matches!(d, Record::Clock(_) | Record::Stream { .. }) {
@@ -178,7 +179,7 @@ impl Recorder {
             }
             writer.write(d)?;
         }
-        Ok(writer)
+        Ok((writer, reason_limit))
     }
 
     #[doc = archive_doc!(Recorder.new)]
@@ -192,7 +193,8 @@ impl Recorder {
         collect_metrics: bool,
     ) -> io::Result<Self> {
         let limits = limits.into();
-        let mut writer = Self::begin(writer, &descriptors, limits, record_limit, byte_limit)?;
+        let (mut writer, reason_limit) =
+            Self::begin(writer, &descriptors, limits, record_limit, byte_limit)?;
         let shared = Arc::new(Shared {
             state: Mutex::new(Admission {
                 pending: VecDeque::new(),
@@ -244,7 +246,13 @@ impl Recorder {
                     let failure = {
                         let mut s = worker.state.lock().unwrap_or_else(|p| p.into_inner());
                         s.finalizing = true;
-                        s.failure.clone()
+                        s.failure.as_deref().map(|reason| {
+                            let mut end = reason.len().min(reason_limit);
+                            while !reason.is_char_boundary(end) {
+                                end -= 1;
+                            }
+                            reason[..end].to_owned()
+                        })
                     };
                     let complete = failure.is_none();
                     writer.finish(complete, failure.as_deref().unwrap_or(""))

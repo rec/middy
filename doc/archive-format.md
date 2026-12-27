@@ -56,6 +56,11 @@ reason is too long for the archive trailer, supply a shorter description
 and keep the full report separately. In Rust,
 finish with `Writer::finish_with_status(false, reason)`.
 
+When recording directly to a file, Middy shortens the reason automatically
+and keeps the full text in the report. The trailer needs 15 bytes before
+the first character, so a smaller payload limit prevents recording from
+starting.
+
 With several inputs, replace the port selection with a unique match.
 
 ```python

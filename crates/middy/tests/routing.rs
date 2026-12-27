@@ -2,6 +2,43 @@ use middy::messages::Message;
 use middy::{archive, events, messages, routing, transport::Encoding, ump};
 
 #[test]
+fn live_routing_requires_all_outputs_before_receiving_or_sending() {
+    use middy::transport::Packet;
+    use std::{collections::BTreeMap, io::ErrorKind, time::Duration};
+
+    let mut source = middy::testing::Input::new("s").unwrap();
+    let clock = events::Clock::new("c".into(), 1, 1_000_000_000, "test".into(), None).unwrap();
+    source
+        .inject(Packet::Bytes(vec![0x90, 61, 100]), clock, None)
+        .unwrap();
+    let mut outputs = BTreeMap::from([("out".into(), middy::testing::Output::new())]);
+    let mut router =
+        routing::Router::new(vec![route("out", "s"), route("missing", "other")], 1, 1024).unwrap();
+    router.feed(&event("s", 60)).unwrap();
+
+    let error = routing::run(&mut router, &mut source, &mut outputs, None, None).unwrap_err();
+
+    assert!(matches!(&error, middy::midi::Error::Io(e) if e.kind() == ErrorKind::InvalidInput));
+    assert!(error.to_string().contains("missing"));
+    let report = router.snapshot();
+    assert!(!report.stopped);
+    assert_eq!(report.pending, 1);
+    assert_eq!(report.uncertain_delivery, None);
+    assert_eq!(outputs["out"].snapshot().attempts, 0);
+
+    outputs.insert("missing".into(), middy::testing::Output::new());
+    let report = routing::run(
+        &mut router,
+        &mut source,
+        &mut outputs,
+        Some(Duration::from_millis(100)),
+        None,
+    )
+    .unwrap();
+    assert_eq!(report.confirmed, 2);
+}
+
+#[test]
 fn live_routing_drains_pending_deliveries_before_receiving() {
     use middy::transport::Packet;
     use std::{collections::BTreeMap, time::Duration};

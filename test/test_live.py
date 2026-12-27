@@ -108,8 +108,24 @@ def test_invalid_recording_limits_leave_previous_take_intact(tmp_path: Path) -> 
     path = tmp_path / "take.middy"
     path.write_bytes(b"previous")
     with pytest.raises(OSError, match="limit"):
-        archive.Recorder(path, clock=clock(), stream="s", payload_limit=1)
+        archive.Recorder(
+            path, clock=clock(), stream="s", payload_limit=14, overwrite=True
+        )
     assert path.read_bytes() == b"previous"
+
+
+def test_file_recording_shortens_only_the_trailer_reason(tmp_path: Path) -> None:
+    path = tmp_path / "take.middy"
+    recorder = archive.Recorder(path, clock=clock(), stream="s", payload_limit=100)
+    reason = "é" * 50
+    recorder.fail(reason)
+    report = recorder.stop()
+    assert not report.complete and report.failure == reason
+    with archive.Reader(path, payload_limit=100) as reader:
+        for _ in range(report.records):
+            next(reader)
+        with pytest.raises(OSError, match="incomplete capture: " + "é" * 42 + "$"):
+            next(reader)
 
 
 def test_unopened_diagnostics_remain_readable_without_native_initialization(

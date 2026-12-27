@@ -774,16 +774,26 @@ impl<W: Write + std::io::Seek> Writer<W> {
                 Some(Output::Syx(writer)),
                 Record::Archive(crate::archive::Record::Event(message)),
             ) => {
-                if let crate::events::Payload::Message(crate::messages::AnyMessage::SysEx(
-                    message,
-                )) = message.as_ref()
-                {
-                    syx::validate(message, self.limit)?;
-                    if let Err(error) = syx::write(writer, message) {
-                        self.output = None;
-                        return Err(error);
+                use crate::events::Payload;
+                use crate::messages::AnyMessage;
+                use crate::ump::PacketValue;
+
+                match message.as_ref() {
+                    Payload::Message(AnyMessage::SysEx(message)) => {
+                        syx::validate(message, self.limit)?;
+                        if let Err(error) = syx::write(writer, message) {
+                            self.output = None;
+                            return Err(error);
+                        }
+                        self.sysex_written = true;
                     }
-                    self.sysex_written = true;
+                    Payload::Ump(PacketValue::SysEx7(_) | PacketValue::SysEx8(_)) => {
+                        return Err(invalid(
+                            0,
+                            "SYX cannot represent UMP SysEx7 or SysEx8 packets. Explicitly convert compatible data to MIDI 1 SysEx messages before writing.",
+                        ));
+                    }
+                    _ => {}
                 }
                 Ok(())
             }

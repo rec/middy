@@ -238,6 +238,34 @@ def test_route_configuration_rejects_ambiguous_identities() -> None:
         )
 
 
+def test_live_routing_requires_all_outputs_before_receiving_or_sending() -> None:
+    source = testing.Input(stream="s")
+    output = testing.Output()
+    source.inject(b"\x90\x3d\x64", clock=events.Clock(identity="c"))
+    unused = routing.Route(
+        name="unused",
+        source="other",
+        destination="missing",
+        encoding=midi.Encoding.Midi1Bytes,
+    )
+    router = routing.Router(routes=[route(), unused], event_limit=1)
+    router.feed(event(messages.NoteOn(60, channel=1, velocity=100)))
+
+    with pytest.raises(KeyError, match="missing"):
+        routing.run(router, source, {"out": output})
+
+    report = router.snapshot()
+    assert not report.stopped
+    assert report.pending == 1
+    assert report.uncertain_delivery is None
+    assert output.snapshot().attempts == 0
+
+    report = routing.run(
+        router, source, {"out": output, "missing": testing.Output()}, duration=0.1
+    )
+    assert report.confirmed == 2
+
+
 def test_live_routing_drains_pending_deliveries_before_receiving() -> None:
     source = testing.Input(stream="s")
     output = testing.Output()
