@@ -3,6 +3,10 @@ filenames. SYX output keeps SysEx messages, discards timing and other
 traffic and rejects recorded gaps and discontinuities.
 Use .mid or .midi for Standard MIDI Files, .clip or .midi2 for clips,
 .syx for SysEx and .middy for archives.
+
+`payload_limit` bounds each variable-length payload in bytes. For a Standard
+MIDI File, this includes the entire header payload, including its six required
+bytes. Fixed-size UMP packets in MIDI Clip files are exempt.
 """
 
 from collections.abc import Iterable, Iterator

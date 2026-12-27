@@ -5,6 +5,8 @@ pending until the caller confirms it or reports failure.
 
 - `run` Forward input in arrival order. Loss, overload or a failed send stops all routes. The caller retains the connections and handles cleanup.
 
+Deliveries already queued by Router.feed are sent before reading new input.
+
 <!-- python -->
 Pass a Router, its input and a dictionary mapping each route's
 destination name to an output. Use preview_file() to try the same

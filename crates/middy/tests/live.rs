@@ -481,11 +481,11 @@ fn recording_reports_descriptor_exhaustion_in_its_incomplete_trailer() {
     let prefix: Vec<_> = reader.by_ref().map_while(Result::ok).collect();
     assert_eq!(prefix.len(), 129);
     assert_eq!(prefix[2], played);
-    let failure = reader.failure.unwrap();
-    assert!(failure.contains("incomplete capture"));
+    let trailer = reader.failure.unwrap();
+    assert!(trailer.contains("incomplete capture"));
     let failure = report.failure.as_deref().unwrap();
     assert!(failure.contains("descriptor count limit (128)"));
-    assert!(failure.contains(failure));
+    assert!(trailer.contains(failure));
 }
 
 #[test]

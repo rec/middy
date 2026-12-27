@@ -111,6 +111,9 @@ impl Receiver for Input<'_, '_> {
             .calls
             .convert(self.object.call_method("receive", (), Some(&kwargs)))?;
         if value.is_none() {
+            // An empty testing.Input polls immediately. Let a Python thread
+            // cancel the workflow even when no receive call blocks.
+            self.calls.py.detach(std::thread::yield_now);
             return Ok(None);
         }
         if let Ok(d) = value.extract::<PyRef<'_, crate::live::StreamDiagnostic>>() {
@@ -440,11 +443,23 @@ pub(crate) fn run_routing(
         &mut receiver,
         |delivery| {
             let object = calls.convert(outputs.get_item(&delivery.destination))?;
-            Output {
+            let closed = calls
+                .convert(
+                    object
+                        .getattr_opt("closed")
+                        .and_then(|v| v.map(|v| v.is_truthy()).transpose()),
+                )?
+                .unwrap_or(false);
+            let result = Output {
                 calls: &calls,
                 object,
             }
-            .send(delivery.event.clone())
+            .send(delivery.event.clone());
+            if closed {
+                result.map_err(|_| midi::Error::Closed)
+            } else {
+                result
+            }
         },
         &mut middy::events::MonotonicClock::default(),
         duration,

@@ -1,10 +1,27 @@
 """Pure routing and archive preview keep provenance and delivery uncertainty."""
 
 from io import BytesIO
+from threading import Timer
 
 import pytest
 
 from middy import archive, events, messages, midi, routing, testing, ump
+
+
+def test_idle_routing_allows_another_thread_to_cancel() -> None:
+    source = testing.Input(stream="s")
+    output = testing.Output()
+    router = routing.Router(routes=[route()])
+    cancel = events.Cancellation()
+    timer = Timer(0.02, cancel.cancel)
+    timer.start()
+    try:
+        report = routing.run(router, source, {"out": output}, duration=1, cancel=cancel)
+    finally:
+        timer.cancel()
+        timer.join()
+    assert report.stopped and report.reason == "cancelled by caller"
+    assert report.received == 0
 
 
 def test_routing_stops_on_known_loss_before_sending() -> None:
@@ -219,6 +236,37 @@ def test_route_configuration_rejects_ambiguous_identities() -> None:
             encoding=midi.Encoding.Midi1Bytes,
             group=1,
         )
+
+
+def test_live_routing_drains_pending_deliveries_before_receiving() -> None:
+    source = testing.Input(stream="s")
+    output = testing.Output()
+    source.inject(b"\x90\x3d\x64", clock=events.Clock(identity="c"))
+    router = routing.Router(routes=[route()], event_limit=1)
+    router.feed(event(messages.NoteOn(60, channel=1, velocity=100)))
+
+    report = routing.run(router, source, {"out": output}, duration=0.1)
+
+    assert not report.stopped
+    assert report.confirmed == 2
+    assert output.drain_packets() == [b"\x9f\x3c\x64", b"\x9f\x3d\x64"]
+
+
+def test_live_routing_stops_without_uncertainty_when_output_is_closed() -> None:
+    source = testing.Input(stream="s")
+    output = testing.Output()
+    output.close()
+    router = routing.Router(routes=[route()])
+    router.feed(event(messages.NoteOn(60, channel=1, velocity=100)))
+
+    with pytest.raises(events.PlaybackError, match="output is closed"):
+        routing.run(router, source, {"out": output})
+
+    report = router.snapshot()
+    assert report.stopped
+    assert report.pending == 1
+    assert report.uncertain_delivery is None
+    assert output.snapshot().attempts == 0
 
 
 def test_live_driver_preserves_uncertain_send_and_leaves_connections_open() -> None:

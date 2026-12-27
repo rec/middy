@@ -49,6 +49,10 @@ type 2. Omit the selection for types 0 and 1.
 filename extension for paths. In Python, `Writer` defaults to the middy
 archive format for a binary stream. Set `format` to choose another format.
 
+`payload_limit` bounds each variable-length payload in bytes. For a Standard
+MIDI File, the entire header payload counts toward this limit, including its
+six required bytes. Fixed-size UMP packets in MIDI Clip files are exempt.
+
 | Extension | Format | Ordinary reader yields |
 | --- | --- | --- |
 | `.mid`, `.midi` | Standard MIDI File | Header followed by track events |

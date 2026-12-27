@@ -38,17 +38,26 @@ pub fn run_with(
     cancel: &events::Cancellation,
 ) -> crate::midi::Result<Report> {
     let start = clock.now_ns();
+    let mut elapsed = || Duration::from_nanos(clock.now_ns().saturating_sub(start));
+    if duration.is_some_and(|d| elapsed() >= d) {
+        return Ok(router.snapshot());
+    }
     let result = (|| -> crate::midi::Result<()> {
         while !router.report.stopped {
-            let elapsed = Duration::from_nanos(clock.now_ns().saturating_sub(start));
-            if duration.is_some_and(|d| elapsed >= d) {
-                break;
+            while let Some(delivery) = router.peek().cloned() {
+                if !routing_ready(router, receiver, cancel)? {
+                    return Ok(());
+                }
+                if let Err(error) = send(&delivery) {
+                    if !matches!(error, crate::midi::Error::Closed) {
+                        router.fail(delivery.id, &error.to_string())?;
+                    }
+                    return Err(error);
+                }
+                router.confirm(delivery.id)?;
             }
-            if cancel.cancelled() {
-                router.stop("cancelled by caller");
-                break;
-            }
-            if !routing_health(router, receiver)? {
+            let elapsed = elapsed();
+            if duration.is_some_and(|d| elapsed >= d) || !routing_ready(router, receiver, cancel)? {
                 break;
             }
             let wait = duration
@@ -64,20 +73,6 @@ pub fn run_with(
                 }
                 return Err(error.into());
             }
-            while let Some(delivery) = router.peek().cloned() {
-                if cancel.cancelled() {
-                    router.stop("cancelled by caller");
-                    break;
-                }
-                if !routing_health(router, receiver)? {
-                    break;
-                }
-                if let Err(error) = send(&delivery) {
-                    router.fail(delivery.id, &error.to_string())?;
-                    return Err(error);
-                }
-                router.confirm(delivery.id)?;
-            }
         }
         Ok(())
     })();
@@ -89,10 +84,15 @@ pub fn run_with(
     }
     Ok(router.snapshot())
 }
-fn routing_health(
+fn routing_ready(
     router: &mut Router,
     receiver: &impl crate::drivers::Receiver,
+    cancel: &events::Cancellation,
 ) -> crate::midi::Result<bool> {
+    if cancel.cancelled() {
+        router.stop("cancelled by caller");
+        return Ok(false);
+    }
     match receiver.check() {
         Ok(()) => Ok(true),
         Err(error) if crate::drivers::input_loss(&error) => {

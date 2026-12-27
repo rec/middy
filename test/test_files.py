@@ -221,6 +221,31 @@ def test_streaming_writers_only_replace_paths_with_overwrite(tmp_path: Path) -> 
         files.Writer(BytesIO(), overwrite=True)
 
 
+@pytest.mark.parametrize("extra", [b"", b"test"])
+def test_smf_payload_limit_includes_fixed_header(tmp_path: Path, extra: bytes) -> None:
+    target = tmp_path / "capture.mid"
+    original = b"previous capture"
+    target.write_bytes(original)
+    header = smf.Header(format=0, tracks=1, division=480, extra=extra)
+    end = smf.Event(track=0, tick=0, record=smf.Meta(kind=47, data=b""))
+    limit = 6 + len(extra)
+
+    with pytest.raises(OSError, match="header size"):
+        smf.Writer(target, header=header, overwrite=True, payload_limit=limit - 1)
+    assert target.read_bytes() == original
+
+    with pytest.raises(OSError, match="header size"):
+        files.write([header, end], target, overwrite=True, payload_limit=limit - 1)
+    assert target.read_bytes() == original
+
+    writer = smf.Writer(target, header=header, overwrite=True, payload_limit=limit)
+    writer.write(end)
+    writer.finish()
+    with smf.Reader(target, payload_limit=limit) as reader:
+        assert reader.header == header
+        assert list(reader) == [end]
+
+
 def test_merged_and_timed_views_report_stable_terminal_status() -> None:
     with files.Reader(BytesIO(SMF)) as reader:
         merged = reader.merged()

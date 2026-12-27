@@ -71,7 +71,7 @@ Leave `best_effort` and `descriptor_limit` at their defaults for memory
 recordings. Nondefault values now raise an error.
 
 `record()` returns an iterable `Recording`. Check its `report`. Iteration
-over an incomplete capture or a damaged archive in recovery mode yields
+over an incomplete capture or a damaged archive yields
 the retained prefix and then reports the error. To salvage data, finish
 the destination archive explicitly as incomplete. See the
 [recording guide](archive-format.md) and [recovery example](../README.ai.md#recording-and-copying).
