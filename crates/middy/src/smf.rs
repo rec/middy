@@ -79,15 +79,13 @@ impl Header {
     /// Validate the header before an output destination is opened.
     #[doc(hidden)]
     pub fn encoded_length(&self, limit: usize) -> io::Result<u32> {
-        if limit == 0 || self.extra.len() > limit {
+        let length = 6usize
+            .checked_add(self.extra.len())
+            .ok_or_else(|| invalid(0, "header too large"))?;
+        if length > limit {
             return Err(invalid(0, "invalid payload limit/header size"));
         }
-        self.extra
-            .len()
-            .try_into()
-            .ok()
-            .and_then(|length| 6u32.checked_add(length))
-            .ok_or_else(|| invalid(0, "header too large"))
+        u32::try_from(length).map_err(|_| invalid(0, "header too large"))
     }
 }
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]

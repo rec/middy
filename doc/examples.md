@@ -886,8 +886,9 @@ Memory capture retains diagnostics and continues after them, marking the final
 report incomplete. `Input.record(duration)` uses the same attached memory
 recorder with 65,536 records and 8 MiB. It closes the input and returns a
 `Recording` with a report and the accepted prefix. Iterating an incomplete
-recording raises after the retained records. A terminal discontinuity can add
-one record beyond the limit.
+recording raises after the retained records. A terminal discontinuity is
+retained only if it fits within the recording limits. Check `report.failure`
+even when the last record looks ordinary.
 
 If `stop_recording()` times out, it stops admitting records but retains the recorder.
 Call `stop_recording()` again to obtain the final report, even after closing the input.

@@ -219,6 +219,54 @@ fn sysex_backup_overwrite_keeps_the_old_dump_until_success() {
     std::fs::remove_file(path).unwrap();
 }
 
+#[test]
+fn smf_payload_limit_includes_fixed_header() {
+    let path = output_path("mid");
+    let original = b"previous capture";
+    let end = smf::Event {
+        track: 0,
+        tick: 0,
+        record: smf::Record::Meta {
+            kind: 47,
+            data: vec![],
+        },
+    };
+    for extra in [vec![], vec![1, 2]] {
+        let limit = 6 + extra.len();
+        let header = smf::Header::new(0, 1, 480, extra).unwrap();
+        let mut output = Cursor::new(Vec::new());
+        let Err(error) = smf::Writer::new(&mut output, header.clone(), limit - 1) else {
+            panic!("accepted an SMF header exceeding the payload limit");
+        };
+        assert!(error.to_string().contains("header size"));
+        assert!(output.into_inner().is_empty());
+
+        std::fs::write(&path, original).unwrap();
+        let records = [
+            files::Record::Header(header.clone()),
+            files::Record::Event(end.clone()),
+        ];
+        let mut options = files::WriteOptions {
+            overwrite: true,
+            payload_limit: limit - 1,
+            ..Default::default()
+        };
+        let error = files::write(records.clone(), &path, options).unwrap_err();
+        assert!(error.to_string().contains("header size"));
+        assert_eq!(std::fs::read(&path).unwrap(), original);
+
+        options.payload_limit = limit;
+        files::write(records, &path, options).unwrap();
+        let reader = smf::Reader::new(std::fs::File::open(&path).unwrap(), limit).unwrap();
+        assert_eq!(reader.header, header);
+        assert_eq!(
+            reader.collect::<io::Result<Vec<_>>>().unwrap(),
+            [end.clone()]
+        );
+    }
+    std::fs::remove_file(path).unwrap();
+}
+
 fn output_path(extension: &str) -> std::path::PathBuf {
     std::env::temp_dir().join(format!(
         "middy-write-{}-{}.{extension}",

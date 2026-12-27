@@ -150,8 +150,8 @@ def test_python_examples(
     exec(compile(example, str(source), "exec"), {})
 
 
-def test_rust_reference_examples_are_standalone_without_rustdoc() -> None:
-    for path in generate_docs.API.glob("*.md"):
+def test_rust_examples_are_standalone_without_rustdoc() -> None:
+    for path in (ROOT / "doc").rglob("*.md"):
         for language, code in re.findall(
             r"^```(rust[^\n]*|no_run)\n(.*?)^```",
             path.read_text(encoding="utf-8"),

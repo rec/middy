@@ -2,6 +2,60 @@ use middy::messages::Message;
 use middy::{archive, events, messages, routing, transport::Encoding, ump};
 
 #[test]
+fn live_routing_drains_pending_deliveries_before_receiving() {
+    use middy::transport::Packet;
+    use std::{collections::BTreeMap, time::Duration};
+
+    let mut source = middy::testing::Input::new("s").unwrap();
+    let clock = events::Clock::new("c".into(), 1, 1_000_000_000, "test".into(), None).unwrap();
+    source
+        .inject(Packet::Bytes(vec![0x90, 61, 100]), clock, None)
+        .unwrap();
+    let mut outputs = BTreeMap::from([("out".into(), middy::testing::Output::new())]);
+    let mut router = routing::Router::new(vec![route("out", "s")], 1, 1024).unwrap();
+    router.feed(&event("s", 60)).unwrap();
+
+    let report = routing::run(
+        &mut router,
+        &mut source,
+        &mut outputs,
+        Some(Duration::from_millis(100)),
+        None,
+    )
+    .unwrap();
+    assert!(!report.stopped);
+    assert_eq!(report.confirmed, 2);
+    let output = outputs.get_mut("out").unwrap();
+    assert_eq!(
+        output.take_packet(),
+        Some(Packet::Bytes(vec![0x90, 60, 100]))
+    );
+    assert_eq!(
+        output.take_packet(),
+        Some(Packet::Bytes(vec![0x90, 61, 100]))
+    );
+}
+
+#[test]
+fn live_routing_stops_without_uncertainty_when_output_is_closed() {
+    let mut source = middy::testing::Input::new("s").unwrap();
+    let mut output = middy::testing::Output::new();
+    output.close().unwrap();
+    let mut outputs = std::collections::BTreeMap::from([("out".into(), output)]);
+    let mut router = routing::Router::new(vec![route("out", "s")], 8, 1024).unwrap();
+    router.feed(&event("s", 60)).unwrap();
+
+    let result = routing::run(&mut router, &mut source, &mut outputs, None, None);
+
+    assert!(matches!(result, Err(middy::midi::Error::Closed)));
+    let report = router.snapshot();
+    assert!(report.stopped);
+    assert_eq!(report.pending, 1);
+    assert_eq!(report.uncertain_delivery, None);
+    assert_eq!(outputs["out"].snapshot().attempts, 0);
+}
+
+#[test]
 fn routing_stops_on_known_loss_before_sending() {
     let mut source = middy::testing::Input::new("s").unwrap();
     source.lose(1).unwrap();

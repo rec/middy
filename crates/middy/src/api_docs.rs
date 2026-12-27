@@ -1407,7 +1407,11 @@ macro_rules! files_doc {
 filenames. SYX output keeps SysEx messages, discards timing and other
 traffic and rejects recorded gaps and discontinuities.
 Use .mid or .midi for Standard MIDI Files, .clip or .midi2 for clips,
-.syx for SysEx and .middy for archives."### };
+.syx for SysEx and .middy for archives.
+
+`payload_limit` bounds each variable-length payload in bytes. For a Standard
+MIDI File, this includes the entire header payload, including its six required
+bytes. Fixed-size UMP packets in MIDI Clip files are exempt."### };
     (Reader) => { api_text!(r###"Choose ordinary, merged or timed iteration before reading.
 
 In Rust, calling `merged` or `timed` consumes the reader and returns the
@@ -3594,8 +3598,12 @@ macro_rules! routing_doc {
     (routing) => { r###"Match incoming messages to named destinations. A queued delivery stays
 pending until the caller confirms it or reports failure."### };
     (run) => { api_text!(r###"Forward input in arrival order. Loss, overload or a failed send stops
-all routes. The caller retains the connections and handles cleanup."###, r###"Forward input in arrival order. Loss, overload or a failed send stops
 all routes. The caller retains the connections and handles cleanup.
+
+Deliveries already queued by Router.feed are sent before reading new input."###, r###"Forward input in arrival order. Loss, overload or a failed send stops
+all routes. The caller retains the connections and handles cleanup.
+
+Deliveries already queued by Router.feed are sent before reading new input.
 
 Pass a Router, its input and a dictionary mapping each route's
 destination name to an output. Use preview_file() to try the same
