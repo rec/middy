@@ -2,11 +2,12 @@
 Choose a backend and wire encoding before opening a connection.
 """
 
+from abc import abstractmethod
 from collections.abc import Callable, Generator, Iterable, Iterator
 from os import PathLike
 from pathlib import Path
 from types import TracebackType
-from typing import ClassVar, Literal, overload
+from typing import ClassVar, Literal, Self, overload
 
 from . import archive, events, messages, metrics
 from ._resource import ResourceModel
@@ -609,28 +610,29 @@ class Input[T = events.InputItem](ResourceModel):
     def close(self) -> None:
         """Close the connection and release its transport resources."""
 
-class Output(ResourceModel, frozen=False):
-    """Open the first output by default. A substring or glob follows every match.
-    An empty list selects none. Sending fails while no endpoint matches.
-    Empty strings are invalid. Use connect for one endpoint from ports.
+class PlaybackOutput(ResourceModel, frozen=False):
+    """Play MIDI through either a live Output or a testing.Output. Use
+    PlaybackOutput when the caller chooses the destination and owns its
+    lifetime. Only the live output selects ports. Only the test output
+    lets you inspect captured packets.
 
-    An explicit output channel overrides MIDI 1 message channels. Otherwise
-    assigned channels survive and unassigned channels use channel 1. Raw
-    packets and native UMP values keep their addresses. Call close explicitly
-    to detect cleanup errors.
+    PlaybackOutput is an abstract base class. Construct Output or
+    testing.Output and pass it to your playback function.
 
-    Play middle C for one beat, then close the connection.
+    >>> import middy as md
 
-        >>> import middy as md
-        >>> with md.Output(bpm=120) as output:
-        ...     report = output.send(md.NoteOnOff('1 beat', 'C4'))
+    >>> def play_c(output: md.PlaybackOutput) -> None:
+    ...     output.send(md.NoteOnOff(0.5, 'C4'))
 
-    Set port to a name or pattern to choose a destination. To select an
-    exact endpoint from a scan, call ports() and connect() on the same
-    output before sending.
+    >>> with md.testing.Output() as output:
+    ...     play_c(output)
+    ...     assert len(output.drain_packets()) == 2
 
     Keyword arguments
 
+        encoding
+            Wire representation. Defaults to Encoding.Midi1Bytes. Use
+            Encoding.Ump for Universal MIDI Packets.
         channel
             MIDI channel from 1 to 16 when assigned.
         bpm
@@ -639,23 +641,6 @@ class Output(ResourceModel, frozen=False):
             Maximum number of items allowed in a bounded playback sequence.
         sequence_byte_limit
             Byte budget for a playback sequence.
-        port
-            Port selection patterns supplied when the connection was
-            configured.
-        encoding
-            Wire representation. Defaults to Encoding.Midi1Bytes. Use
-            Encoding.Ump for Universal MIDI Packets.
-        backend
-            MIDI implementation used to communicate with the operating
-            system.
-        subprocess
-            Whether a separate worker process owns the native transport.
-        subprocess_worker
-            Implementation selected for the worker process.
-        subprocess_executable
-            Explicit worker executable, if configured.
-        timeout
-            Worker operation timeout in seconds.
     """
     @property
     def channel(self) -> int | None:
@@ -673,43 +658,21 @@ class Output(ResourceModel, frozen=False):
     def sequence_byte_limit(self) -> int:
         """Byte budget for a playback sequence."""
     @property
-    def port(self) -> str | tuple[str, ...] | None:
-        """Port selection patterns supplied when the connection was configured."""
-    @property
     def encoding(self) -> Encoding:
         """Wire representation. Defaults to Encoding.Midi1Bytes. Use Encoding.Ump
         for Universal MIDI Packets.
         """
-    @property
-    def backend(self) -> Backend | None:
-        """MIDI implementation used to communicate with the operating system."""
-    @property
-    def subprocess(self) -> bool:
-        """Whether a separate worker process owns the native transport."""
-    @property
-    def subprocess_worker(self) -> Literal["python", "rust"]:
-        """Implementation selected for the worker process."""
-    @property
-    def subprocess_executable(self) -> str | None:
-        """Explicit worker executable, if configured."""
-    @property
-    def timeout(self) -> float:
-        """Worker operation timeout in seconds."""
     def __init__(
         self,
         *,
+        encoding: Encoding = Encoding.Midi1Bytes,
         channel: int | None = None,
         bpm: int | float | str | None = None,
         sequence_limit: int = 65_536,
         sequence_byte_limit: int = 67_108_864,
-        port: str | Iterable[str] | None = None,
-        encoding: Encoding = Encoding.Midi1Bytes,
-        backend: Backend | None = None,
-        subprocess: bool = False,
-        subprocess_worker: Literal["python", "rust"] = "python",
-        subprocess_executable: str | PathLike[str] | None = None,
-        timeout: float | str = 5.0,
     ) -> None: ...
+    @abstractmethod
+    def _connection_locked(self) -> object: ...
     def send(
         self,
         *values: messages.NoteOnOff
@@ -823,6 +786,105 @@ class Output(ResourceModel, frozen=False):
             group
                 UMP group from 1 to 16. The default is group 1.
         """
+    def __enter__(self) -> Self: ...
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_value: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None: ...
+    @property
+    def closed(self) -> bool:
+        """Whether the resource has been closed."""
+    def close(self) -> None:
+        """Release held notes, center pitch bend and reset pressure and CC 1, 64,
+        66 and 67 to zero where confirmed sends changed them. Track each UMP
+        group separately. Leave other controls and programs alone. Close the
+        transport even if cleanup fails.
+        """
+
+class Output(PlaybackOutput):
+    """Open the first output by default. A substring or glob follows every match.
+    An empty list selects none. Sending fails while no endpoint matches.
+    Empty strings are invalid. Use connect for one endpoint from ports.
+
+    An explicit output channel overrides MIDI 1 message channels. Otherwise
+    assigned channels survive and unassigned channels use channel 1. Raw
+    packets and native UMP values keep their addresses. Call close explicitly
+    to detect cleanup errors.
+
+    Play middle C for one beat, then close the connection.
+
+        >>> import middy as md
+        >>> with md.Output(bpm=120) as output:
+        ...     report = output.send(md.NoteOnOff('1 beat', 'C4'))
+
+    Set port to a name or pattern to choose a destination. To select an
+    exact endpoint from a scan, call ports() and connect() on the same
+    output before sending.
+
+    Keyword arguments
+
+        channel
+            MIDI channel from 1 to 16 when assigned.
+        bpm
+            Tempo in beats per minute for durations expressed in beats.
+        sequence_limit
+            Maximum number of items allowed in a bounded playback sequence.
+        sequence_byte_limit
+            Byte budget for a playback sequence.
+        port
+            Port selection patterns supplied when the connection was
+            configured.
+        encoding
+            Wire representation. Defaults to Encoding.Midi1Bytes. Use
+            Encoding.Ump for Universal MIDI Packets.
+        backend
+            MIDI implementation used to communicate with the operating
+            system.
+        subprocess
+            Whether a separate worker process owns the native transport.
+        subprocess_worker
+            Implementation selected for the worker process.
+        subprocess_executable
+            Explicit worker executable, if configured.
+        timeout
+            Worker operation timeout in seconds.
+    """
+    @property
+    def port(self) -> str | tuple[str, ...] | None:
+        """Port selection patterns supplied when the connection was configured."""
+    @property
+    def backend(self) -> Backend | None:
+        """MIDI implementation used to communicate with the operating system."""
+    @property
+    def subprocess(self) -> bool:
+        """Whether a separate worker process owns the native transport."""
+    @property
+    def subprocess_worker(self) -> Literal["python", "rust"]:
+        """Implementation selected for the worker process."""
+    @property
+    def subprocess_executable(self) -> str | None:
+        """Explicit worker executable, if configured."""
+    @property
+    def timeout(self) -> float:
+        """Worker operation timeout in seconds."""
+    def __init__(
+        self,
+        *,
+        channel: int | None = None,
+        bpm: int | float | str | None = None,
+        sequence_limit: int = 65_536,
+        sequence_byte_limit: int = 67_108_864,
+        port: str | Iterable[str] | None = None,
+        encoding: Encoding = Encoding.Midi1Bytes,
+        backend: Backend | None = None,
+        subprocess: bool = False,
+        subprocess_worker: Literal["python", "rust"] = "python",
+        subprocess_executable: str | PathLike[str] | None = None,
+        timeout: float | str = 5.0,
+    ) -> None: ...
+    def _connection_locked(self) -> object: ...
     def ports(self) -> list[Port]:
         """Scan for available ports. A new scan invalidates this client's older
         snapshots.
@@ -847,16 +909,6 @@ class Output(ResourceModel, frozen=False):
         """
     def create_virtual(self, name: str) -> Output:
         """Create a named virtual endpoint on a backend that supports it."""
-    def __enter__(self) -> Output: ...
-    def __exit__(
-        self,
-        exc_type: type[BaseException] | None,
-        exc_value: BaseException | None,
-        traceback: TracebackType | None,
-    ) -> None: ...
-    @property
-    def closed(self) -> bool:
-        """Whether the resource has been closed."""
     def close(self) -> None:
         """Release held notes, center pitch bend and reset pressure and CC 1, 64,
         66 and 67 to zero where confirmed sends changed them. Track each UMP

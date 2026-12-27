@@ -98,7 +98,7 @@ def convert(source: Tuning, note: int | str | Note) -> tuning.NoteTuning:
 def query(
     query: tuning.Query,
     receiver: midi.Input | testing.Input,
-    output: midi.Output | testing.Output,
+    output: midi.PlaybackOutput,
     *,
     cancel: events.Cancellation | None = None,
 ) -> tuning.QueryReport:

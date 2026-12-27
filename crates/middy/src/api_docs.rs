@@ -2619,7 +2619,55 @@ Keyword arguments
         Explicit worker executable, if configured.
     timeout
         Worker operation timeout in seconds."###) };
-    (Output.send) => { api_text!(r###"Send MIDI messages or sequences in order. Wait for playback to finish
+    (PlaybackOutput) => { api_text!(r###"Play MIDI through either a live Output or a testing.Output. Use
+PlaybackOutput when the caller chooses the destination and owns its
+lifetime. Only the live output selects ports. Only the test output
+lets you inspect captured packets.
+
+```rust
+use middy::{NoteOnOff, PlaybackOutput, testing};
+use std::time::Duration;
+
+fn play_c(output: &mut impl PlaybackOutput) -> Result<(), Box<dyn std::error::Error>> {
+    output.send(NoteOnOff::new(Duration::from_millis(500), 60)?)?;
+    Ok(())
+}
+
+let mut output = testing::Output::new();
+play_c(&mut output)?;
+assert_eq!(output.drain_packets().len(), 2);
+# Ok::<(), Box<dyn std::error::Error>>(())
+```"###, r###"Play MIDI through either a live Output or a testing.Output. Use
+PlaybackOutput when the caller chooses the destination and owns its
+lifetime. Only the live output selects ports. Only the test output
+lets you inspect captured packets.
+
+PlaybackOutput is an abstract base class. Construct Output or
+testing.Output and pass it to your playback function.
+
+>>> import middy as md
+
+>>> def play_c(output: md.PlaybackOutput) -> None:
+...     output.send(md.NoteOnOff(0.5, 'C4'))
+
+>>> with md.testing.Output() as output:
+...     play_c(output)
+...     assert len(output.drain_packets()) == 2
+
+Keyword arguments
+
+    encoding
+        Wire representation. Defaults to Encoding.Midi1Bytes. Use
+        Encoding.Ump for Universal MIDI Packets.
+    channel
+        MIDI channel from 1 to 16 when assigned.
+    bpm
+        Tempo in beats per minute for durations expressed in beats.
+    sequence_limit
+        Maximum number of items allowed in a bounded playback sequence.
+    sequence_byte_limit
+        Byte budget for a playback sequence."###) };
+    (PlaybackOutput.send) => { api_text!(r###"Send MIDI messages or sequences in order. Wait for playback to finish
 before returning.
 
 Beat durations use the tempo in effect when playback begins.
@@ -3093,7 +3141,7 @@ Keyword arguments
     timeout
         Maximum wait for the writer to finish, in seconds or as a time
         expression."###) };
-    (Output.silence) => { api_text!(r###"Send All Sound Off on all 16 channels in UMP group 1 by default.
+    (PlaybackOutput.silence) => { api_text!(r###"Send All Sound Off on all 16 channels in UMP group 1 by default.
 
 Use silence_with to select channels or a different group."###, r###"Send All Sound Off on all 16 channels in UMP group 1 by default.
 

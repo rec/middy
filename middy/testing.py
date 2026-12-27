@@ -13,8 +13,7 @@ from typing import TYPE_CHECKING
 
 from pydantic import PrivateAttr
 
-from . import _core, _help, events, messages, midi, ump
-from ._clients import _OutputState, _PlaybackOutput
+from . import _clients, _core, _help, events, messages, midi, ump
 
 _core.populate_testing(sys.modules[__name__])
 
@@ -26,7 +25,7 @@ else:
 
 
 @_help.public_class
-class Output(_PlaybackOutput, frozen=True):
+class Output(_clients.PlaybackOutput, frozen=True):
     """Run normal playback with manual time and an in-memory packet sink.
 
     >>> import middy as md
@@ -84,10 +83,14 @@ class Output(_PlaybackOutput, frozen=True):
         )
         self._sink = sink
         self._playback_clock = ManualClock() if clock is None else clock
-        connection = _OutputState._create(self)
+        connection = _clients._OutputState._create(self)
         connection._native = sink
         connection._closed = False
         self._connection = connection
+
+    def _connection_locked(self) -> _clients._OutputState:
+        assert self._connection is not None
+        return self._connection
 
     @property
     def clock(self) -> ManualClock:

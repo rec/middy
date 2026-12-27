@@ -12,7 +12,6 @@ from types import TracebackType
 from typing import Self
 
 from . import _native, events, messages, midi
-from ._clients import _PlaybackOutput
 
 class ManualClock:
     """A clock that advances without sleeping and records successful waits.
@@ -160,7 +159,7 @@ class InputReport:
     def failure(self) -> str | None:
         """Failure that interrupted processing, if any."""
 
-class Output(_PlaybackOutput):
+class Output(midi.PlaybackOutput):
     """Run normal playback with manual time and an in-memory packet sink.
 
     >>> import middy as md
@@ -189,12 +188,7 @@ class Output(_PlaybackOutput):
         sequence_byte_limit
             Maximum encoded size of an untimed playback batch in bytes.
     """
-    @property
-    def bpm(self) -> int | float | None:
-        """Tempo in beats per minute for durations expressed in beats."""
-    @bpm.setter
-    def bpm(self, value: int | float | str | None) -> None:
-        """Tempo in beats per minute for durations expressed in beats."""
+    def _connection_locked(self) -> object: ...
     def __init__(
         self,
         *,
@@ -233,15 +227,6 @@ class Output(_PlaybackOutput):
         close.
         """
         ...
-    def close(self) -> None:
-        """Release held notes, center pitch bend and reset pressure and CC 1, 64,
-        66 and 67 to zero where confirmed sends changed them. Track each UMP
-        group separately. Leave other controls and programs alone. Close the
-        transport even if cleanup fails.
-        """
-    @property
-    def closed(self) -> bool:
-        """Whether the resource has been closed."""
     def snapshot(self) -> OutputReport:
         """Return the current observations without clearing them."""
     def __enter__(self) -> Self: ...

@@ -251,11 +251,10 @@ def update_python(path: Path, module: str, docs: dict[str, str]) -> str:
             document(cls, cls.name)
         if not isinstance(cls, ast.ClassDef):
             continue
-        owner = "Output" if cls.name == "_PlaybackOutput" else cls.name
+        owner = cls.name
         if owner.startswith("_"):
             continue
-        if owner == cls.name:
-            document(cls, owner)
+        document(cls, owner)
         for method in cls.body:
             if not isinstance(method, ast.FunctionDef):
                 continue
@@ -265,7 +264,12 @@ def update_python(path: Path, module: str, docs: dict[str, str]) -> str:
             if name == "new" and (module != "notes" or f"{owner}.new" not in docs):
                 continue
             if not name.startswith("_") and name != "model_post_init":
-                document(method, f"{owner}.{name}")
+                key = (
+                    "Output.close"
+                    if (owner, name) == ("PlaybackOutput", "close")
+                    else f"{owner}.{name}"
+                )
+                document(method, key)
     for start, end, text in sorted(edits, reverse=True):
         lines[start:end] = [text]
     updated = "".join(lines)

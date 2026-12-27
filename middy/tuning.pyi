@@ -694,7 +694,7 @@ def note_changes(
 def query(
     query: Query,
     receiver: midi.Input | testing.Input,
-    output: midi.Output | testing.Output,
+    output: midi.PlaybackOutput,
     *,
     cancel: events.Cancellation | None = None,
 ) -> QueryReport:

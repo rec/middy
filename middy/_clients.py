@@ -6,6 +6,7 @@ import inspect
 import math
 import sys
 from _thread import LockType
+from abc import abstractmethod
 from collections.abc import Callable, Generator, Iterable, Iterator
 from fractions import Fraction
 from functools import partial
@@ -770,7 +771,39 @@ class Input[T = events.InputItem](_Client, frozen=True):
 
 
 @_help.public_class
-class _PlaybackOutput(ResourceModel, frozen=True):
+class PlaybackOutput(ResourceModel, frozen=True):
+    """Play MIDI through either a live Output or a testing.Output. Use
+    PlaybackOutput when the caller chooses the destination and owns its
+    lifetime. Only the live output selects ports. Only the test output
+    lets you inspect captured packets.
+
+    PlaybackOutput is an abstract base class. Construct Output or
+    testing.Output and pass it to your playback function.
+
+    >>> import middy as md
+
+    >>> def play_c(output: md.PlaybackOutput) -> None:
+    ...     output.send(md.NoteOnOff(0.5, 'C4'))
+
+    >>> with md.testing.Output() as output:
+    ...     play_c(output)
+    ...     assert len(output.drain_packets()) == 2
+
+    Keyword arguments
+
+        encoding
+            Wire representation. Defaults to Encoding.Midi1Bytes. Use
+            Encoding.Ump for Universal MIDI Packets.
+        channel
+            MIDI channel from 1 to 16 when assigned.
+        bpm
+            Tempo in beats per minute for durations expressed in beats.
+        sequence_limit
+            Maximum number of items allowed in a bounded playback sequence.
+        sequence_byte_limit
+            Byte budget for a playback sequence.
+    """
+
     encoding: midi.Encoding = Field(default_factory=lambda: midi.Encoding.Midi1Bytes)
     channel: _Channel | None = None
     bpm: int | float | None = Field(default=None, gt=0)
@@ -993,18 +1026,15 @@ class _PlaybackOutput(ResourceModel, frozen=True):
                 if self._closed:
                     raise midi.StateError("output is closed")
                 if packets:
-                    self._open_locked()
-                    assert self._connection is not None
+                    connection = self._open_locked()
                     for packet in packets:
-                        self._connection._send(packet)
+                        connection._send(packet)
         finally:
             self._send_lock.release()
 
     def _send(self, value: object) -> None:
         with self._initialization:
-            self._open_locked()
-            assert self._connection is not None
-            self._connection._send(value)
+            self._open_locked()._send(value)
 
     def _finish_mpe(self) -> None:
         with self._initialization:
@@ -1017,9 +1047,13 @@ class _PlaybackOutput(ResourceModel, frozen=True):
             self._open_locked()
         return self
 
-    def _open_locked(self) -> None:
+    def _open_locked(self) -> _OutputState:
         if self._closed:
             raise midi.StateError("output is closed")
+        return self._connection_locked()
+
+    @abstractmethod
+    def _connection_locked(self) -> _OutputState: ...
 
     def _worker_failure(self) -> Exception | None:
         if self._connection is not None:
@@ -1070,7 +1104,7 @@ class _PlaybackOutput(ResourceModel, frozen=True):
 
 
 @_help.public_class
-class Output(_Client, _PlaybackOutput, frozen=True):
+class Output(_Client, PlaybackOutput, frozen=True):
     """Open the first output by default. A substring or glob follows every match.
     An empty list selects none. Sending fails while no endpoint matches.
     Empty strings are invalid. Use connect for one endpoint from ports.
@@ -1179,10 +1213,11 @@ class Output(_Client, _PlaybackOutput, frozen=True):
         """
         return self.__enter__()
 
-    def _open_locked(self) -> None:
-        super()._open_locked()
+    def _connection_locked(self) -> _OutputState:
         if self._connection is None:
             self._connect_locked(None)
+        assert self._connection is not None
+        return self._connection
 
     def _connect_locked(self, port: midi.Port | None) -> None:
         client = self._client_locked()
@@ -1308,7 +1343,7 @@ class _OutputState:
         raise TypeError("MIDI connection handles cannot be constructed directly")
 
     @classmethod
-    def _create(cls, client: _PlaybackOutput) -> _OutputState:
+    def _create(cls, client: PlaybackOutput) -> _OutputState:
         connection = object.__new__(cls)
         connection._failure = None
         connection._state = _native.OutputState()

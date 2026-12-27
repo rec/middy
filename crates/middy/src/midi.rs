@@ -4,8 +4,8 @@ pub use crate::input::{
 #[doc(hidden)]
 pub use crate::output::{silence_packets, OutputGroup, OutputState};
 pub use crate::output::{
-    Output, OutputSource, OutputValue, PlaybackOptions, DEFAULT_SEQUENCE_BYTE_LIMIT,
-    DEFAULT_SEQUENCE_LIMIT,
+    Output, OutputSource, OutputValue, PlaybackOptions, PlaybackOutput,
+    DEFAULT_SEQUENCE_BYTE_LIMIT, DEFAULT_SEQUENCE_LIMIT,
 };
 pub use crate::transport::scanner::{scan_status, set_scan_interval, ScanStatus};
 #[doc(hidden)]

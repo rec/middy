@@ -11,7 +11,7 @@ from . import events, messages, midi, testing
 def run(
     router: Router,
     receiver: midi.Input | testing.Input,
-    outputs: Mapping[str, midi.Output | testing.Output],
+    outputs: Mapping[str, midi.PlaybackOutput],
     *,
     duration: float | str | None = None,
     cancel: events.Cancellation | None = None,

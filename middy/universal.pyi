@@ -25,7 +25,7 @@ class IdentityReport:
 
 def identify(
     receiver: midi.Input | testing.Input,
-    output: midi.Output | testing.Output,
+    output: midi.PlaybackOutput,
     *,
     device_id: int = 127,
     timeout: float | str = 1.0,
