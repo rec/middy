@@ -46,7 +46,9 @@ def to_midi1(message: Message, *, allow_loss: bool = False) -> Translation:
     """
 
 def to_midi2(message: Message, *, group: int) -> Translation:
-    """Translate to MIDI 2 in the specified UMP group.
+    """Translate to MIDI 2 in the specified UMP group. A ProgramChange with
+    both bank bytes selects that bank. Without them, the receiver keeps
+    its current bank.
 
     >>> import middy as md
 

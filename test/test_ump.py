@@ -440,3 +440,18 @@ def test_translation_reports_precision_and_never_guesses_compound_context() -> N
     )
     with pytest.raises(TypeError):
         translation.to_midi1(fine, allow_loss=1)  # ty: ignore[invalid-argument-type]
+
+
+def test_translating_banked_program_changes_preserves_the_explicit_selection() -> None:
+    original = messages.ProgramChange(128, channel=16, bank_msb=0, bank_lsb=3)
+    translated = translation.to_midi2(original, group=1)
+    assert translated.status == translation.TranslationStatus.Exact
+    assert translated.messages == [
+        messages.ProgramChange(
+            128, channel=16, version=2, group=1, bank_msb=0, bank_lsb=3
+        )
+    ]
+    assert (
+        translated.reason
+        == "translation preserves the explicit bank and program selection"
+    )

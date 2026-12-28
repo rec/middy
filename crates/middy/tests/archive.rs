@@ -81,6 +81,44 @@ fn memory_recorder_rejects_undeclared_streams_and_clocks_and_keeps_a_writable_pr
 }
 
 #[test]
+fn memory_recording_payload_limit_can_be_smaller_than_a_file_trailer() {
+    let stream = Record::Stream {
+        id: "s".into(),
+        label: String::new(),
+        clock_identity: None,
+    };
+    let recorder =
+        archive::Recorder::memory_with_limits(vec![stream.clone()], 12, 1, 12, false).unwrap();
+    assert!(recorder.stop(std::time::Duration::ZERO).unwrap().complete);
+    assert_eq!(recorder.records().unwrap(), [stream]);
+}
+
+#[test]
+fn archive_writer_checks_minimum_and_closes_after_oversized_trailer() {
+    let mut bytes = vec![];
+    let Err(error) = archive::Writer::new(&mut bytes, 14) else {
+        panic!("accepted a limit smaller than the fixed trailer");
+    };
+    assert!(error.to_string().contains("15-byte trailer"));
+    assert!(bytes.is_empty());
+
+    let mut writer = archive::Writer::new(&mut bytes, 16).unwrap();
+    let error = writer.finish(false, "é").unwrap_err();
+    assert!(error.to_string().contains("trailer exceeds"));
+    let error = writer.finish(true, "").unwrap_err();
+    assert!(error.to_string().contains("writer closed or failed"));
+    assert_eq!(bytes, archive::MAGIC);
+
+    let mut bytes = vec![];
+    archive::Writer::new(&mut bytes, 15)
+        .unwrap()
+        .finish(true, "")
+        .unwrap();
+    let mut reader = archive::Reader::new(bytes.as_slice(), 15, false).unwrap();
+    assert!(reader.next().is_none() && reader.complete);
+}
+
+#[test]
 fn recorder_report_preserves_finalization_failure_after_an_earlier_failure() {
     struct RejectFlush;
     impl io::Write for RejectFlush {
@@ -152,7 +190,10 @@ fn saved() -> Vec<u8> {
     {
         let mut w = archive::Writer::new(&mut bytes, 1024).unwrap();
         for r in records() {
-            assert!(archive::payload_size(&r).unwrap() >= archive::encode(&r).unwrap().len());
+            assert_eq!(
+                archive::payload_size(&r).unwrap(),
+                archive::encode(&r).unwrap().len()
+            );
             w.write(&r).unwrap();
         }
         w.finish(true, "").unwrap();
@@ -184,7 +225,7 @@ fn fourteen_bit_controller_retains_the_existing_command_encoding_and_budget() {
     ));
     let bytes = archive::encode(&message).unwrap();
     assert_eq!(bytes, archive::encode(&command).unwrap());
-    assert!(archive::payload_size(&message).unwrap() >= bytes.len());
+    assert_eq!(archive::payload_size(&message).unwrap(), bytes.len());
 }
 #[test]
 fn decoded_messages_share_declared_source_and_clock_descriptions() {
@@ -426,10 +467,20 @@ fn parameter_steps_keep_the_existing_archive_ids_and_fields() {
         expected.extend(id.to_be_bytes());
         expected.extend(2i64.to_be_bytes());
         expected.extend(7i64.to_be_bytes());
-        assert_eq!(
-            archive::encode(&Record::Event(Box::new(event))).unwrap(),
-            expected
-        );
+        let record = Record::Event(Box::new(event));
+        assert_eq!(archive::encode(&record).unwrap(), expected);
+        assert_eq!(archive::payload_size(&record).unwrap(), expected.len());
+
+        let mut writer = archive::Writer::new(io::sink(), expected.len()).unwrap();
+        writer
+            .write(&Record::Stream {
+                id: "s".into(),
+                label: String::new(),
+                clock_identity: None,
+            })
+            .unwrap();
+        writer.write(&record).unwrap();
+        writer.finish(true, "").unwrap();
     }
 }
 #[test]

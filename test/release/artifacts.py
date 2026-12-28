@@ -156,7 +156,6 @@ def test_source_distribution_contains_build_typing_and_test_sources() -> None:
                 "Cargo.lock",
                 "pyproject.toml",
                 "README.md",
-                "README.ai.md",
                 "doc/migration.md",
                 "doc/rust-examples.md",
                 "doc/input.md",

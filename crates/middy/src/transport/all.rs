@@ -128,7 +128,7 @@ impl Drop for DiscoveryGuard {
 /// close joins the follower and drains accepted deliveries before returning the client.
 pub struct AllInputConnection {
     pending: Arc<std::sync::atomic::AtomicUsize>,
-    activity: Arc<Mutex<Option<std::time::Instant>>>,
+    activity: Arc<PacketActivity>,
     stop: Arc<AtomicBool>,
     scanner: scanner::Subscription,
     thread: Option<JoinHandle<Result<Input>>>,
@@ -141,14 +141,14 @@ pub struct AllDiagnostics {
     pending: Arc<std::sync::atomic::AtomicUsize>,
     failure: Arc<FailureState>,
     dropped: Arc<AtomicU64>,
-    activity: Arc<Mutex<Option<std::time::Instant>>>,
+    activity: Arc<PacketActivity>,
 }
 impl AllDiagnostics {
     pub fn pending(&self) -> bool {
         self.pending.load(Ordering::Acquire) != 0
     }
     pub fn last_packet_time(&self) -> Option<std::time::Instant> {
-        *self.activity.lock().unwrap_or_else(|p| p.into_inner())
+        self.activity.last_packet_time()
     }
     pub fn worker_failure(&self) -> Option<Error> {
         self.failure
@@ -243,10 +243,10 @@ impl Input {
         let dropped = Arc::new(AtomicU64::new(0));
         let loss = Arc::clone(&dropped);
         let delivery: Delivery = Arc::new(Mutex::new(Box::new(callback)));
-        let activity = Arc::new(Mutex::new(None));
+        let activity = Arc::new(PacketActivity::new());
         let pending = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let pending_sources = Arc::clone(&pending);
-        let last_message = Arc::clone(&activity);
+        let source_activity = Arc::clone(&activity);
         let (ready, started) = mpsc::sync_channel(1);
         let thread = thread::Builder::new()
             .name("middy-input-follower".into())
@@ -306,12 +306,10 @@ impl Input {
                         let decode = Arc::clone(&decoder);
                         let deliver = Arc::clone(&delivery);
                         let source_clock = clock.clone();
-                        let last_message = Arc::clone(&last_message);
+                        let activity = Arc::clone(&source_activity);
                         let pending = Arc::clone(&pending_sources);
                         let callback_stream = source_stream.clone();
-                        let connection = client.connect(port, move |packet| {
-                            *last_message.lock().unwrap_or_else(|p| p.into_inner()) =
-                                Some(std::time::Instant::now());
+                        let on_packet = move |packet: ReceivedPacket| {
                             let mut decoder = decode.lock().unwrap_or_else(|p| p.into_inner());
                             let gap = packet.sequence.saturating_sub(decoder.expected);
                             decoder.reported_loss = decoder.reported_loss.saturating_add(gap);
@@ -368,12 +366,15 @@ impl Input {
                                     )),
                                 }
                             }
-                        });
-                        let connection = match connection {
-                            Ok(connection) => connection,
-                            Err(_) if !port_keys(&self.ports()?).contains(key) => return Ok(None),
-                            Err(error) => return Err(error),
                         };
+                        let connection =
+                            match client.open(Some(port.clone()), "", activity, on_packet) {
+                                Ok(connection) => connection,
+                                Err(_) if !port_keys(&self.ports()?).contains(key) => {
+                                    return Ok(None)
+                                }
+                                Err(error) => return Err(error),
+                            };
                         Ok(Some(Source {
                             pending: Arc::clone(&pending_sources),
                             connection,

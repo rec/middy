@@ -94,12 +94,13 @@ pub fn write_file<E>(
 ) -> Result<(), E> {
     let path = std::path::absolute(path).map_err(&map_error)?;
     let extension = path_extension(&path);
-    validate_extension(extension).map_err(&map_error)?;
-    let limits = Limits {
-        payload_limit: options.payload_limit,
-        descriptor_limit: options.descriptor_limit,
-    }
-    .validate()
+    let limits = validate_writer(
+        extension,
+        Limits {
+            payload_limit: options.payload_limit,
+            descriptor_limit: options.descriptor_limit,
+        },
+    )
     .map_err(&map_error)?;
     if !options.overwrite {
         match path.symlink_metadata() {
@@ -719,13 +720,14 @@ impl Writer {
     ) -> io::Result<Self> {
         let path = path.as_ref();
         let extension = path_extension(path);
-        validate_extension(extension)?;
         let options = options.into();
-        let limits = Limits {
-            payload_limit: options.payload_limit,
-            descriptor_limit: options.descriptor_limit,
-        }
-        .validate()?;
+        let limits = validate_writer(
+            extension,
+            Limits {
+                payload_limit: options.payload_limit,
+                descriptor_limit: options.descriptor_limit,
+            },
+        )?;
         Self::new(open_output(path, options.overwrite)?, extension, limits)
     }
 }
@@ -733,20 +735,30 @@ fn path_extension(path: &Path) -> &str {
     path.extension().and_then(|v| v.to_str()).unwrap_or("")
 }
 #[doc(hidden)]
-pub fn validate_extension(extension: &str) -> io::Result<()> {
+pub fn validate_writer(extension: &str, limits: Limits) -> io::Result<Limits> {
     match extension.to_ascii_lowercase().as_str() {
-        "mid" | "midi" | "middy" | "syx" | "clip" | "midi2" => Ok(()),
-        _ => Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "expected .mid, .midi, .clip, .midi2, .syx or .middy destination",
-        )),
+        "middy" => {
+            limits.trailer_reason_limit()?;
+        }
+        "mid" | "midi" => {
+            if limits.payload_limit < crate::smf::HEADER_BYTES {
+                return Err(invalid(0, "invalid payload limit/header size"));
+            }
+        }
+        "syx" | "clip" | "midi2" => (),
+        _ => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "expected .mid, .midi, .clip, .midi2, .syx or .middy destination",
+            ));
+        }
     }
+    limits.validate()
 }
 impl<W: Write + std::io::Seek> Writer<W> {
     /// For streams, specify the same extension used by a filename destination.
     pub fn new(inner: W, extension: &str, limits: impl Into<Limits>) -> io::Result<Self> {
-        validate_extension(extension)?;
-        let limits = limits.into().validate()?;
+        let limits = validate_writer(extension, limits.into())?;
         let output = if extension.eq_ignore_ascii_case("middy") {
             Output::Archive(crate::archive::Writer::new(inner, limits)?)
         } else if extension.eq_ignore_ascii_case("clip") || extension.eq_ignore_ascii_case("midi2")
@@ -787,7 +799,16 @@ impl<W: Write + std::io::Seek> Writer<W> {
                         }
                         self.sysex_written = true;
                     }
-                    Payload::Ump(PacketValue::SysEx7(_) | PacketValue::SysEx8(_)) => {
+                    Payload::Ump(packet)
+                        if match packet {
+                            PacketValue::SysEx7(_) | PacketValue::SysEx8(_) => true,
+                            PacketValue::Opaque(packet) => {
+                                let [header, status, ..] = packet.words()[0].to_be_bytes();
+                                matches!((header >> 4, status >> 4), (3 | 5, 0..=3))
+                            }
+                            _ => false,
+                        } =>
+                    {
                         return Err(invalid(
                             0,
                             "SYX cannot represent UMP SysEx7 or SysEx8 packets. Explicitly convert compatible data to MIDI 1 SysEx messages before writing.",

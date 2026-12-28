@@ -66,7 +66,7 @@ fn syx_write_rejects_recording_loss() {
 #[test]
 fn syx_writers_reject_ump_sysex_packets_and_preserve_backups() {
     use middy::events::Payload;
-    use middy::ump::{SysEx7Packet, SysEx8Packet};
+    use middy::ump::{OpaquePacket, SysEx7Packet, SysEx8Packet};
 
     let path = output_path("syx");
     let original = [0xf0, 0x7d, 1, 0xf7];
@@ -75,9 +75,12 @@ fn syx_writers_reject_ump_sysex_packets_and_preserve_backups() {
     let mut output = Cursor::new(Vec::new());
     let mut writer = Writer::new(&mut output, "syx", 1024).unwrap();
     for format in 0..=3 {
+        let status = (format as u32) << 20;
         let packets = [
             Payload::from(SysEx7Packet::new(1, format, vec![0x7d]).unwrap()),
             Payload::from(SysEx8Packet::new(1, format, 0, vec![0x80], false).unwrap()),
+            Payload::from(OpaquePacket::new(vec![0x3000_0000 | status, 0]).unwrap()),
+            Payload::from(OpaquePacket::new(vec![0x5001_0000 | status, 0, 0, 0]).unwrap()),
         ];
         for packet in packets {
             let error = writer.write(&packet).unwrap_err();
@@ -86,6 +89,10 @@ fn syx_writers_reject_ump_sysex_packets_and_preserve_backups() {
             assert!(error.to_string().contains("Explicitly convert"));
             assert_eq!(std::fs::read(&path).unwrap(), original);
         }
+    }
+    for status in [8, 9] {
+        let data = OpaquePacket::new(vec![0x5000_0000 | status << 20, 0, 0, 0]).unwrap();
+        writer.write(&Payload::from(data)).unwrap();
     }
     writer.finish().unwrap();
     assert!(output.into_inner().is_empty());
@@ -224,6 +231,54 @@ fn writer_can_replace_existing_path_and_accept_smf_values_directly() {
     writer.finish().unwrap();
     assert_eq!(std::fs::read(&path).unwrap(), expected);
     std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn streaming_writer_validates_minimum_payload_before_opening_paths() {
+    for (extension, minimum, message) in [
+        ("middy", 15, "15-byte trailer"),
+        ("mid", 6, "header size"),
+        ("midi", 6, "header size"),
+    ] {
+        let path = output_path(extension);
+        let options = files::WriteOptions {
+            overwrite: true,
+            payload_limit: minimum - 1,
+            ..Default::default()
+        };
+        let Err(error) = Writer::create_with(&path, options) else {
+            panic!("accepted a payload limit below the minimum for {extension}");
+        };
+        assert!(error.to_string().contains(message));
+        assert!(!path.exists());
+        std::fs::write(&path, b"keep").unwrap();
+        assert!(Writer::create_with(&path, options).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"keep");
+        std::fs::remove_file(path).unwrap();
+
+        let mut output = Cursor::new(Vec::new());
+        assert!(Writer::new(&mut output, extension, minimum - 1).is_err());
+        assert!(output.get_ref().is_empty());
+        assert!(Writer::new(&mut output, extension, minimum).is_ok());
+    }
+}
+
+#[test]
+fn ordinary_smf_reads_reject_duplicate_headers() {
+    let (_, _, mut bytes) = fixture();
+    let header_size = 8 + u32::from_be_bytes(bytes[4..8].try_into().unwrap()) as usize;
+    bytes.extend_from_within(..header_size);
+
+    let mut reader = smf::Reader::new(bytes.as_slice(), 1024).unwrap();
+    let error = reader.by_ref().collect::<io::Result<Vec<_>>>().unwrap_err();
+    assert!(error.to_string().contains("duplicate header"));
+    assert!(reader.next().is_none());
+
+    let mut reader = Reader::new(bytes.as_slice(), 1024, false).unwrap();
+    let error = reader.by_ref().collect::<io::Result<Vec<_>>>().unwrap_err();
+    assert!(error.to_string().contains("duplicate header"));
+    assert!(!reader.complete());
+    assert_eq!(reader.failure(), Some(error.to_string().as_str()));
 }
 
 #[test]

@@ -851,7 +851,9 @@ def browse(
     """Run a fresh browser. The caller owns the connections and serializes
     access. An ungrouped route uses MIDI 1 bytes. A route with an explicit
     group uses UMP SysEx7. The report counts complete action handoffs and
-    identifies a partial or interrupted send as uncertain.
+    identifies a partial or interrupted send as uncertain. Cancelling between
+    packets sets uncertain_token for that action. Cancelling before its first
+    packet leaves it unset.
 
     Pass a new Browser, its input and the output for the route. Use a
     dedicated receiver so another consumer cannot take a discovery reply.

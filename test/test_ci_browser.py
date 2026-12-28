@@ -7,7 +7,7 @@ from typing import Self, cast
 
 import pytest
 
-from middy import ci, events, messages, midi, midi1, ump
+from middy import ci, events, messages, midi, midi1, testing, ump
 
 
 def identity() -> ci.Identity:
@@ -402,3 +402,56 @@ def test_cancel_before_first_packet_does_not_claim_uncertain_delivery(
     report = run(browser(1), receiver, output, token)
     assert report.status == "stopped" and report.uncertain_token is None
     assert report.confirmed_actions == 0 and output.sent == []
+
+
+@pytest.mark.parametrize(
+    ("stop_format", "confirmed", "uncertain"), [(1, 0, 0), (3, 1, None)]
+)
+def test_scan_cancellation_marks_only_partial_ump_actions_uncertain(
+    stop_format: int,
+    confirmed: int,
+    uncertain: int | None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(ci, "monotonic_ns", lambda: 0)
+    receiver = Receiver([0])
+    output = Output(receiver, 1, answer=False)
+    token = events.Cancellation()
+    send_original = output.send
+
+    def send(message: messages.Message) -> None:
+        assert isinstance(message, ump.SysEx7Packet)
+        send_original(message)
+        if message.format == stop_format:
+            token.cancel()
+
+    monkeypatch.setattr(output, "send", send)
+    report = run(browser(1), receiver, output, token)
+    assert report.status == "stopped" and report.reason == "cancelled by caller"
+    assert report.confirmed_actions == confirmed and report.uncertain_token == uncertain
+    last = output.sent[-1]
+    assert isinstance(last, ump.SysEx7Packet) and last.format == stop_format
+    assert report.pending_tokens == []
+
+
+def test_cancelled_management_playback_does_not_confirm_send(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clock = [0]
+    monkeypatch.setattr(ci, "monotonic_ns", lambda: clock[0])
+    receiver = Receiver(clock)
+    output = Output(receiver, None)
+    token = events.Cancellation()
+    token.cancel()
+
+    with testing.Output() as transport:
+
+        def send(message: messages.Message) -> events.PlaybackReport:
+            return transport.send(message, cancel=token)
+
+        monkeypatch.setattr(output, "send", send)
+        report = run(browser(), receiver, output)
+        assert transport.snapshot().attempts == 0
+
+    assert report.status == "stopped" and report.confirmed_actions == 0
+    assert report.uncertain_token == 0 and report.pending_tokens == []

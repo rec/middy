@@ -1,7 +1,7 @@
 # Play notes in Rust
 
 [Add the Rust crate](../README.md#install-for-rust) and check the
-[native build requirements](../README.ai.md#build-and-qualification).
+[native build requirements](../README.md#build-requirements).
 This program plays middle C for half a second on the first MIDI output.
 
 ```rust,no_run
@@ -18,8 +18,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 To choose a synth, replace `Output::new()` with
 `Output::new().with_port("Synth")?`. Every matching output receives the notes.
-Call `open()?` to connect to the configured destinations before sending, or
-`connect(&port)?` to open a single endpoint from `ports()?`.
+To connect before sending, use `let mut out = out.open()?;` for the
+configured destinations or `let mut out = out.connect(&port)?;` for one
+endpoint from `out.ports()?`. Both methods take ownership of the original
+output and return the connected output.
 
 You can specify middle C as `60`, `"C4"` or `middy::notes::C4`.
 If your keyboard calls middle C C3, use a `NoteNamer` to read and display its names.

@@ -485,8 +485,9 @@ class Input[T = events.InputItem](ResourceModel):
         """Number of packets lost before delivery."""
     @property
     def last_packet_time(self) -> float | None:
-        """Most recent packet arrival at the host, independent of filters or
-        consumption.
+        """Most recent packet arrival in the application process, before
+        filtering and delivery. With subprocess isolation, this measures
+        arrival from the worker.
         """
     @property
     def failure(self) -> BaseException | None:

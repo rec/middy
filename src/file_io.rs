@@ -355,10 +355,13 @@ impl Writer {
                 .unwrap_or("")
                 .to_ascii_lowercase()
         };
-        model::validate_extension(&extension).map_err(|e| PyValueError::new_err(e.to_string()))?;
-        if limits.payload_limit == 0 {
-            return Err(PyValueError::new_err("payload limit must be positive"));
-        }
+        let limits = model::validate_writer(&extension, limits).map_err(|error| {
+            if error.kind() == std::io::ErrorKind::InvalidInput {
+                PyValueError::new_err(error.to_string())
+            } else {
+                os_error(error)
+            }
+        })?;
         Ok(Self {
             value: Some(
                 model::Writer::new(Stream::output(destination, overwrite)?, &extension, limits)

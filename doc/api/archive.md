@@ -31,7 +31,7 @@ with md.archive.Reader('take.middy') as reader:
     assert reader.complete
 ```
 
-- `Writer` Write archive records in order, declaring clocks and streams before use.
+- `Writer` Write archive records in order, declaring clocks and streams before use. The payload limit must allow at least 15 bytes for the trailer.
 - `write` Append one record to the archive.
 - `finish` Write the completion status and failure reason. Allow 15 bytes plus the UTF-8 length of the reason. An oversized trailer closes the writer with an error. After rejecting a record, an intact stream can still take an incomplete trailer.
 - `RecordingReport` Capture status, record counts and optional pressure measurements.

@@ -11,6 +11,7 @@ use std::error::Error as StdError;
 use std::fmt;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
+use std::time::{Duration, Instant};
 
 use native::{Native, Receiver};
 use worker::Worker;
@@ -336,6 +337,33 @@ pub(super) struct FailureState {
     pub error: Mutex<Option<Error>>,
     pub operation: Mutex<String>,
 }
+
+struct PacketActivity {
+    origin: Instant,
+    latest: AtomicU64,
+}
+impl PacketActivity {
+    fn new() -> Self {
+        Self {
+            origin: Instant::now(),
+            latest: AtomicU64::new(0),
+        }
+    }
+
+    fn observe(&self, arrival: Instant) {
+        let nanos =
+            u64::try_from(arrival.duration_since(self.origin).as_nanos()).unwrap_or(u64::MAX);
+        // Zero represents an input that has never observed a packet.
+        self.latest
+            .fetch_max(nanos.saturating_add(1), Ordering::Relaxed);
+    }
+
+    fn last_packet_time(&self) -> Option<Instant> {
+        let nanos = self.latest.load(Ordering::Relaxed).checked_sub(1)?;
+        Some(self.origin + Duration::from_nanos(nanos))
+    }
+}
+
 #[doc = transport_doc!(Input)]
 pub struct Input {
     failure: Arc<FailureState>,
@@ -398,6 +426,10 @@ pub struct InputDiagnostics {
     receiver: Arc<Receiver>,
 }
 impl InputDiagnostics {
+    #[doc = midi_doc!(Input.last_packet_time)]
+    pub fn last_packet_time(&self) -> Option<Instant> {
+        self.receiver.activity.last_packet_time()
+    }
     #[doc = transport_doc!(worker_failure)]
     pub fn worker_failure(&self) -> Option<Error> {
         self.failure.failure()
@@ -501,7 +533,12 @@ impl Input {
         port: &Port,
         callback: impl FnMut(ReceivedPacket) + Send + 'static,
     ) -> Result<InputConnection> {
-        self.open(Some(port.clone()), "", callback)
+        self.open(
+            Some(port.clone()),
+            "",
+            Arc::new(PacketActivity::new()),
+            callback,
+        )
     }
 
     #[doc = midi_doc!(Input.create_virtual)]
@@ -510,7 +547,7 @@ impl Input {
         name: &str,
         callback: impl FnMut(ReceivedPacket) + Send + 'static,
     ) -> Result<InputConnection> {
-        self.open(None, name, callback)
+        self.open(None, name, Arc::new(PacketActivity::new()), callback)
     }
 
     #[doc = transport_doc!(connect_typed)]
@@ -562,8 +599,11 @@ impl Input {
         )
         .expect("validated native clock")
         .with_transport(self.clock.backend, self.clock.mode);
-        self.open(port, name, move |packet| {
-            match decoder.feed_parts(
+        self.open(
+            port,
+            name,
+            Arc::new(PacketActivity::new()),
+            move |packet| match decoder.feed_parts(
                 &packet.packet,
                 &clock,
                 packet.timestamp_ns,
@@ -581,14 +621,15 @@ impl Input {
                     lost: 0,
                     reason: e.to_string(),
                 })),
-            }
-        })
+            },
+        )
     }
 
     fn open(
         self,
         port: Option<Port>,
         name: &str,
+        activity: Arc<PacketActivity>,
         callback: impl FnMut(ReceivedPacket) + Send + 'static,
     ) -> Result<InputConnection> {
         let name = native::port_name(name)?;
@@ -596,7 +637,7 @@ impl Input {
             id: NEXT_CLOCK.fetch_add(1, Ordering::Relaxed),
             ..self.clock
         };
-        let receiver = Arc::new(Receiver::new(clock, self.limits, callback));
+        let receiver = Arc::new(Receiver::new(clock, self.limits, activity, callback));
         let context = Arc::clone(&receiver);
         let failure = Arc::clone(&self.failure);
         self.worker

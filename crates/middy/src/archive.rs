@@ -38,13 +38,15 @@ impl From<usize> for Limits {
 }
 
 impl Limits {
-    pub(crate) fn recording_reason_limit(self) -> io::Result<usize> {
+    #[doc(hidden)]
+    pub fn trailer_reason_limit(self) -> io::Result<usize> {
         // The trailer contains a kind, record count, completion flag and string length.
         const TRAILER_BYTES: usize = 2 + 8 + 1 + 4;
-        self.payload_limit
+        self.validate()?
+            .payload_limit
             .min(u32::MAX as usize)
             .checked_sub(TRAILER_BYTES)
-            .ok_or_else(|| invalid(0, "recording payload limit must fit a 15-byte trailer"))
+            .ok_or_else(|| invalid(0, "archive payload limit must fit a 15-byte trailer"))
     }
 
     pub(crate) fn validate(self) -> io::Result<Self> {
@@ -432,15 +434,15 @@ fn decode_port(data: &[u8]) -> io::Result<crate::events::PortInfo> {
         backend_id,
     })
 }
-fn command(out: &mut Vec<u8>, c: &m::AnyCommand) -> io::Result<()> {
+fn command_fields<T>(c: &m::AnyCommand, fields: impl FnOnce(u16, &[i64]) -> T) -> io::Result<T> {
     use m::AnyCommand::*;
-    let (id, fields): (u16, Vec<i64>) = match c {
-        ControlChange(v) if v.resolution() == 14 => (
+    let channel =
+        |channel: Option<u8>| channel.ok_or_else(|| invalid(0, "message channel is unassigned"));
+    Ok(match c {
+        ControlChange(v) if v.resolution() == 14 => fields(
             1,
-            vec![
-                v.channel()
-                    .ok_or_else(|| invalid(0, "message channel is unassigned"))?
-                    .into(),
+            &[
+                channel(v.channel())?.into(),
                 v.controller().into(),
                 v.value().into(),
             ],
@@ -448,21 +450,19 @@ fn command(out: &mut Vec<u8>, c: &m::AnyCommand) -> io::Result<()> {
         ControlChange(_) => {
             return Err(invalid(0, "controller command requires 14-bit resolution"))
         }
-        ParameterSet(v) => (
+        ParameterSet(v) => fields(
             match v.family() {
                 crate::controls::ParameterFamily::Rpn => 2,
                 crate::controls::ParameterFamily::Nrpn => 3,
             },
-            vec![
-                v.channel()
-                    .ok_or_else(|| invalid(0, "message channel is unassigned"))?
-                    .into(),
+            &[
+                channel(v.channel())?.into(),
                 v.parameter().into(),
                 v.value().into(),
                 v.resolution().into(),
             ],
         ),
-        ParameterStep(v) => (
+        ParameterStep(v) => fields(
             match (v.family(), v.direction()) {
                 (
                     crate::controls::ParameterFamily::Rpn,
@@ -481,19 +481,12 @@ fn command(out: &mut Vec<u8>, c: &m::AnyCommand) -> io::Result<()> {
                     crate::controls::StepDirection::Decrement,
                 ) => 7,
             },
-            vec![
-                v.channel()
-                    .ok_or_else(|| invalid(0, "message channel is unassigned"))?
-                    .into(),
-                v.parameter().into(),
-            ],
+            &[channel(v.channel())?.into(), v.parameter().into()],
         ),
-        ProgramChange(v) => (
+        ProgramChange(v) => fields(
             8,
-            vec![
-                v.channel()
-                    .ok_or_else(|| invalid(0, "message channel is unassigned"))?
-                    .into(),
+            &[
+                channel(v.channel())?.into(),
                 v.bank_msb()
                     .ok_or_else(|| invalid(0, "banked program command requires a bank"))?
                     .into(),
@@ -503,13 +496,8 @@ fn command(out: &mut Vec<u8>, c: &m::AnyCommand) -> io::Result<()> {
                 v.program().into(),
             ],
         ),
-        ZoneConfiguration(v) => (9, vec![v.manager_channel().into(), v.members().into()]),
-    };
-    out.extend(id.to_be_bytes());
-    for n in fields {
-        out.extend(n.to_be_bytes());
-    }
-    Ok(())
+        ZoneConfiguration(v) => fields(9, &[v.manager_channel().into(), v.members().into()]),
+    })
 }
 #[doc = archive_doc!(encode)]
 pub fn encode(r: &Record) -> io::Result<Vec<u8>> {
@@ -594,7 +582,12 @@ fn encode_into(r: &Record, out: &mut Vec<u8>) -> io::Result<()> {
                 Payload::Command(v) => {
                     out.push(3);
                     out.push(v.group().unwrap_or(0));
-                    command(out, v)?;
+                    command_fields(v, |id, fields| {
+                        out.extend(id.to_be_bytes());
+                        for n in fields {
+                            out.extend(n.to_be_bytes());
+                        }
+                    })?;
                 }
             }
             3
@@ -1017,7 +1010,11 @@ pub fn payload_size(r: &Record) -> io::Result<usize> {
                 Payload::Message(v) if v.version() == 1 => v.midi1_len() + 1,
                 Payload::Message(v) => v.encoded_len(),
                 Payload::Ump(v) => v.encoded_len() * 4,
-                Payload::Command(_) => 35,
+                Payload::Command(v) => {
+                    1 + command_fields(v, |id, fields| {
+                        std::mem::size_of_val(&id) + std::mem::size_of_val(fields)
+                    })?
+                }
             };
             7 + e.stream().unwrap_or_default().len()
                 + timestamp_size(e.timestamp())
@@ -1066,10 +1063,20 @@ enum WriterState {
     RejectedRecord,
     Closed,
 }
+impl Writer<io::Sink> {
+    pub(crate) fn validator(payload_limit: usize) -> io::Result<Self> {
+        Self::start(io::sink(), Limits::from(payload_limit).validate()?)
+    }
+}
 impl<W: Write> Writer<W> {
     #[doc = fields_doc!(Writer.new)]
-    pub fn new(mut inner: W, limits: impl Into<Limits>) -> io::Result<Self> {
-        let limits = limits.into().validate()?;
+    pub fn new(inner: W, limits: impl Into<Limits>) -> io::Result<Self> {
+        let limits = limits.into();
+        limits.trailer_reason_limit()?;
+        Self::start(inner, limits)
+    }
+
+    fn start(mut inner: W, limits: Limits) -> io::Result<Self> {
         inner.write_all(MAGIC)?;
         Ok(Self {
             inner,
@@ -1128,7 +1135,7 @@ impl<W: Write> Writer<W> {
             self.buffer.reserve(size + 8);
             self.buffer.extend([0; 4]);
             encode_into(r, &mut self.buffer)?;
-            debug_assert!(self.buffer.len() <= size + 4);
+            debug_assert_eq!(self.buffer.len(), size + 4);
             if matches!(r, Record::Opaque { kind: 3, .. })
                 && !matches!(
                     decode(&self.buffer[4..], &self.registry, true)?,
@@ -1162,6 +1169,9 @@ impl<W: Write> Writer<W> {
             return Err(invalid(self.offset, "writer closed or failed"));
         }
         self.state = WriterState::Closed;
+        if reason.len() > Limits::from(self.limit).trailer_reason_limit()? {
+            return Err(invalid(self.offset, "trailer exceeds record payload limit"));
+        }
         let body = &mut self.buffer;
         body.clear();
         body.extend([0; 4]);

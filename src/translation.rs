@@ -84,6 +84,9 @@ fn to_midi2(message: &Bound<'_, PyAny>, group: &Bound<'_, PyAny>) -> PyResult<Tr
         middy::events::Payload::Command(middy::messages::AnyCommand::ControlChange(v)) => {
             middy::messages::AnyMessage::ControlChange(v)
         }
+        middy::events::Payload::Command(middy::messages::AnyCommand::ProgramChange(v)) => {
+            middy::messages::AnyMessage::ProgramChange(v)
+        }
         _ => {
             return Err(pyo3::exceptions::PyTypeError::new_err(
                 "to_midi2 requires a MIDI 1 semantic message",

@@ -4,6 +4,7 @@ from collections.abc import Buffer
 from errno import EEXIST, ENOENT, ENOSPC
 from io import BytesIO
 from pathlib import Path
+from typing import Literal
 
 import pytest
 
@@ -48,6 +49,18 @@ def test_smf_fidelity_tracks_and_borrowed_stream_ownership() -> None:
     assert records[0].replace(tick=7).tick == 7
     for division in (0xE728, 0xE328, 0xE228):
         assert smf.Header(format=2, tracks=2, division=division).division == division
+
+
+def test_ordinary_smf_reads_reject_duplicate_headers() -> None:
+    data = SMF + SMF[:14]
+    with pytest.raises(OSError, match="duplicate header"):
+        list(smf.Reader(BytesIO(data)))
+
+    with files.Reader(BytesIO(data)) as reader:
+        with pytest.raises(OSError, match="duplicate header"):
+            list(reader)
+        assert not reader.complete
+        assert reader.failure is not None and "duplicate header" in reader.failure
 
 
 def test_syx_limits_and_file_records_are_not_implicitly_live_messages() -> None:
@@ -219,6 +232,32 @@ def test_streaming_writers_only_replace_paths_with_overwrite(tmp_path: Path) -> 
 
     with pytest.raises(ValueError, match="only to path"):
         files.Writer(BytesIO(), overwrite=True)
+
+
+@pytest.mark.parametrize(
+    ("extension", "minimum", "error"),
+    [
+        ("middy", 15, "15-byte trailer"),
+        ("mid", 6, "header size"),
+        ("midi", 6, "header size"),
+    ],
+)
+def test_streaming_writer_validates_minimum_payload_before_opening_paths(
+    tmp_path: Path, extension: Literal["middy", "mid", "midi"], minimum: int, error: str
+) -> None:
+    path = tmp_path / f"existing.{extension}"
+    with pytest.raises(OSError, match=error):
+        files.Writer(path, payload_limit=minimum - 1)
+    assert not path.exists()
+    path.write_bytes(b"keep")
+    with pytest.raises(OSError, match=error):
+        files.Writer(path, overwrite=True, payload_limit=minimum - 1)
+    assert path.read_bytes() == b"keep"
+
+    stream = BytesIO()
+    with pytest.raises(OSError, match=error):
+        files.Writer(stream, format=extension, payload_limit=minimum - 1)
+    assert stream.getvalue() == b""
 
 
 @pytest.mark.parametrize("extra", [b"", b"test"])

@@ -113,6 +113,43 @@ def test_rejected_record_allows_only_an_incomplete_trailer() -> None:
     assert "incomplete capture: duplicate stream" in str(reader.failure)
 
 
+def test_archive_writes_parameter_step_at_exact_payload_limit() -> None:
+    stream = archive.Stream(id="s", label="")
+    step = messages.ParameterStep(7, channel=2).replace(stream="s")
+    destination = BytesIO()
+    writer = archive.Writer(destination, payload_limit=29)
+    writer.write(stream)
+    writer.write(step)
+    writer.finish()
+    assert list(archive.Reader(BytesIO(destination.getvalue()), payload_limit=29)) == [
+        stream,
+        step,
+    ]
+
+
+def test_archive_validates_trailer_limits_before_opening_or_writing(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "existing.middy"
+    path.write_bytes(b"keep")
+    with pytest.raises(OSError, match="15-byte trailer"):
+        archive.Writer(path, overwrite=True, payload_limit=14)
+    assert path.read_bytes() == b"keep"
+
+    destination = BytesIO()
+    with pytest.raises(OSError, match="15-byte trailer"):
+        archive.Writer(destination, payload_limit=14)
+    assert destination.getvalue() == b""
+
+    writer = archive.Writer(destination, payload_limit=16)
+    magic = destination.getvalue()
+    with pytest.raises(OSError, match="trailer exceeds"):
+        writer.finish(complete=False, reason="é")
+    with pytest.raises(OSError, match="writer closed or failed"):
+        writer.finish()
+    assert destination.getvalue() == magic
+
+
 @pytest.mark.parametrize("file", [False, True])
 def test_recorder_accepts_events_on_another_declared_stream(
     file: bool, tmp_path: Path

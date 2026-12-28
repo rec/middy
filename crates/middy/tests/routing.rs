@@ -290,6 +290,40 @@ fn preview_verifies_completion_after_routing_stops_at_loss() {
 }
 
 #[test]
+fn preview_matches_slash_delimited_source_descendants() {
+    let mut data = Vec::new();
+    let mut writer = archive::Writer::new(&mut data, 1024).unwrap();
+    writer
+        .write(&archive::Record::Stream {
+            id: "s/keys".into(),
+            label: String::new(),
+            clock_identity: None,
+        })
+        .unwrap();
+    writer
+        .write(&archive::Record::Event(Box::new(event("s/keys", 60))))
+        .unwrap();
+    writer.finish(true, "").unwrap();
+
+    let report =
+        routing::preview(data.as_slice(), vec![route("out", "s")], 128, 1024, 1024, 1).unwrap();
+    assert!(report.complete);
+    assert_eq!(report.routing.confirmed, 1);
+    assert_eq!(report.examples[0].event.stream(), Some("s/keys"));
+
+    let error = routing::preview(
+        data.as_slice(),
+        vec![route("out", "s/key")],
+        128,
+        1024,
+        1024,
+        1,
+    )
+    .unwrap_err();
+    assert!(error.to_string().contains("configured source is absent"));
+}
+
+#[test]
 fn live_forwarding_retains_success_before_an_uncertain_fanout_send() {
     use middy::{drivers::Receiver, midi};
     use std::{io, time::Duration};

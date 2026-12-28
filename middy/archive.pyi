@@ -211,7 +211,7 @@ class Reader:
 
 class Writer:
     """Write archive records in order, declaring clocks and streams before
-    use.
+    use. The payload limit must allow at least 15 bytes for the trailer.
 
     Keyword arguments
 

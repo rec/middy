@@ -51,7 +51,8 @@ archive format for a binary stream. Set `format` to choose another format.
 
 `payload_limit` bounds each variable-length payload in bytes. For a Standard
 MIDI File, the entire header payload counts toward this limit, including its
-six required bytes. Fixed-size UMP packets in MIDI Clip files are exempt.
+six required bytes. Archive writers need at least 15 bytes for the trailer.
+Fixed-size UMP packets in MIDI Clip files are exempt.
 
 | Extension | Format | Ordinary reader yields |
 | --- | --- | --- |
@@ -163,7 +164,7 @@ Python and `gm::reverb_parameter` in Rust can be sent in a timed sequence or
 passed to the unified file writer. SYX files store their wire bytes and omit
 timing. Middy archives preserve their timestamps and store the messages as SysEx.
 
-SYX writers reject UMP SysEx7 and SysEx8 packets, even when a single packet
-contains the whole message. To make a SYX backup, assemble any fragments and
-convert compatible messages to MIDI 1 SysEx first. Use a Middy archive to
-keep the original packets.
+SYX writers reject UMP SysEx7 and SysEx8 packets, including those stored as
+opaque words or containing a whole message. To make a SYX backup, assemble
+any fragments and convert compatible messages to MIDI 1 SysEx first. Use a
+Middy archive to keep the original packets.

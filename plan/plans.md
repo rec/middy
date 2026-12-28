@@ -23,8 +23,9 @@ happens after disconnect, reconnect, driver failure and an uncertain send.
 1. Record OS, kernel, architecture, libc, ALSA, toolchain and Python versions.
    Check free space, ALSA headers, `libasound.so.2` and permissions on
    `/dev/snd/seq`. Report missing prerequisites before changing the host.
-2. Follow the [build checks](../README.ai.md#build-and-qualification) with
-   Python 3.13 and locked dependencies. Run Rust and Python tests sequentially.
+2. Install the [build requirements](../README.md#build-requirements) and
+   use Python 3.13. Run `uv sync --locked --no-editable --all-extras` and
+   `just test` to run the Python and Rust tests sequentially.
    Build the release examples and collect the baseline below.
 3. Once authorized, run the supervised MIDI 1 sequencer cases in
    [measure.py](../test/qualification/measure.py) for Rust, both Python modes,

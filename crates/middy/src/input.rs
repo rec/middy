@@ -53,6 +53,7 @@ pub(super) struct Core {
     closed: bool,
     raw: bool,
     native_dropped: u64,
+    last_packet_time: Option<Instant>,
     raw_pending: VecDeque<io::Result<Item<events::ReceivedPacket>>>,
     recording: Option<recording::Attachment>,
     recording_report: Option<crate::archive::RecordingReport>,
@@ -244,6 +245,7 @@ impl Core {
             closed: false,
             raw: false,
             native_dropped: 0,
+            last_packet_time: None,
             raw_pending: VecDeque::new(),
             recording: None,
             recording_report: None,
@@ -458,11 +460,7 @@ impl Core {
                 .map(drop)
                 .map_err(crate::midi::Error::Transport);
             self.native_dropped = diagnostics.dropped_packets();
-            self.queue
-                .state
-                .lock()
-                .unwrap_or_else(|p| p.into_inner())
-                .last_packet_time = diagnostics.last_packet_time();
+            self.last_packet_time = diagnostics.last_packet_time();
             loop {
                 let item = self
                     .all_queue
@@ -500,6 +498,7 @@ impl Core {
             let result = connection.close().map(drop).map_err(transport_error);
             lost = diagnostics.dropped_packets();
             self.native_dropped = lost;
+            self.last_packet_time = diagnostics.last_packet_time();
             result
         } else {
             Ok(())
@@ -976,7 +975,6 @@ struct QueueState {
     lost: u64,
     closed: bool,
     next_sequence: u64,
-    last_packet_time: Option<Instant>,
 }
 impl Queue {
     fn new(packet_limit: usize, byte_limit: usize) -> Self {
@@ -992,7 +990,6 @@ impl Queue {
         if state.closed {
             return;
         }
-        state.last_packet_time = Some(Instant::now());
         state.next_sequence = packet.sequence.saturating_add(1);
         let size = packet.size();
         if state.packets.len() == self.packet_limit || size > self.byte_limit - state.bytes {
@@ -1069,7 +1066,6 @@ mod tests {
             .with_channel(2)
             .unwrap();
         let queue = core.queue.clone();
-        let start = Instant::now();
         queue.push(packet(0, &[0x90, 60, 90, 0x91, 62, 90]));
         let mut input = Input::decoded(core);
         let cancel = crate::events::Cancellation::default();
@@ -1079,8 +1075,6 @@ mod tests {
             Err(crate::midi::Error::Cancelled)
         ));
         assert!(!input.closed() && input.failure().is_none());
-        let activity = input.last_packet_time().unwrap();
-        assert!(activity >= start);
         let Some(Item::Message(message)) = input.receive(Some(Duration::ZERO), None).unwrap()
         else {
             panic!("selected message");
@@ -1090,7 +1084,6 @@ mod tests {
         );
         assert!(input.receive(Some(Duration::ZERO), None).unwrap().is_none());
         input.close().unwrap();
-        assert_eq!(input.last_packet_time(), Some(activity));
         assert_eq!(input.stream().unwrap(), "keyboard");
         assert_eq!(input.clock().unwrap().identity(), "test-clock");
         assert!(matches!(

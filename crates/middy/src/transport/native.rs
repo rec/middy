@@ -4,6 +4,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::ptr;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
+use std::time::Instant;
 
 use super::{
     ffi, worker::CallbackScope, Backend, Encoding, Error, Packet, Port, ReceivedPacket, Result,
@@ -20,6 +21,7 @@ struct Admission {
 
 pub(super) struct Receiver {
     pub clock: super::Clock,
+    pub(super) activity: Arc<super::PacketActivity>,
     handler: Mutex<Option<Handler>>,
     changed: Condvar,
     panic_payload: Mutex<Option<Box<dyn Any + Send>>>,
@@ -38,10 +40,12 @@ impl Receiver {
     pub fn new(
         clock: super::Clock,
         limits: super::ReceiveLimits,
+        activity: Arc<super::PacketActivity>,
         callback: impl FnMut(ReceivedPacket) + Send + 'static,
     ) -> Self {
         Self {
             clock,
+            activity,
             handler: Mutex::new(Some(Box::new(callback))),
             changed: Condvar::new(),
             panic_payload: Mutex::new(None),
@@ -60,10 +64,12 @@ impl Receiver {
     // Only admitted packets take a turn. A rejection still consumes a sequence
     // number, so decoders can distinguish loss from callback contention.
     fn receive(&self, timestamp: i64, size: usize, packet: impl FnOnce() -> Option<Packet>) {
+        let arrival = Instant::now();
         let mut admission = self.admission.lock().unwrap_or_else(|p| p.into_inner());
         if self.retired.load(Ordering::SeqCst) {
             return;
         }
+        self.activity.observe(arrival);
         let sequence = admission.sequence;
         let Some(next) = sequence.checked_add(1) else {
             self.retired.store(true, Ordering::SeqCst);
@@ -111,6 +117,12 @@ impl Receiver {
 
     pub(super) fn deliver(&self, sequence: u64, timestamp: Option<i64>, packet: Packet) {
         self.dispatch(sequence, timestamp, Some(packet), None);
+    }
+
+    pub(super) fn observe_forwarded_packet(&self) {
+        if !self.retired.load(Ordering::SeqCst) {
+            self.activity.observe(Instant::now());
+        }
     }
 
     fn dispatch(
@@ -898,6 +910,7 @@ mod tests {
                 bytes: limit,
                 ..Default::default()
             },
+            Arc::new(super::super::PacketActivity::new()),
             handler,
         ))
     }
@@ -1074,6 +1087,8 @@ mod tests {
             entered.send(()).unwrap();
             released.recv().unwrap();
         });
+        assert_eq!(receiver.activity.last_packet_time(), None);
+        let before_delivery = Instant::now();
         let context = Arc::clone(&receiver);
         let delivery = std::thread::spawn(move || {
             let bytes = [0x90, 60, 100];
@@ -1090,7 +1105,9 @@ mod tests {
         started
             .recv_timeout(std::time::Duration::from_secs(2))
             .unwrap();
+        assert!(receiver.activity.last_packet_time().unwrap() >= before_delivery);
         let bytes = [0xf8];
+        let before_drop = Instant::now();
         // Admission fails before waiting for the callable held by delivery.
         // SAFETY: receiver and buffer remain live through this invocation.
         unsafe {
@@ -1102,9 +1119,14 @@ mod tests {
             );
         }
         assert_eq!(receiver.dropped.load(Ordering::Relaxed), 1);
+        let dropped_at = receiver.activity.last_packet_time().unwrap();
+        assert!(dropped_at >= before_drop);
         release.send(()).unwrap();
         delivery.join().unwrap();
         assert_eq!(receiver.used.load(Ordering::Acquire), 0);
+        receiver.drain();
+        receiver.receive(2, 1, || panic!("retired receiver must skip packet copy"));
+        assert_eq!(receiver.activity.last_packet_time(), Some(dropped_at));
     }
 
     #[test]

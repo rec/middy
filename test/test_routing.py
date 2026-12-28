@@ -187,15 +187,19 @@ def test_file_only_packets_and_commands_are_not_implicitly_sent() -> None:
         )
 
 
-def capture(*, gap: bool = False) -> bytes:
+def capture(*, gap: bool = False, stream: str = "s") -> bytes:
     data = BytesIO()
     writer = archive.Writer(data)
     writer.write(events.Clock(identity="c"))
-    writer.write(archive.Stream(id="s", label="", clock_identity="c"))
+    writer.write(archive.Stream(id=stream, label="", clock_identity="c"))
     for n in range(3):
-        writer.write(event(messages.NoteOn(channel=1, note=60 + n, velocity=1)))
+        writer.write(
+            event(messages.NoteOn(channel=1, note=60 + n, velocity=1)).replace(
+                stream=stream
+            )
+        )
         if n == 0 and gap:
-            writer.write(archive.Gap(stream="s", lost=1, reason="loss"))
+            writer.write(archive.Gap(stream=stream, lost=1, reason="loss"))
     writer.finish()
     return data.getvalue()
 
@@ -223,6 +227,14 @@ def test_preview_bounds_examples_and_never_calls_prefix_complete() -> None:
                 )
             ],
         )
+
+
+def test_preview_matches_slash_delimited_source_descendants() -> None:
+    report = routing.preview_file(BytesIO(capture(stream="s/keys")), routes=[route()])
+    assert report.complete and report.routing.confirmed == 3
+    assert all(delivery.message.stream == "s/keys" for delivery in report.examples)
+    with pytest.raises(ValueError, match="absent"):
+        routing.preview_file(BytesIO(capture(stream="synth/keys")), routes=[route()])
 
 
 def test_route_configuration_rejects_ambiguous_identities() -> None:
