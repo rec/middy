@@ -6,7 +6,7 @@ use middy::transport;
 use pyo3::prelude::*;
 use pyo3::{PyTraverseError, PyVisit};
 
-use crate::callback::{check_blocking_thread, Callback};
+use crate::callback::{check_blocking_thread, complete_recording_cutoff, Callback};
 use crate::errors::{native_call, transport_error, StateError};
 use crate::lifecycle::{self, Managed, Resource};
 use crate::packets::{Backend, Clock, Encoding, ReceivedPacket, TimestampMode};
@@ -168,9 +168,20 @@ pub struct InputConnection {
 
 #[pymethods]
 impl InputConnection {
-    #[getter]
-    fn admitted(&self) -> Option<u64> {
-        self.resource.callback.as_ref().unwrap().admitted()
+    fn recording_cutoff(&self, complete: Py<PyAny>) -> PyResult<()> {
+        let diagnostics = self
+            .diagnostics
+            .get()
+            .ok_or_else(|| StateError::new_err("input is not open"))?;
+        let callback = self.resource.callback.as_ref().unwrap().clone();
+        diagnostics.recording_cutoff(move |dropped| {
+            complete_recording_cutoff(
+                complete,
+                dropped.saturating_add(callback.discarded()),
+                false,
+            );
+        });
+        Ok(())
     }
 
     fn close(&self, py: Python<'_>) -> PyResult<()> {
@@ -350,15 +361,22 @@ impl AllInputConnection {
             .map(|(stream, value)| (stream, Clock { value }))
     }
 
-    #[getter]
-    fn admitted(&self) -> Option<u64> {
-        self.resource.callback.as_ref().unwrap().admitted()
+    fn recording_cutoff(&self, complete: Py<PyAny>) -> PyResult<()> {
+        let diagnostics = self
+            .diagnostics
+            .get()
+            .ok_or_else(|| StateError::new_err("input is not open"))?;
+        let callback = self.resource.callback.as_ref().unwrap().clone();
+        diagnostics.recording_cutoff(move |dropped, pending| {
+            complete_recording_cutoff(
+                complete,
+                dropped.saturating_add(callback.discarded()),
+                pending,
+            );
+        });
+        Ok(())
     }
 
-    #[getter]
-    fn pending(&self) -> bool {
-        self.diagnostics.get().is_some_and(|d| d.pending())
-    }
     fn close(&self, py: Python<'_>) -> PyResult<()> {
         check_blocking_thread()?;
         let result = py.detach(|| self.resource.close_native());

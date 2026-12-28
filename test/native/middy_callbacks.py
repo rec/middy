@@ -165,8 +165,7 @@ class InspectingError(Exception):
 
 
 class AdmittingDriver(Protocol):
-    @property
-    def admitted(self) -> int: ...
+    def recording_cutoff(self, complete: Callable[[int, bool], None]) -> None: ...
 
 
 class RecordingConnection:
@@ -186,9 +185,8 @@ class RecordingConnection:
             mode=midi.TimestampMode.Absolute,
         )
 
-    @property
-    def admitted(self) -> int:
-        return self.driver.admitted
+    def recording_cutoff(self, complete: Callable[[int, bool], None]) -> None:
+        self.driver.recording_cutoff(complete)
 
     def close(self) -> None:
         self.closed = True

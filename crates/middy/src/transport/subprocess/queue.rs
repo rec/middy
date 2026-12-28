@@ -10,6 +10,7 @@ struct Event {
     sequence: u64,
     timestamp: Option<i64>,
     packet: Packet,
+    reservation: Option<super::super::ingress::Reservation>,
 }
 struct State {
     pending: VecDeque<Event>,
@@ -36,7 +37,12 @@ impl Delivery {
         let delivered = Arc::clone(&receiver);
         Self::start(limits, generation, Some(receiver), move |event, _| {
             if let Some(event) = event {
-                delivered.deliver(event.sequence, event.timestamp, event.packet);
+                delivered.deliver(
+                    event.sequence,
+                    event.timestamp,
+                    event.packet,
+                    event.reservation.expect("forwarded packet reservation"),
+                );
             }
             Ok(())
         })
@@ -165,17 +171,22 @@ impl Delivery {
         *delivery.thread.lock().unwrap_or_else(|p| p.into_inner()) = Some(thread);
         Ok(delivery)
     }
-    pub fn push(&self, sequence: u64, timestamp: Option<i64>, packet: Packet) {
+    pub fn push(&self, sequence: u64, timestamp: Option<i64>, packet: Packet, dropped: u64) {
         if let Some(receiver) = &self.receiver {
             receiver.observe_forwarded_packet();
         }
         let size = packet_size(&packet);
         let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        // A forwarded packet and its loss update belong to the same cutoff.
+        let lost = dropped.saturating_sub(self.remote.fetch_max(dropped, Ordering::Relaxed));
         if self.retired.load(Ordering::Acquire)
             || state.count >= self.limits.packets
             || size > self.limits.bytes.saturating_sub(state.bytes)
         {
             self.local.fetch_add(1, Ordering::Relaxed);
+            if let Some(receiver) = &self.receiver {
+                receiver.ingress.lose(lost.saturating_add(1));
+            }
             drop(state);
             self.report();
             return;
@@ -186,11 +197,19 @@ impl Delivery {
             sequence,
             timestamp,
             packet,
+            reservation: self
+                .receiver
+                .as_ref()
+                .map(|r| r.ingress.reserve_with_loss(lost)),
         });
+        self.report();
         self.changed.notify_one();
     }
     pub fn update(&self, dropped: u64) {
-        self.remote.fetch_max(dropped, Ordering::Relaxed);
+        let previous = self.remote.fetch_max(dropped, Ordering::Relaxed);
+        if let Some(receiver) = &self.receiver {
+            receiver.ingress.lose(dropped.saturating_sub(previous));
+        }
         self.report();
     }
     fn report(&self) {
@@ -210,13 +229,15 @@ impl Delivery {
         let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
         self.local
             .fetch_add(state.pending.len() as u64, Ordering::Relaxed);
-        while let Some(event) = state.pending.pop_front() {
+        let abandoned = std::mem::take(&mut state.pending);
+        for event in &abandoned {
             state.bytes -= packet_size(&event.packet);
             state.count -= 1;
         }
         self.changed.notify_all();
         drop(state);
         self.report();
+        drop(abandoned);
     }
     pub fn drain(&self) {
         if let Some(thread) = self.thread.lock().unwrap_or_else(|p| p.into_inner()).take() {

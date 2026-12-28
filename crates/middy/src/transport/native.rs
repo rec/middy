@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Instant;
 
+use super::ingress::{Ingress, Reservation};
 use super::{
     ffi, worker::CallbackScope, Backend, Encoding, Error, Packet, Port, ReceivedPacket, Result,
     TimestampMode,
@@ -22,6 +23,7 @@ struct Admission {
 pub(super) struct Receiver {
     pub clock: super::Clock,
     pub(super) activity: Arc<super::PacketActivity>,
+    pub(super) ingress: Arc<Ingress>,
     handler: Mutex<Option<Handler>>,
     changed: Condvar,
     panic_payload: Mutex<Option<Box<dyn Any + Send>>>,
@@ -41,11 +43,13 @@ impl Receiver {
         clock: super::Clock,
         limits: super::ReceiveLimits,
         activity: Arc<super::PacketActivity>,
+        ingress: Arc<Ingress>,
         callback: impl FnMut(ReceivedPacket) + Send + 'static,
     ) -> Self {
         Self {
             clock,
             activity,
+            ingress,
             handler: Mutex::new(Some(Box::new(callback))),
             changed: Condvar::new(),
             panic_payload: Mutex::new(None),
@@ -74,17 +78,20 @@ impl Receiver {
         let Some(next) = sequence.checked_add(1) else {
             self.retired.store(true, Ordering::SeqCst);
             self.dropped.fetch_add(1, Ordering::Relaxed);
+            self.ingress.lose(1);
             return;
         };
         admission.sequence = next;
         let Some(_reservation) = self.admit(size) else {
             self.dropped.fetch_add(1, Ordering::Relaxed);
+            self.ingress.lose(1);
             return;
         };
         let turn = admission.admitted;
         admission.admitted += 1;
+        let reservation = self.ingress.reserve();
         drop(admission);
-        self.dispatch(sequence, Some(timestamp), packet(), Some(turn));
+        self.dispatch(sequence, Some(timestamp), packet(), Some(turn), reservation);
     }
 
     fn admit(&self, size: usize) -> Option<Payload<'_>> {
@@ -115,8 +122,14 @@ impl Receiver {
         }
     }
 
-    pub(super) fn deliver(&self, sequence: u64, timestamp: Option<i64>, packet: Packet) {
-        self.dispatch(sequence, timestamp, Some(packet), None);
+    pub(super) fn deliver(
+        &self,
+        sequence: u64,
+        timestamp: Option<i64>,
+        packet: Packet,
+        reservation: Reservation,
+    ) {
+        self.dispatch(sequence, timestamp, Some(packet), None, reservation);
     }
 
     pub(super) fn observe_forwarded_packet(&self) {
@@ -131,7 +144,9 @@ impl Receiver {
         timestamp: Option<i64>,
         packet: Option<Packet>,
         turn: Option<u64>,
+        mut reservation: Reservation,
     ) {
+        reservation.wait();
         if self.retired.load(Ordering::SeqCst) {
             self.dropped.fetch_add(1, Ordering::Relaxed);
             return;
@@ -183,6 +198,8 @@ impl Receiver {
         let mut slot = self.handler.lock().unwrap_or_else(|p| p.into_inner());
         *slot = Some(handler);
         self.changed.notify_all();
+        drop(slot);
+        reservation.delivered();
     }
 
     fn drain(&self) {
@@ -212,7 +229,7 @@ impl Drop for Receiver {
     }
 }
 
-fn drop_user_value(value: impl Sized) {
+pub(super) fn drop_user_value(value: impl Sized) {
     if let Err(payload) = catch_unwind(AssertUnwindSafe(|| drop(value))) {
         // A second malicious panic payload must not restart unwinding during
         // cleanup. Only this exceptional payload is intentionally retained.
@@ -911,6 +928,7 @@ mod tests {
                 ..Default::default()
             },
             Arc::new(super::super::PacketActivity::new()),
+            Arc::default(),
             handler,
         ))
     }
@@ -979,6 +997,67 @@ mod tests {
         receiver.receive(3, 1, || Some(Packet::Bytes(vec![3])));
         assert_eq!(received.try_iter().collect::<Vec<_>>(), [0, 1, 3]);
         assert_eq!(receiver.dropped.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn recording_cutoff_fences_admitted_packets_and_their_losses() {
+        enum Delivery {
+            Packet(u64),
+            Cutoff(u64),
+        }
+        let (send, received) = mpsc::channel();
+        let packets = send.clone();
+        let receiver = receiver(TimestampMode::Absolute, 32, move |p| {
+            packets.send(Delivery::Packet(p.sequence)).unwrap()
+        });
+        receiver.receive(0, 33, || {
+            panic!("oversized packets are rejected before copying")
+        });
+        let (admitted, ready) = mpsc::channel();
+        let (resume, wait) = mpsc::channel();
+        std::thread::scope(|scope| {
+            let first = &receiver;
+            let entered = admitted.clone();
+            scope.spawn(move || {
+                first.receive(1, 1, || {
+                    entered.send(()).unwrap();
+                    wait.recv().unwrap();
+                    Some(Packet::Bytes(vec![1]))
+                });
+            });
+            ready.recv().unwrap();
+
+            let failed = &receiver;
+            let entered = admitted.clone();
+            scope.spawn(move || {
+                failed.receive(2, 1, || {
+                    entered.send(()).unwrap();
+                    None
+                });
+            });
+            ready.recv().unwrap();
+            receiver
+                .ingress
+                .cutoff(move |lost| send.send(Delivery::Cutoff(lost)).unwrap());
+
+            receiver.receive(3, 33, || {
+                panic!("oversized packets are rejected before copying")
+            });
+            let later = &receiver;
+            scope.spawn(move || {
+                later.receive(4, 1, || {
+                    admitted.send(()).unwrap();
+                    Some(Packet::Bytes(vec![4]))
+                });
+            });
+            ready.recv().unwrap();
+            assert!(received.try_recv().is_err());
+            resume.send(()).unwrap();
+        });
+        assert!(matches!(received.try_recv().unwrap(), Delivery::Packet(1)));
+        assert!(matches!(received.try_recv().unwrap(), Delivery::Cutoff(2)));
+        assert!(matches!(received.try_recv().unwrap(), Delivery::Packet(4)));
+        assert_eq!(receiver.dropped.load(Ordering::Relaxed), 3);
     }
 
     #[test]

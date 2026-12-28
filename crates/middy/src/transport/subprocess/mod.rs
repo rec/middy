@@ -193,15 +193,19 @@ impl Process {
             *failure = Some(error);
         }
         drop(failure);
-        if let Some(delivery) = self
+        self.retire_delivery();
+        let _ = self.child.lock().unwrap_or_else(|p| p.into_inner()).kill();
+    }
+    fn retire_delivery(&self) {
+        // Retiring queued packets can run a recording completion callback.
+        let delivery = self
             .delivery
             .lock()
             .unwrap_or_else(|p| p.into_inner())
-            .as_ref()
-        {
+            .clone();
+        if let Some(delivery) = delivery {
             delivery.retire();
         }
-        let _ = self.child.lock().unwrap_or_else(|p| p.into_inner()).kill();
     }
     fn error(&self) -> Option<Error> {
         self.failure
@@ -430,23 +434,15 @@ impl Session {
         Ok(())
     }
     pub(super) fn close(&self) -> Result<()> {
-        if let Some(delivery) = self
-            .process
-            .delivery
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .as_ref()
-        {
-            delivery.retire();
-        }
+        self.process.retire_delivery();
         let result = self.request("close", vec![]).map(|_| ());
-        if let Some(delivery) = self
+        let delivery = self
             .process
             .delivery
             .lock()
             .unwrap_or_else(|p| p.into_inner())
-            .take()
-        {
+            .take();
+        if let Some(delivery) = delivery {
             delivery.drain();
         }
         result
@@ -472,13 +468,13 @@ impl Drop for Session {
             let _ = self.request("shutdown", vec![]);
         }
         self.requests = None;
-        if let Some(delivery) = self
+        let delivery = self
             .process
             .delivery
             .lock()
             .unwrap_or_else(|p| p.into_inner())
-            .take()
-        {
+            .take();
+        if let Some(delivery) = delivery {
             delivery.retire();
         }
     }
@@ -529,7 +525,6 @@ fn read_results(
                         .as_ref()
                     {
                         if delivery.generation == unsigned(generation)? {
-                            delivery.update(unsigned(dropped)?);
                             delivery.push(
                                 unsigned(sequence)?,
                                 if timestamp == Value::Null {
@@ -538,6 +533,7 @@ fn read_results(
                                     Some(i64::try_from(number(timestamp)?).map_err(worker_error)?)
                                 },
                                 packet(data)?,
+                                unsigned(dropped)?,
                             );
                         }
                     }

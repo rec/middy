@@ -1,6 +1,7 @@
 #[doc(hidden)]
 pub mod all;
 mod ffi;
+mod ingress;
 mod native;
 pub(crate) mod scanner;
 pub(crate) mod selection;
@@ -445,6 +446,11 @@ impl InputDiagnostics {
     pub fn callback_panicked(&self) -> bool {
         self.receiver.panicked.load(Ordering::Acquire)
     }
+
+    #[doc(hidden)]
+    pub fn recording_cutoff(&self, complete: impl FnOnce(u64) + Send + 'static) {
+        self.receiver.ingress.cutoff(complete);
+    }
 }
 
 impl Input {
@@ -537,6 +543,7 @@ impl Input {
             Some(port.clone()),
             "",
             Arc::new(PacketActivity::new()),
+            Arc::default(),
             callback,
         )
     }
@@ -547,7 +554,13 @@ impl Input {
         name: &str,
         callback: impl FnMut(ReceivedPacket) + Send + 'static,
     ) -> Result<InputConnection> {
-        self.open(None, name, Arc::new(PacketActivity::new()), callback)
+        self.open(
+            None,
+            name,
+            Arc::new(PacketActivity::new()),
+            Arc::default(),
+            callback,
+        )
     }
 
     #[doc = transport_doc!(connect_typed)]
@@ -603,6 +616,7 @@ impl Input {
             port,
             name,
             Arc::new(PacketActivity::new()),
+            Arc::default(),
             move |packet| match decoder.feed_parts(
                 &packet.packet,
                 &clock,
@@ -630,6 +644,7 @@ impl Input {
         port: Option<Port>,
         name: &str,
         activity: Arc<PacketActivity>,
+        ingress: Arc<ingress::Ingress>,
         callback: impl FnMut(ReceivedPacket) + Send + 'static,
     ) -> Result<InputConnection> {
         let name = native::port_name(name)?;
@@ -637,7 +652,13 @@ impl Input {
             id: NEXT_CLOCK.fetch_add(1, Ordering::Relaxed),
             ..self.clock
         };
-        let receiver = Arc::new(Receiver::new(clock, self.limits, activity, callback));
+        let receiver = Arc::new(Receiver::new(
+            clock,
+            self.limits,
+            activity,
+            ingress,
+            callback,
+        ));
         let context = Arc::clone(&receiver);
         let failure = Arc::clone(&self.failure);
         self.worker

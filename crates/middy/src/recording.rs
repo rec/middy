@@ -7,7 +7,7 @@ use crate::{
 };
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io::{self, Write};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, TryLockError};
 use std::thread;
 use std::time::{Duration, Instant};
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -31,6 +31,7 @@ struct Admission {
     diagnostic_failure: Option<String>,
     used: usize,
     records: usize,
+    memory_gaps: u64,
     stopping: bool,
     finalizing: bool,
     failure: Option<String>,
@@ -105,6 +106,7 @@ impl Recorder {
                     diagnostic_failure: None,
                     used,
                     records,
+                    memory_gaps: 0,
                     stopping: false,
                     finalizing: false,
                     failure: None,
@@ -203,6 +205,7 @@ impl Recorder {
                 diagnostic_failure: None,
                 used: 0,
                 records: 0,
+                memory_gaps: 0,
                 stopping: false,
                 finalizing: false,
                 failure: None,
@@ -336,6 +339,7 @@ impl Recorder {
         s.used += size;
         s.records += 1;
         if self.is_memory() {
+            s.memory_gaps += u64::from(matches!(record, Record::Gap { .. }));
             if let Record::Gap { reason, .. } | Record::Discontinuity { reason, .. } = &record {
                 s.diagnostic_failure.get_or_insert_with(|| reason.clone());
             }
@@ -422,22 +426,35 @@ impl Recorder {
         let deadline = Instant::now()
             .checked_add(timeout)
             .ok_or_else(|| invalid(0, "timeout overflow"))?;
-        let mut s = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
+        self.stop_until(deadline)
+    }
+
+    pub(crate) fn stop_until(&self, deadline: Instant) -> io::Result<RecordingReport> {
+        let timed_out = || {
+            io::Error::new(
+                io::ErrorKind::TimedOut,
+                "recording writer did not stop; resources remain owned by its thread",
+            )
+        };
+        let mut s = match self.shared.state.try_lock() {
+            Ok(state) => state,
+            Err(TryLockError::Poisoned(state)) => state.into_inner(),
+            Err(TryLockError::WouldBlock) if Instant::now() >= deadline => {
+                return Err(timed_out());
+            }
+            Err(TryLockError::WouldBlock) => {
+                self.shared.state.lock().unwrap_or_else(|p| p.into_inner())
+            }
+        };
         s.stopping = true;
         self.shared.changed.notify_all();
         if s.result.is_none() && self.memory {
             s.validator = None;
-            let captured = s.captured.as_ref().expect("memory recorder");
-            let records = captured.len() as u64;
-            let gap_records = captured
-                .iter()
-                .filter(|r| matches!(r, Record::Gap { .. }))
-                .count() as u64;
             let failure = s.failure.clone().or_else(|| s.diagnostic_failure.clone());
             s.result = Some(RecordingReport {
                 complete: failure.is_none(),
-                records,
-                gap_records,
+                records: s.records as u64,
+                gap_records: s.memory_gaps,
                 failure,
                 pressure: s.pressure.clone(),
             });
@@ -447,10 +464,7 @@ impl Recorder {
                 return Ok(r.clone());
             }
             let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
-                return Err(io::Error::new(
-                    io::ErrorKind::TimedOut,
-                    "recording writer did not stop; resources remain owned by its thread",
-                ));
+                return Err(timed_out());
             };
             s = self
                 .shared
