@@ -142,6 +142,9 @@ restore 120 BPM. Set output.bpm to None to resume inheritance.
 Read output.bpm for the tempo of the next send.
 Read bpm_as_set for the tempo set on this output, or None if it
 inherits its tempo.
+When you supply a tempo expression, model_dump() preserves the original
+string so you can reconstruct the exact beat period. The bpm and
+bpm_as_set properties still report numeric tempos.
 
 ```python
 import middy as md
@@ -216,6 +219,8 @@ strings such as '500 ms' or '1 beat'.
 
 <!-- shared -->
 Beat durations use the tempo in effect when playback begins.
+Playback keeps musical durations exact until it rounds each deadline
+to the nearest nanosecond. This also applies to rests.
 To preserve relative timing, pass timestamped messages together in
 one iterable. Keep untimestamped messages in a separate iterable.
 
@@ -241,7 +246,8 @@ Keyword arguments
         Pass a Cancellation object and call its cancel() method to
         interrupt playback.
     allow_rounding
-        Allow playback deadlines to be rounded to whole nanoseconds.
+        Allow timestamp conversion to round fractional nanoseconds.
+        By default, an inexact timestamp conversion raises an error.
     metrics
         Collect a distribution of playback lateness.
 
@@ -264,6 +270,11 @@ See also
 Use Duration for elapsed time and Beats for musical time.
 Tuples group up to twelve sources, preserving iterable boundaries and
 checking consecutive scalar values together before transmission.
+You can send a reader directly or collect its records first. For a MIDI
+file, use Reader::timed to convert file events to timestamped messages.
+An iterator of io::Result values propagates errors. For a single Result,
+use `output.send(item?)`. Passing the Result itself treats Err as an
+empty iterator.
 Use send_with to specify playback options. PlaybackError retains the
 cause and progress.
 
@@ -503,7 +514,7 @@ returned by start_recording().
 - `Record` A recorded item to play back.
 - `Packet` A raw packet for the selected transport encoding.
 - `mappings` Clock conversions to use when scheduling timestamped messages.
-- `allow_rounding` Permit fractional nanosecond deadlines to be rounded.
+- `allow_rounding` Permit rounding fractional nanoseconds when converting timestamps.
 
 ## Python arguments
 
@@ -512,6 +523,6 @@ returned by start_recording().
 - `argument.callback` Function called for each input item. Omit to read from the queue yourself.
 - `argument.channels` Iterable of MIDI channels from 1 to 16. Omit to silence all channels.
 - `argument.Input.receive.timeout` Seconds or a time expression. Use 0 to poll or None to wait indefinitely.
-- `argument.Input.stop_recording.timeout` Maximum wait for the writer to finish, in seconds or as a time expression.
+- `argument.Input.stop_recording.timeout` Maximum wait for pending input and the writer to finish, in seconds or as a time expression.
 - `encoding` Wire representation. Defaults to Encoding.Midi1Bytes. Use Encoding.Ump for Universal MIDI Packets.
 - `argument.PlaybackOutput.silence.group` UMP group from 1 to 16. The default is group 1.

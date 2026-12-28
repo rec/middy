@@ -14,6 +14,11 @@ identifies a partial or interrupted send as uncertain. Cancelling between
 packets sets uncertain_token for that action. Cancelling before its first
 packet leaves it unset.
 
+The browser stops if an incoming SysEx payload exceeds its size limit
+or UMP assembly exceeds its byte budget. These limits apply to reception.
+Outbound requests are independent of them. The session's reply_byte_limit
+controls how many bytes of provisional replies it retains.
+
 <!-- python -->
 Pass a new Browser, its input and the output for the route. Use a
 dedicated receiver so another consumer cannot take a discovery reply.
@@ -146,12 +151,16 @@ assert len(browser.start(0)) == 1
 - `Observe` Information for the caller that requires no transmission.
 - `Browser.new` Set the local identity, route and discovery limits before starting.
 - `Options.cancel` Optional cancellation request checked while browsing.
+- `Options.payload_limit` Maximum incoming SysEx payload in bytes on MIDI 1 and UMP, excluding framing.
+- `Options.byte_limit` Byte budget for incoming UMP SysEx7 assembly.
 
 ## Python arguments
 
 - `argument.peer_limit` Maximum number of peers to track.
 - `argument.exchange_limit` Maximum number of outstanding exchanges.
-- `argument.reply_byte_limit` Maximum number of reply bytes to retain.
+- `argument.reply_byte_limit` Maximum number of bytes of provisional replies to retain.
+- `argument.browse.payload_limit` Maximum incoming SysEx payload in bytes on MIDI 1 and UMP, excluding framing.
+- `argument.browse.byte_limit` Byte budget for incoming UMP SysEx7 assembly.
 - `argument.sent` True if the outgoing action was handed off successfully.
 - `argument.discovery_timeout` How long to collect discovery replies, in seconds or as a time expression.
 - `argument.endpoint_timeout` How long to wait for each endpoint reply, in seconds or as a time expression.

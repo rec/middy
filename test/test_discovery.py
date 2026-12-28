@@ -78,6 +78,7 @@ def test_poller_shares_the_subprocess_timeout_across_both_directions(
     with discovery.Poller(
         encoding=midi.Encoding.Midi1Bytes, timeout="250 ms"
     ) as poller:
+        assert isinstance(poller.timeout, float) and poller.timeout == 0.25
         assert not poller.poll().stopped
     assert timeouts == [0.25, 0.25]
     with pytest.raises(ValueError, match="timeout"):

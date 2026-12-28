@@ -22,6 +22,10 @@ type InputItem = messages.Message | StreamDiagnostic
 def with_gap[T](items: Iterable[T], gap: float | str) -> Iterator[T | messages.Rest]:
     """Yield each untimestamped item followed by a delay, including the last.
 
+    Python raises ValueError when the iterator reaches a timestamped message.
+    Rust keeps the iterator generic and checks timestamps when playback consumes
+    it. Both reject the sequence before sending any of its messages.
+
     >>> import middy as md
 
     >>> messages = [md.Start(), md.Stop()]

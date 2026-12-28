@@ -501,6 +501,8 @@ def test_with_gap_rejects_timestamped_items_before_sending() -> None:
     note = messages.NoteOn(60).replace(
         timestamp=events.Timestamp(ticks=0, clock=clock())
     )
+    with pytest.raises(ValueError, match="with_gap requires"):
+        next(events.with_gap([note], "0 ns"))
     with testing.Output() as output:
         with pytest.raises(events.PlaybackError, match="with_gap requires") as caught:
             output.send(events.with_gap([note], "0 ns"))

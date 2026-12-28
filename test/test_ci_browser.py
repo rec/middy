@@ -183,13 +183,14 @@ def run(
     output: Output,
     cancel: events.Cancellation | None = None,
     byte_limit: int | str = 8_388_608,
+    payload_limit: int | str = "1 MiB",
 ) -> ci.BrowseReport:
     return ci.browse(
         b,
         cast(midi.Input, receiver),
         cast(midi.Output, output),
         cancel=cancel,
-        payload_limit="1 MiB",
+        payload_limit=payload_limit,
         byte_limit=byte_limit,
     )
 
@@ -366,6 +367,44 @@ def test_ump_assembly_diagnostics_stop_the_scan(
     report = run(browser(1), receiver, output)
     assert report.status == "stopped" and report.reason is not None
     assert "assembly diagnostic" in report.reason
+    assert report.confirmed_actions == 1
+
+
+@pytest.mark.parametrize(
+    "group,payload_limit,byte_limit,reason",
+    [
+        (None, "7 B", 1, None),
+        (None, 6, 8, "payload_limit"),
+        (1, 7, 7, None),
+        (1, 6, 8, "assembly diagnostic"),
+        (1, 8, 6, "assembly diagnostic"),
+    ],
+)
+def test_scan_bounds_incoming_payloads_and_ump_assembly(
+    group: int | None,
+    payload_limit: int | str,
+    byte_limit: int,
+    reason: str | None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clock = [0]
+    monkeypatch.setattr(ci, "monotonic_ns", lambda: clock[0])
+    receiver = Receiver(clock)
+    raw = messages.SysEx(data=b"\x7d\x00\x01\x02\x03\x04\x05", group=group)
+    packets = [raw] if group is None else list(ump.packetize_sysex7(raw))
+    receiver.items.extend(p.replace(stream="in") for p in packets)
+    report = run(
+        browser(group),
+        receiver,
+        Output(receiver, group, answer=False),
+        byte_limit=byte_limit,
+        payload_limit=payload_limit,
+    )
+    if reason is None:
+        assert report.status == "completed" and report.reason is None
+    else:
+        assert report.status == "stopped" and report.reason is not None
+        assert reason in report.reason
     assert report.confirmed_actions == 1
 
 

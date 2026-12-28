@@ -231,12 +231,31 @@ impl<T: Into<OutputValue>> OutputSource<Single> for T {
     where
         Self: 'a,
     {
-        std::iter::once((
-            false,
-            Box::new(std::iter::once(Ok(self.into())))
-                as Box<dyn Iterator<Item = io::Result<OutputValue>> + 'a>,
-        ))
+        single_output(self)
     }
+}
+impl OutputSource<Single> for crate::files::Record {
+    fn into_output<'a>(self) -> impl Iterator<Item = OutputSegment<'a>>
+    where
+        Self: 'a,
+    {
+        single_output(self)
+    }
+}
+impl OutputSource<Single> for crate::live::Item {
+    fn into_output<'a>(self) -> impl Iterator<Item = OutputSegment<'a>>
+    where
+        Self: 'a,
+    {
+        single_output(self)
+    }
+}
+fn single_output<'a>(item: impl OutputItem + 'a) -> impl Iterator<Item = OutputSegment<'a>> {
+    std::iter::once((
+        false,
+        Box::new(std::iter::once_with(|| item.output_item()))
+            as Box<dyn Iterator<Item = io::Result<OutputValue>> + 'a>,
+    ))
 }
 trait OutputItem {
     fn output_item(self) -> io::Result<OutputValue>;
@@ -246,9 +265,9 @@ impl<T: Into<OutputValue>> OutputItem for T {
         Ok(self.into())
     }
 }
-impl<T: Into<OutputValue>> OutputItem for io::Result<T> {
+impl<T: OutputItem> OutputItem for io::Result<T> {
     fn output_item(self) -> io::Result<OutputValue> {
-        self.map(Into::into)
+        self?.output_item()
     }
 }
 impl<T: OutputItem> OutputItem for crate::events::GapItem<T> {
@@ -270,9 +289,9 @@ impl<T: OutputItem> OutputItem for crate::events::GapItem<T> {
         }
     }
 }
-impl OutputItem for io::Result<crate::files::Record> {
+impl OutputItem for crate::files::Record {
     fn output_item(self) -> io::Result<OutputValue> {
-        match self? {
+        match self {
             crate::files::Record::Archive(record) => Ok(OutputValue::Record(record)),
             _ => Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -281,9 +300,9 @@ impl OutputItem for io::Result<crate::files::Record> {
         }
     }
 }
-impl OutputItem for io::Result<crate::live::Item> {
+impl OutputItem for crate::live::Item {
     fn output_item(self) -> io::Result<OutputValue> {
-        match self? {
+        match self {
             crate::live::Item::Message(message) => Ok(OutputValue::Message(*message)),
             crate::live::Item::Diagnostic(diagnostic) => Err(io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -1763,6 +1782,89 @@ mod tests {
             .with_stream("input")
             .unwrap();
         crate::archive::Record::Event(Box::new(Payload::Message(AnyMessage::NoteOn(message))))
+    }
+
+    #[test]
+    fn file_records_play_as_scalars_and_timed_sequences() {
+        let mut fixture = Fixture::new();
+        let first = crate::files::Record::Archive(recorded(1_000_000_000, 60));
+        let second = crate::files::Record::Archive(recorded(1_250_000_000, 62));
+        assert_eq!(fixture.output.send(first.clone()).unwrap().sent_events, 1);
+        fixture.deadlines.borrow_mut().clear();
+        assert_eq!(fixture.output.send([first, second]).unwrap().sent_events, 2);
+        assert_eq!(*fixture.deadlines.borrow(), [0, 250_000_000]);
+        assert_eq!(
+            fixture.packets(),
+            bytes(&[&[0x90, 60, 90], &[0x90, 60, 90], &[0x90, 62, 90]])
+        );
+    }
+
+    #[test]
+    fn raw_midi_file_records_require_a_timed_reader() {
+        let mut fixture = Fixture::new();
+        let data = b"MThd\0\0\0\x06\0\0\0\x01\x01\xe0MTrk\0\0\0\x04\0\xff\x2f\0";
+        let record = crate::files::Reader::new(&data[..], 1024, false)
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap();
+        let failure = fixture.output.send([record]).unwrap_err();
+        assert!(matches!(
+            failure.cause,
+            crate::playback::Cause::Source(error)
+                if error.kind() == io::ErrorKind::InvalidInput
+                    && error.to_string().contains("use Reader::timed")
+        ));
+        assert!(fixture.packets().is_empty());
+    }
+
+    #[test]
+    fn live_items_play_as_messages_or_fail_as_source_diagnostics() {
+        use crate::live::{Diagnostic, DiagnosticKind, Item};
+
+        let mut fixture = Fixture::new();
+        let message = Item::Message(Box::new(messages::NoteOn::new(60).unwrap().into()));
+        assert_eq!(fixture.output.send(message.clone()).unwrap().sent_events, 1);
+        assert_eq!(fixture.output.send([Ok(message)]).unwrap().sent_events, 1);
+        assert_eq!(
+            fixture.packets(),
+            bytes(&[&[0x90, 60, 90], &[0x90, 60, 90]])
+        );
+
+        let diagnostic = Item::Diagnostic(Diagnostic {
+            stream: "input".into(),
+            packet: 7,
+            kind: DiagnosticKind::Loss,
+            lost: 3,
+            reason: "overflow".into(),
+        });
+        for failure in [
+            fixture.output.send([diagnostic.clone()]).unwrap_err(),
+            fixture.output.send([Ok(diagnostic)]).unwrap_err(),
+        ] {
+            assert!(matches!(
+                failure.cause,
+                crate::playback::Cause::Source(error)
+                    if error.kind() == io::ErrorKind::InvalidData
+                        && error.to_string() == "input: Loss at packet 7 (lost 3): overflow"
+            ));
+            assert_eq!(failure.report.sent_events, 0);
+        }
+        assert!(fixture.packets().is_empty());
+    }
+
+    #[test]
+    fn collected_gap_items_reject_timestamps_before_sending() {
+        let mut fixture = Fixture::new();
+        let source = [crate::files::Record::Archive(recorded(1, 60))];
+        let sequence: Vec<_> = crate::events::with_gap(source, Duration::ZERO).collect();
+        assert_eq!(sequence.len(), 2);
+        let failure = fixture.output.send(sequence).unwrap_err();
+        assert!(failure
+            .to_string()
+            .contains("with_gap requires untimestamped items"));
+        assert_eq!(failure.report.sent_events, 0);
+        assert!(fixture.packets().is_empty());
     }
 
     #[test]

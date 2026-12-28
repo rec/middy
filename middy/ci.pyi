@@ -526,7 +526,7 @@ class Session:
         exchange_limit
             Maximum number of outstanding exchanges.
         reply_byte_limit
-            Maximum number of reply bytes to retain.
+            Maximum number of bytes of provisional replies to retain.
     """
     def __init__(
         self,
@@ -715,7 +715,7 @@ class Browser:
         exchange_limit
             Maximum number of outstanding exchanges.
         reply_byte_limit
-            Maximum number of reply bytes to retain.
+            Maximum number of bytes of provisional replies to retain.
         discovery_timeout
             How long to collect discovery replies, in seconds or as a time
             expression.
@@ -855,6 +855,11 @@ def browse(
     packets sets uncertain_token for that action. Cancelling before its first
     packet leaves it unset.
 
+    The browser stops if an incoming SysEx payload exceeds its size limit
+    or UMP assembly exceeds its byte budget. These limits apply to reception.
+    Outbound requests are independent of them. The session's reply_byte_limit
+    controls how many bytes of provisional replies it retains.
+
     Pass a new Browser, its input and the output for the route. Use a
     dedicated receiver so another consumer cannot take a discovery reply.
 
@@ -864,9 +869,10 @@ def browse(
             Pass a Cancellation object. Call its cancel() method to stop the
             operation.
         payload_limit
-            Maximum size of one payload in bytes.
+            Maximum incoming SysEx payload in bytes on MIDI 1 and UMP,
+            excluding framing.
         byte_limit
-            Byte budget for the operation.
+            Byte budget for incoming UMP SysEx7 assembly.
 
     Returns
 
