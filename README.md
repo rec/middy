@@ -14,8 +14,8 @@ The API is designed to make simple things easy, and harder things straight-forwa
 ## Install for Python
 
 Use GIL-enabled CPython 3.13 or later. The 0.5.0 release workflow builds
-wheels for Python 3.13 on Linux x86-64, macOS on Intel and Apple Silicon,
-and Windows x86-64. It also builds Python 3.14 wheels for Linux x86-64.
+one Stable ABI wheel per platform for Linux x86-64, macOS on Intel and
+Apple Silicon, and Windows x86-64. We test each wheel on Python 3.13 and 3.14.
 To install from wheels, run
 
 ```sh

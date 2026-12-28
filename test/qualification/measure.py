@@ -80,6 +80,14 @@ def test_environment_and_import() -> None:
     )
 
 
+def test_message_construction() -> None:
+    def construct() -> None:
+        for _ in range(16384):
+            messages.NoteOn(60, 100, channel=1)
+
+    measure("python_note_on", 16384, construct)
+
+
 def test_byte_codecs() -> None:
     wire = b"\xb0\x07\x7f" * 2048
 
@@ -160,7 +168,7 @@ def test_clip_and_archive(tmp_path: Path) -> None:
     def read_clip() -> None:
         reader = clip.Reader(path)
         try:
-            assert sum(isinstance(e, messages.NoteOn) for e in reader) == 2048
+            assert sum(isinstance(e.message, messages.NoteOn) for e in reader) == 2048
         finally:
             reader.close()
 
@@ -170,7 +178,7 @@ def test_clip_and_archive(tmp_path: Path) -> None:
     note1 = messages.NoteOn(channel=1, note=60, velocity=100)
 
     def archive_roundtrip() -> None:
-        writer = archive.Writer(path)
+        writer = archive.Writer(path, overwrite=True)
         writer.write(clock)
         for n in range(4):
             writer.write(

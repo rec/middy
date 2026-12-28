@@ -80,7 +80,7 @@ jobs:
           - os: ubuntu-24.04
             python: '3.14'
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 30
     defaults:
       run:
         shell: bash
@@ -142,6 +142,7 @@ jobs:
       - name: Type check the selected Python surface
         run: uv run --no-sync ty check --python-version '${{ matrix.python }}' middy test
       - name: Build wheel and source distribution
+        if: matrix.python == '3.13'
         uses: PyO3/maturin-action@3e2bdf6ba6453a61e649744019b8a2d906c7eb38 # v1.51.0
         with:
           maturin-version: 'v1.16.0'
@@ -151,44 +152,55 @@ jobs:
           manylinux: '2_28'
           before-script-linux: |
             dnf install -y alsa-lib-devel
-      - name: Install and test wheel outside checkout
+      - name: Test the same wheel on CPython 3.13 and 3.14
+        if: matrix.python == '3.13'
         run: |
-          uv venv "$RUNNER_TEMP/middy-wheel" --python '${{ matrix.python }}'
-          if [[ "$RUNNER_OS" == Windows ]]; then
-            wheel_python="$RUNNER_TEMP/middy-wheel/Scripts/python.exe"
-          else
-            wheel_python="$RUNNER_TEMP/middy-wheel/bin/python"
-          fi
-          uv pip install --python "$wheel_python" --no-deps dist/*.whl
           uv export --frozen --no-emit-project --no-dev --no-hashes --output-file target/wheel-requirements.txt
-          uv pip install --python "$wheel_python" --no-deps -r target/wheel-requirements.txt
-          uv pip install --python "$wheel_python" pytest pytest-xdist
-          uv pip check --python "$wheel_python"
-          "$wheel_python" -P -m pytest -n 0 test/test_tuning.py test/test_cli.py
           uv export --frozen --all-extras --no-emit-project --no-dev --no-hashes --output-file target/wheel-optional-requirements.txt
-          uv pip install --python "$wheel_python" --no-deps -r target/wheel-optional-requirements.txt
-          uv pip check --python "$wheel_python"
-          cd "$RUNNER_TEMP"
-          "$wheel_python" -m pytest "$GITHUB_WORKSPACE/test" \
-            --ignore="$GITHUB_WORKSPACE/test/test_public_symbols.py" \
-            --ignore="$GITHUB_WORKSPACE/test/test_callbacks.py"
+          for version in 3.13 3.14; do
+            echo "Testing CPython $version"
+            uv venv "$RUNNER_TEMP/middy-wheel-$version" --python "$version"
+            if [[ "$RUNNER_OS" == Windows ]]; then
+              wheel_python="$RUNNER_TEMP/middy-wheel-$version/Scripts/python.exe"
+            else
+              wheel_python="$RUNNER_TEMP/middy-wheel-$version/bin/python"
+            fi
+            uv pip install --python "$wheel_python" --no-deps dist/*.whl
+            uv pip install --python "$wheel_python" --no-deps -r target/wheel-requirements.txt
+            uv pip install --python "$wheel_python" pytest pytest-xdist
+            uv pip check --python "$wheel_python"
+            "$wheel_python" -P -m pytest -n 0 test/test_tuning.py test/test_cli.py
+            uv pip install --python "$wheel_python" --no-deps -r target/wheel-optional-requirements.txt
+            uv pip check --python "$wheel_python"
+            cd "$RUNNER_TEMP"
+            "$wheel_python" -m pytest "$GITHUB_WORKSPACE/test" \
+              --ignore="$GITHUB_WORKSPACE/test/test_public_symbols.py" \
+              --ignore="$GITHUB_WORKSPACE/test/test_callbacks.py"
+            cd "$GITHUB_WORKSPACE"
+          done
       - name: Check installation with only published dependency wheels
-        if: github.event_name == 'release' || inputs.check_index
+        if: matrix.python == '3.13' && (github.event_name == 'release' || inputs.check_index)
         run: |
-          uv venv "$RUNNER_TEMP/middy-index" --python '${{ matrix.python }}'
-          if [[ "$RUNNER_OS" == Windows ]]; then
-            index_python="$RUNNER_TEMP/middy-index/Scripts/python.exe"
-          else
-            index_python="$RUNNER_TEMP/middy-index/bin/python"
-          fi
           wheels=(dist/*.whl)
-          uv pip install --python "$index_python" --only-binary :all: --index-url https://pypi.org/simple "${wheels[0]}[ufor]" pytest
-          uv pip check --python "$index_python"
-          cd "$RUNNER_TEMP"
-          "$index_python" -m pytest -o addopts= "$GITHUB_WORKSPACE/test/test_ufor_tuning.py" \
-            "$GITHUB_WORKSPACE/test/test_isolation.py::test_python_bootstrap_runs_the_rust_worker_without_native_initialization"
+          for version in 3.13 3.14; do
+            echo "Testing CPython $version"
+            uv venv "$RUNNER_TEMP/middy-index-$version" --python "$version"
+            if [[ "$RUNNER_OS" == Windows ]]; then
+              index_python="$RUNNER_TEMP/middy-index-$version/Scripts/python.exe"
+            else
+              index_python="$RUNNER_TEMP/middy-index-$version/bin/python"
+            fi
+            uv pip install --python "$index_python" --only-binary :all: --index-url https://pypi.org/simple "${wheels[0]}[ufor]" pytest
+            uv pip check --python "$index_python"
+            cd "$RUNNER_TEMP"
+            "$index_python" -m pytest -o addopts= "$GITHUB_WORKSPACE/test/test_ufor_tuning.py" \
+              "$GITHUB_WORKSPACE/test/test_isolation.py::test_python_bootstrap_runs_the_rust_worker_without_native_initialization"
+            cd "$GITHUB_WORKSPACE"
+          done
       - run: uv run --no-sync pytest -n 0 test/release/artifacts.py -v
+        if: matrix.python == '3.13'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: matrix.python == '3.13'
         with:
-          name: middy-${{ matrix.os }}-cp${{ matrix.python }}
+          name: middy-${{ matrix.os }}-cp313-abi3
           path: dist/*
