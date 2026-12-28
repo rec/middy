@@ -48,7 +48,7 @@ assert router.snapshot().confirmed == 1
 - `RouteReport` Admission and confirmed delivery counts for one route.
 - `Report` Queue state and delivery counts across all routes, including any uncertain send.
 - `Preview` Routing results and sample deliveries obtained without sending to devices.
-- `preview_file` Apply routes to recorded input and keep a bounded set of example deliveries.
+- `preview_file` Apply routes to recorded input and keep a bounded set of example deliveries. As in live routing, a source matches its own stream and slash-delimited descendants.
 - `name` Identifier used to attribute deliveries to this route.
 - `source` Input stream selected by the route.
 - `destination` Name of the output that should receive the message.

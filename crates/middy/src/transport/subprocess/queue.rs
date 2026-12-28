@@ -24,7 +24,7 @@ pub(super) struct Delivery {
     retired: AtomicBool,
     local: AtomicU64,
     remote: AtomicU64,
-    report: Box<dyn Fn(u64) + Send + Sync>,
+    receiver: Option<Arc<Receiver>>,
     thread: Mutex<Option<thread::JoinHandle<()>>>,
 }
 impl Delivery {
@@ -33,20 +33,13 @@ impl Delivery {
         limits: ReceiveLimits,
         generation: u64,
     ) -> Result<Arc<Self>> {
-        let reported = Arc::clone(&receiver);
-        Self::start(
-            limits,
-            generation,
-            move |dropped| {
-                reported.transport_dropped.store(dropped, Ordering::Relaxed);
-            },
-            move |event, _| {
-                if let Some(event) = event {
-                    receiver.deliver(event.sequence, event.timestamp, event.packet);
-                }
-                Ok(())
-            },
-        )
+        let delivered = Arc::clone(&receiver);
+        Self::start(limits, generation, Some(receiver), move |event, _| {
+            if let Some(event) = event {
+                delivered.deliver(event.sequence, event.timestamp, event.packet);
+            }
+            Ok(())
+        })
     }
     pub fn child(
         sender: Arc<Mutex<Box<dyn Write + Send>>>,
@@ -57,78 +50,72 @@ impl Delivery {
         let weak: Arc<Mutex<Weak<Self>>> = Arc::new(Mutex::new(Weak::new()));
         let own = Arc::clone(&weak);
         let mut reported = None;
-        let delivery = Self::start(
-            limits,
-            generation,
-            |_| {},
-            move |event, dropped| {
-                let diagnostics = diagnostics
-                    .lock()
-                    .unwrap_or_else(|p| p.into_inner())
-                    .clone();
-                let native = diagnostics
-                    .as_ref()
-                    .map_or(0, super::super::InputDiagnostics::dropped_packets);
-                let dropped = dropped.saturating_add(native);
-                if let Some(error) = diagnostics
-                    .as_ref()
-                    .and_then(super::super::InputDiagnostics::worker_failure)
-                {
-                    let mut stream = sender.lock().unwrap_or_else(|p| p.into_inner());
-                    let value = Value::Tuple(vec![
-                        text("error"),
-                        Value::Tuple(vec![
-                            error_value(&error),
-                            Value::Bool(true),
-                            integer(dropped),
-                        ]),
-                    ]);
-                    wire::write(&mut *stream, &value)
-                        .and_then(|_| stream.flush())
-                        .map_err(worker_error)?;
-                    return Err(error);
-                }
-                if event.is_none() && reported == Some(dropped) {
-                    return Ok(());
-                }
-                reported = Some(dropped);
-                let value = if let Some(event) = event {
-                    Value::Tuple(vec![
-                        text("message"),
-                        Value::Tuple(vec![
-                            integer(generation),
-                            integer(event.sequence),
-                            event.timestamp.map_or(Value::Null, integer),
-                            packet_value(&event.packet),
-                            integer(dropped),
-                        ]),
-                    ])
-                } else {
-                    Value::Tuple(vec![
-                        text("dropped"),
-                        Value::Tuple(vec![integer(generation), integer(dropped)]),
-                    ])
-                };
+        let delivery = Self::start(limits, generation, None, move |event, dropped| {
+            let diagnostics = diagnostics
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .clone();
+            let native = diagnostics
+                .as_ref()
+                .map_or(0, super::super::InputDiagnostics::dropped_packets);
+            let dropped = dropped.saturating_add(native);
+            if let Some(error) = diagnostics
+                .as_ref()
+                .and_then(super::super::InputDiagnostics::worker_failure)
+            {
                 let mut stream = sender.lock().unwrap_or_else(|p| p.into_inner());
-                let result = wire::write(&mut *stream, &value)
+                let value = Value::Tuple(vec![
+                    text("error"),
+                    Value::Tuple(vec![
+                        error_value(&error),
+                        Value::Bool(true),
+                        integer(dropped),
+                    ]),
+                ]);
+                wire::write(&mut *stream, &value)
                     .and_then(|_| stream.flush())
-                    .map_err(worker_error);
-                if result.is_err() {
-                    if let Some(delivery) = own.lock().unwrap_or_else(|p| p.into_inner()).upgrade()
-                    {
-                        delivery.retire();
-                    }
+                    .map_err(worker_error)?;
+                return Err(error);
+            }
+            if event.is_none() && reported == Some(dropped) {
+                return Ok(());
+            }
+            reported = Some(dropped);
+            let value = if let Some(event) = event {
+                Value::Tuple(vec![
+                    text("message"),
+                    Value::Tuple(vec![
+                        integer(generation),
+                        integer(event.sequence),
+                        event.timestamp.map_or(Value::Null, integer),
+                        packet_value(&event.packet),
+                        integer(dropped),
+                    ]),
+                ])
+            } else {
+                Value::Tuple(vec![
+                    text("dropped"),
+                    Value::Tuple(vec![integer(generation), integer(dropped)]),
+                ])
+            };
+            let mut stream = sender.lock().unwrap_or_else(|p| p.into_inner());
+            let result = wire::write(&mut *stream, &value)
+                .and_then(|_| stream.flush())
+                .map_err(worker_error);
+            if result.is_err() {
+                if let Some(delivery) = own.lock().unwrap_or_else(|p| p.into_inner()).upgrade() {
+                    delivery.retire();
                 }
-                result
-            },
-        )?;
+            }
+            result
+        })?;
         *weak.lock().unwrap_or_else(|p| p.into_inner()) = Arc::downgrade(&delivery);
         Ok(delivery)
     }
     fn start(
         limits: ReceiveLimits,
         generation: u64,
-        report: impl Fn(u64) + Send + Sync + 'static,
+        receiver: Option<Arc<Receiver>>,
         mut send: impl FnMut(Option<Event>, u64) -> Result<()> + Send + 'static,
     ) -> Result<Arc<Self>> {
         let delivery = Arc::new(Self {
@@ -143,7 +130,7 @@ impl Delivery {
             retired: AtomicBool::new(false),
             local: AtomicU64::new(0),
             remote: AtomicU64::new(0),
-            report: Box::new(report),
+            receiver,
             thread: Mutex::new(None),
         });
         let own = Arc::clone(&delivery);
@@ -179,6 +166,9 @@ impl Delivery {
         Ok(delivery)
     }
     pub fn push(&self, sequence: u64, timestamp: Option<i64>, packet: Packet) {
+        if let Some(receiver) = &self.receiver {
+            receiver.observe_forwarded_packet();
+        }
         let size = packet_size(&packet);
         let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
         if self.retired.load(Ordering::Acquire)
@@ -187,7 +177,7 @@ impl Delivery {
         {
             self.local.fetch_add(1, Ordering::Relaxed);
             drop(state);
-            (self.report)(self.dropped());
+            self.report();
             return;
         }
         state.bytes += size;
@@ -201,7 +191,14 @@ impl Delivery {
     }
     pub fn update(&self, dropped: u64) {
         self.remote.fetch_max(dropped, Ordering::Relaxed);
-        (self.report)(self.dropped());
+        self.report();
+    }
+    fn report(&self) {
+        if let Some(receiver) = &self.receiver {
+            receiver
+                .transport_dropped
+                .store(self.dropped(), Ordering::Relaxed);
+        }
     }
     pub fn dropped(&self) -> u64 {
         self.local
@@ -219,7 +216,7 @@ impl Delivery {
         }
         self.changed.notify_all();
         drop(state);
-        (self.report)(self.dropped());
+        self.report();
     }
     pub fn drain(&self) {
         if let Some(thread) = self.thread.lock().unwrap_or_else(|p| p.into_inner()).take() {

@@ -152,17 +152,26 @@ def test_syx_writers_reject_ump_sysex_packets_and_preserve_backups(
     destination.write_bytes(original)
     stream = BytesIO()
     with md.Writer(stream, format="syx") as writer:
+        status = packet_format << 20
         for packet in (
             md.ump.SysEx7Packet(group=1, format=packet_format, data=b"\x7d"),
             md.ump.SysEx8Packet(
                 group=1, format=packet_format, stream_id=0, data=b"\x80"
             ),
+            md.ump.OpaquePacket(words=[0x30000000 | status, 0]),
+            md.ump.OpaquePacket(words=[0x50010000 | status, 0, 0, 0]),
         ):
             with pytest.raises(OSError, match="Explicitly convert"):
                 writer.write(packet)
             with pytest.raises(OSError, match="Explicitly convert"):
                 md.write([md.SysEx(b"\x7d\x02"), packet], destination, overwrite=True)
             assert destination.read_bytes() == original
+        for mixed_data_status in (8, 9):
+            writer.write(
+                md.ump.OpaquePacket(
+                    words=[0x50000000 | mixed_data_status << 20, 0, 0, 0]
+                )
+            )
     assert stream.getvalue() == b""
 
 

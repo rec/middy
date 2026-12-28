@@ -741,8 +741,9 @@ class Input[T = events.InputItem](_Client, frozen=True):
 
     @property
     def last_packet_time(self) -> float | None:
-        """Most recent packet arrival at the host, independent of filters or
-        consumption.
+        """Most recent packet arrival in the application process, before
+        filtering and delivery. With subprocess isolation, this measures
+        arrival from the worker.
         """
         if self._connection is None:
             return None
@@ -1307,9 +1308,12 @@ class _InputTransport:
 
     @property
     def last_packet_time(self) -> float | None:
+        native = self._native
+        if native is not None:
+            return native.last_packet_time
         if self._snapshot is not None:
             return self._snapshot[2]
-        return None if self._native is None else self._native.last_packet_time
+        return None
 
     def close(self) -> None:
         _native.check_thread()
@@ -1506,7 +1510,6 @@ class _InputState[T = events.InputItem]:
     _recording_stopping: bool
     _recording_cutoff: tuple[int, int] | None
     _delivered: int
-    _last_packet_time: float | None
     _callback_cleanup_started: bool
     _close_lock: RLock
 
@@ -1555,7 +1558,6 @@ class _InputState[T = events.InputItem]:
         connection._recording_stopping = False
         connection._recording_cutoff = None
         connection._delivered = 0
-        connection._last_packet_time = None
         connection._callback_cleanup_started = False
         connection._close_lock = RLock()
         return connection
@@ -1598,9 +1600,7 @@ class _InputState[T = events.InputItem]:
 
     @property
     def last_packet_time(self) -> float | None:
-        if self._all and self._raw is not None:
-            return self._raw.last_packet_time or self._last_packet_time
-        return self._last_packet_time
+        return None if self._raw is None else self._raw.last_packet_time
 
     @property
     def recording_report(self) -> archive.RecordingReport | None:
@@ -1633,7 +1633,6 @@ class _InputState[T = events.InputItem]:
             if self._closing:
                 self._ignored_on_close += 1
                 return
-            self._last_packet_time = monotonic()
             gap = None
             if (
                 self._decoder is None

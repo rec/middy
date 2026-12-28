@@ -309,7 +309,7 @@ See also
 A timeout returns no item. Cancellation returns an error without
 consuming input.
 
-- `last_packet_time` Most recent packet arrival at the host, independent of filters or consumption.
+- `last_packet_time` Most recent packet arrival in the application process, before filtering and delivery. With subprocess isolation, this measures arrival from the worker.
 - `PlaybackOutput.silence` Send All Sound Off on all 16 channels in UMP group 1 by default.
 
 <!-- rust -->

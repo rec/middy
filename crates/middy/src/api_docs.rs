@@ -157,8 +157,8 @@ Keyword arguments
     preserve_unknown
         Whether to keep unknown records as opaque data."###) };
     (Writer) => { api_text!(r###"Write archive records in order, declaring clocks and streams before
-use."###, r###"Write archive records in order, declaring clocks and streams before
-use.
+use. The payload limit must allow at least 15 bytes for the trailer."###, r###"Write archive records in order, declaring clocks and streams before
+use. The payload limit must allow at least 15 bytes for the trailer.
 
 Keyword arguments
 
@@ -274,10 +274,14 @@ are outside its scope."### };
     (browse) => { api_text!(r###"Run a fresh browser. The caller owns the connections and serializes
 access. An ungrouped route uses MIDI 1 bytes. A route with an explicit
 group uses UMP SysEx7. The report counts complete action handoffs and
-identifies a partial or interrupted send as uncertain."###, r###"Run a fresh browser. The caller owns the connections and serializes
+identifies a partial or interrupted send as uncertain. Cancelling between
+packets sets uncertain_token for that action. Cancelling before its first
+packet leaves it unset."###, r###"Run a fresh browser. The caller owns the connections and serializes
 access. An ungrouped route uses MIDI 1 bytes. A route with an explicit
 group uses UMP SysEx7. The report counts complete action handoffs and
-identifies a partial or interrupted send as uncertain.
+identifies a partial or interrupted send as uncertain. Cancelling between
+packets sets uncertain_token for that action. Cancelling before its first
+packet leaves it unset.
 
 Pass a new Browser, its input and the output for the route. Use a
 dedicated receiver so another consumer cannot take a discovery reply.
@@ -1424,7 +1428,8 @@ Use .mid or .midi for Standard MIDI Files, .clip or .midi2 for clips,
 
 `payload_limit` bounds each variable-length payload in bytes. For a Standard
 MIDI File, this includes the entire header payload, including its six required
-bytes. Fixed-size UMP packets in MIDI Clip files are exempt."### };
+bytes. Archive writers require at least 15 bytes for the trailer.
+Fixed-size UMP packets in MIDI Clip files are exempt."### };
     (Reader) => { api_text!(r###"Choose ordinary, merged or timed iteration before reading.
 
 In Rust, calling `merged` or `timed` consumes the reader and returns the
@@ -2874,8 +2879,9 @@ Raises
 See also
 
     Input.items, Input.open, Cancellation"###) };
-    (last_packet_time) => { r###"Most recent packet arrival at the host, independent of filters or
-consumption."### };
+    (last_packet_time) => { r###"Most recent packet arrival in the application process, before
+filtering and delivery. With subprocess isolation, this measures
+arrival from the worker."### };
     (PlaybackOutput.silence) => { api_text!(r###"Send All Sound Off on all 16 channels in UMP group 1 by default.
 
 Use silence_with to select channels or a different group."###, r###"Send All Sound Off on all 16 channels in UMP group 1 by default.
@@ -3707,8 +3713,10 @@ uncertain send."### };
     (Preview) => { r###"Routing results and sample deliveries obtained without sending to
 devices."### };
     (preview_file) => { api_text!(r###"Apply routes to recorded input and keep a bounded set of example
-deliveries."###, r###"Apply routes to recorded input and keep a bounded set of example
-deliveries.
+deliveries. As in live routing, a source matches its own stream and
+slash-delimited descendants."###, r###"Apply routes to recorded input and keep a bounded set of example
+deliveries. As in live routing, a source matches its own stream and
+slash-delimited descendants.
 
 Keyword arguments
 
@@ -4517,7 +4525,11 @@ Keyword arguments
 
     allow_loss
         Permit a conversion that loses precision."###) };
-    (to_midi2) => { api_text!(r###"Translate to MIDI 2 in the specified UMP group."###, r###"Translate to MIDI 2 in the specified UMP group.
+    (to_midi2) => { api_text!(r###"Translate to MIDI 2 in the specified UMP group. A ProgramChange with
+both bank bytes selects that bank. Without them, the receiver keeps
+its current bank."###, r###"Translate to MIDI 2 in the specified UMP group. A ProgramChange with
+both bank bytes selects that bank. Without them, the receiver keeps
+its current bank.
 
 >>> import middy as md
 

@@ -55,6 +55,7 @@ fn high_level_raw_input_preserves_fragments_and_reports_queue_loss() {
             .unwrap()
             .create_virtual(&name)
             .unwrap();
+        assert!(input.last_packet_time().is_none());
         let output = Output::new(OutputOptions {
             encoding,
             ..OutputOptions::default()
@@ -78,6 +79,7 @@ fn high_level_raw_input_preserves_fragments_and_reports_queue_loss() {
             Packet::Ump(vec![0x40903c00, 0xc0000000])
         };
         output.send(&packet).unwrap();
+        let before_drop = std::time::Instant::now();
         output.send(&packet).unwrap();
         let InputItem::Message(first) = input
             .receive(Some(Duration::from_secs(1)), None)
@@ -97,6 +99,7 @@ fn high_level_raw_input_preserves_fragments_and_reports_queue_loss() {
             panic!("loss expected")
         };
         assert_eq!(loss.lost, 1);
+        assert!(input.last_packet_time().unwrap() >= before_drop);
         output.send(&packet).unwrap();
         let InputItem::Message(next) = input
             .receive(Some(Duration::from_secs(1)), None)
@@ -107,7 +110,9 @@ fn high_level_raw_input_preserves_fragments_and_reports_queue_loss() {
         };
         assert_eq!(next.sequence, Some(2));
         assert_eq!(next.clock, first.clock);
+        let activity = input.last_packet_time().unwrap();
         input.close().unwrap();
+        assert_eq!(input.last_packet_time(), Some(activity));
         assert!(matches!(
             input.receive(Some(Duration::ZERO), None),
             Err(midi::Error::Closed)

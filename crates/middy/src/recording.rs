@@ -82,7 +82,7 @@ impl Recorder {
                 "recording descriptors must be clocks or streams",
             ));
         }
-        let mut validator = archive::Writer::new(io::sink(), payload_limit)?;
+        let mut validator = archive::Writer::validator(payload_limit)?;
         let mut used = 0usize;
         for descriptor in &descriptors {
             let size = archive::payload_size(descriptor)?;
@@ -168,7 +168,7 @@ impl Recorder {
         if record_limit == 0 || byte_limit == 0 {
             return Err(invalid(0, "recording limits must be positive"));
         }
-        let reason_limit = limits.recording_reason_limit()?;
+        let reason_limit = limits.trailer_reason_limit()?;
         let mut writer = archive::Writer::new(writer, limits)?;
         for d in descriptors {
             if !matches!(d, Record::Clock(_) | Record::Stream { .. }) {

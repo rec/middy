@@ -49,11 +49,6 @@ impl CallbackBridge {
         self.callback.discarded()
     }
     #[getter]
-    fn last_packet_time(&self) -> Option<f64> {
-        self.callback.last_packet_time()
-    }
-
-    #[getter]
     fn failure(&self, py: Python<'_>) -> Option<Py<PyAny>> {
         self.callback.failure(py)
     }
@@ -100,9 +95,7 @@ impl Callback {
         Ok(Self {
             state: Mutex::new(DispatchState {
                 callable: Some(callable),
-                clock: Some(PyModule::import(py, "time")?.getattr("monotonic")?.unbind()),
                 result_types: Some(result_types.unbind()),
-                last_packet_time: None,
                 accepting: true,
                 active: 0,
                 admitted: 0,
@@ -154,7 +147,7 @@ impl Callback {
         // The shutdown registry disables and drains this gate before finalization.
         Python::try_attach(|py| {
             let _thread = CallbackThread::enter();
-            let (callable, clock, result_types) = {
+            let (callable, result_types) = {
                 let state = self.recover(self.state.lock());
                 // Close may have started while this thread waited for the GIL.
                 if !state.accepting {
@@ -168,11 +161,6 @@ impl Callback {
                         .expect("open callback missing")
                         .clone_ref(py),
                     state
-                        .clock
-                        .as_ref()
-                        .expect("open callback clock missing")
-                        .clone_ref(py),
-                    state
                         .result_types
                         .as_ref()
                         .expect("open callback result types missing")
@@ -180,11 +168,7 @@ impl Callback {
                 )
             };
             let callable = callable.bind(py);
-            let result = clock.bind(py).call0().and_then(|value| {
-                let time = value.extract::<f64>()?;
-                self.recover(self.state.lock()).last_packet_time = Some(time);
-                make_packet(py)
-            }).and_then(|packet| callable.call1((packet,))).and_then(|value| {
+            let result = make_packet(py).and_then(|packet| callable.call1((packet,))).and_then(|value| {
                 if value.is_none() || !value.is_instance(result_types.bind(py))? {
                     return Ok(());
                 }
@@ -217,24 +201,15 @@ impl Callback {
     pub fn traverse(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {
         let state = self.recover(self.state.lock());
         visit.call(&state.callable)?;
-        visit.call(&state.clock)?;
         visit.call(&state.result_types)?;
         visit.call(&state.failure)
-    }
-
-    pub fn last_packet_time(&self) -> Option<f64> {
-        self.recover(self.state.lock()).last_packet_time
     }
 
     pub fn retire(&self) {
         let retired = {
             let mut state = self.recover(self.state.lock());
             state.accepting = false;
-            (
-                state.callable.take(),
-                state.clock.take(),
-                state.result_types.take(),
-            )
+            (state.callable.take(), state.result_types.take())
         };
         // Decref can invoke arbitrary Python destructors. Never do it under a lock.
         drop(retired);
@@ -288,9 +263,7 @@ pub fn check_blocking_thread() -> PyResult<()> {
 
 struct DispatchState {
     callable: Option<Py<PyAny>>,
-    clock: Option<Py<PyAny>>,
     result_types: Option<Py<PyTuple>>,
-    last_packet_time: Option<f64>,
     accepting: bool,
     active: usize,
     admitted: u64,

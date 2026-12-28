@@ -119,7 +119,7 @@ with source.connect(keyboard), output.connect(synth) as out:
 
 Use one input so the performance has one clock. These examples expect one
 available input. For several sources, select the desired port or supply
-[clock mappings](../README.ai.md#replaying-several-clocks) to playback.
+[clock mappings](archive-format.md#replay-several-clocks) to playback.
 
 ```python
 import middy as md
@@ -657,7 +657,8 @@ with (
     md.Reader('performance.mid') as reader,
     md.Output() as output,
 ):
-    output.send(reader.timed(stream='performance'))
+    timed = reader.timed(stream='performance')
+    output.send(timed, origin=timed.origin)
 ```
 
 For a UMP Clip file, use the corresponding entry converter:
@@ -682,7 +683,8 @@ with (
     md.Reader('performance.clip') as reader,
     md.Output(encoding=md.Encoding.Ump) as output,
 ):
-    output.send(reader.timed(stream='performance'))
+    timed = reader.timed(stream='performance')
+    output.send(timed, origin=timed.origin)
 ```
 
 Both timeline classes expose `clock` and `origin`. Clip returns `None` until the

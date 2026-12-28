@@ -1,5 +1,6 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
+use std::time::Instant;
 
 use middy::transport;
 use pyo3::prelude::*;
@@ -158,6 +159,7 @@ impl Input {
 
 #[pyclass(frozen, weakref, module = "middy._native")]
 pub struct InputConnection {
+    time_origin: MonotonicOrigin,
     resource: Arc<Managed<transport::Input, transport::InputConnection>>,
     client: Py<Input>,
     clock: OnceLock<Clock>,
@@ -212,10 +214,10 @@ impl InputConnection {
     }
     #[getter]
     fn last_packet_time(&self) -> Option<f64> {
-        self.resource
-            .callback
-            .as_ref()
-            .and_then(|c| c.last_packet_time())
+        self.diagnostics
+            .get()
+            .and_then(|d| d.last_packet_time())
+            .map(|t| self.time_origin.seconds_at(t))
     }
     fn __enter__(slf: Py<Self>, py: Python<'_>) -> PyResult<Py<Self>> {
         slf.get().resource.native.check_failed()?;
@@ -257,6 +259,7 @@ impl InputConnection {
             + Send,
     ) -> PyResult<Py<Self>> {
         check_blocking_thread()?;
+        let time_origin = MonotonicOrigin::new(py)?;
         let callback = Arc::new(Callback::new(py, callable)?);
         let resource = Arc::new(Managed::new(
             Arc::clone(&client.get().state),
@@ -269,6 +272,7 @@ impl InputConnection {
         let connection = Py::new(
             py,
             Self {
+                time_origin,
                 resource: Arc::clone(&resource),
                 client,
                 clock: OnceLock::new(),
@@ -330,7 +334,7 @@ impl Drop for InputConnection {
 
 #[pyclass(frozen, weakref, module = "middy._native")]
 pub struct AllInputConnection {
-    time_origin: (std::time::Instant, f64),
+    time_origin: MonotonicOrigin,
     resource: Arc<Managed<transport::Input, transport::all::AllInputConnection>>,
     client: Py<Input>,
     clock: OnceLock<Clock>,
@@ -395,7 +399,7 @@ impl AllInputConnection {
         self.diagnostics
             .get()
             .and_then(|d| d.last_packet_time())
-            .map(|t| self.time_origin.1 + t.duration_since(self.time_origin.0).as_secs_f64())
+            .map(|t| self.time_origin.seconds_at(t))
     }
     fn __traverse__(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {
         visit.call(&self.client)?;
@@ -416,14 +420,8 @@ impl AllInputConnection {
         raw: bool,
         patterns: Option<Vec<String>>,
     ) -> PyResult<Py<Self>> {
-        let time_origin = (
-            std::time::Instant::now(),
-            pyo3::types::PyModule::import(py, "time")?
-                .getattr("monotonic")?
-                .call0()?
-                .extract::<f64>()?,
-        );
         check_blocking_thread()?;
+        let time_origin = MonotonicOrigin::new(py)?;
         let callback = Arc::new(Callback::new(py, callable)?);
         let resource = Arc::new(Managed::new(
             Arc::clone(&client.get().state),
@@ -505,5 +503,25 @@ impl AllInputConnection {
 impl Drop for AllInputConnection {
     fn drop(&mut self) {
         lifecycle::defer(self.resource.clone());
+    }
+}
+
+struct MonotonicOrigin {
+    instant: Instant,
+    seconds: f64,
+}
+impl MonotonicOrigin {
+    fn new(py: Python<'_>) -> PyResult<Self> {
+        let seconds = pyo3::types::PyModule::import(py, "time")?
+            .getattr("monotonic")?
+            .call0()?;
+        Ok(Self {
+            instant: Instant::now(),
+            seconds: seconds.extract()?,
+        })
+    }
+
+    fn seconds_at(&self, instant: Instant) -> f64 {
+        self.seconds + instant.duration_since(self.instant).as_secs_f64()
     }
 }

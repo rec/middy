@@ -130,15 +130,18 @@ impl Sender for Output<'_, '_> {
         let message = self
             .calls
             .convert(crate::ci::to_python(self.calls.py, message))?;
-        self.calls
-            .convert(self.object.call_method1("send", (message,)))?;
-        Ok(())
+        self.send_python(message)
     }
     fn send(&mut self, message: Payload) -> midi::Result<()> {
         self.calls.check()?;
         let message = self
             .calls
             .convert(crate::event_values::to_python(self.calls.py, message))?;
+        self.send_python(message)
+    }
+}
+impl Output<'_, '_> {
+    fn send_python(&self, message: Py<PyAny>) -> midi::Result<()> {
         let report = self
             .calls
             .convert(self.object.call_method1("send", (message,)))?;

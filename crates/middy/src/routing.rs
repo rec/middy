@@ -524,16 +524,14 @@ pub fn preview<R: Read>(
         examples: Vec::new(),
         omitted_examples: 0,
     };
-    let mut seen = BTreeSet::new();
+    let mut unmatched: BTreeSet<_> = router.routes.iter().map(|r| r.source.clone()).collect();
     let mut example_bytes = 0usize;
     let pass = (|| -> io::Result<()> {
         for record in archive::Reader::new(source, payload_limit, false)? {
             let record = record?;
             result.records += 1;
             if let archive::Record::Stream { id, .. } = &record {
-                if router.routes.iter().any(|r| r.source == *id) {
-                    seen.insert(id.clone());
-                }
+                unmatched.retain(|source| !crate::events::source_matches(source, Some(id)));
             }
             if router.report.stopped {
                 continue;
@@ -573,7 +571,7 @@ pub fn preview<R: Read>(
         }
         Err(e) => return Err(e),
     }
-    if result.complete && router.routes.iter().any(|r| !seen.contains(&r.source)) {
+    if result.complete && !unmatched.is_empty() {
         return Err(invalid("configured source is absent from the archive"));
     }
     result.routing = router.snapshot();

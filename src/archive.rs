@@ -246,16 +246,15 @@ impl Writer {
         #[pyo3(from_py_with=crate::units::bytes)] payload_limit: usize,
         #[pyo3(from_py_with=crate::files::limit)] descriptor_limit: usize,
     ) -> PyResult<Self> {
+        let limits = model::Limits {
+            payload_limit,
+            descriptor_limit,
+        };
+        limits.trailer_reason_limit().map_err(os_error)?;
         Ok(Self {
             value: Some(
-                model::Writer::new(
-                    IoStream::output(destination, overwrite)?,
-                    model::Limits {
-                        payload_limit,
-                        descriptor_limit,
-                    },
-                )
-                .map_err(os_error)?,
+                model::Writer::new(IoStream::output(destination, overwrite)?, limits)
+                    .map_err(os_error)?,
             ),
         })
     }

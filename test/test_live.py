@@ -8,6 +8,7 @@ from inspect import getdoc
 from io import BytesIO
 from pathlib import Path
 from threading import Event, Thread
+from time import monotonic
 from typing import Self, cast
 
 import pytest
@@ -704,7 +705,7 @@ def iterable_input(
         worker_failure = None
         dropped_packets = 0
         admitted = 0
-        last_packet_time = None
+        last_packet_time: float | None = None
         clock = capture_clock
 
         def close(self) -> None:
@@ -755,14 +756,30 @@ def iterable_input(
             callback: Callable[[events.ReceivedPacket], object],
             identity: str,
         ) -> Connection:
-            callbacks.append(callback)
+            connection = Connection()
+            reference = weakref.ref(connection)
+
+            def deliver(value: events.ReceivedPacket) -> None:
+                if (active := reference()) is not None and not active.closed:
+                    active.last_packet_time = monotonic()
+                    callback(value)
+
+            callbacks.append(deliver)
             initial = (
                 midi.UmpPacket(words=(0x20903C64,))
                 if self.encoding == midi.Encoding.Ump
                 else b"\x90\x3c\x64"
             )
-            callback(packet(initial, 0, 1))
-            return Connection()
+            deliver(packet(initial, 0, 1))
+            return connection
+
+        def create_virtual(
+            self,
+            name: str,
+            callback: Callable[[events.ReceivedPacket], object],
+            identity: str,
+        ) -> Connection:
+            return self.connect(port, callback, identity)
 
     monkeypatch.setattr(_native, "Input", Client)
     return callbacks
@@ -1322,13 +1339,19 @@ def test_closed_input_releases_native_handles_but_retains_final_diagnostics(
     assert client.closed
 
 
+@pytest.mark.parametrize("endpoint", ["follow", "selected", "virtual"])
 def test_cancelled_receive_preserves_data_and_filtered_packets_update_activity(
     iterable_input: list[Callable[[events.ReceivedPacket], object]],
+    endpoint: str,
 ) -> None:
-    from time import monotonic
-
     source = midi.Input(channel=2)
-    source.__enter__()
+    assert source.last_packet_time is None
+    if endpoint == "virtual":
+        source.create_virtual("virtual")
+    elif endpoint == "selected":
+        source.connect(source.ports()[0])
+    else:
+        source.__enter__()
     callback = iterable_input[-1]
     before = monotonic()
     callback(packet(b"\x90\x3c\x64", 1, 1))

@@ -275,7 +275,8 @@ def preview_file(
     detail_limit: int = 128,
 ) -> Preview:
     """Apply routes to recorded input and keep a bounded set of example
-    deliveries.
+    deliveries. As in live routing, a source matches its own stream and
+    slash-delimited descendants.
 
     Keyword arguments
 

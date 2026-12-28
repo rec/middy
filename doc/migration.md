@@ -67,14 +67,16 @@ In Rust, pass `None` to `start_recording` for memory or
 your own transports. A tuning query checks the receiver's stream before
 sending. Use the same stream name or a slash-delimited parent or child.
 
-Leave `best_effort` and `descriptor_limit` at their defaults for memory
+Leave `best_effort`, `descriptor_limit` and `overwrite` at their defaults for memory
 recordings. Nondefault values now raise an error.
 
-`record()` returns an iterable `Recording`. Check its `report`. Iteration
+`record()` returns an iterable `Recording`. Check its `report`.
+Remove the `recover` argument from archive readers and replace
+`reader.problem` with `reader.failure`. Iteration
 over an incomplete capture or a damaged archive yields
 the retained prefix and then reports the error. To salvage data, finish
 the destination archive explicitly as incomplete. See the
-[recording guide](archive-format.md) and [recovery example](../README.ai.md#recording-and-copying).
+[recording guide](archive-format.md) and [recovery example](archive-format.md#recover-a-damaged-recording).
 
 Use `clip::Entry::new` and the `tick()`, `in_sequence()` and `message()`
 accessors in Rust. Finishing a writer successfully closes it.

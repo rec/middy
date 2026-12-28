@@ -4,6 +4,8 @@ use crate::messages::{AnyMessage, Message, PrimitiveMessage, ValueError};
 use crate::midi1::{DecodeItem, Decoder};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 
+pub(crate) const HEADER_BYTES: usize = 6;
+
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[doc = smf_doc!(Header)]
 pub struct Header {
@@ -79,7 +81,7 @@ impl Header {
     /// Validate the header before an output destination is opened.
     #[doc(hidden)]
     pub fn encoded_length(&self, limit: usize) -> io::Result<u32> {
-        let length = 6usize
+        let length = HEADER_BYTES
             .checked_add(self.extra.len())
             .ok_or_else(|| invalid(0, "header too large"))?;
         if length > limit {
@@ -167,7 +169,7 @@ impl<R: Read> Reader<R> {
             return Err(invalid(0, "expected MThd"));
         }
         let n = u32::from_be_bytes(source.array()?) as usize;
-        if n < 6 {
+        if n < HEADER_BYTES {
             return Err(invalid(4, "short SMF header"));
         }
         let bytes = source.payload(n)?;
@@ -177,7 +179,7 @@ impl<R: Read> Reader<R> {
                 .map_err(|_| invalid(8, "invalid format"))?,
             u16::from_be_bytes([bytes[2], bytes[3]]),
             u16::from_be_bytes([bytes[4], bytes[5]]),
-            bytes[6..].to_vec(),
+            bytes[HEADER_BYTES..].to_vec(),
         )?;
         let end = source.offset;
         Ok(Self {
@@ -231,6 +233,9 @@ impl<R: Read> Reader<R> {
             let tail = self.source.array::<3>()?;
             let id = [first, tail[0], tail[1], tail[2]];
             let n = u32::from_be_bytes(self.source.array()?) as usize;
+            if id == *b"MThd" {
+                return Err(invalid(self.source.offset, "duplicate header"));
+            }
             if id != *b"MTrk" {
                 let data = self.source.payload(n)?;
                 self.end = self.source.offset;

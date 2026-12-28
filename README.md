@@ -13,7 +13,10 @@ The API is designed to make simple things easy, and harder things straight-forwa
 
 ## Install for Python
 
-Use GIL-enabled CPython 3.13 or later. This command installs binary wheels.
+Use GIL-enabled CPython 3.13 or later. The 0.5.0 release workflow builds
+wheels for Python 3.13 on Linux x86-64, macOS on Intel and Apple Silicon,
+and Windows x86-64. It also builds Python 3.14 wheels for Linux x86-64.
+To install from wheels, run
 
 ```sh
 python -m pip install --only-binary=:all: middy
@@ -21,6 +24,10 @@ python -m pip install --only-binary=:all: middy
 
 Install `middy[cli]` for the command line or `middy[ufor]` for
 [uFor tuning conversion](https://github.com/rec/middy/blob/main/doc/tuning.md).
+
+To build from a source checkout, install the
+[build requirements](#build-requirements) and run `python -m pip install .`
+from the repository root.
 
 ## Install for Rust
 
@@ -31,14 +38,20 @@ middy checkout. Adjust the path to match your checkout.
 cargo add middy --path ../middy/crates/middy
 ```
 
-Source builds need Rust 1.87+, CMake 3.22+ and a C++20 compiler.
-See the [platform build requirements](https://github.com/rec/middy/blob/main/README.ai.md#build-and-qualification).
+## Build requirements
+
+Source builds for both languages need Rust 1.87+, CMake 3.22+ and a C++20
+compiler. On macOS install the Command Line Tools. On Windows use the MSVC
+C++ tools. On Linux install the ALSA development headers and `pkg-config`.
 
 ## Platform support
 
 Live MIDI uses CoreMIDI on macOS 11+, ALSA on Linux and WinMM on Windows.
 Live MIDI 2 requires a native UMP backend and endpoint. Windows uses MIDI 1
 for live connections and supports UMP encoding, decoding and file operations.
+
+On Linux, install `libasound.so.2` even when using a wheel. ALSA sequencer
+connections also need access to `/dev/snd/seq`.
 
 ## Play middle C
 

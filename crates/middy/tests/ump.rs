@@ -450,6 +450,26 @@ fn translation_preserves_centers_and_requires_permission_for_precision_loss() {
 }
 
 #[test]
+fn translating_banked_program_changes_preserves_the_explicit_selection() {
+    let original = ProgramChange::new(128)
+        .and_then(|m| m.with_channel(16))
+        .and_then(|m| m.with_bank(0, 3))
+        .unwrap();
+    let translated = to_midi2(&AnyMessage::ProgramChange(original), 1).unwrap();
+    let expected = ProgramChange::new_midi2(128)
+        .and_then(|m| m.with_group(1))
+        .and_then(|m| m.with_channel(16))
+        .and_then(|m| m.with_bank(0, 3))
+        .unwrap();
+    assert_eq!(translated.status, TranslationStatus::Exact);
+    assert_eq!(translated.messages, [AnyMessage::ProgramChange(expected)]);
+    assert_eq!(
+        translated.reason,
+        "translation preserves the explicit bank and program selection"
+    );
+}
+
+#[test]
 fn rejected_layouts_and_long_lived_streams_remain_bounded_and_recoverable() {
     let mut seed = 0x12345678u32;
     let mut assembler = Assembler::new(32, 64, 2).unwrap();

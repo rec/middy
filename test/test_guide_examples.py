@@ -3,6 +3,7 @@
 import re
 import subprocess
 import sys
+from functools import partial
 from pathlib import Path
 from types import CodeType, SimpleNamespace
 
@@ -13,7 +14,6 @@ import middy as md
 ROOT = Path(__file__).resolve().parents[1]
 GUIDES = [
     ROOT / "README.md",
-    ROOT / "README.ai.md",
     *sorted((ROOT / "doc").glob("*.md")),
 ]
 
@@ -144,6 +144,24 @@ def test_restore_guide_rejects_missing_or_ambiguous_port(
     assert output.drain_packets() == []
 
 
+def test_archive_recovery_guide(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    original = Path("damaged.middy")
+    title = md.archive.Metadata(key="title", data=b"Rehearsal")
+    md.write([title], original)
+    original.write_bytes(original.read_bytes()[:-1])
+    (recover,) = python_blocks(
+        ROOT / "doc/archive-format.md", section="Recover a damaged recording"
+    )
+    exec(recover, {})
+    with md.archive.Reader("salvage.middy") as reader:
+        assert next(reader) == title
+        with pytest.raises(OSError, match="incomplete capture"):
+            next(reader)
+
+
 def test_file_guide(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, output: md.testing.Output
 ) -> None:
@@ -175,6 +193,23 @@ def test_file_guide(
     assert items[0].timestamp.seconds == md.events.Rational(numerator=1, denominator=2)
 
     assert items[1].timestamp.seconds == md.events.Rational(numerator=1, denominator=1)
+
+    _, play_smf, _, play_clip = python_blocks(
+        ROOT / "doc/examples.md",
+        section="Convert already-parsed file records into timed messages",
+    )
+    Path("song.mid").rename("performance.mid")
+    entries = namespace["entries"]
+    assert isinstance(entries, list)
+    md.write(
+        [md.clip.Entry(tick=t, in_sequence=s, message=m) for t, s, m in entries],
+        "performance.clip",
+    )
+    for example, delay in [(play_smf, 250_000_000), (play_clip, 500_000_000)]:
+        clock = md.testing.ManualClock()
+        monkeypatch.setattr(md, "Output", partial(md.testing.Output, clock=clock))
+        exec(example, {})
+        assert clock.deadlines_ns[0] == delay
 
 
 def test_tuning_guide(

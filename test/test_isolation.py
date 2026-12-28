@@ -22,7 +22,7 @@ from unittest.mock import patch
 
 import pytest
 
-from middy import _native, controls, events, messages, midi, mpe
+from middy import _clients, _native, controls, events, messages, midi, mpe
 from middy._native import CallbackBridge
 from middy._transport import ReceiveQueue
 from middy.events import Clock, ReceivedPacket
@@ -185,66 +185,41 @@ def test_input_callback_can_receive_during_open_without_being_pickled(
         assert connection.last_packet_time is not None
 
 
-@pytest.mark.parametrize("run_in_subprocess", [True, False])
 @pytest.mark.parametrize("delivered", [True, False])
-def test_last_packet_time_uses_monotonic_clock_and_survives_close(
-    run_in_subprocess: bool, delivered: bool, workers: None
+def test_last_packet_time_precedes_subprocess_delivery_and_survives_close(
+    delivered: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    received = Event()
+    delivery_started: Queue[float] = Queue()
+    release = Event()
+    deliver = _clients._InputState._deliver
 
-    class LocalConnection:
-        worker_failure = None
-        clock = Clock(identity="test")
-        dropped_packets = 0
-        closed = False
+    def hold_delivery(
+        state: _clients._InputState[events.InputItem],
+        packet: events.InputItem | ReceivedPacket,
+    ) -> None:
+        delivery_started.put(monotonic())
+        assert release.wait(5)
+        deliver(state, packet)
 
-        def __init__(self, bridge: CallbackBridge) -> None:
-            self.bridge = bridge
-
-        @property
-        def last_packet_time(self) -> float | None:
-            return self.bridge.last_packet_time
-
-        def close(self) -> None:
-            self.bridge.retire()
-            self.bridge.drain()
-
-    class LocalClient:
-        worker_failure = None
-
-        def __init__(self, **settings: object) -> None:
-            pass
-
-        def ports(self) -> list[object]:
-            return [local_port()]
-
-        def connect(
-            self,
-            port: object,
-            callback: Callable[[ReceivedPacket], object],
-            clock_identity: str,
-        ) -> LocalConnection:
-            bridge = CallbackBridge(callback)
-            if delivered:
-                bridge.deliver(packet_value(17, b"\xf8"))
-            return LocalConnection(bridge)
-
-    with patch("middy._native.Input", LocalClient):
-        source = input_client(
-            "early" if delivered else "quiet", subprocess=run_in_subprocess
-        )
-        start = monotonic()
-        connection = source.connect(source.ports()[0], lambda packet: received.set())
+    monkeypatch.setattr(_clients._InputState, "_deliver", hold_delivery)
+    source = input_client("early_absent" if delivered else "quiet")
+    assert source.last_packet_time is None
+    port = source.ports()[0]
+    start = monotonic()
+    try:
+        source.connect(port)
         if delivered:
-            assert received.wait(3)
-            assert connection.last_packet_time is not None
-            assert start <= connection.last_packet_time <= monotonic()
+            delivery_time = delivery_started.get(timeout=3)
+            assert (arrival := source.last_packet_time) is not None
+            assert start <= arrival <= delivery_time
         else:
-            assert connection.last_packet_time is None
-        observed = connection.last_packet_time
-        connection.close()
-        assert connection.last_packet_time == observed
-        assert connection.worker_failure is None
+            arrival = None
+            assert source.last_packet_time is None
+    finally:
+        release.set()
+        source.close()
+    assert source.last_packet_time == arrival
+    assert source.worker_failure is None
 
 
 @pytest.mark.parametrize("run_in_subprocess", [True, False])
@@ -1463,6 +1438,7 @@ def test_typed_input_exposes_receive_drops_without_another_packet(
         while connection.dropped_packets != 7 and monotonic() < deadline:
             sleep(0.01)
         assert connection.dropped_packets == 7
+        assert connection.last_packet_time is None
         assert connection.failure is None
         item = connection.receive(timeout=0)
         if all_ports:

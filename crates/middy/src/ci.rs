@@ -1621,17 +1621,30 @@ impl Browser {
         sent: bool,
         now: u64,
     ) -> Result<Vec<Action>, ValueError> {
+        self.report_send_outcome(
+            token,
+            sent.then_some(())
+                .ok_or("management send failed; delivery may be partial"),
+            now,
+        )
+    }
+    fn report_send_outcome(
+        &mut self,
+        token: u64,
+        outcome: Result<(), &str>,
+        now: u64,
+    ) -> Result<Vec<Action>, ValueError> {
         self.running()?;
         if !self.outstanding.contains(&token) {
             return Err(error("unknown or retired browser action"));
         }
-        let updates = self.session.report_send(token, sent, now)?;
+        let updates = self.session.report_send(token, outcome.is_ok(), now)?;
         self.outstanding.remove(&token);
-        if sent {
-            self.report.confirmed_actions += 1;
-        } else {
+        if let Err(reason) = outcome {
             self.report.uncertain_token = Some(token);
-            self.stop("management send failed; delivery may be partial");
+            self.stop(reason);
+        } else {
+            self.report.confirmed_actions += 1;
         }
         self.process(updates, now)
     }
@@ -1875,7 +1888,12 @@ pub fn browse_with(
                 for packet in packets {
                     receiver.check()?;
                     if cancel.cancelled() {
-                        browser.stop("cancelled by caller");
+                        let reason = "cancelled by caller";
+                        if let Some(token) = sending.take() {
+                            browser.report_send_outcome(token, Err(reason), clock.now_ns())?;
+                        } else {
+                            browser.stop(reason);
+                        }
                         break 'scan;
                     }
                     sending = Some(action.token);
@@ -2015,7 +2033,59 @@ mod tests {
         )
         .unwrap();
         assert_eq!(report.status, "stopped");
+        assert_eq!(report.uncertain_token, None);
+        assert_eq!(report.confirmed_actions, 0);
         assert!(output.sent.is_empty());
+    }
+
+    #[test]
+    fn scan_cancellation_marks_only_partial_ump_actions_uncertain() {
+        struct CancelOnPacket<'a> {
+            cancel: &'a Cancellation,
+            format: u8,
+            sent_formats: Vec<u8>,
+        }
+        impl Sender for CancelOnPacket<'_> {
+            fn send(&mut self, message: Payload) -> midi::Result<()> {
+                let Payload::Ump(PacketValue::SysEx7(packet)) = message else {
+                    panic!("expected SysEx7 packet");
+                };
+                let format = packet.format();
+                self.sent_formats.push(format);
+                if format == self.format {
+                    self.cancel.cancel();
+                }
+                Ok(())
+            }
+        }
+        for (format, confirmed, uncertain) in [(1, 0, Some(0)), (3, 1, None)] {
+            let mut clock = Clock::default();
+            let mut input = Input {
+                clock: clock.clone(),
+                items: [].into(),
+                lost: false,
+            };
+            let options = Options::default();
+            let mut output = CancelOnPacket {
+                cancel: &options.cancel,
+                format,
+                sent_formats: vec![],
+            };
+            let report = browse_with(
+                &mut browser(Some(1)),
+                &mut input,
+                &mut output,
+                &mut clock,
+                &options,
+            )
+            .unwrap();
+            assert_eq!(report.status, "stopped");
+            assert_eq!(report.reason.as_deref(), Some("cancelled by caller"));
+            assert_eq!(report.confirmed_actions, confirmed);
+            assert_eq!(report.uncertain_token, uncertain);
+            assert_eq!(output.sent_formats.last(), Some(&format));
+            assert!(report.pending_tokens.is_empty());
+        }
     }
 
     #[test]

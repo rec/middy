@@ -544,13 +544,10 @@ impl<T: Send + 'static> Input<T> {
         if let Some(connection) = &core.all_connection {
             return connection.diagnostics().last_packet_time();
         }
-        let value = core
-            .queue
-            .state
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .last_packet_time;
-        value
+        if let Some(connection) = &core.connection {
+            return connection.diagnostics().last_packet_time();
+        }
+        core.last_packet_time
     }
     #[doc = midi_doc!(Input.recording_report)]
     pub fn recording_report(&self) -> Option<RecordingReport> {

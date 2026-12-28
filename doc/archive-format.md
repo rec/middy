@@ -136,3 +136,46 @@ even when some of the performance is missing.
 
 For other software that reads these recordings, see the
 [archive layout](https://github.com/rec/middy/blob/main/crates/middy/tests/fixtures/archive-format.md).
+
+## Recover a damaged recording
+
+Keep the original file. If the archive header is intact, you can copy the
+verified records up to the first read error. Mark the new file incomplete
+so another reader can tell that the recording ended early.
+
+```python
+import middy as md
+
+with md.archive.Reader('damaged.middy') as reader, md.Writer('salvage.middy') as writer:
+    while True:
+        try:
+            record = next(reader)
+        except StopIteration:
+            break
+        except OSError:
+            if reader.failure is None:
+                raise
+            print(reader.failure)
+            writer.finish(complete=False, reason='Source recording incomplete')
+            break
+        writer.write(record)
+```
+
+In Rust, match each result from the archive reader. Write each `Ok(record)`.
+On the first `Err(error)`, log the error and call
+`writer.finish_with_status(false, "Source recording incomplete")?` on the
+file writer. If the reader reaches a clean end, call `writer.finish()?`.
+
+Reading the recovered file yields the saved records, then reports the
+incomplete capture. A write error still interrupts the copy.
+
+## Replay several clocks
+
+Choose a playback origin on one clock. For every other clock, supply a
+[clock mapping](examples.md#map-two-clocks) from that clock to the origin's
+clock. Use the measured rate and offset between the two clocks. A shared
+tick rate alone doesn't establish when the clocks started.
+
+In Python, pass `origin` and `mappings` to `output.send`. In Rust, set the
+same fields on `PlaybackOptions` and call `send_with`. Playback uses the
+recorded order, so the mapped times must never go backwards.

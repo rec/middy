@@ -177,7 +177,9 @@ pub fn to_midi2(message: &AnyMessage, group: i64) -> Result<Translation<AnyMessa
     };
     Ok(report(
         TranslationStatus::Exact,
-        if matches!(message, AnyMessage::ProgramChange(_)) {
+        if matches!(message, AnyMessage::ProgramChange(v) if v.bank_msb().is_some()) {
+            "translation preserves the explicit bank and program selection"
+        } else if matches!(message, AnyMessage::ProgramChange(_)) {
             "program-only translation retains the receiver's current bank"
         } else if matches!(message,AnyMessage::NoteOn(v) if v.velocity()==0) {
             "zero-velocity NoteOn becomes NoteOff with default release velocity"
