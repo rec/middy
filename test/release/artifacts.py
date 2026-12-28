@@ -368,6 +368,7 @@ def test_source_distribution_contains_build_typing_and_test_sources(
                 "crates/middy/tests/fixtures/midi1.txt",
                 "test/test_codecs.py",
                 "crates/middy/src/transport/native.rs",
+                "crates/middy/src/transport/ingress.rs",
                 "crates/middy/src/transport/worker.rs",
                 "crates/middy/src/transport/ffi.rs",
                 "crates/middy/tests/coremidi_boundary.rs",

@@ -1,5 +1,5 @@
 //! Typed input, background recording and serial callback delivery.
-use super::{checked_deadline, invalid, report, Core};
+use super::{checked_deadline, invalid, recording::Session, report, Core};
 use crate::transport::all::AllItem;
 use crate::{
     archive::{Record, Recorder, RecordingReport},
@@ -59,6 +59,8 @@ pub struct Input<T: Send + 'static = Payload> {
     stream: Option<String>,
     clock: Option<Clock>,
     iteration_finished: bool,
+    recording: Option<Arc<Session>>,
+    recording_report: Option<RecordingReport>,
 }
 struct Dispatch {
     stop: Arc<AtomicBool>,
@@ -264,7 +266,7 @@ impl Input<Payload> {
             if core.closed {
                 return Err(midi::Error::Closed);
             }
-            if core.recording.is_some() {
+            if core.active_recording() {
                 return Err(invalid("recording is already active").into());
             }
             (
@@ -304,16 +306,30 @@ impl Input<Payload> {
                 delivery.failure.as_deref(),
             )
         };
-        if let Err(error) = attached {
-            recorder.fail(error.to_string());
-            if let Err(cleanup) = recorder.stop(Duration::from_secs(5)) {
-                report(&cleanup);
+        let session = match attached {
+            Ok(session) => session,
+            Err(error) => {
+                recorder.fail(error.to_string());
+                if let Err(cleanup) = recorder.stop(Duration::from_secs(5)) {
+                    report(&cleanup);
+                }
+                return Err(error);
             }
-            return Err(error);
-        }
+        };
+        self.recording_report = self.recording_report();
+        self.recording = Some(session);
         if let Err(error) = self.start_dispatch() {
             recorder.fail(error.to_string());
-            if let Err(cleanup) = finish_recording(&self.core, Duration::from_secs(5)) {
+            {
+                let core = self.core.lock().unwrap_or_else(|p| p.into_inner());
+                core.all_queue
+                    .0
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .recording = None;
+                core.seal_closed_recording();
+            }
+            if let Err(cleanup) = finish_closed_recording(&self.core) {
                 report(&cleanup);
             }
             return Err(error);
@@ -328,6 +344,7 @@ impl<T: Send + 'static> Input<T> {
         size: fn(&Item<T>) -> usize,
         follow_item: FollowItem<T>,
     ) -> Self {
+        let recording = core.recording.as_ref().map(|a| a.session.clone());
         Self {
             core: Arc::new(Mutex::new(core)),
             next,
@@ -343,6 +360,8 @@ impl<T: Send + 'static> Input<T> {
             stream: None,
             clock: None,
             iteration_finished: false,
+            recording,
+            recording_report: None,
         }
     }
     fn take_core(&mut self) -> midi::Result<Core> {
@@ -555,17 +574,32 @@ impl<T: Send + 'static> Input<T> {
     }
     #[doc = midi_doc!(Input.recording_report)]
     pub fn recording_report(&self) -> Option<RecordingReport> {
-        self.core
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .recording_report
-            .clone()
+        self.recording
+            .as_ref()
+            .and_then(|session| session.report())
+            .or(self.recording_report.as_ref())
+            .cloned()
     }
     #[doc = midi_doc!(Input.stop_recording)]
     pub fn stop_recording(&mut self, timeout: Duration) -> midi::Result<RecordingReport> {
         transport::ensure_control_thread().map_err(midi::Error::Transport)?;
-        finish_recording(&self.core, timeout)?
-            .ok_or_else(|| invalid("no recording is attached").into())
+        let deadline = checked_deadline(timeout, "timeout")?;
+        let session = self
+            .recording
+            .as_ref()
+            .filter(|session| session.report().is_none())
+            .ok_or_else(|| invalid("no recording is attached"))?;
+        session.request_cutoff();
+        if let Ok(mut core) = self.core.try_lock() {
+            core.seal_empty_recording_boundary();
+        }
+        let report = session.finish(deadline)?;
+        self.recording_report = Some(report.clone());
+        self.recording = None;
+        if let Ok(mut core) = self.core.try_lock() {
+            core.release_completed_recording();
+        }
+        Ok(report)
     }
     #[doc = midi_doc!(check_health)]
     pub fn check_health(&self) -> midi::Result<()> {
@@ -734,7 +768,7 @@ impl<T: Send + 'static> Input<T> {
                         .unwrap_or_else(|p| p.into_inner())
                         .recording
                     {
-                        attachment.recorder.fail(error.to_string());
+                        attachment.fail(error.to_string());
                     }
                     failure = Some(error);
                 }
@@ -748,12 +782,12 @@ impl<T: Send + 'static> Input<T> {
                 .unwrap_or_else(|p| p.into_inner())
                 .recording
             {
-                attachment.recorder.fail(error.to_string());
+                attachment.fail(error.to_string());
             }
             add_cleanup_error(&mut failure, self.retain(error));
         }
         if !finalized {
-            match finish_recording(&self.core, Duration::from_secs(5)) {
+            match finish_closed_recording(&self.core) {
                 Ok(Some(report)) if !report.complete && !memory_recording => {
                     add_cleanup_error(
                         &mut failure,
@@ -765,6 +799,15 @@ impl<T: Send + 'static> Input<T> {
                 }
                 _ => {}
             }
+        }
+        if let Some(report) = self
+            .recording
+            .as_ref()
+            .and_then(|session| session.report())
+            .cloned()
+        {
+            self.recording_report = Some(report);
+            self.recording = None;
         }
         self.delivery.changed.notify_all();
         if let Some(error) = failure {
@@ -797,6 +840,7 @@ impl<T: Send + 'static> Input<T> {
             let mut terminal_failure = None;
             loop {
                 let mut input = core.lock().unwrap_or_else(|p| p.into_inner());
+                input.release_completed_recording();
                 if stopped.load(Ordering::Acquire) && !input.closed {
                     if let Err(error) = input.close() {
                         close_error = Some(retained(error));
@@ -863,7 +907,12 @@ impl<T: Send + 'static> Input<T> {
                         }
                     } else {
                         let state = queue.state.lock().unwrap_or_else(|p| p.into_inner());
-                        if state.packets.is_empty() {
+                        if state.packets.is_empty()
+                            && !matches!(
+                                state.cutoff,
+                                Some(super::recording::Boundary::Ready { .. })
+                            )
+                        {
                             drop(
                                 queue
                                     .changed
@@ -878,7 +927,7 @@ impl<T: Send + 'static> Input<T> {
                 let mut core = core.lock().unwrap_or_else(|p| p.into_inner());
                 if let Some(failure) = &terminal_failure {
                     if let Some(a) = &core.recording {
-                        a.recorder.fail(failure.to_string());
+                        a.fail(failure.to_string());
                     }
                 }
                 if let Err(error) = core.close() {
@@ -894,10 +943,10 @@ impl<T: Send + 'static> Input<T> {
             if let Some(error) = &close_error {
                 if let Some(attachment) = &core.lock().unwrap_or_else(|p| p.into_inner()).recording
                 {
-                    attachment.recorder.fail(error.to_string());
+                    attachment.fail(error.to_string());
                 }
             }
-            match finish_recording(&core, Duration::from_secs(5)) {
+            match finish_closed_recording(&core) {
                 Ok(Some(report)) if !report.complete && !memory_recording => {
                     add_cleanup_error(
                         &mut close_error,
@@ -947,30 +996,23 @@ fn invoke_callback<T>(callback: &mut Callback<T>, item: Item<T>) -> transport::R
         error
     })
 }
-fn finish_recording(
-    core: &Arc<Mutex<Core>>,
-    timeout: Duration,
-) -> midi::Result<Option<RecordingReport>> {
-    checked_deadline(timeout, "timeout")?;
-    let recorder = {
-        let mut core = core.lock().unwrap_or_else(|p| p.into_inner());
-        core.stop_recording_admission()
-    };
-    let Some(recorder) = recorder else {
-        return Ok(None);
-    };
-    let report = recorder.stop(timeout)?;
-    let mut core = core.lock().unwrap_or_else(|p| p.into_inner());
-    if core
+fn finish_closed_recording(core: &Mutex<Core>) -> midi::Result<Option<RecordingReport>> {
+    let session = core
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
         .recording
         .as_ref()
-        .is_some_and(|attachment| Arc::ptr_eq(&attachment.recorder, &recorder))
-    {
-        core.recording_report = Some(report.clone());
-        core.recording = None;
-    }
+        .map(|attachment| attachment.session.clone());
+    let Some(session) = session else {
+        return Ok(None);
+    };
+    let report = session.finish(Instant::now() + Duration::from_secs(5))?;
+    core.lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .release_completed_recording();
     Ok(Some(report))
 }
+
 fn retained(error: midi::Error) -> Arc<midi::Error> {
     match error {
         midi::Error::Shared(error) => error,
@@ -1030,5 +1072,70 @@ impl<T: Send + 'static> Drop for Input<T> {
         if let Err(error) = self.close() {
             report(&error);
         }
+    }
+}
+
+#[cfg(test)]
+mod recording_tests {
+    use super::*;
+    use crate::{live::Decoder, messages::AnyMessage, transport::Encoding};
+    use std::sync::mpsc;
+
+    #[test]
+    fn stopping_polls_without_the_decode_lock_and_retries_the_same_prefix() {
+        let mut core = Core::new().with_receive_limits(4, 4, 16, 1024).unwrap();
+        core.stream = Some("test-input".into());
+        core.clock =
+            Some(Clock::new("test-clock".into(), 1, 1_000_000_000, "test".into(), None).unwrap());
+        core.decoder = Some(Decoder::new("test-input".into(), Encoding::Midi1Bytes, 1024).unwrap());
+        let queue = core.queue.clone();
+        let queue_packet = |sequence, bytes: &[u8]| {
+            queue.push(super::super::Ingress {
+                packet: transport::Packet::Bytes(bytes.to_vec()),
+                sequence,
+                timestamp: None,
+            })
+        };
+        let mut input = Input::decoded(core);
+        let recording = input
+            .start_recording(None, &RecordingOptions::default())
+            .unwrap();
+        let core = input.core.clone();
+        let held = core.lock().unwrap();
+        queue_packet(0, &[0x90, 60, 90]);
+
+        let (polled, result) = mpsc::channel();
+        let stop = thread::spawn(move || {
+            let result = input.stop_recording(Duration::ZERO);
+            polled.send((input, result)).unwrap();
+        });
+        let polled = result.recv_timeout(Duration::from_secs(2));
+        queue_packet(1, &[0x90, 62, 90]);
+        queue_packet(2, &[0; 17]);
+        drop(held);
+        let (mut input, result) = polled.unwrap();
+        stop.join().unwrap();
+        assert!(matches!(result, Err(midi::Error::Io(e)) if e.kind() == io::ErrorKind::TimedOut));
+        assert!(input.recording_report().is_none());
+        assert!(
+            input
+                .stop_recording(Duration::from_secs(2))
+                .unwrap()
+                .complete
+        );
+        assert_eq!(input.dropped_packets(), 1);
+        let notes: Vec<_> = recording
+            .records()
+            .unwrap()
+            .into_iter()
+            .filter_map(|record| match record {
+                Record::Event(event) => match *event {
+                    Payload::Message(AnyMessage::NoteOn(note)) => Some(note.note()),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect();
+        assert_eq!(notes, [60]);
     }
 }

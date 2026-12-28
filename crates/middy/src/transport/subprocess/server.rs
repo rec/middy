@@ -112,7 +112,7 @@ impl Server {
                     let producer = Arc::clone(&delivery);
                     self.delivery = Some(delivery);
                     let callback = move |p: super::super::ReceivedPacket| {
-                        producer.push(p.sequence, p.timestamp_ns, p.packet)
+                        producer.push(p.sequence, p.timestamp_ns, p.packet, 0)
                     };
                     let connection = if let Some(port) = port {
                         input.connect(&port, callback)?

@@ -56,7 +56,6 @@ pub(super) struct Core {
     last_packet_time: Option<Instant>,
     raw_pending: VecDeque<io::Result<Item<events::ReceivedPacket>>>,
     recording: Option<recording::Attachment>,
-    recording_report: Option<crate::archive::RecordingReport>,
 }
 
 type AllCallback = Box<dyn FnMut(AllItem) -> transport::Result<()> + Send>;
@@ -248,7 +247,6 @@ impl Core {
             last_packet_time: None,
             raw_pending: VecDeque::new(),
             recording: None,
-            recording_report: None,
         }
     }
     pub fn with_channel(self, channel: i64) -> crate::midi::Result<Self> {
@@ -477,17 +475,22 @@ impl Core {
                     None => break,
                 }
             }
-            let failure = self
-                .all_queue
-                .0
-                .lock()
-                .unwrap_or_else(|p| p.into_inner())
-                .failure
-                .clone();
-            if let Some(error) = failure {
-                if let Some(recording) = &self.recording {
-                    recording.recorder.fail(error.to_string());
+            let mut state = self.all_queue.0.lock().unwrap_or_else(|p| p.into_inner());
+            let failure = state.failure.clone();
+            if let Some(recording) = state.recording.take() {
+                if self.native_dropped > state.reported_loss {
+                    recording.fail("known input loss at recording/close boundary".into());
                 }
+                if let Err(error) = &result {
+                    recording.fail(error.to_string());
+                }
+                if let Some(error) = &failure {
+                    recording.fail(error.to_string());
+                }
+            }
+            drop(state);
+            self.seal_closed_recording();
+            if let Some(error) = failure {
                 return Err(crate::midi::Error::Transport(error));
             }
             return result;
@@ -504,14 +507,21 @@ impl Core {
             Ok(())
         };
         self.client = None;
-        let packets = {
+        let (packets, cutoff) = {
             let mut state = self.queue.state.lock().unwrap_or_else(|p| p.into_inner());
             state.closed = true;
             lost = lost.saturating_add(state.lost);
             state.bytes = 0;
-            std::mem::take(&mut state.packets)
+            (std::mem::take(&mut state.packets), state.cutoff.take())
         };
         self.queue.changed.notify_all();
+        let mut packets = packets.into_iter();
+        if let Some(recording::Boundary::Ready { remaining, lost }) = cutoff {
+            for packet in packets.by_ref().take(remaining) {
+                self.decode(packet);
+            }
+            self.finish_boundary(lost);
+        }
         for packet in packets {
             if self.raw {
                 self.raw_packet(packet);
@@ -544,6 +554,10 @@ impl Core {
         for item in final_items {
             self.accept_item(item);
         }
+        if let (Some(attachment), Err(error)) = (&self.recording, &result) {
+            attachment.fail(error.to_string());
+        }
+        self.seal_closed_recording();
         result.map_err(crate::midi::Error::from)
     }
     fn client(&mut self) -> io::Result<&transport::Input> {
@@ -638,7 +652,7 @@ impl Core {
             }
             Err(error) => {
                 if let Some(attachment) = &self.recording {
-                    attachment.recorder.fail(error.to_string());
+                    attachment.fail(error.to_string());
                 }
                 self.pending.push_back(Err(error));
             }
@@ -772,6 +786,7 @@ impl Core {
             match self.next_ingress(deadline)? {
                 Ok(IngressItem::Packet(packet)) => self.raw_packet(packet),
                 Ok(IngressItem::Loss(diagnostic)) => return Some(Ok(Item::Diagnostic(diagnostic))),
+                Ok(IngressItem::RecordingBoundary(_)) => unreachable!("raw input recording"),
                 Err(error) => return Some(Err(error)),
             }
         }
@@ -810,6 +825,7 @@ impl Core {
             }
             match self.next_ingress(deadline)? {
                 Ok(IngressItem::Packet(packet)) => self.decode(packet),
+                Ok(IngressItem::RecordingBoundary(lost)) => self.finish_boundary(lost),
                 Ok(IngressItem::Loss(diagnostic)) => {
                     let decoder = self.decoder.as_mut().expect("opened decoder");
                     decoder.loss(diagnostic.lost, diagnostic.reason.clone());
@@ -831,11 +847,17 @@ impl Core {
                 return None;
             }
             let mut state = self.queue.state.lock().unwrap_or_else(|p| p.into_inner());
+            if let Some(lost) = state.completed_cutoff() {
+                return Some(Ok(IngressItem::RecordingBoundary(lost)));
+            }
             if let Some(packet) = state.packets.pop_front() {
                 state.bytes -= packet.size();
+                if let Some(recording::Boundary::Ready { remaining, .. }) = &mut state.cutoff {
+                    *remaining -= 1;
+                }
                 return Some(Ok(IngressItem::Packet(packet)));
             }
-            if state.next_sequence > self.expected {
+            if state.cutoff.is_none() && state.next_sequence > self.expected {
                 let next = state.next_sequence;
                 drop(state);
                 let diagnostic =
@@ -850,10 +872,12 @@ impl Core {
                 return Some(Err(error.into()));
             }
             let state = self.queue.state.lock().unwrap_or_else(|p| p.into_inner());
-            if !state.packets.is_empty() {
+            if !state.packets.is_empty()
+                || matches!(state.cutoff, Some(recording::Boundary::Ready { .. }))
+            {
                 continue;
             }
-            if total > self.reported_loss {
+            if state.cutoff.is_none() && total > self.reported_loss {
                 drop(state);
                 let diagnostic =
                     self.raw_loss(total - self.reported_loss, "native receive dropped packets");
@@ -874,6 +898,18 @@ impl Core {
                     .wait_timeout(state, wait)
                     .unwrap_or_else(|p| p.into_inner()),
             );
+        }
+    }
+
+    fn seal_empty_recording_boundary(&mut self) {
+        let lost = self
+            .queue
+            .state
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .completed_cutoff();
+        if let Some(lost) = lost {
+            self.finish_boundary(lost);
         }
     }
 }
@@ -951,6 +987,7 @@ impl Drop for Core {
 enum IngressItem {
     Packet(Ingress),
     Loss(crate::live::Diagnostic),
+    RecordingBoundary(u64),
 }
 struct Ingress {
     packet: Packet,
@@ -975,6 +1012,17 @@ struct QueueState {
     lost: u64,
     closed: bool,
     next_sequence: u64,
+    cutoff: Option<recording::Boundary>,
+}
+impl QueueState {
+    fn completed_cutoff(&mut self) -> Option<u64> {
+        if let Some(recording::Boundary::Ready { remaining: 0, lost }) = self.cutoff {
+            self.cutoff = None;
+            Some(lost)
+        } else {
+            None
+        }
+    }
 }
 impl Queue {
     fn new(packet_limit: usize, byte_limit: usize) -> Self {
@@ -1151,7 +1199,12 @@ mod tests {
             .start_recording(None, &RecordingOptions::default())
             .unwrap();
         queue.push(packet(0, &[0x90, 60, 90, 0x90, 61, 90]));
-        assert!(input.stop_recording(Duration::ZERO).unwrap().complete);
+        assert!(
+            input
+                .stop_recording(Duration::from_secs(1))
+                .unwrap()
+                .complete
+        );
         queue.push(packet(1, &[0x90, 62, 90, 0x90, 63, 90]));
 
         let recording = input.record(Duration::ZERO).unwrap();
@@ -1169,7 +1222,12 @@ mod tests {
         input
             .start_recording(None, &RecordingOptions::default())
             .unwrap();
-        assert!(input.stop_recording(Duration::ZERO).unwrap().complete);
+        assert!(
+            input
+                .stop_recording(Duration::from_secs(1))
+                .unwrap()
+                .complete
+        );
         queue.push(packet(0, &[0x90, 60, 90, 0x90, 61, 90, 0x90, 62, 90]));
         let deadline = Instant::now() + Duration::from_secs(2);
         while !input.closed() {
@@ -1224,7 +1282,7 @@ mod tests {
     }
 
     #[test]
-    fn invalid_stop_timeout_preserves_admission_and_zero_finalizes_memory_recording() {
+    fn invalid_stop_timeout_preserves_recording_admission() {
         let core = input(transport::Encoding::Midi1Bytes);
         let queue = core.queue.clone();
         let mut input = Input::decoded(core);
@@ -1233,7 +1291,7 @@ mod tests {
             .unwrap();
         assert!(input.stop_recording(Duration::MAX).is_err());
         queue.push(packet(0, &[0x90, 60, 90]));
-        let report = input.stop_recording(Duration::ZERO).unwrap();
+        let report = input.stop_recording(Duration::from_secs(1)).unwrap();
         assert!(report.complete);
         assert_eq!(report.records, 3);
         assert_eq!(take.records().unwrap().len(), 3);

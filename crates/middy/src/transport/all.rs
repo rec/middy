@@ -62,6 +62,7 @@ struct Source {
     clock: events::Clock,
     raw: bool,
     delivery: Delivery,
+    ingress: Arc<super::ingress::Ingress>,
 }
 struct SourceDecoder {
     decoder: live::Decoder,
@@ -72,6 +73,9 @@ impl Source {
     fn close(self, disconnected: bool) -> Result<()> {
         let diagnostics = self.connection.diagnostics();
         let result = self.connection.close().map(drop);
+        let mut reservation = self.ingress.reserve();
+        reservation.wait();
+        reservation.delivered();
         let mut decoder = self.decoder.lock().unwrap_or_else(|p| p.into_inner());
         if decoder.decoder.pending() {
             self.pending.fetch_sub(1, Ordering::AcqRel);
@@ -143,6 +147,7 @@ pub struct AllInputConnection {
     failure: Arc<FailureState>,
     clock: Clock,
     dropped: Arc<AtomicU64>,
+    ingress: Arc<super::ingress::Ingress>,
 }
 type SharedSource = Arc<Mutex<Option<(String, events::Clock)>>>;
 
@@ -153,6 +158,7 @@ pub struct AllDiagnostics {
     failure: Arc<FailureState>,
     dropped: Arc<AtomicU64>,
     activity: Arc<PacketActivity>,
+    ingress: Arc<super::ingress::Ingress>,
 }
 impl AllDiagnostics {
     pub fn single_source(&self) -> Option<(String, events::Clock)> {
@@ -177,6 +183,14 @@ impl AllDiagnostics {
     pub fn dropped_packets(&self) -> u64 {
         self.dropped.load(Ordering::Relaxed)
     }
+
+    #[doc(hidden)]
+    pub fn recording_cutoff(&self, complete: impl FnOnce(u64, bool) + Send + 'static) {
+        let pending = Arc::clone(&self.pending);
+        self.ingress.cutoff(move |lost| {
+            complete(lost, pending.load(Ordering::Acquire) != 0);
+        });
+    }
 }
 impl AllInputConnection {
     pub fn diagnostics(&self) -> AllDiagnostics {
@@ -186,6 +200,7 @@ impl AllInputConnection {
             failure: Arc::clone(&self.failure),
             dropped: Arc::clone(&self.dropped),
             activity: Arc::clone(&self.activity),
+            ingress: Arc::clone(&self.ingress),
         }
     }
     pub fn clock(&self) -> Clock {
@@ -265,6 +280,8 @@ impl Input {
         let pending = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let pending_sources = Arc::clone(&pending);
         let source_activity = Arc::clone(&activity);
+        let ingress = Arc::new(super::ingress::Ingress::default());
+        let source_ingress = Arc::clone(&ingress);
         let single = Arc::new(Mutex::new(None));
         let current_source = Arc::clone(&single);
         let (ready, started) = mpsc::sync_channel(1);
@@ -387,14 +404,17 @@ impl Input {
                                 }
                             }
                         };
-                        let connection =
-                            match client.open(Some(port.clone()), "", activity, on_packet) {
-                                Ok(connection) => connection,
-                                Err(_) if !port_keys(&self.ports()?).contains(key) => {
-                                    return Ok(None)
-                                }
-                                Err(error) => return Err(error),
-                            };
+                        let connection = match client.open(
+                            Some(port.clone()),
+                            "",
+                            activity,
+                            Arc::clone(&source_ingress),
+                            on_packet,
+                        ) {
+                            Ok(connection) => connection,
+                            Err(_) if !port_keys(&self.ports()?).contains(key) => return Ok(None),
+                            Err(error) => return Err(error),
+                        };
                         Ok(Some(Source {
                             pending: Arc::clone(&pending_sources),
                             connection,
@@ -403,6 +423,7 @@ impl Input {
                             clock,
                             raw,
                             delivery: Arc::clone(&delivery),
+                            ingress: Arc::clone(&source_ingress),
                         }))
                     };
                     loop {
@@ -499,6 +520,7 @@ impl Input {
                 clock,
                 dropped,
                 activity,
+                ingress,
             }),
             Err(error) => {
                 let _ = thread.join();

@@ -64,7 +64,6 @@ def test_close_during_open_retires_late_connection(
     class Connection:
         clock = capture_clock
         dropped_packets = 0
-        admitted = 0
         worker_failure = None
         last_packet_time = None
         closed = False
@@ -516,9 +515,11 @@ def test_typed_capture_reports_a_final_loss_even_without_a_following_packet(
         closed = False
         worker_failure = None
         dropped_packets = 0
-        admitted = 0
         last_packet_time = None
         clock = capture_clock
+
+        def recording_cutoff(self, complete: Callable[[int, bool], None]) -> None:
+            complete(self.dropped_packets, False)
 
         def close(self) -> None:
             self.closed = True
@@ -583,7 +584,6 @@ def test_unified_input_delivers_decoded_messages_or_unchanged_packets(
         closed = False
         worker_failure = None
         dropped_packets = 0
-        admitted = 0
         last_packet_time = None
         clock = capture_clock
 
@@ -656,7 +656,6 @@ def test_raw_receive_queue_is_bounded_and_drains_before_reporting_overflow(
         clock = capture_clock
         closed = False
         dropped_packets = 0
-        admitted = 0
         last_packet_time = None
         worker_failure = None
 
@@ -705,9 +704,11 @@ def iterable_input(
         closed = False
         worker_failure = None
         dropped_packets = 0
-        admitted = 0
         last_packet_time: float | None = None
         clock = capture_clock
+
+        def recording_cutoff(self, complete: Callable[[int, bool], None]) -> None:
+            complete(self.dropped_packets, False)
 
         def close(self) -> None:
             self.closed = True
@@ -918,7 +919,6 @@ def test_close_failure_retains_original_error_and_input_metadata(
         clock = capture_clock
         closed = False
         dropped_packets = 3
-        admitted = 0
         worker_failure = None
         last_packet_time = None
 
@@ -1465,6 +1465,82 @@ def test_invalid_stop_timeout_preserves_recording_admission(
         assert messages.NoteOn(62, 100, 1) in (recording.records or [])
 
 
+def test_recording_poll_keeps_its_cutoff_and_excludes_later_loss(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from middy import _clients
+
+    capture_clock = clock()
+    cutoffs: list[Callable[[int, bool], None]] = []
+    callbacks: list[Callable[[events.ReceivedPacket], object]] = []
+    entered, resume, stalled = Event(), Event(), Event()
+    size = _clients.input_size
+
+    def pause_delivery(item: object) -> int:
+        entered.set()
+        if not resume.wait(3):
+            stalled.set()
+        return size(item)
+
+    class Connection:
+        closed = False
+        worker_failure = None
+        dropped_packets = 0
+        last_packet_time = None
+        clock = capture_clock
+
+        def recording_cutoff(self, complete: Callable[[int, bool], None]) -> None:
+            cutoffs.append(complete)
+
+        def close(self) -> None:
+            self.closed = True
+
+    connection = Connection()
+
+    class Client:
+        def __init__(self, **settings: object) -> None:
+            pass
+
+        def create_virtual(
+            self,
+            name: str,
+            callback: Callable[[events.ReceivedPacket], object],
+            identity: str,
+        ) -> Connection:
+            callbacks.append(callback)
+            return connection
+
+    monkeypatch.setattr(_native, "Input", Client)
+    monkeypatch.setattr(_clients, "input_size", pause_delivery)
+    with midi.Input().create_virtual("cutoff") as source:
+        recording = source.start_recording()
+        delivery = Thread(target=callbacks[0], args=(packet(b"\x90\x3c\x64", 0, 1),))
+        delivery.start()
+        try:
+            assert entered.wait(3)
+            for _ in range(2):
+                with pytest.raises(TimeoutError):
+                    source.stop_recording(timeout=0)
+        finally:
+            resume.set()
+            delivery.join(3)
+        assert not stalled.is_set() and not delivery.is_alive()
+        assert len(cutoffs) == 1
+        assert source.receive(timeout=0) == messages.NoteOn(60, 100, 1)
+        connection.dropped_packets = 1
+        assert source.receive(timeout=0) is None
+        cutoffs[0](0, False)
+        callbacks[0](packet(b"\x90\x3e\x64", 2, 2))
+        assert source.stop_recording(timeout=0).complete
+        assert recording.records is not None
+        assert [
+            r.note for r in recording.records if isinstance(r, messages.NoteOn)
+        ] == [60]
+        gap = source.receive(timeout=0)
+        assert isinstance(gap, events.StreamDiagnostic) and gap.lost == 1
+        assert source.receive(timeout=0) == messages.NoteOn(62, 100, 1)
+
+
 def test_single_port_close_records_packets_delivered_during_native_teardown(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1474,7 +1550,6 @@ def test_single_port_close_records_packets_delivered_during_native_teardown(
         closed = False
         worker_failure = None
         dropped_packets = 0
-        admitted = 0
         last_packet_time = None
         clock = capture_clock
 
@@ -1548,7 +1623,10 @@ def test_stopping_recording_can_be_retried_after_timeout_and_input_close(
     report = source.stop_recording(timeout=1)
     assert report.complete
     assert source.recording_report == report
-    assert attempts == [0.001, 5.0, 1]
+    assert len(attempts) == 3
+    assert 0 <= attempts[0] <= 0.001
+    assert attempts[1] == 5.0
+    assert 0 <= attempts[2] <= 1
 
 
 @pytest.mark.parametrize("during_connect", [False, True])
@@ -1578,7 +1656,6 @@ def test_callback_failure_is_retained_stops_delivery_and_closes_transport(
         clock = capture_clock
         closed = False
         dropped_packets = 0
-        admitted = 0
         worker_failure = None
         last_packet_time = None
 
@@ -1669,7 +1746,6 @@ def test_callback_cleanup_allows_reentrant_close_from_callable_destruction(
         clock = capture_clock
         closed = False
         dropped_packets = 0
-        admitted = 0
         worker_failure = None
         last_packet_time = None
 

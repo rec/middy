@@ -13,11 +13,12 @@ from itertools import chain
 from os import PathLike
 from pathlib import Path
 from queue import Empty, Full
-from threading import Condition, Lock, RLock, Thread
+from threading import TIMEOUT_MAX, Condition, Lock, RLock, Thread
 from time import monotonic
 from types import TracebackType
 from typing import TYPE_CHECKING, Annotated, Literal, Self, cast
 from uuid import uuid4
+from weakref import ref
 
 from pydantic import (
     BaseModel,
@@ -1298,16 +1299,11 @@ class _InputTransport:
             return None
         return cast(_native.AllInputConnection, self._native).single_source
 
-    @property
-    def pending(self) -> bool:
-        return (
-            isinstance(self._native, _native.AllInputConnection)
-            and self._native.pending
-        )
-
-    @property
-    def admitted(self) -> int | None:
-        return 0 if self._native is None else self._native.admitted
+    def recording_cutoff(self, complete: Callable[[int, bool], None]) -> None:
+        if (native := self._native) is None:
+            complete(self.dropped_packets, False)
+        else:
+            native.recording_cutoff(complete)
 
     @property
     def closed(self) -> bool:
@@ -1524,7 +1520,8 @@ class _InputState[T = events.InputItem]:
     _decoder: events.PacketDecoder | None
     _bridge: _native.CallbackBridge | None
     _queue: ReceiveQueue[T]
-    _lock: Condition
+    _lock: LockType
+    _recording_changed: Condition
     _closing: bool
     _failure: BaseException | None
     _recorder: archive.Recorder | None
@@ -1535,8 +1532,7 @@ class _InputState[T = events.InputItem]:
     _ignored_on_close: int
     _recording_report: archive.RecordingReport | None
     _recording_stopping: bool
-    _recording_cutoff: tuple[int, int] | None
-    _delivered: int
+    _draining_recording: bool
     _callback_cleanup_started: bool
     _close_lock: RLock
 
@@ -1568,7 +1564,8 @@ class _InputState[T = events.InputItem]:
         connection._queue = ReceiveQueue[T](
             client.receive_byte_limit, capacity=client.event_limit, size_of=input_size
         )
-        connection._lock = Condition(Lock())
+        connection._lock = Lock()
+        connection._recording_changed = Condition(Lock())
         connection._closing = False
         connection._failure = None
         connection._recorder = None
@@ -1583,8 +1580,7 @@ class _InputState[T = events.InputItem]:
         connection._ignored_on_close = 0
         connection._recording_report = None
         connection._recording_stopping = False
-        connection._recording_cutoff = None
-        connection._delivered = 0
+        connection._draining_recording = False
         connection._callback_cleanup_started = False
         connection._close_lock = RLock()
         return connection
@@ -1706,10 +1702,6 @@ class _InputState[T = events.InputItem]:
             if gap is not None:
                 items.insert(0, gap)
             self._accept(items)
-            self._delivered += 1
-            cutoff = self._recording_cutoff
-            if cutoff is not None and self._delivered == cutoff[0]:
-                self._end_recording_admission(cutoff[1])
         self._deliver_callbacks(items)
 
     def _deliver_callbacks(
@@ -1802,7 +1794,10 @@ class _InputState[T = events.InputItem]:
                     pass
                 if (failure := self.failure) is not None:
                     raise failure
-                if (loss := self._trailing_loss()) is not None:
+                if (
+                    not self._draining_recording
+                    and (loss := self._trailing_loss()) is not None
+                ):
                     self._accept([loss])
                     return self._queue.get_nowait()
             if self._closing or self.closed:
@@ -1863,7 +1858,9 @@ class _InputState[T = events.InputItem]:
                             recorder._record_item(item)
                         if (failure := self.failure) is not None:
                             recorder.fail(str(failure))
-                    self._recorder = recorder
+                    with self._recording_changed:
+                        self._recording_stopping = False
+                        self._recorder = recorder
             if closed:
                 recorder.fail("input closed while recording started")
                 recorder.stop()
@@ -1886,59 +1883,61 @@ class _InputState[T = events.InputItem]:
         self._ignored_on_close = 0
         return diagnostic
 
-    def _end_recording_admission(self, dropped: int) -> None:
-        recorder = self._recorder
-        assert recorder is not None
-        self._final_loss(dropped)
-        if self._decoder is not None and (
-            self._decoder.pending or self._raw is not None and self._raw.pending
-        ):
-            recorder.fail("recording ended with an unfinished message")
-        self._recording_stopping = True
-        self._recording_cutoff = None
-        self._lock.notify_all()
+    def _end_recording_admission(
+        self, recorder: archive.Recorder, dropped: int, pending: bool
+    ) -> None:
+        with self._lock:
+            if self._recorder is not recorder or not self._draining_recording:
+                return
+            self._final_loss(dropped)
+            if pending or (self._decoder is not None and self._decoder.pending):
+                recorder.fail("recording ended with an unfinished message")
+            self._seal_recording()
+
+    def _seal_recording(self) -> None:
+        with self._recording_changed:
+            self._recording_stopping = True
+            self._draining_recording = False
+            self._recording_changed.notify_all()
 
     def stop_recording(self, *, timeout: float | str = 5.0) -> archive.RecordingReport:
         _native.check_thread()
         timeout = _native.checked_input_seconds(timeout, "timeout")
-        with self._lock:
+        deadline = monotonic() + timeout
+        # A poll can request its cutoff while delivery holds the decode lock.
+        with self._recording_changed:
             recorder = self._recorder
             if recorder is None:
                 raise midi.StateError("no recording is attached")
-            if not self._recording_stopping and self._recording_cutoff is None:
-                assert self._raw is not None
-                # The transport serializes delivery and counts admission before
-                # entering Python, so the final admitted callback seals the prefix.
-                admitted = self._raw.admitted
-                dropped = self._raw.dropped_packets
-                if admitted is None or admitted <= self._delivered:
-                    self._end_recording_admission(dropped)
-                else:
-                    self._recording_cutoff = (admitted, dropped)
-            if self._recording_cutoff is not None:
-                assert self._raw is not None
-                deadline = monotonic() + timeout
-                while self._recording_cutoff is not None and self._recorder is recorder:
-                    if self._raw.admitted is None:
-                        self._end_recording_admission(self._recording_cutoff[1])
-                        break
-                    remaining = deadline - monotonic()
-                    if remaining <= 0:
-                        raise TimeoutError("timed out draining recording input")
-                    # A native conversion failure cannot notify this condition.
-                    self._lock.wait(min(remaining, 0.05))
-                timeout = max(0.0, deadline - monotonic())
-        return self._finish_recording(recorder, timeout)
+            request = not self._recording_stopping and not self._draining_recording
+            if request:
+                self._draining_recording = True
+        if request:
+            assert self._raw is not None
+            owner = ref(self)
+
+            def complete(dropped: int, pending: bool) -> None:
+                if (state := owner()) is not None:
+                    state._end_recording_admission(recorder, dropped, pending)
+
+            # The transport may complete synchronously when no packets are pending.
+            self._raw.recording_cutoff(complete)
+        with self._recording_changed:
+            while self._draining_recording and self._recorder is recorder:
+                remaining = deadline - monotonic()
+                if remaining <= 0:
+                    raise TimeoutError("timed out draining recording input")
+                self._recording_changed.wait(min(remaining, TIMEOUT_MAX))
+        return self._finish_recording(recorder, max(0.0, deadline - monotonic()))
 
     def _finish_recording(
         self, recorder: archive.Recorder, timeout: float | str = 5.0
     ) -> archive.RecordingReport:
         report = recorder.stop(timeout=timeout)
-        with self._lock:
+        with self._recording_changed:
             if self._recorder is recorder:
                 self._recording_report = report
                 self._recorder = None
-                self._recording_stopping = False
         return report
 
     def close(self) -> None:
@@ -1970,9 +1969,7 @@ class _InputState[T = events.InputItem]:
                     if recorder is not None:
                         if failure is not None and not self._recording_stopping:
                             recorder.fail(str(failure))
-                        self._recording_stopping = True
-                        self._recording_cutoff = None
-                        self._lock.notify_all()
+                        self._seal_recording()
                 if self._bridge is not None:
                     self._deliver_callbacks(final_items)
                     self._bridge.retire()

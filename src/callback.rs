@@ -67,6 +67,15 @@ pub fn check_thread() -> PyResult<()> {
     check_blocking_thread()
 }
 
+pub fn complete_recording_cutoff(complete: Py<PyAny>, dropped: u64, pending: bool) {
+    Python::try_attach(move |py| {
+        let complete = complete.into_bound(py);
+        if let Err(error) = complete.call1((dropped, pending)) {
+            error.write_unraisable(py, Some(&complete));
+        }
+    });
+}
+
 /// Owns the callable and drains all admitted deliveries before native teardown.
 pub struct Callback {
     state: Mutex<DispatchState>,
@@ -98,7 +107,8 @@ impl Callback {
                 result_types: Some(result_types.unbind()),
                 accepting: true,
                 active: 0,
-                admitted: 0,
+                #[cfg(test)]
+                cutoff: None,
                 failure: None,
             }),
             drained: Condvar::new(),
@@ -120,12 +130,6 @@ impl Callback {
         self.discarded.load(Ordering::Relaxed)
     }
 
-    pub fn admitted(&self) -> Option<u64> {
-        let state = self.recover(self.state.lock());
-        // A failed conversion or callback cannot acknowledge its admission.
-        state.failure.is_none().then_some(state.admitted)
-    }
-
     pub fn deliver(&self, make_packet: impl FnOnce(Python<'_>) -> PyResult<Py<PyAny>>) {
         let _delivery = {
             let mut state = self.recover(self.state.lock());
@@ -134,7 +138,6 @@ impl Callback {
                 return;
             }
             state.active += 1;
-            state.admitted += 1;
             Delivery { callback: self }
         };
 
@@ -266,7 +269,8 @@ struct DispatchState {
     result_types: Option<Py<PyTuple>>,
     accepting: bool,
     active: usize,
-    admitted: u64,
+    #[cfg(test)]
+    cutoff: Option<Py<PyAny>>,
     failure: Option<Py<PyAny>>,
 }
 
@@ -280,6 +284,11 @@ impl Drop for Delivery<'_> {
         state.active -= 1;
         if state.active == 0 {
             self.callback.drained.notify_all();
+            #[cfg(test)]
+            if let Some(complete) = state.cutoff.take() {
+                drop(state);
+                complete_recording_cutoff(complete, self.callback.discarded(), false);
+            }
         }
     }
 }
@@ -333,9 +342,15 @@ mod tests {
 
     #[pymethods]
     impl InputDriver {
-        #[getter]
-        fn admitted(&self) -> Option<u64> {
-            self.callback.admitted()
+        fn recording_cutoff(&self, complete: Py<PyAny>) {
+            let mut state = self.callback.recover(self.callback.state.lock());
+            if state.active == 0 {
+                drop(state);
+                complete_recording_cutoff(complete, self.callback.discarded(), false);
+            } else {
+                assert!(state.cutoff.is_none());
+                state.cutoff = Some(complete);
+            }
         }
 
         fn close(&self, py: Python<'_>) -> PyResult<()> {

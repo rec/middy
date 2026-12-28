@@ -87,7 +87,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-Stopping includes input callbacks already admitted when the stop began.
+Stopping includes packets admitted by the input transport before the cutoff,
+even if decoding or delivery to Python is still pending. In subprocess mode
+the cutoff is at the receiving end in the parent process. Packets still in
+the worker or in transit do not count.
 A zero timeout checks for completion immediately. If the operation times out,
 call `stop_recording` again to get the report for the same recording.
 
