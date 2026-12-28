@@ -2654,7 +2654,8 @@ Keyword arguments
     channel
         MIDI channel from 1 to 16 when assigned.
     bpm
-        Tempo in beats per minute for durations expressed in beats.
+        Tempo in beats per minute. Omit or pass None to use the global
+        tempo or 120 BPM.
     sequence_limit
         Maximum number of items allowed in a bounded playback sequence.
     sequence_byte_limit
@@ -2676,13 +2677,28 @@ Keyword arguments
         Explicit worker executable, if configured.
     timeout
         Worker operation timeout in seconds."###) };
+    (Playback tempo) => { r###"Each send takes its tempo from the output, then the global setting,
+then 120 BPM. Changing either setting affects the next send, including
+on outputs already open. Only durations and offsets in beats follow
+the tempo. Numeric durations and offsets are always seconds in Python."### };
+    (bpm) => { r###"Return the global tempo if set. Outputs without their own tempo use
+120 BPM when the global setting is unset."### };
+    (set_bpm) => { r###"Set the global tempo in beats per minute. The value must be positive."### };
+    (clear_bpm) => { r###"Clear the global tempo and restore the 120 BPM default."### };
+    (PlaybackOutput.bpm) => { r###"Tempo in beats per minute for the next send. An output without its own
+tempo uses the global setting or 120 BPM."### };
+    (PlaybackOutput.bpm_as_set) => { r###"Read bpm_as_set for the tempo set on this output, or None if it
+inherits its tempo."### };
     (PlaybackOutput) => { api_text!(r###"Play MIDI through either a live Output or a testing.Output. Use
 PlaybackOutput when the caller chooses the destination and owns its
 lifetime. Only the live output selects ports. Only the test output
 lets you inspect captured packets.
 
-Use encoding(), channel(), bpm(), sequence_limit() and
-sequence_byte_limit() to inspect playback settings.
+Use bpm() for the tempo of the next send and bpm_as_set() for the
+optional output setting. Call clear_bpm() on the output to inherit
+the global tempo set by middy::set_bpm(), or 120 BPM by default.
+Use encoding(), channel(), sequence_limit() and sequence_byte_limit()
+to inspect the other playback settings.
 
 ```rust
 use middy::{NoteOnOff, PlaybackOutput, testing};
@@ -2707,6 +2723,12 @@ lets you inspect captured packets.
 PlaybackOutput is an abstract base class. Construct Output or
 testing.Output and pass it to your playback function.
 
+Set md.bpm to a positive number or tempo expression, or None to
+restore 120 BPM. Set output.bpm to None to resume inheritance.
+Read output.bpm for the tempo of the next send.
+Read bpm_as_set for the tempo set on this output, or None if it
+inherits its tempo.
+
 >>> import middy as md
 
 >>> def play_c(output: md.PlaybackOutput) -> None:
@@ -2724,7 +2746,8 @@ Keyword arguments
     channel
         MIDI channel from 1 to 16 when assigned.
     bpm
-        Tempo in beats per minute for durations expressed in beats.
+        Tempo in beats per minute for the next send. An output without
+        its own tempo uses the global setting or 120 BPM.
     sequence_limit
         Maximum number of items allowed in a bounded playback sequence.
     sequence_byte_limit
@@ -4234,7 +4257,8 @@ Keyword arguments
     channel
         MIDI channel from 1 to 16 when assigned.
     bpm
-        Tempo in beats per minute for durations expressed in beats.
+        Tempo in beats per minute. Omit or pass None to use the global
+        tempo or 120 BPM.
     sequence_limit
         Maximum number of items in an untimed playback batch.
     sequence_byte_limit
@@ -4277,7 +4301,7 @@ simulated failure."### };
     (silence) => { r###"Send All Sound Off for all channels."### };
     (silence_with) => { r###"Send All Sound Off for the supplied channels."### };
     (set_bpm) => { r###"Change the tempo for subsequent beat durations."### };
-    (clear_bpm) => { r###"Clear the tempo used for beat-based playback."### };
+    (clear_bpm) => { r###"Clear this output's tempo so it inherits the global tempo or 120 BPM."### };
     (with_sequence_limit) => { r###"Limit the number of playback items."### };
     (with_sequence_byte_limit) => { r###"Limit the bytes retained for playback."### };
     (fail_next_send_with) => { r###"Configure how the simulated send should fail."### };

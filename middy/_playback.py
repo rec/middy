@@ -27,7 +27,7 @@ def timeline(
     mappings: list[events.ClockMapping] | tuple[events.ClockMapping, ...] | None,
     allow_rounding: bool,
     cancel: events.Cancellation | None,
-    beat_period: Fraction | None,
+    beat_period: Fraction,
 ) -> Iterator[tuple[int, object, bool, int | None]]:
     elapsed = Fraction(0)
     pending: list[object] = []
@@ -155,7 +155,7 @@ def _prepare_sequence(
     output: PlaybackOutput,
     values: Iterable[object],
     elapsed: Fraction,
-    beat_period: Fraction | None,
+    beat_period: Fraction,
 ) -> tuple[list[tuple[int, object, bool]], Fraction]:
     timeline: list[tuple[int, object, bool]] = []
     remaining_bytes = output.sequence_byte_limit

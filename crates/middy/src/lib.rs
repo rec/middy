@@ -96,7 +96,7 @@ pub use messages::{
     SysEx, SystemReset, TimingClock, TuneRequest,
 };
 pub use midi::{
-    Backend, Encoding, Error, Input, Output, PlaybackOptions, PlaybackOutput, Port, Recording,
-    RecordingOptions, TimestampMode,
+    bpm, clear_bpm, set_bpm, Backend, Encoding, Error, Input, Output, PlaybackOptions,
+    PlaybackOutput, Port, Recording, RecordingOptions, TimestampMode,
 };
 pub use transport::Packet;

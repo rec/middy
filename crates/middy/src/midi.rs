@@ -1,12 +1,12 @@
 pub use crate::input::{
     AttachedRecording, Input, InputItems, PortPatterns, Recording, RecordingOptions,
 };
-#[doc(hidden)]
-pub use crate::output::{silence_packets, OutputGroup, OutputState};
 pub use crate::output::{
-    Output, OutputSource, OutputValue, PlaybackOptions, PlaybackOutput,
+    bpm, clear_bpm, set_bpm, Output, OutputSource, OutputValue, PlaybackOptions, PlaybackOutput,
     DEFAULT_SEQUENCE_BYTE_LIMIT, DEFAULT_SEQUENCE_LIMIT,
 };
+#[doc(hidden)]
+pub use crate::output::{silence_packets, OutputGroup, OutputState};
 pub use crate::transport::scanner::{scan_status, set_scan_interval, ScanStatus};
 #[doc(hidden)]
 pub use crate::transport::selection::select_port_index;

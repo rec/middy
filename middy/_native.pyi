@@ -154,7 +154,7 @@ def prepared_size(value: object) -> int: ...
 def resolve_output_channel(message: object, channel: int | None) -> object: ...
 def schedule_notes(
     value: messages.NoteOnOff | messages.Chord,
-    beat_period: Fraction | None,
+    beat_period: Fraction,
     channel: int | None,
     limit: int,
     encoding: midi.Encoding,

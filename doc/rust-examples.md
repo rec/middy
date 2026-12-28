@@ -49,7 +49,7 @@ beat. At 120 beats per minute the three notes take a second and a half.
 use middy::{notes, Beats, NoteOnOff, Output};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let mut out = Output::new().with_bpm(120)?;
+    let mut out = Output::new();
     for key in [notes::C4, notes::D4, notes::E4] {
         out.send(NoteOnOff::new(Beats::from(1), key)?)?;
     }
@@ -61,7 +61,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 Use `Beats::new(1, 2)?` for half a beat. Use `Duration` when the note
 length should stay the same as the tempo changes.
 Call `out.set_bpm(60)?` between sends to make each beat last one second.
-After `out.clear_bpm()`, beat durations require a new tempo.
+After `out.clear_bpm()`, the output follows the global tempo again.
+Use `middy::set_bpm(90)?` to change it and `middy::clear_bpm()` to restore
+120 BPM. Read `out.bpm()` for the tempo of the next send and
+`out.bpm_as_set()` for the optional tempo set on the output.
 
 ## MIDI 1 pitch bend
 

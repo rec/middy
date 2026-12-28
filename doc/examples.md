@@ -19,13 +19,13 @@ md.Output().send(md.NoteOnOff('500 ms', 'C4'))  # 0.5 also works
 
 Numeric durations and offsets always mean seconds, even when you set `bpm`.
 Use `'1 beat'` or `'1/2 beat'` to follow the tempo.
+The default is 120 BPM. Use `md.bpm = 90` to change it for all outputs
+that have no tempo of their own.
 
 ```python
 import middy as md
 
-o = md.Output()
-o.bpm = 120
-o.send(
+md.Output().send(
     md.NoteOnOff(duration='1 beat', note=md.notes.C4, velocity=90),  # 1 beat
     md.NoteOnOff('1/2 beat', md.notes.D4, 70),
     md.NoteOnOff('1/2 beat', md.notes.E4, 100),
@@ -959,7 +959,9 @@ output.close()
 
 Invalid settings raise `pydantic.ValidationError`, a `ValueError`. Configuration
 fields are read-only except for `Output.bpm`. Each `send()` uses the tempo
-it started with. Set `bpm` to `None` to clear it.
+it started with. Read `output.bpm` for the tempo of the next send and
+`output.bpm_as_set` for the value set on the output. Set `output.bpm = None`
+to follow `md.bpm` again. Set `md.bpm = None` to restore 120 BPM.
 Native handles and mutable runtime state are private.
 Copying and pickling a resource is rejected. Create a fresh connection from its
 settings when needed; message iteration and normal context cleanup are unchanged.

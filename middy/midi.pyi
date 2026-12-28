@@ -615,6 +615,12 @@ class PlaybackOutput(ResourceModel, frozen=False):
     PlaybackOutput is an abstract base class. Construct Output or
     testing.Output and pass it to your playback function.
 
+    Set md.bpm to a positive number or tempo expression, or None to
+    restore 120 BPM. Set output.bpm to None to resume inheritance.
+    Read output.bpm for the tempo of the next send.
+    Read bpm_as_set for the tempo set on this output, or None if it
+    inherits its tempo.
+
     >>> import middy as md
 
     >>> def play_c(output: md.PlaybackOutput) -> None:
@@ -632,7 +638,8 @@ class PlaybackOutput(ResourceModel, frozen=False):
         channel
             MIDI channel from 1 to 16 when assigned.
         bpm
-            Tempo in beats per minute for durations expressed in beats.
+            Tempo in beats per minute for the next send. An output without
+            its own tempo uses the global setting or 120 BPM.
         sequence_limit
             Maximum number of items allowed in a bounded playback sequence.
         sequence_byte_limit
@@ -642,11 +649,20 @@ class PlaybackOutput(ResourceModel, frozen=False):
     def channel(self) -> int | None:
         """MIDI channel from 1 to 16 when assigned."""
     @property
-    def bpm(self) -> int | float | None:
-        """Tempo in beats per minute for durations expressed in beats."""
+    def bpm_as_set(self) -> int | float | None:
+        """Read bpm_as_set for the tempo set on this output, or None if it
+        inherits its tempo.
+        """
+    @property
+    def bpm(self) -> int | float:
+        """Tempo in beats per minute for the next send. An output without its own
+        tempo uses the global setting or 120 BPM.
+        """
     @bpm.setter
     def bpm(self, value: int | float | str | None) -> None:
-        """Tempo in beats per minute for durations expressed in beats."""
+        """Tempo in beats per minute for the next send. An output without its own
+        tempo uses the global setting or 120 BPM.
+        """
     @property
     def sequence_limit(self) -> int:
         """Maximum number of items allowed in a bounded playback sequence."""
@@ -824,7 +840,8 @@ class Output(PlaybackOutput):
         channel
             MIDI channel from 1 to 16 when assigned.
         bpm
-            Tempo in beats per minute for durations expressed in beats.
+            Tempo in beats per minute. Omit or pass None to use the global
+            tempo or 120 BPM.
         sequence_limit
             Maximum number of items allowed in a bounded playback sequence.
         sequence_byte_limit

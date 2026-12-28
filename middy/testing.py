@@ -48,7 +48,8 @@ class Output(_clients.PlaybackOutput, frozen=True):
         channel
             MIDI channel from 1 to 16 when assigned.
         bpm
-            Tempo in beats per minute for durations expressed in beats.
+            Tempo in beats per minute. Omit or pass None to use the global
+            tempo or 120 BPM.
         sequence_limit
             Maximum number of items in an untimed playback batch.
         sequence_byte_limit

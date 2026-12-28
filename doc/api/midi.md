@@ -113,6 +113,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 ```
 
 
+## Playback tempo
+
+Each send takes its tempo from the output, then the global setting,
+then 120 BPM. Changing either setting affects the next send, including
+on outputs already open. Only durations and offsets in beats follow
+the tempo. Numeric durations and offsets are always seconds in Python.
+
+- `bpm` Return the global tempo if set. Outputs without their own tempo use 120 BPM when the global setting is unset.
+- `set_bpm` Set the global tempo in beats per minute. The value must be positive.
+- `clear_bpm` Clear the global tempo and restore the 120 BPM default.
+- `PlaybackOutput.bpm` Tempo in beats per minute for the next send. An output without its own tempo uses the global setting or 120 BPM.
+- `PlaybackOutput.bpm_as_set` Read bpm_as_set for the tempo set on this output, or None if it inherits its tempo.
+
 ## PlaybackOutput
 
 Play MIDI through either a live Output or a testing.Output. Use
@@ -123,6 +136,12 @@ lets you inspect captured packets.
 <!-- python -->
 PlaybackOutput is an abstract base class. Construct Output or
 testing.Output and pass it to your playback function.
+
+Set md.bpm to a positive number or tempo expression, or None to
+restore 120 BPM. Set output.bpm to None to resume inheritance.
+Read output.bpm for the tempo of the next send.
+Read bpm_as_set for the tempo set on this output, or None if it
+inherits its tempo.
 
 ```python
 import middy as md
@@ -136,8 +155,11 @@ with md.testing.Output() as output:
 ```
 
 <!-- rust -->
-Use encoding(), channel(), bpm(), sequence_limit() and
-sequence_byte_limit() to inspect playback settings.
+Use bpm() for the tempo of the next send and bpm_as_set() for the
+optional output setting. Call clear_bpm() on the output to inherit
+the global tempo set by middy::set_bpm(), or 120 BPM by default.
+Use encoding(), channel(), sequence_limit() and sequence_byte_limit()
+to inspect the other playback settings.
 
 ```rust
 use middy::{NoteOnOff, PlaybackOutput, testing};
@@ -484,6 +506,8 @@ returned by start_recording().
 - `allow_rounding` Permit fractional nanosecond deadlines to be rounded.
 
 ## Python arguments
+
+- `argument.bpm` Tempo in beats per minute. Omit or pass None to use the global tempo or 120 BPM.
 
 - `argument.callback` Function called for each input item. Omit to read from the queue yourself.
 - `argument.channels` Iterable of MIDI channels from 1 to 16. Omit to silence all channels.

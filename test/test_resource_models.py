@@ -47,7 +47,11 @@ def test_only_output_tempo_can_change() -> None:
         output.bpm = "120 Hz"
     assert output.bpm == 120
     output.bpm = None
-    assert output.bpm is None
+    assert output.bpm_as_set is None
+    assert output.bpm == 120
+    assert output.model_dump()["bpm"] is None
+    with pytest.raises(ValidationError, match="frozen"):
+        output.bpm_as_set = 60  # ty: ignore[invalid-assignment]
     with pytest.raises(ValidationError, match="frozen"):
         output.channel = 2  # ty: ignore[invalid-assignment]
 
