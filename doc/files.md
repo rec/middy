@@ -7,15 +7,12 @@ when sending to preserve the silence before the first message.
 ```python
 import middy as md
 
-output = md.Output()
-port, = output.ports()
-with md.Reader('song.mid') as song, output.connect(port):
+with md.Reader('song.mid') as song, md.Output() as output:
     timed = song.timed(stream='song')
     output.send(timed, origin=timed.origin)
 ```
 
-In Rust, `timed` takes ownership of the reader. Both examples select one
-discovered output and expect exactly one to be available.
+In Rust, `timed` takes ownership of the reader.
 
 ```rust,no_run
 use middy::{Output, PlaybackOptions, Reader};
@@ -27,11 +24,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ..Default::default()
     };
     let mut output = Output::new();
-    let ports = output.ports()?;
-    let [port] = ports.as_slice() else {
-        return Err("expected one MIDI output".into());
-    };
-    let mut output = output.connect(port)?;
     output.send_with(timed, &options)?;
     output.close()?;
     Ok(())

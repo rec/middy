@@ -14,6 +14,13 @@ struct Topology<C> {
     sources: Vec<(PortKey, C)>,
 }
 impl<C> Topology<C> {
+    fn single_source(&self, selected_count: usize) -> Option<&C> {
+        match (selected_count, self.sources.as_slice()) {
+            (1, [(_, source)]) => Some(source),
+            _ => None,
+        }
+    }
+
     fn update(
         &mut self,
         visible: Vec<PortKey>,
@@ -127,6 +134,7 @@ impl Drop for DiscoveryGuard {
 /// Follows the shared scanner and owns a connection per visible input. Explicit
 /// close joins the follower and drains accepted deliveries before returning the client.
 pub struct AllInputConnection {
+    single: SharedSource,
     pending: Arc<std::sync::atomic::AtomicUsize>,
     activity: Arc<PacketActivity>,
     stop: Arc<AtomicBool>,
@@ -136,14 +144,23 @@ pub struct AllInputConnection {
     clock: Clock,
     dropped: Arc<AtomicU64>,
 }
+type SharedSource = Arc<Mutex<Option<(String, events::Clock)>>>;
+
 #[derive(Clone)]
 pub struct AllDiagnostics {
+    single: SharedSource,
     pending: Arc<std::sync::atomic::AtomicUsize>,
     failure: Arc<FailureState>,
     dropped: Arc<AtomicU64>,
     activity: Arc<PacketActivity>,
 }
 impl AllDiagnostics {
+    pub fn single_source(&self) -> Option<(String, events::Clock)> {
+        self.single
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone()
+    }
     pub fn pending(&self) -> bool {
         self.pending.load(Ordering::Acquire) != 0
     }
@@ -164,6 +181,7 @@ impl AllDiagnostics {
 impl AllInputConnection {
     pub fn diagnostics(&self) -> AllDiagnostics {
         AllDiagnostics {
+            single: Arc::clone(&self.single),
             pending: Arc::clone(&self.pending),
             failure: Arc::clone(&self.failure),
             dropped: Arc::clone(&self.dropped),
@@ -247,6 +265,8 @@ impl Input {
         let pending = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let pending_sources = Arc::clone(&pending);
         let source_activity = Arc::clone(&activity);
+        let single = Arc::new(Mutex::new(None));
+        let current_source = Arc::clone(&single);
         let (ready, started) = mpsc::sync_channel(1);
         let thread = thread::Builder::new()
             .name("middy-input-follower".into())
@@ -396,6 +416,7 @@ impl Input {
                         {
                             let visible = snapshot.selected(patterns.as_deref())?;
                             let selected_count = visible.len();
+                            *current_source.lock().unwrap_or_else(|p| p.into_inner()) = None;
                             let failure = topology.update(
                                 visible,
                                 |source| {
@@ -416,6 +437,9 @@ impl Input {
                                 }
                             }
                             previous_open_error = failure;
+                            *current_source.lock().unwrap_or_else(|p| p.into_inner()) = topology
+                                .single_source(selected_count)
+                                .map(|s| (s.stream.clone(), s.clock.clone()));
                             reconciled_ports = (topology.sources.len() == selected_count)
                                 .then(|| Arc::clone(&snapshot.ports));
                         }
@@ -466,6 +490,7 @@ impl Input {
             .map_err(|_| Error::Worker("input discovery stopped during startup".into()))?
         {
             Ok(()) => Ok(AllInputConnection {
+                single,
                 pending,
                 stop,
                 scanner,
@@ -539,12 +564,16 @@ mod tests {
             removed.push(source);
             Ok(())
         };
+        assert_eq!(topology.single_source(0), None);
         topology
             .update(vec![a.clone()], &mut retire, &mut open)
             .unwrap();
+        assert_eq!(topology.single_source(1), Some(&1));
+        assert_eq!(topology.single_source(2), None);
         topology
             .update(vec![a.clone(), b.clone()], &mut retire, &mut open)
             .unwrap();
+        assert_eq!(topology.single_source(2), None);
         assert_eq!(
             topology
                 .sources
@@ -556,6 +585,7 @@ mod tests {
         topology
             .update(vec![b.clone()], &mut retire, &mut open)
             .unwrap();
+        assert_eq!(topology.single_source(1), Some(&2));
         topology.update(vec![a, b], &mut retire, &mut open).unwrap();
         assert_eq!(removed, [1]);
         assert_eq!(

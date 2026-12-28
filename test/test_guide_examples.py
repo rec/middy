@@ -3,6 +3,7 @@
 import re
 import subprocess
 import sys
+from contextlib import nullcontext
 from functools import partial
 from pathlib import Path
 from types import CodeType, SimpleNamespace
@@ -106,6 +107,18 @@ def output(monkeypatch: pytest.MonkeyPatch) -> md.testing.Output:
     monkeypatch.setattr(md, "Output", lambda: sink)
     monkeypatch.setattr("builtins.input", lambda prompt: device.name)
     return sink
+
+
+def test_transpose_with_default_ports(monkeypatch: pytest.MonkeyPatch) -> None:
+    play, _ = python_blocks(
+        ROOT / "doc/examples.md", section="4. Transpose a keyboard up an octave"
+    )
+    keyboard = [md.NoteOn("C4"), md.NoteOff("C4")]
+    synth = md.testing.Output()
+    monkeypatch.setattr(md, "Input", lambda: nullcontext(keyboard))
+    monkeypatch.setattr(md, "Output", lambda: synth)
+    exec(play, {})
+    assert synth.drain_packets() == [b"\x90\x48\x5a", b"\x80\x48\x00"]
 
 
 def test_note_names() -> None:

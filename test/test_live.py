@@ -14,7 +14,7 @@ from typing import Self, cast
 import pytest
 from pydantic import PrivateAttr
 
-from middy import _native, archive, events, files, messages, midi, ump
+from middy import _native, archive, events, files, inspection, messages, midi, ump
 
 
 @pytest.mark.parametrize("iteration", [False, True])
@@ -701,6 +701,7 @@ def iterable_input(
     )
 
     class Connection:
+        single_source: tuple[str, events.Clock] | None = None
         closed = False
         worker_failure = None
         dropped_packets = 0
@@ -745,7 +746,10 @@ def iterable_input(
                             else item
                         )
 
-            return self.connect(port, deliver, stream)
+            connection = self.connect(port, deliver, stream)
+            if len(self.ports()) == 1:
+                connection.single_source = (stream + "/keyboard", capture_clock)
+            return connection
 
         def ports(self) -> list[midi.Port]:
             return [port]
@@ -783,6 +787,40 @@ def iterable_input(
 
     monkeypatch.setattr(_native, "Input", Client)
     return callbacks
+
+
+def test_monitor_rejects_a_second_silent_port_before_reading(
+    iterable_input: list[Callable[[events.ReceivedPacket], object]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(_native.Input, "ports", lambda self: ["keyboard", "silent"])
+    with midi.Input() as source:
+        monitor = inspection.Monitor(stream=source.stream, clock=source.clock)
+        with pytest.raises(ValueError, match="single input"):
+            inspection.run(monitor, source, duration=0)
+        assert source.receive(timeout=0) == messages.NoteOn(60, 100, 1)
+
+
+def test_monitor_uses_the_only_available_input(
+    iterable_input: list[Callable[[events.ReceivedPacket], object]],
+) -> None:
+    with midi.Input() as source:
+        monitor = inspection.Monitor(
+            stream=source.stream, clock=events.Clock(identity="all")
+        )
+        cancel = events.Cancellation()
+        report = inspection.run(
+            monitor,
+            source,
+            duration=1,
+            cancel=cancel,
+            callback=lambda _: cancel.cancel(),
+        )
+        assert report.interrupted
+        assert report.inspection.records == 1
+        assert report.inspection.streams[0].id == source.stream + "/keyboard"
+        assert report.inspection.clocks == [clock()]
+        assert not source.closed
 
 
 @pytest.mark.parametrize(

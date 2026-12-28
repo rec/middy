@@ -26,8 +26,10 @@ def run(
     cancel: events.Cancellation | None = None,
     metrics: bool = False,
 ) -> inspection.MonitorReport:
-    """Run a fresh monitor without closing its input. Use a single connected
-    input. The optional callback receives typed entries including loss
+    """Run a fresh monitor without closing its input. Open the input first.
+    If it follows ports, exactly one port must match when monitoring starts.
+    Silent ports count. The monitor uses that port's stream and clock.
+    The optional callback receives typed entries including loss
     notifications. Callbacks must not reenter the monitor.
 
     Known loss resets interpretation and monitoring continues. Terminal
@@ -56,10 +58,6 @@ def run(
 
         Monitor.feed, Monitor.snapshot, inspect_file
     """
-    from ._clients import Input
-
-    if isinstance(receiver, Input) and receiver._follows_ports():
-        raise ValueError("monitor requires a single input opened with connect(port)")
     return _core.run_monitor(
         monitor,
         receiver,

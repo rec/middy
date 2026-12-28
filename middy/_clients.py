@@ -442,16 +442,11 @@ class Input[T = events.InputItem](_Client, frozen=True):
         """Record to memory for the given duration, then close the input and
         drain accepted packets.
 
-        Record a ten-second take from one connected port. Pick the port from
-        the latest scan before starting.
+        Record a ten-second take and save it.
 
             >>> import middy as md
-            >>> source = md.Input()
-            >>> ports = source.ports()
-            >>> if len(ports) == 1:
-            ...     take = source.connect(ports[0]).record('10 seconds')
-            ...     md.write(take, 'take.middy')
-            >>> source.close()
+            >>> take = md.Input().record('10 seconds')
+            >>> md.write(take, 'take.middy')
 
         Returns
 
@@ -713,8 +708,17 @@ class Input[T = events.InputItem](_Client, frozen=True):
             raise midi.StateError("no recording is attached")
         return self._connection.stop_recording(timeout=timeout)
 
-    def _follows_ports(self) -> bool:
-        return self._connection is None or self._connection._all
+    @property
+    def _monitor_source(self) -> tuple[str, Clock] | None:
+        connection = self._connection
+        if connection is not None and not connection._all:
+            return None
+        raw = connection._raw if connection is not None else None
+        if raw is None or (source := raw.single_source) is None:
+            raise ValueError(
+                "monitor requires a single input port matching the selection"
+            )
+        return source
 
     @property
     def stream(self) -> str:
@@ -1270,6 +1274,12 @@ class _InputTransport:
             native
         )
         self._snapshot = None
+
+    @property
+    def single_source(self) -> tuple[str, Clock] | None:
+        if self._native is None:
+            return None
+        return cast(_native.AllInputConnection, self._native).single_source
 
     @property
     def pending(self) -> bool:

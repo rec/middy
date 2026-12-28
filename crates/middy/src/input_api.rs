@@ -478,6 +478,10 @@ impl<T: Send + 'static> Input<T> {
         let core = self.core.lock().unwrap_or_else(|p| p.into_inner());
         core.stream.is_none() || core.all_diagnostics.is_some()
     }
+    pub(crate) fn single_source(&self) -> Option<(String, Clock)> {
+        let core = self.core.lock().unwrap_or_else(|p| p.into_inner());
+        core.all_diagnostics.as_ref()?.single_source()
+    }
     #[doc = midi_doc!(Input.closed)]
     pub fn closed(&self) -> bool {
         let closed = self

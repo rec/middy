@@ -706,11 +706,6 @@ pub fn run(
     cancel: Option<&events::Cancellation>,
     metrics: bool,
 ) -> crate::midi::Result<MonitorReport> {
-    if receiver.follows_ports() {
-        return Err(crate::drivers::invalid(
-            "monitor requires a single input opened with connect(port)",
-        ));
-    }
     run_with(
         monitor,
         receiver,
@@ -736,6 +731,16 @@ pub fn run_with(
     if monitor.started || monitor.observer.report.records != 0 || monitor.transport_drops != 0 {
         return Err(crate::drivers::invalid(
             "monitor driver requires a fresh monitor",
+        ));
+    }
+    if let Some((stream, clock)) = receiver.single_source()? {
+        if !events::source_matches(&monitor.observer.stream, Some(&stream)) {
+            return Err(crate::drivers::invalid("monitor belongs to another input"));
+        }
+        monitor.observer = Observer::new(stream, clock, monitor.options.detail_limit)?;
+    } else if receiver.follows_ports() {
+        return Err(crate::drivers::invalid(
+            "monitor requires a single input port matching the selection",
         ));
     }
     monitor.started = true;
