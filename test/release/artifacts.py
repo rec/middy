@@ -15,7 +15,13 @@ def test_wheels_include_typed_api_and_matching_version_metadata() -> None:
     wheels = list((project / "dist").glob(f"middy-{version}-*.whl"))
     assert wheels, "Build a wheel into dist/ before running distribution checks"
     for w in wheels:
+        assert w.name.startswith(f"middy-{version}-cp313-abi3-"), w.name
         with ZipFile(w) as archive:
+            wheel = BytesParser().parsebytes(
+                archive.read(f"middy-{version}.dist-info/WHEEL")
+            )
+            tags = wheel.get_all("Tag", [])
+            assert tags and all(t.startswith("cp313-abi3-") for t in tags)
             names = archive.namelist()
             assert "middy/midi.pyi" in names
             assert {

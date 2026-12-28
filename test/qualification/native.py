@@ -2,13 +2,42 @@
 
 from pathlib import Path
 from statistics import median, quantiles
+from threading import Event
 from time import perf_counter_ns, process_time_ns, sleep
 from uuid import uuid4
 
 import pytest
-from measure import emit
+from measure import emit, measure
 
 from middy import archive, messages, midi
+
+
+def test_callback_throughput() -> None:
+    name = f"middy-callback-{uuid4().hex}"
+    batch = [
+        messages.ControlChange(channel=1, controller=7, value=i) for i in range(128)
+    ]
+    received: list[object] = []
+    done = Event()
+
+    def collect(item: object) -> None:
+        received.append(item)
+        if len(received) == len(batch):
+            done.set()
+
+    with midi.Input(subprocess=False).create_virtual(name, collect):
+        sender = midi.Output(subprocess=False)
+        (port,) = (p for p in sender.ports() if p.name == name)
+        with sender.connect(port) as output:
+
+            def roundtrip() -> None:
+                received.clear()
+                done.clear()
+                output.send(batch)
+                assert done.wait(2)
+                assert received == batch
+
+            measure("python_callback_loopback", len(batch), roundtrip)
 
 
 @pytest.mark.parametrize(
