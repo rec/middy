@@ -1,4 +1,4 @@
-"""Opt-in distribution checks, run after building into the repository's dist/."""
+"""Opt-in checks for the wheel and source distribution."""
 
 import tarfile
 import tomllib
@@ -9,11 +9,13 @@ from zipfile import ZipFile
 from packaging.requirements import Requirement
 
 
-def test_wheels_include_typed_api_and_matching_version_metadata() -> None:
+def test_wheels_include_typed_api_and_matching_version_metadata(
+    distribution: Path,
+) -> None:
     project = Path(__file__).resolve().parents[2]
     version = tomllib.loads((project / "Cargo.toml").read_text())["package"]["version"]
-    wheels = list((project / "dist").glob(f"middy-{version}-*.whl"))
-    assert wheels, "Build a wheel into dist/ before running distribution checks"
+    wheels = list(distribution.glob(f"middy-{version}-*.whl"))
+    assert wheels, f"No middy {version} wheel in {distribution}"
     for w in wheels:
         assert w.name.startswith(f"middy-{version}-cp313-abi3-"), w.name
         with ZipFile(w) as archive:
@@ -149,11 +151,13 @@ def test_wheels_include_typed_api_and_matching_version_metadata() -> None:
                 assert not any(".libs/libasound" in n for n in names)
 
 
-def test_source_distribution_contains_build_typing_and_test_sources() -> None:
+def test_source_distribution_contains_build_typing_and_test_sources(
+    distribution: Path,
+) -> None:
     project = Path(__file__).resolve().parents[2]
     version = tomllib.loads((project / "Cargo.toml").read_text())["package"]["version"]
-    sources = list((project / "dist").glob(f"middy-{version}.tar.gz"))
-    assert sources, "Build a source distribution into dist/ first"
+    sources = list(distribution.glob(f"middy-{version}.tar.gz"))
+    assert sources, f"No middy {version} source distribution in {distribution}"
     for s in sources:
         with tarfile.open(s) as archive:
             names = {n.partition("/")[2] for n in archive.getnames()}
