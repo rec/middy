@@ -982,13 +982,22 @@ fn an_empty_input_selection_never_falls_back_to_all_ports() {
 }
 
 #[test]
-fn all_port_recording_marks_pending_fragments_incomplete_without_completed_messages() {
+fn all_port_recording_marks_a_pending_sysex_incomplete() {
     let _serial = SERIAL.lock().unwrap();
     let mut input = Input::new()
         .with_subprocess(true)
         .unwrap()
         .with_subprocess_options(options("fragment"))
         .unwrap();
+    let Some(middy::events::InputItem::Message(message)) =
+        input.receive(Some(Duration::from_secs(3)), None).unwrap()
+    else {
+        panic!("expected interleaved timing clock")
+    };
+    assert!(matches!(
+        *message,
+        middy::events::Payload::Message(middy::messages::AnyMessage::TimingClock(_))
+    ));
     let recorder = input.start_recording(None, &Default::default()).unwrap();
     assert!(input.last_packet_time().is_some());
     let report = input.stop_recording(Duration::from_secs(1)).unwrap();

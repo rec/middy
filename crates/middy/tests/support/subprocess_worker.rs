@@ -222,10 +222,9 @@ fn main() {
                         | "retire_fault"
                         | "fragment"
                 ) {
-                    let data = if mode == "retire_fault" && opened_index == 1 {
+                    let data = if mode == "fragment" || (mode == "retire_fault" && opened_index == 1) {
+                        // The real-time clock signals that decoding reached the open SysEx.
                         Value::Bytes(vec![0xf0, 0x7d, 1, 0xf8])
-                    } else if mode == "fragment" {
-                        Value::Bytes(vec![0xf0, 0x7d, 1])
                     } else if mode == "combined" {
                         Value::Bytes(vec![0x90, 60, 127, 61, 127, 62, 127])
                     } else if ump {
