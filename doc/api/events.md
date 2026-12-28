@@ -72,6 +72,10 @@ assert stamp.seconds.numerator == 3 and stamp.seconds.denominator == 4
 
 - `with_gap` Yield each untimestamped item followed by a delay, including the last.
 
+Python raises ValueError when the iterator reaches a timestamped message.
+Rust keeps the iterator generic and checks timestamps when playback consumes
+it. Both reject the sequence before sending any of its messages.
+
 ```python
 import middy as md
 

@@ -276,12 +276,22 @@ access. An ungrouped route uses MIDI 1 bytes. A route with an explicit
 group uses UMP SysEx7. The report counts complete action handoffs and
 identifies a partial or interrupted send as uncertain. Cancelling between
 packets sets uncertain_token for that action. Cancelling before its first
-packet leaves it unset."###, r###"Run a fresh browser. The caller owns the connections and serializes
+packet leaves it unset.
+
+The browser stops if an incoming SysEx payload exceeds its size limit
+or UMP assembly exceeds its byte budget. These limits apply to reception.
+Outbound requests are independent of them. The session's reply_byte_limit
+controls how many bytes of provisional replies it retains."###, r###"Run a fresh browser. The caller owns the connections and serializes
 access. An ungrouped route uses MIDI 1 bytes. A route with an explicit
 group uses UMP SysEx7. The report counts complete action handoffs and
 identifies a partial or interrupted send as uncertain. Cancelling between
 packets sets uncertain_token for that action. Cancelling before its first
 packet leaves it unset.
+
+The browser stops if an incoming SysEx payload exceeds its size limit
+or UMP assembly exceeds its byte budget. These limits apply to reception.
+Outbound requests are independent of them. The session's reply_byte_limit
+controls how many bytes of provisional replies it retains.
 
 Pass a new Browser, its input and the output for the route. Use a
 dedicated receiver so another consumer cannot take a discovery reply.
@@ -292,9 +302,10 @@ Keyword arguments
         Pass a Cancellation object. Call its cancel() method to stop the
         operation.
     payload_limit
-        Maximum size of one payload in bytes.
+        Maximum incoming SysEx payload in bytes on MIDI 1 and UMP,
+        excluding framing.
     byte_limit
-        Byte budget for the operation.
+        Byte budget for incoming UMP SysEx7 assembly.
 
 Returns
 
@@ -493,7 +504,7 @@ Keyword arguments
     exchange_limit
         Maximum number of outstanding exchanges.
     reply_byte_limit
-        Maximum number of reply bytes to retain."###) };
+        Maximum number of bytes of provisional replies to retain."###) };
     (Browser) => { api_text!(r###"Coordinate discovery and endpoint inquiries over one route.
 
 Drive discovery manually with start(), report_send(), feed() and poll(),
@@ -532,7 +543,7 @@ Keyword arguments
     exchange_limit
         Maximum number of outstanding exchanges.
     reply_byte_limit
-        Maximum number of reply bytes to retain.
+        Maximum number of bytes of provisional replies to retain.
     discovery_timeout
         How long to collect discovery replies, in seconds or as a time
         expression.
@@ -598,6 +609,9 @@ bytes."### };
     (Observe) => { r###"Information for the caller that requires no transmission."### };
     (Browser.new) => { r###"Set the local identity, route and discovery limits before starting."### };
     (Options.cancel) => { r###"Optional cancellation request checked while browsing."### };
+    (Options.payload_limit) => { r###"Maximum incoming SysEx payload in bytes on MIDI 1 and UMP, excluding
+framing."### };
+    (Options.byte_limit) => { r###"Byte budget for incoming UMP SysEx7 assembly."### };
     (Address.channel) => { api_text!(r###"Construct an address for one MIDI channel from 1 to 16."###, r###"Construct an address for one MIDI channel from 1 to 16.
 
 Keyword arguments
@@ -1275,7 +1289,15 @@ Keyword arguments
     (pending) => { r###"Whether decoding still needs more input to complete a message."### };
     (finish) => { r###"Return any final items and report partial messages."### };
     (value) => { r###"Interpreted result produced by the observer."### };
-    (with_gap) => { api_text!(r###"Yield each untimestamped item followed by a delay, including the last."###, r###"Yield each untimestamped item followed by a delay, including the last.
+    (with_gap) => { api_text!(r###"Yield each untimestamped item followed by a delay, including the last.
+
+Python raises ValueError when the iterator reaches a timestamped message.
+Rust keeps the iterator generic and checks timestamps when playback consumes
+it. Both reject the sequence before sending any of its messages."###, r###"Yield each untimestamped item followed by a delay, including the last.
+
+Python raises ValueError when the iterator reaches a timestamped message.
+Rust keeps the iterator generic and checks timestamps when playback consumes
+it. Both reject the sequence before sending any of its messages.
 
 >>> import middy as md
 
@@ -2728,6 +2750,9 @@ restore 120 BPM. Set output.bpm to None to resume inheritance.
 Read output.bpm for the tempo of the next send.
 Read bpm_as_set for the tempo set on this output, or None if it
 inherits its tempo.
+When you supply a tempo expression, model_dump() preserves the original
+string so you can reconstruct the exact beat period. The bpm and
+bpm_as_set properties still report numeric tempos.
 
 >>> import middy as md
 
@@ -2756,6 +2781,8 @@ Keyword arguments
 before returning.
 
 Beat durations use the tempo in effect when playback begins.
+Playback keeps musical durations exact until it rounds each deadline
+to the nearest nanosecond. This also applies to rests.
 To preserve relative timing, pass timestamped messages together in
 one iterable. Keep untimestamped messages in a separate iterable.
 
@@ -2772,6 +2799,11 @@ Empty sequences and rests alone open no ports.
 Use Duration for elapsed time and Beats for musical time.
 Tuples group up to twelve sources, preserving iterable boundaries and
 checking consecutive scalar values together before transmission.
+You can send a reader directly or collect its records first. For a MIDI
+file, use Reader::timed to convert file events to timestamped messages.
+An iterator of io::Result values propagates errors. For a single Result,
+use `output.send(item?)`. Passing the Result itself treats Err as an
+empty iterator.
 Use send_with to specify playback options. PlaybackError retains the
 cause and progress."###, r###"Send MIDI messages or sequences in order. Wait for playback to finish
 before returning.
@@ -2807,6 +2839,8 @@ Numeric durations and offsets are always in seconds. You can also use
 strings such as '500 ms' or '1 beat'.
 
 Beat durations use the tempo in effect when playback begins.
+Playback keeps musical durations exact until it rounds each deadline
+to the nearest nanosecond. This also applies to rests.
 To preserve relative timing, pass timestamped messages together in
 one iterable. Keep untimestamped messages in a separate iterable.
 
@@ -2831,7 +2865,8 @@ Keyword arguments
         Pass a Cancellation object and call its cancel() method to
         interrupt playback.
     allow_rounding
-        Allow playback deadlines to be rounded to whole nanoseconds.
+        Allow timestamp conversion to round fractional nanoseconds.
+        By default, an inexact timestamp conversion raises an error.
     metrics
         Collect a distribution of playback lateness.
 
@@ -3102,7 +3137,7 @@ represent."### };
     (Record) => { r###"A recorded item to play back."### };
     (Packet) => { r###"A raw packet for the selected transport encoding."### };
     (mappings) => { r###"Clock conversions to use when scheduling timestamped messages."### };
-    (allow_rounding) => { r###"Permit fractional nanosecond deadlines to be rounded."### };
+    (allow_rounding) => { r###"Permit rounding fractional nanoseconds when converting timestamps."### };
     (encoding) => { r###"Wire representation. Defaults to Encoding.Midi1Bytes. Use Encoding.Ump
 for Universal MIDI Packets."### };
     (Input.connect) => { api_text!(r###"Open one endpoint from the client's port snapshot.
@@ -3226,8 +3261,8 @@ returned by start_recording().
 Keyword arguments
 
     timeout
-        Maximum wait for the writer to finish, in seconds or as a time
-        expression."###) };
+        Maximum wait for pending input and the writer to finish, in
+        seconds or as a time expression."###) };
     ($owner:ident.$field:ident) => { midi_doc!($field) };
     ($field:ident) => { fields_doc!($field) };
 }

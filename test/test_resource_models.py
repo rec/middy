@@ -7,7 +7,7 @@ from collections.abc import Callable
 import pytest
 from pydantic import ValidationError
 
-from middy import discovery, midi
+from middy import NoteOnOff, discovery, midi, testing
 from middy._resource import ResourceModel
 
 
@@ -40,12 +40,13 @@ def test_settings_roundtrip_creates_a_distinct_resource_without_runtime_state(
 def test_only_output_tempo_can_change() -> None:
     output = midi.Output()
     output.bpm = "120 bpm"
-    assert output.model_dump()["bpm"] == 120
+    assert output.model_dump()["bpm"] == "120 bpm"
     with pytest.raises(ValidationError, match="bpm"):
         output.bpm = 0
     with pytest.raises(ValidationError, match="bpm"):
         output.bpm = "120 Hz"
     assert output.bpm == 120
+    assert output.model_dump()["bpm"] == "120 bpm"
     output.bpm = None
     assert output.bpm_as_set is None
     assert output.bpm == 120
@@ -54,6 +55,21 @@ def test_only_output_tempo_can_change() -> None:
         output.bpm_as_set = 60  # ty: ignore[invalid-assignment]
     with pytest.raises(ValidationError, match="frozen"):
         output.channel = 2  # ty: ignore[invalid-assignment]
+
+
+def test_output_settings_preserve_exact_beat_periods() -> None:
+    output = midi.Output(bpm="7 ms / beat")
+    settings = output.model_dump()
+    assert settings["bpm"] == "7 ms / beat"
+    restored = midi.Output(**settings)
+    assert restored.bpm == restored.bpm_as_set == 60_000 / 7
+    with testing.Output(bpm=restored.model_dump()["bpm"]) as sink:
+        assert sink.send(NoteOnOff("1 beat", 60)).rounded_events == 0
+        assert sink.clock.now_ns == 7_000_000
+    output.bpm = "13 ms / beat"
+    assert output.model_dump()["bpm"] == "13 ms / beat"
+    output.bpm = 90
+    assert output.model_dump()["bpm"] == 90
 
 
 def test_unit_values_and_iterable_channels_become_validated_fields() -> None:

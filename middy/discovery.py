@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from os import PathLike
-from typing import Literal, Self
+from typing import TYPE_CHECKING, Literal, Self
 
 from pydantic import Field, PrivateAttr, field_validator
 
@@ -61,6 +61,22 @@ class Poller(ResourceModel, frozen=True):
     _state: _core.DiscoveryPollState = PrivateAttr()
     _input: midi.Input | None = PrivateAttr(default=None)
     _output: midi.Output | None = PrivateAttr(default=None)
+
+    if TYPE_CHECKING:
+
+        def __init__(
+            self,
+            *,
+            encoding: midi.Encoding,
+            backend: midi.Backend | None = None,
+            subprocess: bool = True,
+            subprocess_worker: Literal["python", "rust"] = "python",
+            subprocess_executable: str | PathLike[str] | None = None,
+            timeout: float | str = 5.0,
+            port_limit: int = 256,
+            detail_limit: int = 128,
+            history_limit: int = 128,
+        ) -> None: ...
 
     @field_validator("port_limit", "detail_limit", "history_limit", mode="before")
     @classmethod

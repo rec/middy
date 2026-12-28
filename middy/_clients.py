@@ -27,6 +27,7 @@ from pydantic import (
     Field,
     ModelWrapValidatorHandler,
     PrivateAttr,
+    field_serializer,
     field_validator,
     model_validator,
 )
@@ -701,8 +702,8 @@ class Input[T = events.InputItem](_Client, frozen=True):
         Keyword arguments
 
             timeout
-                Maximum wait for the writer to finish, in seconds or as a time
-                expression.
+                Maximum wait for pending input and the writer to finish, in
+                seconds or as a time expression.
         """
         if self._connection is None:
             raise midi.StateError("no recording is attached")
@@ -790,6 +791,9 @@ class PlaybackOutput(ResourceModel, frozen=True):
     Read output.bpm for the tempo of the next send.
     Read bpm_as_set for the tempo set on this output, or None if it
     inherits its tempo.
+    When you supply a tempo expression, model_dump() preserves the original
+    string so you can reconstruct the exact beat period. The bpm and
+    bpm_as_set properties still report numeric tempos.
 
     >>> import middy as md
 
@@ -833,7 +837,7 @@ class PlaybackOutput(ResourceModel, frozen=True):
     _send_lock: LockType = PrivateAttr(default_factory=Lock)
     _playback_clock: ManualClock | None = PrivateAttr(default=None)
     _tempo_lock: LockType = PrivateAttr(default_factory=Lock)
-    _authored_beat_period: Fraction | None = PrivateAttr(default=None)
+    _tempo_expression: tuple[str, Fraction] | None = PrivateAttr(default=None)
 
     @model_validator(mode="wrap")
     @classmethod
@@ -842,8 +846,14 @@ class PlaybackOutput(ResourceModel, frozen=True):
     ) -> Self:
         output = handler(value)
         if isinstance(value, dict) and isinstance(bpm := value.get("bpm"), str):
-            output._authored_beat_period = _units.beat_period(bpm)
+            output._tempo_expression = (bpm, _units.beat_period(bpm))
         return output
+
+    @field_serializer("bpm_as_set")
+    def _serialize_tempo(self, value: int | float | None) -> str | int | float | None:
+        if (expression := self._tempo_expression) is not None:
+            return expression[0]
+        return value
 
     @field_validator("bpm_as_set", mode="before")
     @classmethod
@@ -865,8 +875,10 @@ class PlaybackOutput(ResourceModel, frozen=True):
                 self.__pydantic_validator__.validate_assignment(
                     self, "bpm_as_set", value
                 )
-                self._authored_beat_period = (
-                    _units.beat_period(value) if isinstance(value, str) else None
+                self._tempo_expression = (
+                    (value, _units.beat_period(value))
+                    if isinstance(value, str)
+                    else None
                 )
         else:
             super().__setattr__(name, value)
@@ -930,6 +942,8 @@ class PlaybackOutput(ResourceModel, frozen=True):
         strings such as '500 ms' or '1 beat'.
 
         Beat durations use the tempo in effect when playback begins.
+        Playback keeps musical durations exact until it rounds each deadline
+        to the nearest nanosecond. This also applies to rests.
         To preserve relative timing, pass timestamped messages together in
         one iterable. Keep untimestamped messages in a separate iterable.
 
@@ -954,7 +968,8 @@ class PlaybackOutput(ResourceModel, frozen=True):
                 Pass a Cancellation object and call its cancel() method to
                 interrupt playback.
             allow_rounding
-                Allow playback deadlines to be rounded to whole nanoseconds.
+                Allow timestamp conversion to round fractional nanoseconds.
+                By default, an inexact timestamp conversion raises an error.
             metrics
                 Collect a distribution of playback lateness.
 
@@ -976,10 +991,10 @@ class PlaybackOutput(ResourceModel, frozen=True):
         with self._tempo_lock:
             if self.bpm_as_set is None:
                 beat_period = _units.beat_period(_units.default_bpm())
+            elif self._tempo_expression is not None:
+                beat_period = self._tempo_expression[1]
             else:
-                beat_period = self._authored_beat_period or _units.beat_period(
-                    self.bpm_as_set
-                )
+                beat_period = _units.beat_period(self.bpm_as_set)
         sending = False
 
         def prepare() -> Iterator[tuple[int, object, bool, int | None]]:

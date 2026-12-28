@@ -6,7 +6,7 @@ use crate::{
     messages::{AnyMessage, Message, PrimitiveMessage, SysEx, ValueError},
     midi,
     playback::{Cancellation, MonotonicClock, PlaybackClock},
-    ump::{self, AssemblyItem, PacketValue},
+    ump::{self, AssemblyDiagnostic, AssemblyItem, PacketValue},
 };
 use std::{
     collections::{BTreeSet, VecDeque},
@@ -1804,9 +1804,9 @@ impl Browser {
 pub struct Options {
     #[doc = ci_doc!(Options.cancel)]
     pub cancel: Cancellation,
-    #[doc = fields_doc!(payload_limit)]
+    #[doc = ci_doc!(Options.payload_limit)]
     pub payload_limit: usize,
-    #[doc = fields_doc!(byte_limit)]
+    #[doc = ci_doc!(Options.byte_limit)]
     pub byte_limit: usize,
 }
 impl Default for Options {
@@ -1931,6 +1931,10 @@ pub fn browse_with(
             }
             match (&*message, route.group()) {
                 (Payload::Message(AnyMessage::SysEx(raw)), None) => {
+                    if raw.data().len() > options.payload_limit {
+                        browser.stop("MIDI 1 SysEx payload exceeds payload_limit");
+                        break;
+                    }
                     queue.extend(browser.feed(raw, route.input(), None, clock.now_ns())?)
                 }
                 (Payload::Ump(PacketValue::SysEx7(packet)), Some(group))
@@ -1945,6 +1949,14 @@ pub fn browse_with(
                                     Some(group),
                                     clock.now_ns(),
                                 )?)
+                            }
+                            ObservationValue::Ump(AssemblyItem::Diagnostic(
+                                AssemblyDiagnostic::PayloadLimit,
+                            )) => {
+                                browser.stop(
+                                    "UMP SysEx7 assembly diagnostic: payload_limit or byte_limit exceeded",
+                                );
+                                break;
                             }
                             _ => {
                                 browser.stop("UMP SysEx7 assembly diagnostic");
@@ -2036,6 +2048,81 @@ mod tests {
         assert_eq!(report.uncertain_token, None);
         assert_eq!(report.confirmed_actions, 0);
         assert!(output.sent.is_empty());
+    }
+
+    #[test]
+    fn scan_limits_incoming_payloads_on_both_routes_and_assembly_bytes_on_ump() {
+        let payload = vec![0x7d, 0, 1, 2, 3, 4, 5];
+        for (group, payload_limit, byte_limit, reason) in [
+            (None, 7, 1, None),
+            (
+                None,
+                6,
+                8,
+                Some("MIDI 1 SysEx payload exceeds payload_limit"),
+            ),
+            (Some(1), 7, 7, None),
+            (
+                Some(1),
+                6,
+                8,
+                Some("UMP SysEx7 assembly diagnostic: payload_limit or byte_limit exceeded"),
+            ),
+            (
+                Some(1),
+                8,
+                6,
+                Some("UMP SysEx7 assembly diagnostic: payload_limit or byte_limit exceeded"),
+            ),
+        ] {
+            let raw = SysEx::new(payload.clone()).unwrap();
+            let messages = if let Some(group) = group {
+                ump::packetize_sysex7(&raw.with_group(group.into()).unwrap(), None)
+                    .unwrap()
+                    .into_iter()
+                    .map(|p| Payload::Ump(PacketValue::SysEx7(p)))
+                    .collect()
+            } else {
+                vec![raw.into()]
+            };
+            let mut clock = Clock::default();
+            let mut input = Input {
+                clock: clock.clone(),
+                items: messages
+                    .into_iter()
+                    .map(|m| Item::Message(Box::new(m.with_stream("s").unwrap())))
+                    .collect(),
+                lost: false,
+            };
+            let mut output = Output {
+                clock: clock.clone(),
+                sent: vec![],
+                fail_at: None,
+            };
+            let options = Options {
+                payload_limit,
+                byte_limit,
+                ..Options::default()
+            };
+            let report = browse_with(
+                &mut browser(group),
+                &mut input,
+                &mut output,
+                &mut clock,
+                &options,
+            )
+            .unwrap();
+            assert_eq!(
+                report.status,
+                if reason.is_some() {
+                    "stopped"
+                } else {
+                    "completed"
+                }
+            );
+            assert_eq!(report.reason.as_deref(), reason);
+            assert_eq!(report.confirmed_actions, 1);
+        }
     }
 
     #[test]

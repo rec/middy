@@ -600,8 +600,8 @@ class Input[T = events.InputItem](ResourceModel):
         Keyword arguments
 
             timeout
-                Maximum wait for the writer to finish, in seconds or as a time
-                expression.
+                Maximum wait for pending input and the writer to finish, in
+                seconds or as a time expression.
         """
     def close(self) -> None:
         """Close the connection and release its transport resources."""
@@ -620,6 +620,9 @@ class PlaybackOutput(ResourceModel, frozen=False):
     Read output.bpm for the tempo of the next send.
     Read bpm_as_set for the tempo set on this output, or None if it
     inherits its tempo.
+    When you supply a tempo expression, model_dump() preserves the original
+    string so you can reconstruct the exact beat period. The bpm and
+    bpm_as_set properties still report numeric tempos.
 
     >>> import middy as md
 
@@ -744,6 +747,8 @@ class PlaybackOutput(ResourceModel, frozen=False):
         strings such as '500 ms' or '1 beat'.
 
         Beat durations use the tempo in effect when playback begins.
+        Playback keeps musical durations exact until it rounds each deadline
+        to the nearest nanosecond. This also applies to rests.
         To preserve relative timing, pass timestamped messages together in
         one iterable. Keep untimestamped messages in a separate iterable.
 
@@ -768,7 +773,8 @@ class PlaybackOutput(ResourceModel, frozen=False):
                 Pass a Cancellation object and call its cancel() method to
                 interrupt playback.
             allow_rounding
-                Allow playback deadlines to be rounded to whole nanoseconds.
+                Allow timestamp conversion to round fractional nanoseconds.
+                By default, an inexact timestamp conversion raises an error.
             metrics
                 Collect a distribution of playback lateness.
 
