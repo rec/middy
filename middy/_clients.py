@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import inspect
-import math
 import sys
 from _thread import LockType
 from abc import abstractmethod
@@ -785,6 +784,12 @@ class PlaybackOutput(ResourceModel, frozen=True):
     PlaybackOutput is an abstract base class. Construct Output or
     testing.Output and pass it to your playback function.
 
+    Set md.bpm to a positive number or tempo expression, or None to
+    restore 120 BPM. Set output.bpm to None to resume inheritance.
+    Read output.bpm for the tempo of the next send.
+    Read bpm_as_set for the tempo set on this output, or None if it
+    inherits its tempo.
+
     >>> import middy as md
 
     >>> def play_c(output: md.PlaybackOutput) -> None:
@@ -802,7 +807,8 @@ class PlaybackOutput(ResourceModel, frozen=True):
         channel
             MIDI channel from 1 to 16 when assigned.
         bpm
-            Tempo in beats per minute for durations expressed in beats.
+            Tempo in beats per minute for the next send. An output without
+            its own tempo uses the global setting or 120 BPM.
         sequence_limit
             Maximum number of items allowed in a bounded playback sequence.
         sequence_byte_limit
@@ -811,7 +817,7 @@ class PlaybackOutput(ResourceModel, frozen=True):
 
     encoding: midi.Encoding = Field(default_factory=lambda: midi.Encoding.Midi1Bytes)
     channel: _Channel | None = None
-    bpm: int | float | None = Field(default=None, gt=0)
+    bpm_as_set: int | float | None = Field(default=None, alias="bpm", gt=0)
     sequence_limit: int = Field(
         default=_native.DEFAULT_SEQUENCE_LIMIT, strict=True, gt=0
     )
@@ -838,21 +844,26 @@ class PlaybackOutput(ResourceModel, frozen=True):
             output._authored_beat_period = _units.beat_period(bpm)
         return output
 
-    @field_validator("bpm", mode="before")
+    @field_validator("bpm_as_set", mode="before")
     @classmethod
     def _numeric_bpm(cls, value: object) -> object:
-        if isinstance(value, str):
-            value = float(60 / _units.beat_period(value))
-        if value is not None and type(value) not in (int, float):
-            raise ValueError("bpm must be a number or tempo expression")
-        if isinstance(value, (int, float)) and not math.isfinite(value):
-            raise ValueError("bpm must be positive and finite")
-        return value
+        return None if value is None else _units.numeric_bpm(value)
+
+    @property
+    def bpm(self) -> int | float:
+        """Tempo in beats per minute for the next send. An output without its own
+        tempo uses the global setting or 120 BPM.
+        """
+        if (tempo := self.bpm_as_set) is not None:
+            return tempo
+        return _units.numeric_bpm(_units.default_bpm())
 
     def __setattr__(self, name: str, value: object) -> None:
         if name == "bpm":
             with self._tempo_lock:
-                self.__pydantic_validator__.validate_assignment(self, name, value)
+                self.__pydantic_validator__.validate_assignment(
+                    self, "bpm_as_set", value
+                )
                 self._authored_beat_period = (
                     _units.beat_period(value) if isinstance(value, str) else None
                 )
@@ -962,9 +973,12 @@ class PlaybackOutput(ResourceModel, frozen=True):
             NoteOnOff, Chord, Rest, Reader, PlaybackReport, PlaybackOutput.silence
         """
         with self._tempo_lock:
-            beat_period = self._authored_beat_period
-            if beat_period is None and self.bpm is not None:
-                beat_period = _units.beat_period(self.bpm)
+            if self.bpm_as_set is None:
+                beat_period = _units.beat_period(_units.default_bpm())
+            else:
+                beat_period = self._authored_beat_period or _units.beat_period(
+                    self.bpm_as_set
+                )
         sending = False
 
         def prepare() -> Iterator[tuple[int, object, bool, int | None]]:
@@ -1107,6 +1121,8 @@ class PlaybackOutput(ResourceModel, frozen=True):
         except INPUT_ERRORS as error:
             print(error, file=sys.stderr)
 
+    model_config = ConfigDict(serialize_by_alias=True)
+
 
 @_help.public_class
 class Output(_Client, PlaybackOutput, frozen=True):
@@ -1134,7 +1150,8 @@ class Output(_Client, PlaybackOutput, frozen=True):
         channel
             MIDI channel from 1 to 16 when assigned.
         bpm
-            Tempo in beats per minute for durations expressed in beats.
+            Tempo in beats per minute. Omit or pass None to use the global
+            tempo or 120 BPM.
         sequence_limit
             Maximum number of items allowed in a bounded playback sequence.
         sequence_byte_limit

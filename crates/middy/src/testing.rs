@@ -415,9 +415,14 @@ impl Output {
         self.playback.channel()
     }
 
-    /// Tempo in beats per minute for subsequent sends.
-    pub fn bpm(&self) -> Option<Rational> {
+    #[doc = midi_doc!(PlaybackOutput.bpm)]
+    pub fn bpm(&self) -> Rational {
         self.playback.bpm()
+    }
+
+    #[doc = midi_doc!(PlaybackOutput.bpm_as_set)]
+    pub fn bpm_as_set(&self) -> Option<Rational> {
+        self.playback.bpm_as_set()
     }
 
     /// Maximum input items and scheduled events per untimed batch.

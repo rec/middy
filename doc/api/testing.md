@@ -112,7 +112,8 @@ before deciding whether a retry could duplicate a message.
 - `silence` Send All Sound Off for all channels.
 - `silence_with` Send All Sound Off for the supplied channels.
 - `set_bpm` Change the tempo for subsequent beat durations.
-- `clear_bpm` Clear the tempo used for beat-based playback.
+- `clear_bpm` Clear this output's tempo so it inherits the global tempo or 120 BPM.
+- `argument.bpm` Tempo in beats per minute. Omit or pass None to use the global tempo or 120 BPM.
 - `with_sequence_limit` Limit the number of playback items.
 - `with_sequence_byte_limit` Limit the bytes retained for playback.
 - `fail_next_send_with` Configure how the simulated send should fail.

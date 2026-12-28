@@ -13,6 +13,7 @@ from time import monotonic
 
 import pytest
 
+import middy
 from middy import (
     Chord,
     NoteOnOff,
@@ -709,22 +710,56 @@ def test_authored_beat_period_is_exact_and_snapshotted_per_send() -> None:
         assert output.clock.now_ns == 27_000_000
 
 
-@pytest.mark.parametrize(
-    "value", [messages.NoteOnOff("1 beat", 60), messages.Rest("1 beat")]
-)
-def test_beats_require_tempo_before_any_sends(
-    transport: NativeConnection, value: object
+def test_beats_default_to_120_bpm() -> None:
+    assert middy.bpm is None
+    with testing.Output() as output:
+        output.send(NoteOnOff("1 beat", "C4"), messages.Rest("1 beat"))
+        assert output.clock.now_ns == 1_000_000_000
+
+
+@pytest.mark.parametrize("create", [midi.Output, testing.Output])
+def test_output_inherits_global_tempo_until_overridden(
+    create: Callable[[], midi.PlaybackOutput], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    with midi.Output() as out:
-        with pytest.raises(events.PlaybackError, match="require"):
-            out.send(messages.NoteOn(60), value)  # ty: ignore[invalid-argument-type]
-    assert transport.packets() == []
+    output = create()
+    monkeypatch.setattr(middy, "bpm", 90)
+    assert output.bpm == 90
+    assert output.bpm_as_set is None
+    output.bpm = "60 bpm"
+    middy.bpm = 100
+    assert output.bpm == output.bpm_as_set == 60
+    output.bpm = None
+    assert output.bpm == 100
+    assert output.bpm_as_set is None
+    middy.bpm = None
+    assert output.bpm == 120
+    output.close()
+
+
+def test_send_snapshots_the_exact_global_tempo(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(middy, "bpm", "7 ms / beat")
+
+    def source() -> Iterator[messages.Rest]:
+        middy.bpm = "60 bpm"
+        yield messages.Rest("1 beat")
+
+    with testing.Output() as output:
+        assert output.bpm == 60_000 / 7
+        note = NoteOnOff("1 beat", "C4")
+        report = output.send(source(), note, messages.Rest(0.1))
+        assert report.rounded_events == 0
+        assert output.clock.now_ns == 114_000_000
+        output.send(note)
+        assert output.clock.now_ns == 1_114_000_000
 
 
 @pytest.mark.parametrize("bpm", [0, -1, float("inf"), float("nan"), True, "fast"])
 def test_invalid_tempo_is_rejected(transport: NativeConnection, bpm: object) -> None:
     with pytest.raises((ValueError, TypeError)):
         midi.Output(bpm=bpm)  # ty: ignore[invalid-argument-type]
+    with pytest.raises((ValueError, TypeError)):
+        middy.bpm = bpm  # ty: ignore[invalid-assignment]
+    assert middy.bpm is None
 
 
 def test_only_explicit_beat_rests_follow_tempo(

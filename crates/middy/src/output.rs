@@ -18,6 +18,32 @@ mod group;
 #[doc(hidden)]
 pub use group::OutputGroup;
 
+static BPM: Mutex<Option<Rational>> = Mutex::new(None);
+
+#[doc = midi_doc!(bpm)]
+pub fn bpm() -> Option<Rational> {
+    *BPM.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+#[doc = midi_doc!(set_bpm)]
+pub fn set_bpm(value: impl Into<Rational>) -> midi::Result<()> {
+    let value = checked_bpm(value.into())?;
+    *BPM.lock().unwrap_or_else(|p| p.into_inner()) = Some(value);
+    Ok(())
+}
+
+#[doc = midi_doc!(clear_bpm)]
+pub fn clear_bpm() {
+    *BPM.lock().unwrap_or_else(|p| p.into_inner()) = None;
+}
+
+fn checked_bpm(value: Rational) -> midi::Result<Rational> {
+    if value.numerator() <= 0 {
+        return Err(invalid("tempo must be positive").into());
+    }
+    Ok(value)
+}
+
 #[doc = midi_doc!(PlaybackOutput)]
 pub trait PlaybackOutput {
     /// Packet encoding used by the output.
@@ -26,8 +52,13 @@ pub trait PlaybackOutput {
     /// Configured channel override, from 1 to 16.
     fn channel(&self) -> Option<u8>;
 
-    /// Tempo in beats per minute for subsequent sends.
-    fn bpm(&self) -> Option<Rational>;
+    #[doc = midi_doc!(PlaybackOutput.bpm)]
+    fn bpm(&self) -> Rational {
+        self.bpm_as_set().or_else(bpm).unwrap_or_else(|| 120.into())
+    }
+
+    #[doc = midi_doc!(PlaybackOutput.bpm_as_set)]
+    fn bpm_as_set(&self) -> Option<Rational>;
 
     /// Maximum input items and scheduled events per untimed batch.
     fn sequence_limit(&self) -> usize;
@@ -86,8 +117,8 @@ macro_rules! impl_playback_output {
                 self.channel()
             }
 
-            fn bpm(&self) -> Option<Rational> {
-                self.bpm()
+            fn bpm_as_set(&self) -> Option<Rational> {
+                self.bpm_as_set()
             }
 
             fn sequence_limit(&self) -> usize {
@@ -376,8 +407,13 @@ impl Output {
         self.channel
     }
 
-    /// Tempo in beats per minute for subsequent sends.
-    pub fn bpm(&self) -> Option<Rational> {
+    #[doc = midi_doc!(PlaybackOutput.bpm)]
+    pub fn bpm(&self) -> Rational {
+        PlaybackOutput::bpm(self)
+    }
+
+    #[doc = midi_doc!(PlaybackOutput.bpm_as_set)]
+    pub fn bpm_as_set(&self) -> Option<Rational> {
         self.bpm
     }
 
@@ -424,15 +460,11 @@ impl Output {
     /// Set the tempo for subsequent sends. Each send borrows the output
     /// exclusively, so its tempo stays fixed throughout playback.
     pub fn set_bpm(&mut self, bpm: impl Into<Rational>) -> crate::midi::Result<()> {
-        let bpm = bpm.into();
-        if bpm.numerator() <= 0 {
-            return Err(invalid("tempo must be positive").into());
-        }
-        self.bpm = Some(bpm);
+        self.bpm = Some(checked_bpm(bpm.into())?);
         Ok(())
     }
 
-    /// Require a new tempo before sending beat durations again.
+    #[doc = testing_doc!(clear_bpm)]
     pub fn clear_bpm(&mut self) {
         self.bpm = None;
     }
@@ -542,6 +574,7 @@ impl Output {
         options: &PlaybackOptions,
     ) -> Result<crate::playback::Report, crate::playback::Failure<crate::midi::Error>> {
         use crate::playback::{Cause, Failure, Planner, Report};
+        let bpm = self.bpm();
         let mut histogram = options.metrics.then(crate::metrics::Histogram::default);
         let mut report = Report {
             lateness: histogram.as_ref().map(|h| Box::new(h.snapshot())),
@@ -658,7 +691,7 @@ impl Output {
                 } else {
                     let ordinary = std::iter::once(Ok(first)).chain(values);
                     let plan = self
-                        .prepare(ordinary, &mut elapsed)
+                        .prepare(ordinary, &mut elapsed, bpm)
                         .map_err(Cause::Source)?;
                     if cancel.cancelled() {
                         report.cancelled = true;
@@ -845,6 +878,7 @@ impl Output {
         &self,
         values: impl IntoIterator<Item = io::Result<OutputValue>>,
         elapsed: &mut Rational,
+        bpm: Rational,
     ) -> io::Result<Vec<(u64, Option<Prepared>, bool)>> {
         if self.closed {
             return Err(io::Error::new(
@@ -865,13 +899,13 @@ impl Output {
                     return Err(invalid("archive record requires source normalization"))
                 }
                 OutputValue::NoteOnOff(note) => {
-                    self.prepare_notes(std::slice::from_ref(&note), elapsed, &mut plan)?;
+                    self.prepare_notes(std::slice::from_ref(&note), elapsed, &mut plan, bpm)?;
                 }
                 OutputValue::Chord(chord) => {
-                    self.prepare_notes(chord.notes(), elapsed, &mut plan)?;
+                    self.prepare_notes(chord.notes(), elapsed, &mut plan, bpm)?;
                 }
                 OutputValue::Rest(rest) => {
-                    *elapsed = elapsed.checked_add(rest.duration().seconds(self.bpm)?)?
+                    *elapsed = elapsed.checked_add(rest.duration().seconds(Some(bpm))?)?
                 }
                 OutputValue::Message(message) => {
                     plan.push((start, Some(self.prepare_message(message)?), rounded))
@@ -903,12 +937,13 @@ impl Output {
         notes: &[NoteOnOff],
         elapsed: &mut Rational,
         plan: &mut Vec<(u64, Option<Prepared>, bool)>,
+        bpm: Rational,
     ) -> io::Result<()> {
         let remaining = self.sequence_limit - plan.len();
         crate::sequence::check_event_limit(notes, remaining)?;
         let notes = notes
             .iter()
-            .map(|note| note.resolve(self.bpm))
+            .map(|note| note.resolve(Some(bpm)))
             .collect::<io::Result<Vec<_>>>()?;
         let crate::sequence::NoteSchedule {
             events,
@@ -2161,19 +2196,11 @@ mod tests {
             .output
             .send([
                 OutputValue::from(messages::NoteOn::new(60).unwrap()),
-                Rest::new(Beats::from(1)).into(),
-            ])
-            .is_err());
-        assert_eq!(f.sink.lock().unwrap().snapshot().attempts, 0);
-        assert!(f.deadlines.borrow().is_empty());
-        assert!(f
-            .output
-            .send([
-                OutputValue::from(messages::NoteOn::new(60).unwrap()),
                 Rest::new(Duration::MAX).into(),
             ])
             .is_err());
         assert_eq!(f.sink.lock().unwrap().snapshot().attempts, 0);
+        assert!(f.deadlines.borrow().is_empty());
     }
 
     #[test]
@@ -2500,16 +2527,15 @@ mod tests {
         assert!(output.client.is_none());
     }
     #[test]
-    fn invalid_scalar_delay_prevents_the_entire_tuple_run_from_sending() {
+    fn a_beat_rest_without_an_explicit_tempo_lasts_half_a_second() {
         let mut f = Fixture::new();
-        let result = f.output.send((
-            messages::NoteOn::new(60).unwrap(),
-            Rest::new(Beats::from(1)),
-        ));
-        let failure = result.unwrap_err();
-        assert_eq!(failure.report.sent_events, 0);
-        assert!(failure.to_string().contains("tempo"));
-        assert!(f.packets().is_empty());
+        f.output
+            .send((
+                messages::NoteOn::new(60).unwrap(),
+                Rest::new(Beats::from(1)),
+            ))
+            .unwrap();
+        assert_eq!(*f.deadlines.borrow(), [0, 500_000_000]);
     }
 
     #[test]
@@ -2536,7 +2562,7 @@ mod tests {
         let unconsumed = Source(|| panic!("constructed iterator after failed scalar preflight"));
         let error = f
             .output
-            .send((Rest::new(Beats::from(1)), unconsumed))
+            .send((Rest::new(Duration::MAX), unconsumed))
             .unwrap_err();
         assert_eq!(error.report.sent_events, 0);
         assert!(f.packets().is_empty());

@@ -98,7 +98,7 @@ def test_client_initialization_is_deferred_until_discovery(
         client.ports()
 
 
-def test_root_exports_public_modules_curated_classes_and_functions() -> None:
+def test_root_exports_public_modules_curated_classes_functions_and_bpm() -> None:
     from importlib import import_module
     from pkgutil import iter_modules
     from types import ModuleType
@@ -110,7 +110,8 @@ def test_root_exports_public_modules_curated_classes_and_functions() -> None:
     assert exported_modules == modules
     assert md.__all__ == sorted(set(md.__all__))
     assert {n for n in vars(md) if not n.startswith("_")} == set(md.__all__)
-    for n in set(md.__all__) - modules:
+    assert md.bpm is None
+    for n in set(md.__all__) - modules - {"bpm"}:
         value = getattr(md, n)
         assert isinstance(value, type) or n in {
             "write",

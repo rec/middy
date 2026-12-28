@@ -6,11 +6,15 @@ recorded data. Specialist modules provide codecs, analysis and device
 protocols.
 """
 
+import sys
+from types import ModuleType
+
 # Validate interpreter support before importing Python dependencies.
 from . import _core  # noqa: F401
 
 # isort: split
 from . import (
+    _units,
     archive,
     ci,
     cli,
@@ -90,6 +94,18 @@ from .midi import (
 )
 from .notes import Note, NoteNamer
 
+
+class _Middy(ModuleType):
+    def __setattr__(self, name: str, value: object) -> None:
+        if name == "bpm" and value is not None:
+            _units.numeric_bpm(value)
+        super().__setattr__(name, value)
+
+
+bpm: int | float | str | None = None
+sys.modules[__name__].__class__ = _Middy
+del sys, ModuleType
+
 __all__ = [
     "ActiveSensing",
     "Backend",
@@ -138,6 +154,7 @@ __all__ = [
     "UmpPacket",
     "Writer",
     "archive",
+    "bpm",
     "ci",
     "cli",
     "clip",

@@ -1,6 +1,7 @@
 """Normalize authored quantities at Python boundaries, before native conversion."""
 
 from fractions import Fraction
+from math import isfinite
 from typing import cast
 
 
@@ -80,14 +81,28 @@ def musical_duration(value: float | str) -> tuple[Fraction, str | None]:
     return amount, unit
 
 
-def sequence_duration(value: float | str, beat_period: Fraction | None) -> Fraction:
+def sequence_duration(value: float | str, beat_period: Fraction) -> Fraction:
     """Resolve durations to exact seconds. Only explicit beats use the tempo."""
     amount, unit = musical_duration(value)
     if unit != "beat":
         return amount
-    if beat_period is None:
-        raise ValueError("Beat durations require Output(bpm=...)")
     return amount * beat_period
+
+
+def numeric_bpm(value: object) -> int | float:
+    if isinstance(value, str):
+        value = float(60 / beat_period(value))
+    if type(value) is not int and type(value) is not float:
+        raise ValueError("bpm must be a number or tempo expression")
+    if value <= 0 or not isfinite(value):
+        raise ValueError("bpm must be positive and finite")
+    return value
+
+
+def default_bpm() -> int | float | str:
+    from . import bpm
+
+    return 120 if bpm is None else bpm
 
 
 def beat_period(value: float | str) -> Fraction:

@@ -41,13 +41,16 @@ fn playback_output_exposes_configuration_for_live_and_simulated_outputs() {
     fn check_configuration(output: &mut impl middy::PlaybackOutput) {
         assert_eq!(output.encoding(), Encoding::Ump);
         assert_eq!(output.channel(), Some(2));
-        assert_eq!(output.bpm(), Some(90.into()));
+        assert_eq!(output.bpm(), 90.into());
+        assert_eq!(output.bpm_as_set(), Some(90.into()));
         assert_eq!(output.sequence_limit(), 4);
         assert_eq!(output.sequence_byte_limit(), 32);
         output.set_bpm(120).unwrap();
-        assert_eq!(output.bpm(), Some(120.into()));
+        assert_eq!(output.bpm(), 120.into());
+        assert_eq!(output.bpm_as_set(), Some(120.into()));
         output.clear_bpm();
-        assert_eq!(output.bpm(), None);
+        assert_eq!(output.bpm_as_set(), None);
+        assert_eq!(output.bpm(), 120.into());
     }
 
     check_configuration(
@@ -537,7 +540,8 @@ fn tempo_changes_between_sends() {
     output.send(note()).unwrap();
     assert_eq!(output.clock().now_ns(), 1_500_000_000);
     output.clear_bpm();
-    assert!(output.send(note()).is_err());
+    output.send(note()).unwrap();
+    assert_eq!(output.clock().now_ns(), 2_000_000_000);
 }
 
 #[test]
