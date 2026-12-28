@@ -1,17 +1,12 @@
 # Back up and restore an instrument
 
 Enable SysEx on the instrument and connect MIDI in both directions. This
-example expects one Yamaha VL70-m. Put it in Voice mode and adjust the
-port names to match your setup.
+example expects one Yamaha VL70-m. Put it in Voice mode.
 
 ```python
 import middy as md
 
-receiver = md.Input()
-output = md.Output()
-source, = (p for p in receiver.ports() if 'VL70' in p.name)
-target, = (p for p in output.ports() if 'VL70' in p.name)
-with receiver.connect(source), output.connect(target):
+with md.Input() as receiver, md.Output() as output:
     result = md.sysex.dump_sysex(receiver, output)
     if result.complete:
         md.write(result.messages, 'backup.syx')
@@ -43,9 +38,7 @@ For example, choose SysEx Send on a Digitakt while this runs.
 ```python
 import middy as md
 
-receiver = md.Input()
-port, = (p for p in receiver.ports() if 'Digitakt' in p.name)
-with receiver.connect(port):
+with md.Input() as receiver:
     result = md.sysex.dump_sysex(receiver, model='elektron/digitakt')
     print(result.status, result.reason)
 ```

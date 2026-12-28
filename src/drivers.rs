@@ -74,6 +74,18 @@ struct Input<'a, 'py> {
     object: Bound<'py, PyAny>,
 }
 impl Receiver for Input<'_, '_> {
+    fn single_source(&self) -> midi::Result<Option<(String, middy::events::Clock)>> {
+        let Some(source) = self
+            .calls
+            .convert(self.object.getattr_opt("_monitor_source"))?
+        else {
+            return Ok(None);
+        };
+        let source = self
+            .calls
+            .convert(source.extract::<Option<(String, PyRef<'_, crate::packets::Clock>)>>())?;
+        Ok(source.map(|(stream, clock)| (stream, clock.value.clone())))
+    }
     fn dropped_packets(&self) -> midi::Result<u64> {
         self.calls.convert(
             self.object

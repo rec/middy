@@ -331,16 +331,11 @@ Use silence_with to select channels or a different group.
 - `record` Record to memory for the given duration, then close the input and drain accepted packets.
 
 <!-- python -->
-Record a ten-second take from one connected port. Pick the port from
-the latest scan before starting.
+Record a ten-second take and save it.
 
     >>> import middy as md
-    >>> source = md.Input()
-    >>> ports = source.ports()
-    >>> if len(ports) == 1:
-    ...     take = source.connect(ports[0]).record('10 seconds')
-    ...     md.write(take, 'take.middy')
-    >>> source.close()
+    >>> take = md.Input().record('10 seconds')
+    >>> md.write(take, 'take.middy')
 
 Returns
 
@@ -367,12 +362,7 @@ use middy::midi::{Input, Output};
 use std::time::Duration;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let mut input = Input::new();
-    let ports = input.ports()?;
-    let [port] = ports.as_slice() else {
-        return Err("select one input".into());
-    };
-    Output::new().send(input.connect(port)?.record(Duration::from_secs(10))?)?;
+    Output::new().send(Input::new().record(Duration::from_secs(10))?)?;
     Ok(())
 }
 ```

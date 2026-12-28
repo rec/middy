@@ -6,15 +6,11 @@ one input and records ten seconds. Choose a new filename for each take.
 ```python
 import middy as md
 
-source = md.Input()
-port, = source.ports()
-capture = source.connect(port).record('10 s')
+capture = md.Input().record('10 s')
 md.write(capture, 'rec.middy')
 
 # later
-output = md.Output()
-port, = output.ports()
-with md.Reader('rec.middy') as recording, output.connect(port):
+with md.Reader('rec.middy') as recording, md.Output() as output:
     output.send(recording)
 ```
 
@@ -26,20 +22,10 @@ use middy::{Input, Output, Reader, write};
 use std::time::Duration;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let mut source = Input::new();
-    let ports = source.ports()?;
-    let [port] = ports.as_slice() else {
-        return Err("expected one MIDI input".into());
-    };
-    let capture = source.connect(port)?.record(Duration::from_secs(10))?;
+    let capture = Input::new().record(Duration::from_secs(10))?;
     write(capture, "rec.middy", false)?;
 
     let mut output = Output::new();
-    let ports = output.ports()?;
-    let [port] = ports.as_slice() else {
-        return Err("expected one MIDI output".into());
-    };
-    let mut output = output.connect(port)?;
     output.send(Reader::open("rec.middy")?)?;
     output.close()?;
     Ok(())
@@ -61,11 +47,7 @@ and keeps the full text in the report. The trailer needs 15 bytes before
 the first character, so a smaller payload limit prevents recording from
 starting.
 
-With several inputs, replace the port selection with a unique match.
-
-```python
-port, = (p for p in source.ports() if 'Keyboard' in p.name)
-```
+With several inputs, [choose a port](index.md#choose-a-port) before recording.
 
 ## Record a longer take
 
@@ -76,9 +58,7 @@ replaces any existing contents immediately.
 ```python
 import middy as md
 
-source = md.Input()
-port, = source.ports()
-with source.connect(port):
+with md.Input() as source:
     source.start_recording('concert.middy')
     input('Press Enter to stop')
     report = source.stop_recording()
@@ -92,11 +72,6 @@ use std::{io, path::Path, time::Duration};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut source = Input::new();
-    let ports = source.ports()?;
-    let [port] = ports.as_slice() else {
-        return Err("expected one MIDI input".into());
-    };
-    let mut source = source.connect(port)?;
     source.start_recording(
         Some(Path::new("concert.middy")),
         &RecordingOptions::default(),

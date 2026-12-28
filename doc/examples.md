@@ -2,6 +2,8 @@
 
 A graded series of examples.
 
+The examples assume you have one MIDI input and one MIDI output.
+
 [Install for Python](../README.md#install-for-python) ·
 [Test without MIDI equipment](testing.md)
 
@@ -48,19 +50,14 @@ There's all sorts of filtering and things, look to the docs for details.
 
 ## 4. Transpose a keyboard up an octave
 
-Replace `Keyboard` and `Synth` with the exact names of your input and output ports.
-Keep the synth's returning MIDI traffic out of the selected input to avoid feedback.
+Keep the synth's returning MIDI traffic out of the input to avoid feedback.
 
 ```python
 import middy as md
 
-source = md.Input()
-output = md.Output()
-keyboard, = (p for p in source.ports() if p.name == 'Keyboard')
-synth, = (p for p in output.ports() if p.name == 'Synth')
-with source.connect(keyboard), output.connect(synth):
-    for m in source:
-        output.send(m.transpose('1 octave'))
+with md.Output() as output, md.Input() as input:
+    for msg in input:
+        output.send(msg.transpose('1 octave'))  # 12 also works
 ```
 
 Ordinary iteration skips stream diagnostics and raises terminal input failures.
@@ -72,30 +69,22 @@ import sys
 
 import middy as md
 
-source = md.Input()
-output = md.Output()
-keyboard, = (p for p in source.ports() if p.name == 'Keyboard')
-synth, = (p for p in output.ports() if p.name == 'Synth')
-with source.connect(keyboard), output.connect(synth):
-    for m in source.items():
-        if isinstance(m, md.Message):
-            output.send(m.transpose('1 octave'))
+with md.Output() as output, md.Input() as input:
+    for msg in input.items():
+        if isinstance(msg, md.Message):
+            output.send(msg.transpose('1 octave'))
         else:
-            print('ERROR', m, file=sys.stderr)
+            print('ERROR', msg, file=sys.stderr)
 ```
 
 ## 5. Split a keyboard into bass and lead
 
-Select the keyboard and synth the same way. Set the keyboard to send on channel 1.
+Set the keyboard to send on channel 1.
 
 ```python
 import middy as md
 
-source = md.Input(channel=1)
-output = md.Output()
-keyboard, = (p for p in source.ports() if p.name == 'Keyboard')
-synth, = (p for p in output.ports() if p.name == 'Synth')
-with source.connect(keyboard), output.connect(synth) as out:
+with md.Output() as out, md.Input(channel=1) as source:
     out.send(md.ProgramChange(34, channel=2))
     out.send(md.ProgramChange(81, channel=3))
 
@@ -117,16 +106,12 @@ with source.connect(keyboard), output.connect(synth) as out:
 
 ## 6. Record and replay a performance
 
-Use one input so the performance has one clock. These examples expect one
-available input. For several sources, select the desired port or supply
-[clock mappings](archive-format.md#replay-several-clocks) to playback.
+For several inputs, see [Replay several clocks](archive-format.md#replay-several-clocks).
 
 ```python
 import middy as md
 
-source = md.Input()
-port, = source.ports()
-md.Output().send(source.connect(port).record(10))
+md.Output().send(md.Input().record(10))
 ```
 
 To save the capture and replay it later:
@@ -134,9 +119,7 @@ To save the capture and replay it later:
 ```python
 import middy as md
 
-source = md.Input()
-port, = source.ports()
-md.write(source.connect(port).record('10 s'), 'rec.middy')
+md.write(md.Input().record('10 s'), 'rec.middy')
 
 # later
 md.Output().send(md.Reader('rec.middy'))
@@ -163,18 +146,16 @@ with md.Reader('song.mid') as song:
 
 A timed capture saves traffic without checking the instrument’s dump format.
 For a verified backup, use the model-specific request below.
-Connect only the instrument to back up, or select its input explicitly.
+Connect only the instrument to back up.
 
 ```python
 import middy as md
 
-source = md.Input()
-port, = source.ports()
-md.write(source.connect(port).record('30 s'), 'backup.syx')
+md.write(md.Input().record('30 s'), 'backup.syx')
 ```
 
-Restoring can overwrite presets. Check that the file belongs to the intended
-instrument and replace `VL70 Synth` with that instrument's exact output port name.
+Restoring can overwrite presets. Check that the file belongs to the
+connected instrument.
 
 ```python
 import middy as md
@@ -184,24 +165,18 @@ SYSEX_WAIT = '100 ms'
 # a few milliseconds to a second and conceivably more.
 # Check your manual!
 
-output = md.Output()
-target, = (p for p in output.ports() if p.name == 'VL70 Synth')
-with md.Reader('backup.syx') as backup, output.connect(target):
+with md.Reader('backup.syx') as backup, md.Output() as output:
     output.send(md.events.with_gap(backup, SYSEX_WAIT))
 ```
 
 ### Request or capture an opaque instrument dump
 
-Select the input and output ports connected to the same VL70-m.
+Connect the VL70-m in both directions.
 
 ```python
 import middy as md
 
-receiver = md.Input()
-output = md.Output()
-source, = (p for p in receiver.ports() if 'VL70' in p.name)
-target, = (p for p in output.ports() if 'VL70' in p.name)
-with receiver.connect(source), output.connect(target):
+with md.Input() as receiver, md.Output() as output:
     result = md.sysex.dump_sysex(receiver, output)
     if result.complete:
         md.write(result.messages, 'vl70.syx')
@@ -275,7 +250,6 @@ Connect a MIDI-CI device in both directions. This sends Discovery and Product
 Instance ID inquiries, then prints the complete inventory report. The local
 identity below is explicitly experimental, using manufacturer ID 0x7D; it does
 not identify a commercial product. A fresh local MUID is generated for each scan.
-Replace `Device MIDI Out` and `Device MIDI In` with the exact port names.
 
 ```python
 from secrets import randbelow
@@ -285,11 +259,7 @@ import middy as md
 identity = md.ci.Identity(
     manufacturer=b'\x7d\x00\x00', family=1, model=1, revision=b'\x00' * 4
 )
-receiver = md.Input()
-output = md.Output()
-source, = (p for p in receiver.ports() if p.name == 'Device MIDI Out')
-target, = (p for p in output.ports() if p.name == 'Device MIDI In')
-with receiver.connect(source), output.connect(target):
+with md.Input() as receiver, md.Output() as output:
     browser = md.ci.Browser(
         local_muid=randbelow(md.ci.MAX_MUID + 1),
         identity=identity,
@@ -314,17 +284,12 @@ for report fields and options.
 ## Live routing with progress reports
 
 Forward ten seconds from one keyboard to one synth, remapping channel messages
-to channel 2. Replace `Keyboard` and `Synth` with the exact port names. Keep the
-synth's returning MIDI traffic out of the selected input.
+to channel 2. Keep the synth's returning MIDI traffic out of the input.
 
 ```python
 import middy as md
 
-source = md.Input()
-destination = md.Output()
-keyboard, = (p for p in source.ports() if p.name == 'Keyboard')
-synth, = (p for p in destination.ports() if p.name == 'Synth')
-with source.connect(keyboard), destination.connect(synth):
+with md.Input() as source, md.Output() as destination:
     router = md.routing.Router(routes=[md.routing.Route(
         name='keys', source=source.stream, destination='synth',
         encoding=md.Encoding.Midi1Bytes, remap_channel=2,
@@ -353,8 +318,7 @@ def show(entry: md.inspection.MonitorEntry) -> None:
     print(entry.message or entry.diagnostic or entry.transport_drop_total)
 
 
-source = md.Input()
-with source.connect(source.ports()[0]):
+with md.Input() as source:
     monitor = md.inspection.Monitor(stream=source.stream, clock=source.clock)
     print(md.inspection.run(monitor, source, duration=10, callback=show, metrics=True))
 ```
@@ -365,7 +329,8 @@ Filtering still updates interpretation; diagnostics and loss notifications alway
 reach the callback. Known loss resets interpretation and monitoring continues.
 Terminal input failures raise, with progress available from `monitor.snapshot()`.
 
-The driver requires a fresh monitor and leaves the input open. Omit `callback`
+The driver requires a fresh monitor and exactly one matching input port,
+even if the other ports are silent. It leaves the input open. Omit `callback`
 for a summary alone. Callbacks must not reenter the same monitor. No payload
 history is retained by the library; the CLI owns bounded previews and display
 history. Metrics use host delivery times, independently of source timestamps.
@@ -533,8 +498,7 @@ Snapshots are frozen. Missing cached data returns `None`; missing components use
 import middy as md
 
 interpreter = md.controls.ControlInterpreter()
-source = md.Input()
-with source.connect(source.ports()[0]):
+with md.Input() as source:
     for item in source.items():
         for observation in interpreter.feed(item):
             print(observation)
@@ -558,8 +522,7 @@ with optional source/timing metadata; `snapshot()` returns current channel state
 import middy as md
 
 tracker = md.mpe.Tracker(zone=md.mpe.ZoneConfiguration(manager_channel=1, members=2))
-source = md.Input()
-with source.connect(source.ports()[0]):
+with md.Input() as source:
     for item in source.items():
         for observation in tracker.feed(item):
             print(observation)
@@ -612,8 +575,7 @@ from time import monotonic_ns
 import middy as md
 
 assembler = md.timecode.Assembler(timeout='100 ms')
-source = md.Input()
-with source.connect(source.ports()[0]):
+with md.Input() as source:
     while True:
         item = source.receive(timeout='20 ms')
         now = monotonic_ns()
@@ -733,7 +695,7 @@ its messages through the ordinary input API.
 import middy as md
 
 with md.Output().create_virtual('middy-example') as out:
-    with md.Input(port='middy-example') as source:
+    with md.Input() as source:
         out.send(md.NoteOn(60))
         print(source.receive(timeout=1))
         out.send(md.NoteOff(60))

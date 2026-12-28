@@ -343,6 +343,14 @@ pub struct AllInputConnection {
 #[pymethods]
 impl AllInputConnection {
     #[getter]
+    fn single_source(&self) -> Option<(String, Clock)> {
+        self.diagnostics
+            .get()?
+            .single_source()
+            .map(|(stream, value)| (stream, Clock { value }))
+    }
+
+    #[getter]
     fn admitted(&self) -> Option<u64> {
         self.resource.callback.as_ref().unwrap().admitted()
     }

@@ -6,8 +6,10 @@ Completion alone says nothing about lost traffic or whether replay is safe.
 
 ## run
 
-Run a fresh monitor without closing its input. Use a single connected
-input. The optional callback receives typed entries including loss
+Run a fresh monitor without closing its input. Open the input first.
+If it follows ports, exactly one port must match when monitoring starts.
+Silent ports count. The monitor uses that port's stream and clock.
+The optional callback receives typed entries including loss
 notifications. Callbacks must not reenter the monitor.
 
 Known loss resets interpretation and monitoring continues. Terminal

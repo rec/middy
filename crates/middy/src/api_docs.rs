@@ -1760,13 +1760,17 @@ macro_rules! inspection_doc {
     (inspection) => { r###"Inspect recorded or live MIDI traffic. If reading fails, counts cover
 the verified prefix. Check completion before comparing totals.
 Completion alone says nothing about lost traffic or whether replay is safe."### };
-    (run) => { api_text!(r###"Run a fresh monitor without closing its input. Use a single connected
-input. The optional callback receives typed entries including loss
+    (run) => { api_text!(r###"Run a fresh monitor without closing its input. Open the input first.
+If it follows ports, exactly one port must match when monitoring starts.
+Silent ports count. The monitor uses that port's stream and clock.
+The optional callback receives typed entries including loss
 notifications. Callbacks must not reenter the monitor.
 
 Known loss resets interpretation and monitoring continues. Terminal
-failures raise an error. Take a snapshot to inspect progress afterward."###, r###"Run a fresh monitor without closing its input. Use a single connected
-input. The optional callback receives typed entries including loss
+failures raise an error. Take a snapshot to inspect progress afterward."###, r###"Run a fresh monitor without closing its input. Open the input first.
+If it follows ports, exactly one port must match when monitoring starts.
+Silent ports count. The monitor uses that port's stream and clock.
+The optional callback receives typed entries including loss
 notifications. Callbacks must not reenter the monitor.
 
 Known loss resets interpretation and monitoring continues. Terminal
@@ -2925,27 +2929,17 @@ use middy::midi::{Input, Output};
 use std::time::Duration;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let mut input = Input::new();
-    let ports = input.ports()?;
-    let [port] = ports.as_slice() else {
-        return Err("select one input".into());
-    };
-    Output::new().send(input.connect(port)?.record(Duration::from_secs(10))?)?;
+    Output::new().send(Input::new().record(Duration::from_secs(10))?)?;
     Ok(())
 }
 ```"###, r###"Record to memory for the given duration, then close the input and
 drain accepted packets.
 
-Record a ten-second take from one connected port. Pick the port from
-the latest scan before starting.
+Record a ten-second take and save it.
 
     >>> import middy as md
-    >>> source = md.Input()
-    >>> ports = source.ports()
-    >>> if len(ports) == 1:
-    ...     take = source.connect(ports[0]).record('10 seconds')
-    ...     md.write(take, 'take.middy')
-    >>> source.close()
+    >>> take = md.Input().record('10 seconds')
+    >>> md.write(take, 'take.middy')
 
 Returns
 

@@ -73,10 +73,11 @@ when the connection closes. Poll `dropped_packets` to check for loss while
 that callback input is silent. Cancellation leaves queued items available to
 the next receive call.
 
-An inspection monitor tracks one stream and one clock. Connect the input to
-a single port with `connect(port)` before calling `inspection.run`. An
-unopened input would follow multiple ports, so the monitor rejects it
-before receiving any messages.
+An inspection monitor tracks one stream and one clock. With one input port,
+use `with md.Input() as source:` as in the [monitor example](examples.md#monitor-with-typed-observations).
+Before reading any messages, `inspection.run` checks that exactly one port
+matches, including silent ports. With several inputs, use `connect(port)`
+to choose one.
 
 To count notes and pedal changes across ports, pass each item to a tracker.
 A loss diagnostic tells the tracker when the counts become uncertain.
@@ -118,18 +119,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 ## Split at middle C
 
 Set your keyboard to send on channel 1. Set the synth to play bass on channel 2
-and lead on channel 3. Replace `Keyboard` and `Synth` with the exact port
-names. Each name must identify one port. Keep the synth's returning MIDI traffic
-out of the selected input to avoid feedback.
+and lead on channel 3. Keep the synth's returning MIDI traffic
+out of the input to avoid feedback.
 
 ```python
 import middy as md
 
-source = md.Input(channel=1)
-output = md.Output()
-keyboard, = (p for p in source.ports() if p.name == 'Keyboard')
-synth, = (p for p in output.ports() if p.name == 'Synth')
-with source.connect(keyboard) as receiver, output.connect(synth) as out:
+with md.Output() as out, md.Input(channel=1) as receiver:
     for m in receiver:
         if hasattr(m, 'note'):
             if m.note < 60:

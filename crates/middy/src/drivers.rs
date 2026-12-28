@@ -32,6 +32,11 @@ pub trait Receiver {
     fn follows_ports(&self) -> bool {
         false
     }
+
+    /// Stream and clock of the sole matching port on a following input.
+    fn single_source(&self) -> midi::Result<Option<(String, crate::events::Clock)>> {
+        Ok(None)
+    }
 }
 
 /// A receiver with a stream identity for matching replies to input events.
@@ -57,6 +62,9 @@ impl Receiver for midi::Input {
     }
     fn follows_ports(&self) -> bool {
         self.follows_ports()
+    }
+    fn single_source(&self) -> midi::Result<Option<(String, crate::events::Clock)>> {
+        Ok(self.single_source())
     }
 }
 /// Sends a workflow's outgoing MIDI messages or packets.
