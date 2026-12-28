@@ -55,8 +55,12 @@ overload, and compare the results with those limits.
 ## Release checks
 
 1. Decide which archive versions to support before promising compatibility.
-2. Build a wheel from the unpacked source distribution. Test it outside the
-   checkout and run `pytest -n 0 test/release/artifacts.py` against `dist/`.
+2. Run `just check-release` on the target host with the
+   [build requirements](../README.md#build-requirements) and uv installed.
+   It builds a wheel from a fresh source distribution, checks both artifacts
+   and tests the same wheel outside the checkout on CPython 3.13 and 3.14.
+   It checks locked dependencies and fresh installs with published dependency
+   wheels. It leaves `dist/` untouched and publishes nothing.
    Check linked libraries, notices and provenance.
 3. Run [CI](../.github/workflows/ci.yml) with `check_index` enabled for the
    candidate commit. Require wheel-only installation on every target before
