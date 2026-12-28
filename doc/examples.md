@@ -51,13 +51,19 @@ There's all sorts of filtering and things, look to the docs for details.
 ## 4. Transpose a keyboard up an octave
 
 Keep the synth's returning MIDI traffic out of the input to avoid feedback.
+This skips notes whose transposed pitches would exceed 127, including their
+releases and other messages addressed to those notes.
 
 ```python
 import middy as md
 
 with md.Output() as output, md.Input() as input:
     for msg in input:
-        output.send(msg.transpose('1 octave'))  # 12 also works
+        try:
+            shifted = msg.transpose('1 octave')  # 12 also works
+        except ValueError:
+            continue
+        output.send(shifted)
 ```
 
 Ordinary iteration skips stream diagnostics and raises terminal input failures.
@@ -72,7 +78,11 @@ import middy as md
 with md.Output() as output, md.Input() as input:
     for msg in input.items():
         if isinstance(msg, md.Message):
-            output.send(msg.transpose('1 octave'))
+            try:
+                shifted = msg.transpose('1 octave')
+            except ValueError:
+                continue
+            output.send(shifted)
         else:
             print('ERROR', msg, file=sys.stderr)
 ```
@@ -689,13 +699,20 @@ print(mapping)
 ## Create a virtual MIDI port
 
 On a backend with virtual-port support, create a software source and receive
-its messages through the ordinary input API.
+its messages through an input connected to that source.
 
 ```python
+from uuid import uuid4
+
 import middy as md
 
-with md.Output().create_virtual('middy-example') as out:
-    with md.Input() as source:
+name = f'middy-example-{uuid4().hex[:8]}'
+with md.Output().create_virtual(name) as out:
+    receiver = md.Input()
+    ports = [port for port in receiver.ports() if port.name == name]
+    if len(ports) != 1:
+        raise ValueError(f'Expected one MIDI source named {name!r}, found {len(ports)}')
+    with receiver.connect(ports[0]) as source:
         out.send(md.NoteOn(60))
         print(source.receive(timeout=1))
         out.send(md.NoteOff(60))
@@ -861,14 +878,26 @@ the last finalized report after close.
 
 ## Cancel a receive without closing the input
 
-A cancellation token can be shared with another thread to interrupt a wait:
+A timer thread cancels the receive after one second:
 
 ```python
+from threading import Timer
+
 import middy as md
 
 cancel = md.Cancellation()
 with md.Input() as source:
-    print(source.receive(timeout=10, cancel=cancel))
+    timer = Timer(1, cancel.cancel)
+    timer.start()
+    try:
+        while True:
+            print(source.receive(cancel=cancel))
+    except InterruptedError:
+        print('Receive cancelled')
+    finally:
+        timer.cancel()
+        timer.join()
+    print(source.receive(timeout=1))
 ```
 
 Calling cancel.cancel() makes receive raise InterruptedError without consuming a
@@ -952,15 +981,18 @@ models. Construction still opens no MIDI ports. Inspect settings directly:
 ```python
 import middy as md
 
-output = md.Output(channel=2, bpm=120)
+output = md.Output(channel=2, bpm='700 ms / beat')
 print(output.model_dump())
+assert output.model_dump()['bpm'] == '700 ms / beat'
 output.close()
 ```
 
 Invalid settings raise `pydantic.ValidationError`, a `ValueError`. Configuration
 fields are read-only except for `Output.bpm`. Each `send()` uses the tempo
 it started with. Read `output.bpm` for the tempo of the next send and
-`output.bpm_as_set` for the value set on the output. Set `output.bpm = None`
+`output.bpm_as_set` for the numeric tempo set on the output. The settings
+retain the original tempo expression to preserve the exact beat period.
+Set `output.bpm = None`
 to follow `md.bpm` again. Set `md.bpm = None` to restore 120 BPM.
 Native handles and mutable runtime state are private.
 Copying and pickling a resource is rejected. Create a fresh connection from its

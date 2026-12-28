@@ -40,6 +40,30 @@ fn main() -> Result<(), middy::messages::ValueError> {
 }
 ```
 
+## Forward keyboard messages to a synth
+
+Replace `Keyboard` and `Synth` with the names of your input and output.
+Keep the synth's returning MIDI traffic out of the input to avoid feedback.
+The program forwards ten messages, then closes both connections. If a
+receive or send fails, `?` reports the error and dropping the connections
+performs cleanup.
+
+```rust,no_run
+use middy::{Input, Output};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut source = Input::new().with_port("Keyboard")?.open()?;
+    let mut destination = Output::new().with_port("Synth")?.open()?;
+    for message in (&mut source).into_iter().take(10) {
+        destination.send(message?)?;
+    }
+    let input_cleanup = source.close();
+    destination.close()?;
+    input_cleanup?;
+    Ok(())
+}
+```
+
 ## Play in beats
 
 Each note in this sequence lasts one

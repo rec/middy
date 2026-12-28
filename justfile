@@ -12,8 +12,9 @@ docs:
     uv run --no-project --python 3.13 python scripts/generate_docs.py
 
 check-docs:
-    uv run --locked --no-editable --all-extras python -P -m pytest -n 0 test/test_api_docs.py
+    uv run --locked --no-editable --all-extras python -P -m pytest -n 0 test/test_api_docs.py test/test_guide_examples.py
     cargo test --locked -p middy --doc
+    cargo test --locked -p middy-python --doc
     cargo doc --locked -p middy --no-deps
 
 # Import the installed wheel even if a local extension exists in the checkout.
