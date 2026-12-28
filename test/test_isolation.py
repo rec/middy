@@ -1365,14 +1365,12 @@ def test_default_input_accepts_a_message_before_initial_attachment_returns(
         assert message.port is not None and message.port.name == "input port"
 
 
-def test_all_port_recording_detects_a_partial_message_without_a_completed_event(
+def test_all_port_recording_detects_a_pending_sysex(
     workers: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("MIDDY_TEST_MODE", "fragment")
     with midi.Input(subprocess=True) as source:
-        deadline = monotonic() + 3
-        while source.last_packet_time is None and monotonic() < deadline:
-            sleep(0.01)
+        assert isinstance(source.receive(timeout=3), messages.TimingClock)
         assert source.last_packet_time is not None
         assert source.receive(timeout=0) is None
         source.start_recording()
