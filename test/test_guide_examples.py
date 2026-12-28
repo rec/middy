@@ -6,6 +6,7 @@ import sys
 from contextlib import nullcontext
 from functools import partial
 from pathlib import Path
+from threading import Timer
 from types import CodeType, SimpleNamespace
 
 import pytest
@@ -109,16 +110,79 @@ def output(monkeypatch: pytest.MonkeyPatch) -> md.testing.Output:
     return sink
 
 
-def test_transpose_with_default_ports(monkeypatch: pytest.MonkeyPatch) -> None:
-    play, _ = python_blocks(
+@pytest.mark.parametrize("block", [0, 1])
+def test_transpose_skips_out_of_range_notes(
+    block: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    examples = python_blocks(
         ROOT / "doc/examples.md", section="4. Transpose a keyboard up an octave"
     )
-    keyboard = [md.NoteOn("C4"), md.NoteOff("C4")]
+    messages = [
+        md.NoteOn(115),
+        md.NoteOn(116),
+        md.PolyPressure(116, 20),
+        md.NoteOn(116, 0),
+        md.NoteOff(116),
+        md.NoteOff(115),
+        md.ControlChange(7, 24),
+    ]
+    keyboard = SimpleNamespace(items=lambda: iter(messages)) if block else messages
     synth = md.testing.Output()
     monkeypatch.setattr(md, "Input", lambda: nullcontext(keyboard))
     monkeypatch.setattr(md, "Output", lambda: synth)
-    exec(play, {})
-    assert synth.drain_packets() == [b"\x90\x48\x5a", b"\x80\x48\x00"]
+    exec(examples[block], {})
+    assert synth.drain_packets() == [b"\x90\x7f\x5a", b"\x80\x7f\x00", b"\xb0\x07\x18"]
+
+
+def test_virtual_port_example_connects_exact_source(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    (example,) = python_blocks(
+        ROOT / "doc/examples.md", section="Create a virtual MIDI port"
+    )
+    port = SimpleNamespace(name="")
+    output = md.testing.Output()
+    note = md.NoteOn(60)
+
+    def create_virtual(name: str) -> md.testing.Output:
+        port.name = name
+        return output
+
+    def connect(selected: SimpleNamespace) -> nullcontext[SimpleNamespace]:
+        assert selected is port
+        return nullcontext(SimpleNamespace(receive=lambda *, timeout: note))
+
+    receiver = SimpleNamespace(
+        ports=lambda: [SimpleNamespace(name=f"{port.name}-other"), port],
+        connect=connect,
+    )
+    monkeypatch.setattr(
+        md, "Output", lambda: SimpleNamespace(create_virtual=create_virtual)
+    )
+    monkeypatch.setattr(md, "Input", lambda: receiver)
+    exec(example, {})
+    assert output.drain_packets() == [b"\x90\x3c\x5a", b"\x80\x3c\x00"]
+
+
+def test_cancel_example_receives_again(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (example,) = python_blocks(
+        ROOT / "doc/examples.md", section="Cancel a receive without closing the input"
+    )
+    source = md.testing.Input(stream="keys")
+    assert source.inject(b"\x90\x3c\x5a", clock=md.Clock(identity="test"))
+    monkeypatch.setattr(md, "Input", lambda: nullcontext(source))
+
+    def expire(timer: Timer) -> None:
+        timer.interval = 0
+        timer.run()
+
+    monkeypatch.setattr(Timer, "start", expire)
+    monkeypatch.setattr(Timer, "join", lambda self: None)
+    exec(example, {})
+    assert capsys.readouterr().out.startswith("Receive cancelled\n")
+    assert source.receive() is None
 
 
 def test_note_names() -> None:
