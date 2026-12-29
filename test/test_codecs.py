@@ -168,6 +168,20 @@ def test_message_ranges_are_checked_in_construction_and_replacement(
                 message.replace(**{f: v})
 
 
+def test_large_feed_preserves_partial_messages_offsets_and_sysex() -> None:
+    data = b"\x90\x3c\x40" * 1365 + b"\x3d\xf8\x41\xf0" + b"\x01" * 5000 + b"\xf7\x01"
+    decoder = midi1.Decoder()
+    result = decoder.feed(data)
+    assert len(result) == 1369
+    assert observations(result[-4:]) == [
+        messages.TimingClock(),
+        messages.NoteOn(61, 65, channel=1),
+        messages.SysEx(data=b"\x01" * 5000),
+        (midi1.DiagnosticKind.UnexpectedData, len(data) - 1, 1),
+    ]
+    assert decoder.finish() == []
+
+
 def test_running_status_and_all_realtime_statuses_preserve_partial_messages() -> None:
     decoder = midi1.Decoder()
     assert decoder.feed(b"\x90\x3c") == []

@@ -101,6 +101,9 @@ impl Decoder {
     }
     #[doc = midi1_doc!(Decoder.feed)]
     fn feed(&mut self, py: Python<'_>, data: &Bound<'_, PyAny>) -> PyResult<Vec<Py<PyAny>>> {
+        if let Ok(bytes) = data.cast::<PyBytes>() {
+            return self.decode_bytes(py, bytes.as_bytes());
+        }
         let buffer = PyBuffer::<u8>::get(data)?;
         if buffer.dimensions() != 1 {
             return Err(PyTypeError::new_err(
@@ -108,7 +111,7 @@ impl Decoder {
             ));
         }
         let data = buffer.to_vec(py)?;
-        items_to_python(py, self.value.feed(&data))
+        self.decode_bytes(py, &data)
     }
     #[doc = midi1_doc!(Decoder.finish)]
     fn finish(&mut self, py: Python<'_>) -> PyResult<Vec<Py<PyAny>>> {
@@ -117,6 +120,23 @@ impl Decoder {
     #[doc = midi1_doc!(Decoder.reset)]
     fn reset(&mut self) {
         self.value.reset();
+    }
+}
+
+impl Decoder {
+    fn decode_bytes(&mut self, py: Python<'_>, data: &[u8]) -> PyResult<Vec<Py<PyAny>>> {
+        // Convert dense streams incrementally so the entire native message
+        // vector never has to coexist with the Python result. The decoder
+        // owns running status, offsets, partial messages and SysEx assembly.
+        const BLOCK: usize = 4096;
+        if data.len() <= BLOCK {
+            return items_to_python(py, self.value.feed(data));
+        }
+        let mut result = Vec::new();
+        for block in data.chunks(BLOCK) {
+            result.extend(items_to_python(py, self.value.feed(block))?);
+        }
+        Ok(result)
     }
 }
 

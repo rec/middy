@@ -115,7 +115,7 @@ pub fn write_file<E>(
         }
     }
     let (file, mut pending) = PendingFile::new(&path).map_err(&map_error)?;
-    let mut writer = Writer::new(file, extension, limits).map_err(&map_error)?;
+    let mut writer = Writer::from_file(file, extension, limits).map_err(&map_error)?;
     fill(&mut writer)?;
     if extension.eq_ignore_ascii_case("syx") && !writer.sysex_written {
         return Err(map_error(invalid(
@@ -699,6 +699,8 @@ enum Output<W> {
     Archive(crate::archive::Writer<W>),
     AwaitingHeader(W),
     Smf(crate::smf::Writer<W>),
+    AwaitingFileHeader(std::io::BufWriter<std::fs::File>),
+    SmfFile(crate::smf::Writer<std::io::BufWriter<std::fs::File>>),
     Syx(W),
 }
 #[doc = files_doc!(Writer)]
@@ -728,7 +730,15 @@ impl Writer {
                 descriptor_limit: options.descriptor_limit,
             },
         )?;
-        Self::new(open_output(path, options.overwrite)?, extension, limits)
+        Self::from_file(open_output(path, options.overwrite)?, extension, limits)
+    }
+
+    fn from_file(file: std::fs::File, extension: &str, limits: Limits) -> io::Result<Self> {
+        let mut writer = Self::new(file, extension, limits)?;
+        if let Some(Output::AwaitingHeader(file)) = writer.output {
+            writer.output = Some(Output::AwaitingFileHeader(std::io::BufWriter::new(file)));
+        }
+        Ok(writer)
     }
 }
 fn path_extension(path: &Path) -> &str {
@@ -835,6 +845,18 @@ impl<W: Write + std::io::Seek> Writer<W> {
             ) => Err(invalid(0, "SYX cannot preserve a gap or discontinuity")),
             (Some(Output::Archive(writer)), Record::Archive(record)) => writer.write(record),
             (Some(Output::Smf(writer)), Record::Event(event)) => writer.write(event),
+            (Some(Output::SmfFile(writer)), Record::Event(event)) => writer.write(event),
+            (Some(Output::AwaitingFileHeader(_)), Record::Header(header)) => {
+                let Some(Output::AwaitingFileHeader(inner)) = self.output.take() else {
+                    unreachable!()
+                };
+                self.output = Some(Output::SmfFile(crate::smf::Writer::new(
+                    inner,
+                    header.clone(),
+                    self.limit,
+                )?));
+                Ok(())
+            }
             (Some(Output::AwaitingHeader(_)), Record::Header(header)) => {
                 let Some(Output::AwaitingHeader(inner)) = self.output.take() else {
                     unreachable!()
@@ -867,6 +889,12 @@ impl<W: Write + std::io::Seek> Writer<W> {
                 writer.finish()?;
             }
             Some(Output::Archive(writer)) => writer.finish(complete, reason)?,
+            Some(Output::SmfFile(writer)) => {
+                if !complete || !reason.is_empty() {
+                    return Err(invalid(0, "completion status applies only to archives"));
+                }
+                writer.finish()?;
+            }
             Some(Output::Smf(writer)) => {
                 if !complete || !reason.is_empty() {
                     return Err(invalid(0, "completion status applies only to archives"));
@@ -881,7 +909,7 @@ impl<W: Write + std::io::Seek> Writer<W> {
                 self.output = None;
                 return result;
             }
-            Some(Output::AwaitingHeader(_)) => {
+            Some(Output::AwaitingHeader(_) | Output::AwaitingFileHeader(_)) => {
                 return Err(invalid(0, "MIDI header must be written first"))
             }
             None => return Err(invalid(0, "writer closed or failed")),

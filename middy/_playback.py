@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Iterator
 from fractions import Fraction
 from itertools import chain
-from typing import TYPE_CHECKING, NamedTuple, cast
+from typing import TYPE_CHECKING, NamedTuple, TypeGuard, cast
 
 from . import _native, _units, archive, events, messages, midi
 
@@ -20,6 +20,12 @@ class MpeStep(NamedTuple):
     end: bool
 
 
+class Simultaneous(list[bytes]):
+    """Same-deadline note packets, with confirmed progress on failure."""
+
+    completed: int = 0
+
+
 def timeline(
     output: PlaybackOutput,
     values: Iterable[object],
@@ -28,6 +34,7 @@ def timeline(
     allow_rounding: bool,
     cancel: events.Cancellation | None,
     beat_period: Fraction,
+    batch_notes: bool,
 ) -> Iterator[tuple[int, object, bool, int | None]]:
     elapsed = Fraction(0)
     pending: list[object] = []
@@ -67,7 +74,7 @@ def timeline(
             continue
         if pending:
             plan, elapsed = _prepare_sequence(output, pending, elapsed, beat_period)
-            yield from _batch(plan)
+            yield from _batch(plan, batch_notes)
             plan.clear()
             pending.clear()
         timing = _native.SourceTiming(output.sequence_limit)
@@ -81,7 +88,7 @@ def timeline(
             plan, elapsed = _prepare_sequence(output, items, elapsed, beat_period)
             if cancel is not None and cancel.cancelled:
                 return
-            yield from _batch(plan)
+            yield from _batch(plan, batch_notes)
             plan.clear()
             continue
         base = elapsed
@@ -109,15 +116,46 @@ def timeline(
             )
     if pending:
         plan, elapsed = _prepare_sequence(output, pending, elapsed, beat_period)
-        yield from _batch(plan)
+        yield from _batch(plan, batch_notes)
 
 
 def _batch(
     plan: list[tuple[int, object, bool]],
+    batch_notes: bool,
 ) -> Iterator[tuple[int, object, bool, int | None]]:
     end = plan[-1][0]
-    for index, (deadline, value, rounded) in enumerate(plan):
-        yield deadline, value, rounded, end if index == 0 else None
+    index = 0
+    while index < len(plan):
+        deadline, value, rounded = plan[index]
+        batch_end = end if index == 0 else None
+        index += 1
+        if batch_notes and not rounded and _note_packet(value):
+            packets = Simultaneous([value])
+            # Bound driver work between Python signal checks.
+            while index < len(plan) and len(packets) < 128:
+                at, packet, inexact = plan[index]
+                if (
+                    at != deadline
+                    or inexact
+                    or not _note_packet(packet)
+                    or packet[0] != value[0]
+                ):
+                    break
+                packets.append(packet)
+                index += 1
+            if len(packets) > 1:
+                value = packets
+        yield deadline, value, rounded, batch_end
+
+
+def _note_packet(packet: object) -> TypeGuard[bytes]:
+    return (
+        isinstance(packet, bytes)
+        and len(packet) == 3
+        and 0x80 <= packet[0] < 0xA0
+        and packet[1] < 128
+        and packet[2] < 128
+    )
 
 
 def _source_items(
@@ -155,6 +193,11 @@ def _playable(item: object) -> bool:
     return not isinstance(item, (events.Clock, archive.Stream, archive.Metadata))
 
 
+def prepare_packet(output: PlaybackOutput, value: object) -> object:
+    resolved = _native.resolve_output_channel(value, output.channel)
+    return _native.prepare_output(output.encoding, resolved)
+
+
 def _prepare_sequence(
     output: PlaybackOutput,
     values: Iterable[object],
@@ -166,8 +209,6 @@ def _prepare_sequence(
     for index, v in enumerate(values):
         if index >= output.sequence_limit:
             raise ValueError("untimed playback exceeds the sequence limit")
-        deadline = round(elapsed * 1_000_000_000)
-        rounded = (elapsed * 1_000_000_000).denominator != 1
         if isinstance(v, (messages.NoteOnOff, messages.Chord)):
             planned, duration, members = _native.schedule_notes(
                 v,
@@ -203,13 +244,16 @@ def _prepare_sequence(
         elif isinstance(v, (int, float, str)):
             raise TypeError("use Rest(duration) for playback delays")
         else:
-            v = _native.resolve_output_channel(v, output.channel)
-            prepared = _native.prepare_output(output.encoding, v)
+            prepared = prepare_packet(output, v)
             remaining_bytes -= _native.prepared_size(prepared)
             if remaining_bytes < 0:
                 raise ValueError("untimed playback exceeds the sequence byte limit")
-            timeline.append((deadline, prepared, rounded))
-        if round(elapsed * 1_000_000_000) > 2**64 - 1:
+            if elapsed:
+                at_ns = elapsed * 1_000_000_000
+                timeline.append((round(at_ns), prepared, at_ns.denominator != 1))
+            else:
+                timeline.append((0, prepared, False))
+        if elapsed and round(elapsed * 1_000_000_000) > 2**64 - 1:
             raise ValueError("delay exceeds scheduler range")
         if len(timeline) > output.sequence_limit:
             raise ValueError("untimed playback exceeds the sequence limit")

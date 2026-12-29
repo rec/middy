@@ -348,7 +348,7 @@ impl Writer {
         Ok(Self {
             value: Some(
                 smf::Writer::new(
-                    Stream::output(destination, overwrite)?,
+                    Stream::output(destination, overwrite)?.buffered(),
                     header.value.clone(),
                     payload_limit,
                 )

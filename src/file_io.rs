@@ -362,11 +362,12 @@ impl Writer {
                 os_error(error)
             }
         })?;
+        let mut stream = Stream::output(destination, overwrite)?;
+        if matches!(extension.as_str(), "mid" | "midi") {
+            stream = stream.buffered();
+        }
         Ok(Self {
-            value: Some(
-                model::Writer::new(Stream::output(destination, overwrite)?, &extension, limits)
-                    .map_err(os_error)?,
-            ),
+            value: Some(model::Writer::new(stream, &extension, limits).map_err(os_error)?),
         })
     }
 }

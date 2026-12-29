@@ -1090,6 +1090,32 @@ def test_scalar_note_report_counts_rounded_deadlines(
         assert report.rounded_events == 1
 
 
+def test_simultaneous_notes_retain_progress_and_cleanup(
+    transport: NativeConnection,
+) -> None:
+    output = midi.Output(channel=1)
+    transport.partial = 1
+    with pytest.raises(events.PlaybackError) as failure:
+        output.send(messages.NoteOn(60), messages.NoteOn(64), messages.NoteOn(67))
+    assert failure.value.report.sent_events == 1
+    assert isinstance(failure.value.__cause__, midi.SendError)
+    assert transport.packets() == [b"\x90\x3c\x5a"]
+    output.close()
+    assert transport.packets() == [b"\x80\x3c\x00"]
+
+
+def test_immediate_send_respects_byte_limit_and_metrics(
+    transport: NativeConnection,
+) -> None:
+    with midi.Output(sequence_byte_limit=1) as output:
+        with pytest.raises(events.PlaybackError) as failure:
+            output.send(b"\x90\x3c\x5a")
+        assert failure.value.report.sent_events == 0
+        report = output.send(b"\xf8", metrics=True)
+        assert report.sent_events == 1 and report.lateness is not None
+        assert transport.packets() == [b"\xf8"]
+
+
 def test_root_api_sends_a_full_note(transport: NativeConnection) -> None:
     import middy as md
 

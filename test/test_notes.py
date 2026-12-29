@@ -14,6 +14,19 @@ def event(
     )
 
 
+def test_transpose_and_channel_change_preserve_metadata_and_attributes() -> None:
+    on = messages.NoteOn(
+        "Db4", 1000, channel=2, version=2, group=3, attribute_type=1, attribute_data=23
+    )
+    source = event(on)
+    assert source.transpose(0) is source
+    shifted = source.transpose(12).replace(channel=4)
+    assert shifted == on.replace(note=73, channel=4)
+    assert shifted.timestamp == source.timestamp and shifted.stream == "s"
+    assert shifted.note is notes.Cs5
+    assert source.note is notes.Db4
+
+
 def test_repeated_notes_count_releases_without_pairing_instances() -> None:
     tracker = notes.Tracker()
     on = messages.NoteOn(channel=1, note=60, velocity=100)

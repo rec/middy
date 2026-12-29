@@ -992,26 +992,55 @@ class PlaybackOutput(ResourceModel, frozen=True):
 
             NoteOnOff, Chord, Rest, Reader, PlaybackReport, PlaybackOutput.silence
         """
-        with self._tempo_lock:
-            if self.bpm_as_set is None:
-                beat_period = _units.beat_period(_units.default_bpm())
-            elif self._tempo_expression is not None:
-                beat_period = self._tempo_expression[1]
-            else:
-                beat_period = _units.beat_period(self.bpm_as_set)
+        immediate = len(values) == 1 and isinstance(
+            values[0], (bytes, messages.Message, midi.UmpPacket)
+        )
+        if not immediate:
+            with self._tempo_lock:
+                if self.bpm_as_set is None:
+                    beat_period = _units.beat_period(_units.default_bpm())
+                elif self._tempo_expression is not None:
+                    beat_period = self._tempo_expression[1]
+                else:
+                    beat_period = _units.beat_period(self.bpm_as_set)
+        send_lock = self._send_lock
         sending = False
 
         def prepare() -> Iterator[tuple[int, object, bool, int | None]]:
             nonlocal sending
             if self._closed:
                 raise midi.StateError("output is closed")
-            if not self._send_lock.acquire(blocking=False):
+            if not send_lock.acquire(blocking=False):
                 raise midi.StateError("output is already sending")
             sending = True
+            if immediate:
+                # Direct scalar arguments are untimed even with source metadata.
+                if cancel is not None and cancel.cancelled:
+                    return iter(())
+                prepared = _playback.prepare_packet(self, values[0])
+                if _native.prepared_size(prepared) > self.sequence_byte_limit:
+                    raise ValueError("untimed playback exceeds the sequence byte limit")
+                if cancel is not None and cancel.cancelled:
+                    return iter(())
+                self.__enter__()
+                return iter(((0, prepared, False, 0), (0, None, False, None)))
 
             def schedule() -> Iterator[tuple[int, object, bool, int | None]]:
                 timeline = _playback.timeline(
-                    self, values, origin, mappings, allow_rounding, cancel, beat_period
+                    self,
+                    values,
+                    origin,
+                    mappings,
+                    allow_rounding,
+                    cancel,
+                    beat_period,
+                    batch_notes=(
+                        cancel is None
+                        and not metrics
+                        and type(self) is Output
+                        and self.port is None
+                        and not self.subprocess
+                    ),
                 )
                 for step in timeline:
                     if step[1] is not None:
@@ -1034,12 +1063,12 @@ class PlaybackOutput(ResourceModel, frozen=True):
                 prepare,
                 cancel=cancel,
                 metrics=metrics,
-                finish=self._finish_mpe,
+                finish=None if immediate else self._finish_mpe,
                 clock=self._playback_clock,
             )
         finally:
             if sending:
-                self._send_lock.release()
+                send_lock.release()
 
     def silence(self, channels: Iterable[int] | None = None, *, group: int = 1) -> None:
         """Send All Sound Off on all 16 channels in UMP group 1 by default.
@@ -1256,8 +1285,9 @@ class Output(_Client, PlaybackOutput, frozen=True):
         return self.__enter__()
 
     def _connection_locked(self) -> _OutputState:
-        if self._connection is None:
-            self._connect_locked(None)
+        if (connection := self._connection) is not None:
+            return connection
+        self._connect_locked(None)
         assert self._connection is not None
         return self._connection
 
@@ -1405,6 +1435,28 @@ class _OutputState:
         _native.check_thread()
         native = self._native
         assert native is not None
+        if isinstance(value, _playback.Simultaneous):
+            assert self._state is not None
+            packets = tuple(value)
+            try:
+                self._state.check_packets(packets)
+            except OSError:
+                # Preserve the accepted prefix when reaching the held-note limit.
+                for packet in packets:
+                    self._send(packet)
+                    value.completed += 1
+                return
+            try:
+                native.send_byte_batch(packets)
+            except CompoundSendError as error:
+                value.completed = error.completed_messages or 0
+                for packet in packets[: value.completed]:
+                    self._state.feed(packet)
+                raise error.__cause__ or midi.SendError(str(error)) from None
+            for packet in packets:
+                self._state.feed(packet)
+            value.completed = len(packets)
+            return
         mpe = value if isinstance(value, _playback.MpeStep) else None
         if mpe is not None:
             prepared = mpe.prepared

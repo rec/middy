@@ -83,9 +83,9 @@ def graphs(rows: list[Row]) -> str:
                 if row.get(p) is not None:
                     latency[f"{workload} {p}"][library].append(float(str(row[p])))
     return (
-        chart("Delivery latency · µs", latency)
-        + chart("Forwarding latency by requested rate · p99 µs", rates)
-        + chart("Stream decoding · million messages/s", batches)
+        chart("Delivery latency · µs · lower is better", latency)
+        + chart("Forwarding by requested rate · p99 µs · lower is better", rates)
+        + chart("Stream decoding · million messages/s · higher is better", batches)
     )
 
 
@@ -113,6 +113,79 @@ def table(rows: list[Row], columns: Sequence[str]) -> str:
     )
 
 
+def title(name: str, rows: list[Row]) -> str:
+    if name == "live-selected" and all(
+        r.get("condition") == "python_cpu" for r in rows
+    ):
+        return "Forwarding latency with a busy Python thread"
+    if name == "cpu-selected" and all(r["workload"] == "cold_import" for r in rows):
+        return "Cold import time"
+    if name.endswith("-selected"):
+        return "Selected trials · " + ", ".join(
+            sorted({str(r["workload"]).replace("_", " ") for r in rows})
+        )
+    return {
+        "cpu": "Python CPU, memory and files",
+        "rust": "Rust reference",
+        "live": "Live MIDI",
+    }[name]
+
+
+def comparison(before: list[Row], after: list[Row]) -> str:
+    keys = (
+        "workload condition mode stall_ms batch payload_bytes rate_hz "
+        "interval_ms bpm chord_size unit preset expected suite"
+    ).split()
+
+    def groups(rows: list[Row]) -> dict[tuple[object, ...], list[float]]:
+        values = defaultdict(list)
+        for r in rows:
+            if (
+                r["library"] == "Middy"
+                and not any(
+                    r.get(key)
+                    for key in ("lost", "duplicates", "unexpected", "out_of_order")
+                )
+                and isinstance(v := r.get("value"), (int, float))
+            ):
+                values[tuple(r.get(k) for k in keys)].append(v)
+        return values
+
+    old, new = groups(before), groups(after)
+    matches: list[Row] = []
+    for k in sorted(old.keys() & new.keys(), key=str):
+        a, b = median(old[k]), median(new[k])
+        row: Row = dict(zip(keys, k, strict=True))
+        if a and b:
+            ratio = b / a if row["unit"] == "events/s" else a / b
+            row.update(before=a, after=b, ratio=f"{ratio:.2f}×")
+        else:
+            row.update(before=a, after=b)
+        matches.append(row)
+    if not matches:
+        return ""
+    return (
+        "<h2>Middy Python before and after</h2>"
+        "<p>Medians of matching trials. A ratio above 1× is better. "
+        "Trials with missing, extra or reordered events are excluded.</p>"
+        + table(
+            matches,
+            [
+                "workload",
+                "condition",
+                "mode",
+                "before",
+                "after",
+                "unit",
+                "ratio",
+                *keys[3:-4],
+                "preset",
+                "suite",
+            ],
+        )
+    )
+
+
 def report(results: Path) -> str:
     parts = [
         """<!doctype html><html lang="en"><meta charset="utf-8">
@@ -133,12 +206,20 @@ tr:nth-child(even){background:#f3f7f8}tr.warn{background:#ffead3}tr:hover{backgr
 Check the orange rows for loss or sequence errors before comparing speeds.</p>"""
     ]
     all_rows = []
+    before = []
+    after = []
     tables = []
     for name in ("cpu", "rust", "live", "cpu-selected", "live-selected"):
         path = results / f"{name}.json"
         if not path.exists():
             continue
         rows: list[Row] = json.loads(path.read_text())
+        previous = results.with_name(results.name + "-before") / path.name
+        if previous.exists():
+            suite = "filtered" if name.endswith("-selected") else "standard"
+            previous_rows: list[Row] = json.loads(previous.read_text())
+            before.extend(dict(r, suite=suite) for r in previous_rows)
+            after.extend(dict(r, suite=suite) for r in rows)
         if not name.endswith("-selected"):
             all_rows.extend(rows)
         meta = " · ".join(
@@ -162,10 +243,16 @@ Check the orange rows for loss or sequence errors before comparing speeds.</p>""
             "chord_size batch payload_bytes unit library mode trial"
         ).split()
         rows.sort(key=lambda r: tuple((r.get(k) is None, r.get(k)) for k in ordering))
-        tables.append(f"<h2>{name.upper()} measurements</h2>" + table(rows, keys))
+        tables.append(f"<h2>{escape(title(name, rows))}</h2>" + table(rows, keys))
     if not tables:
         raise ValueError("Run a benchmark first")
-    return "".join(parts) + graphs(all_rows) + "".join(tables) + "</body></html>"
+    return (
+        "".join(parts)
+        + comparison(before, after)
+        + graphs(all_rows)
+        + "".join(tables)
+        + "</body></html>"
+    )
 
 
 if __name__ == "__main__":

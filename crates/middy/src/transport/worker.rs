@@ -71,6 +71,13 @@ impl<T: 'static> Worker<T> {
         &self,
         operation: impl FnOnce(&mut T) -> Result<R> + Send + 'static,
     ) -> Result<R> {
+        self.submit(operation)?.recv().map_err(|_| Error::Closed)?
+    }
+
+    pub fn submit<R: Send + 'static>(
+        &self,
+        operation: impl FnOnce(&mut T) -> Result<R> + Send + 'static,
+    ) -> Result<mpsc::Receiver<Result<R>>> {
         if IN_CALLBACK.get() || thread::current().id() == self.owner {
             return Err(Error::CallbackThread);
         }
@@ -79,7 +86,7 @@ impl<T: 'static> Worker<T> {
             let _ = reply.send(operation(state));
         });
         match self.sender.try_send(command) {
-            Ok(()) => result.recv().map_err(|_| Error::Closed)?,
+            Ok(()) => Ok(result),
             Err(TrySendError::Full(_)) => Err(Error::Busy),
             Err(TrySendError::Disconnected(_)) => Err(Error::Closed),
         }

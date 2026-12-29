@@ -27,6 +27,7 @@ pub fn measure(
     ];
     let mut reads = Vec::with_capacity(repetitions);
     let mut writes = Vec::with_capacity(repetitions);
+    let mut path_writes = Vec::with_capacity(repetitions);
     let mut transforms = Vec::with_capacity(repetitions);
     for _ in 0..repetitions {
         let start = Instant::now();
@@ -44,6 +45,25 @@ pub fn measure(
         }
         writer.finish()?;
         writes.push(start.elapsed().as_secs_f64() * 1000.0);
+        drop(writer);
+        let (output_header, events) = read_all(&output.0)?;
+        assert_eq!(output_header, header);
+        assert_eq!(events, expected);
+        drop(events);
+        drop(output);
+
+        // Keep the original raw File measurement as a control. The path API
+        // owns the destination and can therefore choose its own buffering.
+        let start = Instant::now();
+        let path = OutputFile::path(input)?;
+        let mut writer = middy::files::Writer::create(&path)?;
+        let output = OutputFile(path);
+        writer.write(&header)?;
+        for event in &expected {
+            writer.write(event)?;
+        }
+        writer.finish()?;
+        path_writes.push(start.elapsed().as_secs_f64() * 1000.0);
         drop(writer);
         let (output_header, events) = read_all(&output.0)?;
         assert_eq!(output_header, header);
@@ -70,6 +90,7 @@ pub fn measure(
     }
     report.row("smf_read", "ms/file", &reads, &dimensions)?;
     report.row("smf_write", "ms/file", &writes, &dimensions)?;
+    report.row("smf_write_path", "ms/file", &path_writes, &dimensions)?;
     dimensions.push(("transpose_semitones", SEMITONES as u64));
     report.row(
         "smf_read_transpose_write",
@@ -91,15 +112,19 @@ fn read_all(path: &Path) -> io::Result<(Header, Vec<Event>)> {
 struct OutputFile(PathBuf);
 
 impl OutputFile {
-    fn new(input: &Path) -> io::Result<(Self, File)> {
+    fn path(input: &Path) -> io::Result<PathBuf> {
         let time = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_err(io::Error::other)?
             .as_nanos();
-        let path = input.with_file_name(format!(
+        Ok(input.with_file_name(format!(
             "middy-rust-bench-{}-{time}.mid",
             std::process::id()
-        ));
+        )))
+    }
+
+    fn new(input: &Path) -> io::Result<(Self, File)> {
+        let path = Self::path(input)?;
         let file = OpenOptions::new()
             .write(true)
             .create_new(true)

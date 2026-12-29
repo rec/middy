@@ -277,10 +277,21 @@ fn output_sequence(
                 return Ok(());
             };
             if !value.bind(py).is_none() {
-                send.call1((value,))?;
-                report
-                    .sent(lateness, rounded, &mut histogram)
-                    .map_err(os_error)?;
+                // Only an untimed, preflighted run of simultaneous notes uses
+                // a list. A compound MIDI command (tuple) remains one event.
+                let run = value.bind(py).is_instance_of::<pyo3::types::PyList>();
+                let sent = send.call1((&value,));
+                let count = if run {
+                    value.getattr(py, "completed")?.extract::<usize>(py)?
+                } else {
+                    usize::from(sent.is_ok())
+                };
+                for _ in 0..count {
+                    report
+                        .sent(lateness, rounded, &mut histogram)
+                        .map_err(os_error)?;
+                }
+                sent?;
             }
         }
     })();
