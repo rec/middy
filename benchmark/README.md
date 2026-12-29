@@ -173,10 +173,19 @@ measures time to the receiving callback.
 
 To profile the worker on macOS, build the same instrument first and run
 `cargo test --locked -p middy --release --lib profile_short_send_roundtrip -- --ignored --nocapture`.
-The test compares the general command queue with inline short sends using
-the same virtual destination. It times submission, worker entry, the driver
-call and receipt of the reply. Submission overlaps worker entry, so the
-reported intervals cannot all be added together.
+The test compares the general command queue, inline short sends and a direct
+loop on the thread that owns the libremidi output. Each path sends 500 warmup
+messages and 5,000 individually timed messages to the same virtual destination.
+The inline and direct runs repeat at 500 messages per second. The calls are
+timed after each scheduled wait, so the latency excludes that wait.
+The test checks the received count separately for each path. Throughput measures
+the send loop and excludes the final wait for delivery. Submission overlaps
+worker entry, so the reported intervals cannot all be added together.
+
+The direct loop uses one worker command for the entire run. It estimates the
+cost of sending without a handoff per message. It excludes Python dispatch,
+tracking and the time until a receiver processes the message. It does not
+exercise calls from a different thread or change how applications send.
 
 ## How to read the measurements
 

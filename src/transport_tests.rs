@@ -122,23 +122,77 @@ fn python_adapter_preserves_native_bytes_ump_clocks_and_owner_reuse() {
 }
 
 #[test]
-fn python_compound_error_retains_progress_and_invalidates_the_connection() {
+fn immediate_sends_track_only_confirmed_packets() {
+    with_failing_destination("immediate", |py, outgoing, received, endpoint| {
+        let state = py.get_type::<crate::output::OutputState>().call0().unwrap();
+        let note = crate::messages::to_python(
+            py,
+            middy::messages::AnyMessage::NoteOn(middy::messages::NoteOn::new(60).unwrap()),
+        )
+        .unwrap();
+        let send = |message: &Bound<'_, PyAny>, limit: u128| {
+            outgoing
+                .call_method1("try_send_immediate", (message, 2, limit, &state))
+                .map(Bound::unbind)
+        };
+        let before = received.len();
+        let error = send(note.bind(py), 2).unwrap_err();
+        assert!(error.is_instance_of::<pyo3::exceptions::PyValueError>(py));
+        let sysex = PyBytes::new(py, &[0xf0, 1, 2, 0xf7]);
+        assert!(send(sysex.as_any(), 4).unwrap().is_none(py));
+        assert_eq!(received.len(), before);
+        let report = send(note.bind(py), u128::MAX).unwrap();
+        assert!(report
+            .bind(py)
+            .getattr("sent_events")
+            .unwrap()
+            .eq(1)
+            .unwrap());
+        assert!(received
+            .get_item(before)
+            .unwrap()
+            .getattr("packet")
+            .unwrap()
+            .eq(PyBytes::new(py, &[0x91, 60, 90]))
+            .unwrap());
+        // Both paths must update the same tracker, with raw addresses left intact.
+        let off = PyBytes::new(py, &[0x81, 60, 0]);
+        outgoing.call_method1("send", (&off,)).unwrap();
+        state.call_method1("feed", (&off,)).unwrap();
+        let raw = PyBytes::new(py, &[0x93, 62, 90]);
+        send(raw.as_any(), 3).unwrap();
+        assert!(received
+            .get_item(before + 2)
+            .unwrap()
+            .getattr("packet")
+            .unwrap()
+            .eq(&raw)
+            .unwrap());
+        middy_coremidi_fixture::fail_send_after(endpoint, 0);
+        assert!(send(note.bind(py), 3).is_err());
+        assert_eq!(received.len(), before + 3);
+        assert_eq!(state.call_method0("cleanup").unwrap().len().unwrap(), 1);
+    });
+}
+
+fn with_failing_destination(
+    name: &str,
+    check: impl for<'py> FnOnce(Python<'py>, &Bound<'py, PyAny>, &Bound<'py, PyList>, u32),
+) {
     middy_coremidi_fixture::enable();
     Python::initialize();
     Python::attach(|py| {
         crate::lifecycle::initialize(py).unwrap();
-        let messages = PyModule::new(py, "middy.messages").unwrap();
-        crate::messages::register(&messages).unwrap();
         let options = PyDict::new(py);
         options
-            .set_item("identity", "compound-error-input")
+            .set_item("identity", format!("{name}-error-input"))
             .unwrap();
         let input = py
             .get_type::<crate::input::Input>()
             .call((), Some(&options))
             .unwrap();
         options
-            .set_item("identity", "compound-error-output")
+            .set_item("identity", format!("{name}-error-output"))
             .unwrap();
         let output = py
             .get_type::<crate::output::Output>()
@@ -148,11 +202,7 @@ fn python_compound_error_retains_progress_and_invalidates_the_connection() {
         let incoming = input
             .call_method1(
                 "create_virtual",
-                (
-                    "compound-binding-failure",
-                    received.getattr("append").unwrap(),
-                    "compound-clock",
-                ),
+                (name, received.getattr("append").unwrap(), name),
             )
             .unwrap();
         let ports = output.call_method0("ports").unwrap();
@@ -160,10 +210,7 @@ fn python_compound_error_retains_progress_and_invalidates_the_connection() {
             .try_iter()
             .unwrap()
             .map(Result::unwrap)
-            .find(|p| {
-                p.getattr("name").unwrap().extract::<String>().unwrap()
-                    == "compound-binding-failure"
-            })
+            .find(|p| p.getattr("name").unwrap().extract::<String>().unwrap() == name)
             .unwrap();
         let endpoint = port
             .getattr("backend_id")
@@ -171,59 +218,71 @@ fn python_compound_error_retains_progress_and_invalidates_the_connection() {
             .extract::<u32>()
             .unwrap();
         let outgoing = output.call_method1("connect", (port,)).unwrap();
-        let fields = PyDict::new(py);
-        fields.set_item("channel", 1).unwrap();
-        fields.set_item("controller", 7).unwrap();
-        fields.set_item("value", 10000).unwrap();
-        fields.set_item("resolution", 14).unwrap();
-        let command = messages
-            .getattr("ControlChange")
-            .unwrap()
-            .call((), Some(&fields))
-            .unwrap();
-        let prepared = crate::live::prepare_output(py, Encoding::Midi1Bytes, &command).unwrap();
-        middy_coremidi_fixture::fail_send_after(endpoint, 1);
-        let error = outgoing
-            .call_method1("send_byte_batch", (prepared,))
-            .unwrap_err();
-        assert_eq!(
-            error.get_type(py).name().unwrap(),
-            "CompoundSendError",
-            "{error}"
-        );
-        assert_eq!(
-            error
-                .value(py)
-                .getattr("completed_messages")
-                .unwrap()
-                .extract::<usize>()
-                .unwrap(),
-            1
-        );
-        assert_eq!(
-            error
-                .value(py)
-                .getattr("total_messages")
-                .unwrap()
-                .extract::<usize>()
-                .unwrap(),
-            2
-        );
-        assert_eq!(received.len(), 1);
-        assert_eq!(
-            error.cause(py).unwrap().get_type(py).name().unwrap(),
-            "SendError"
-        );
-        // Failed is not the same as closed: native ownership is retained until
-        // teardown finishes, but subsequent use must already be rejected.
-        assert!(!outgoing.getattr("closed").unwrap().is_truthy().unwrap());
-        assert!(outgoing
-            .call_method1("send", (PyBytes::new(py, &[0xf8]),))
-            .is_err());
+        check(py, &outgoing, &received, endpoint);
         assert!(outgoing.call_method0("close").is_err());
         assert!(outgoing.getattr("closed").unwrap().is_truthy().unwrap());
         incoming.call_method0("close").unwrap();
     });
+}
+
+#[test]
+fn python_compound_error_retains_progress_and_invalidates_the_connection() {
+    with_failing_destination(
+        "compound-binding-failure",
+        |py, outgoing, received, endpoint| {
+            let messages = PyModule::new(py, "middy.messages").unwrap();
+            crate::messages::register(&messages).unwrap();
+            let fields = PyDict::new(py);
+            fields.set_item("channel", 1).unwrap();
+            fields.set_item("controller", 7).unwrap();
+            fields.set_item("value", 10000).unwrap();
+            fields.set_item("resolution", 14).unwrap();
+            let command = messages
+                .getattr("ControlChange")
+                .unwrap()
+                .call((), Some(&fields))
+                .unwrap();
+            let prepared = crate::live::prepare_output(py, Encoding::Midi1Bytes, &command).unwrap();
+            middy_coremidi_fixture::fail_send_after(endpoint, 1);
+            let error = outgoing
+                .call_method1("send_byte_batch", (prepared,))
+                .unwrap_err();
+            assert_eq!(
+                error.get_type(py).name().unwrap(),
+                "CompoundSendError",
+                "{error}"
+            );
+            assert_eq!(
+                error
+                    .value(py)
+                    .getattr("completed_messages")
+                    .unwrap()
+                    .extract::<usize>()
+                    .unwrap(),
+                1
+            );
+            assert_eq!(
+                error
+                    .value(py)
+                    .getattr("total_messages")
+                    .unwrap()
+                    .extract::<usize>()
+                    .unwrap(),
+                2
+            );
+            assert_eq!(received.len(), 1);
+            assert_eq!(
+                error.cause(py).unwrap().get_type(py).name().unwrap(),
+                "SendError"
+            );
+            // Failed is not the same as closed: native ownership is retained until
+            // teardown finishes, but subsequent use must already be rejected.
+            assert!(!outgoing.getattr("closed").unwrap().is_truthy().unwrap());
+            assert!(outgoing
+                .call_method1("send", (PyBytes::new(py, &[0xf8]),))
+                .is_err());
+        },
+    );
 }
 
 #[test]

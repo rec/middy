@@ -30,6 +30,9 @@ pub(super) fn driver_end(started: Option<Instant>) {
 }
 
 fn timed_send(send: impl FnOnce() -> Result<()>) -> Result<()> {
+    if !MEASURING.get() {
+        return send();
+    }
     let entered = Instant::now();
     let result = send();
     let completed = Instant::now();
@@ -85,26 +88,59 @@ fn profile_short_send_roundtrip() {
         panic!("expected one instrument-owned endpoint named {destination}");
     };
     let connection = output.connect(port).unwrap();
-    let packet = Packet::Bytes(BYTES.to_vec());
-    for _ in 0..WARMUP {
-        connection.send(&packet).unwrap();
+    for (name, inline, interval) in [
+        ("boxed", false, Duration::ZERO),
+        ("inline", true, Duration::ZERO),
+        ("paced inline", true, Duration::from_millis(2)),
+    ] {
+        measure_handoff(&connection, name, inline, interval);
+        verify_delivery(name, &mut commands, &mut replies);
+        if inline {
+            let direct = if interval.is_zero() {
+                "direct"
+            } else {
+                "paced direct"
+            };
+            measure_direct(&connection, direct, interval);
+            verify_delivery(direct, &mut commands, &mut replies);
+        }
     }
-    measure(&connection, "boxed", false);
-    measure(&connection, "inline", true);
     connection.close().unwrap();
 
-    let count = WARMUP + 2 * SAMPLES;
-    writeln!(commands, "wait {count} 2000000000").unwrap();
-    commands.flush().unwrap();
-    line.clear();
-    replies.read_line(&mut line).unwrap();
-    assert_eq!(line.trim(), format!("COUNT {count}"));
     writeln!(commands, "quit").unwrap();
     drop(commands);
     assert!(instrument.wait().unwrap().success());
 }
 
-fn measure(connection: &OutputConnection, name: &str, inline: bool) {
+fn verify_delivery(name: &str, commands: &mut impl Write, replies: &mut impl BufRead) {
+    let count = WARMUP + SAMPLES;
+    writeln!(commands, "wait {count} 2000000000").unwrap();
+    commands.flush().unwrap();
+    let mut line = String::new();
+    replies.read_line(&mut line).unwrap();
+    assert_eq!(line.trim(), format!("COUNT {count}"), "{name} delivery");
+    println!("{name} destination received {count} messages ({WARMUP} warmup + {SAMPLES} measured)");
+
+    writeln!(commands, "clear").unwrap();
+    commands.flush().unwrap();
+    line.clear();
+    replies.read_line(&mut line).unwrap();
+    assert_eq!(line.trim(), "OK");
+}
+
+fn pace(start: Instant, interval: Duration, index: usize) {
+    if !interval.is_zero() {
+        let deadline = start + interval * (index as u32 + 1);
+        if let Some(wait) = deadline.checked_duration_since(Instant::now()) {
+            std::thread::sleep(wait);
+        }
+    }
+}
+
+fn measure_handoff(connection: &OutputConnection, name: &str, inline: bool, interval: Duration) {
+    for _ in 0..WARMUP {
+        send_via_worker(connection, inline);
+    }
     connection
         .worker
         .call(|_| {
@@ -114,27 +150,14 @@ fn measure(connection: &OutputConnection, name: &str, inline: bool) {
         })
         .unwrap();
     let mut caller = Vec::with_capacity(SAMPLES);
-    for _ in 0..SAMPLES {
+    let run_started = Instant::now();
+    for index in 0..SAMPLES {
+        pace(run_started, interval, index);
         let started = Instant::now();
-        let submitted;
-        if inline {
-            let reply = connection
-                .worker
-                .submit_short(&BYTES, timed_short_send)
-                .unwrap();
-            submitted = Instant::now();
-            reply.recv().unwrap();
-        } else {
-            let owned = Packet::Bytes(native::copy(&BYTES).unwrap());
-            let reply = connection
-                .worker
-                .submit(move |native| timed_send(|| native.send(&owned)))
-                .unwrap();
-            submitted = Instant::now();
-            reply.recv().unwrap().unwrap();
-        }
+        let submitted = send_via_worker(connection, inline);
         caller.push((started, submitted, Instant::now()));
     }
+    let elapsed = run_started.elapsed();
     let worker = connection
         .worker
         .call(|_| {
@@ -169,9 +192,74 @@ fn measure(connection: &OutputConnection, name: &str, inline: bool) {
     .into_iter()
     .zip(&mut phases)
     {
-        samples.sort_unstable();
-        let p50 = samples[(samples.len() - 1) / 2].as_nanos();
-        let p95 = samples[(samples.len() - 1) * 95 / 100].as_nanos();
-        println!("{name} {phase} p50={p50} ns p95={p95} ns");
+        print_latency(name, phase, samples);
     }
+    print_throughput(name, elapsed);
+}
+
+fn send_via_worker(connection: &OutputConnection, inline: bool) -> Instant {
+    if inline {
+        let reply = connection
+            .worker
+            .submit_short(&BYTES, timed_short_send)
+            .unwrap();
+        let submitted = Instant::now();
+        reply.recv().unwrap();
+        submitted
+    } else {
+        let owned = Packet::Bytes(native::copy(&BYTES).unwrap());
+        let reply = connection
+            .worker
+            .submit(move |native| timed_send(|| native.send(&owned)))
+            .unwrap();
+        let submitted = Instant::now();
+        reply.recv().unwrap().unwrap();
+        submitted
+    }
+}
+
+fn measure_direct(connection: &OutputConnection, name: &str, interval: Duration) {
+    // The entire loop runs on the thread that owns the open libremidi output.
+    // Use the same short send as the inline handoff for each individual message.
+    let (elapsed, mut calls, worker) = connection
+        .worker
+        .call(move |native| {
+            for _ in 0..WARMUP {
+                native.send_short(&BYTES)?;
+            }
+            let mut calls = Vec::with_capacity(SAMPLES);
+            WORKER.replace(Vec::with_capacity(SAMPLES));
+            MEASURING.set(true);
+            let run_started = Instant::now();
+            for index in 0..SAMPLES {
+                pace(run_started, interval, index);
+                let started = Instant::now();
+                timed_short_send(native, &BYTES)?;
+                calls.push(started.elapsed());
+            }
+            let elapsed = run_started.elapsed();
+            MEASURING.set(false);
+            Ok((elapsed, calls, WORKER.take()))
+        })
+        .unwrap();
+    assert_eq!(worker.len(), calls.len());
+    let mut driver: Vec<_> = worker
+        .into_iter()
+        .map(|timing| timing.driver_finished - timing.driver_started)
+        .collect();
+    print_latency(name, "driver", &mut driver);
+    print_latency(name, "call", &mut calls);
+    print_throughput(name, elapsed);
+}
+
+fn print_latency(name: &str, phase: &str, samples: &mut [Duration]) {
+    samples.sort_unstable();
+    let percentile = |p: usize| samples[(samples.len() - 1) * p / 100].as_nanos();
+    let (p50, p95, p99) = (percentile(50), percentile(95), percentile(99));
+    println!("{name} {phase} p50={p50} ns p95={p95} ns p99={p99} ns");
+}
+
+fn print_throughput(name: &str, elapsed: Duration) {
+    let per_second = SAMPLES as f64 / elapsed.as_secs_f64();
+    println!("{name} throughput {per_second:.0} messages/s ({SAMPLES} sends in {elapsed:?})");
 }

@@ -1090,6 +1090,21 @@ class PlaybackOutput(ResourceModel, frozen=True):
             if not send_lock.acquire(blocking=False):
                 raise midi.StateError("output is already sending")
             sending = True
+            if session.connection is not None:
+                with session.initialization:
+                    if session.closed:
+                        raise midi.StateError("output is closed")
+                    connection = session.connection
+                    native = connection._native
+                    state = connection._state
+                    if state is not None and isinstance(
+                        native, _native.OutputConnection
+                    ):
+                        report = native.try_send_immediate(
+                            value, self.channel, self.sequence_byte_limit, state
+                        )
+                        if report is not None:
+                            return report
             prepared = self._prepare_immediate(value)
             with session.initialization:
                 if session.closed:
