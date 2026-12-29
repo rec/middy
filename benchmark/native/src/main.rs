@@ -1,0 +1,229 @@
+#[cfg(target_os = "macos")]
+mod clock;
+#[cfg(target_os = "macos")]
+mod core_midi;
+
+#[cfg(target_os = "macos")]
+use std::io::{self, BufRead, Write};
+
+#[cfg(target_os = "macos")]
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let clock = clock::Clock::new()?;
+    let prefix = format!("middy-bench-{}-{}", std::process::id(), clock.now_ns());
+    let source = format!("{prefix}-source");
+    let destination = format!("{prefix}-destination");
+    let mut midi = core_midi::Instrument::new(&prefix, &source, &destination, clock)?;
+    let mut out = io::BufWriter::new(io::stdout().lock());
+    writeln!(out, "READY {source} {destination}")?;
+    out.flush()?;
+
+    for line in io::stdin().lock().lines() {
+        match line?.parse()? {
+            Command::Send(run) => run.send(&midi, clock, &mut out)?,
+            Command::Drain => {
+                let samples = midi.drain()?;
+                writeln!(out, "RECEIVED {}", samples.len())?;
+                for (time, [status, a, b]) in samples {
+                    writeln!(out, "{time} {status} {a} {b}")?;
+                }
+                writeln!(out, "END")?;
+            }
+            Command::Wait(count, timeout_ns) => {
+                writeln!(out, "COUNT {}", midi.wait(count, timeout_ns)?)?;
+            }
+            Command::Baseline(on) => {
+                midi.baseline(on)?;
+                writeln!(out, "OK")?;
+            }
+            Command::Clear => {
+                midi.clear()?;
+                writeln!(out, "OK")?;
+            }
+            Command::Clock => writeln!(out, "CLOCK {}", clock.now_ns())?,
+            Command::Quit => break,
+        }
+        out.flush()?;
+    }
+    Ok(())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn main() -> std::process::ExitCode {
+    eprintln!("The native MIDI benchmark requires macOS and CoreMIDI.");
+    std::process::ExitCode::FAILURE
+}
+
+#[cfg(any(target_os = "macos", test))]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Mode {
+    Control,
+    Note,
+    Clock,
+}
+
+#[cfg(any(target_os = "macos", test))]
+impl Mode {
+    fn max_count(self) -> u64 {
+        match self {
+            Self::Note => 128 * 127,
+            Self::Control | Self::Clock => 128 * 128,
+        }
+    }
+
+    fn message(self, sequence: u64) -> ([u8; 3], u16) {
+        let low = (sequence % 128) as u8;
+        let high = (sequence / 128) as u8;
+        match self {
+            Self::Control => ([0xb0, low, high], 3),
+            Self::Note => ([0x90, low, high + 1], 3),
+            Self::Clock => ([0xf8, 0, 0], 1),
+        }
+    }
+}
+
+#[cfg(any(target_os = "macos", test))]
+#[derive(Debug, Eq, PartialEq)]
+struct Run {
+    count: u64,
+    interval_ns: u64,
+    start_ns: u64,
+    mode: Mode,
+}
+
+#[cfg(target_os = "macos")]
+impl Run {
+    fn send(
+        self,
+        midi: &core_midi::Instrument,
+        clock: clock::Clock,
+        out: &mut impl Write,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let mut times = Vec::with_capacity(self.count as usize);
+        let mut packet = core_midi::PacketList::single();
+        let start = if self.start_ns == 0 {
+            clock.now_ns()
+        } else {
+            self.start_ns
+        };
+        let span = (self.count - 1)
+            .checked_mul(self.interval_ns)
+            .and_then(|span| start.checked_add(span))
+            .ok_or("send schedule exceeds the nanosecond clock range")?;
+        clock.check_deadline(span)?;
+        for sequence in 0..self.count {
+            let scheduled = start + sequence * self.interval_ns;
+            let (bytes, len) = self.mode.message(sequence);
+            packet.set_message(bytes, len);
+            if self.interval_ns != 0 || (sequence == 0 && self.start_ns != 0) {
+                clock.wait_until(scheduled)?;
+            }
+            let sent = clock.now_ns();
+            midi.send(&packet)?;
+            times.push((scheduled, sent));
+        }
+        writeln!(out, "SENT {}", times.len())?;
+        for (sequence, (scheduled, sent)) in times.into_iter().enumerate() {
+            writeln!(out, "{sequence} {scheduled} {sent}")?;
+        }
+        writeln!(out, "END")?;
+        Ok(())
+    }
+}
+
+#[cfg(any(target_os = "macos", test))]
+#[derive(Debug, Eq, PartialEq)]
+enum Command {
+    Send(Run),
+    Drain,
+    Wait(usize, u64),
+    Baseline(bool),
+    Clear,
+    Clock,
+    Quit,
+}
+
+#[cfg(any(target_os = "macos", test))]
+impl std::str::FromStr for Command {
+    type Err = String;
+
+    fn from_str(line: &str) -> Result<Self, Self::Err> {
+        let parts: Vec<_> = line.split_ascii_whitespace().collect();
+        match parts.as_slice() {
+            ["send", count, interval, start, mode @ ..] => {
+                let mode = match mode {
+                    [] | ["cc"] => Mode::Control,
+                    ["note"] => Mode::Note,
+                    ["clock"] => Mode::Clock,
+                    _ => return Err("send mode must be cc, note or clock".into()),
+                };
+                let count = parse_number(count, "count")?;
+                if !(1..=mode.max_count()).contains(&count) {
+                    return Err(format!(
+                        "send count must be between 1 and {}",
+                        mode.max_count()
+                    ));
+                }
+                Ok(Self::Send(Run {
+                    count,
+                    interval_ns: parse_number(interval, "interval_ns")?,
+                    start_ns: parse_number(start, "start_ns")?,
+                    mode,
+                }))
+            }
+            ["drain"] => Ok(Self::Drain),
+            ["clear"] => Ok(Self::Clear),
+            ["wait", count, timeout] => Ok(Self::Wait(
+                parse_number(count, "count")?,
+                parse_number(timeout, "timeout_ns")?,
+            )),
+            ["baseline", "0"] => Ok(Self::Baseline(false)),
+            ["baseline", "1"] => Ok(Self::Baseline(true)),
+            ["clock"] => Ok(Self::Clock),
+            ["quit"] => Ok(Self::Quit),
+            _ => Err(format!("unknown MIDI benchmark command: {line}")),
+        }
+    }
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn parse_number<T: std::str::FromStr>(field: &str, name: &str) -> Result<T, String> {
+    field
+        .parse()
+        .map_err(|_| format!("invalid {name}: {field}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sequence_numbers_fit_in_midi_data_bytes() {
+        assert_eq!(Mode::Control.message(0), ([0xb0, 0, 0], 3));
+        assert_eq!(Mode::Control.message(16383), ([0xb0, 127, 127], 3));
+        assert_eq!(Mode::Note.message(128), ([0x90, 0, 2], 3));
+        assert_eq!(Mode::Note.message(16255), ([0x90, 127, 127], 3));
+        assert_eq!(Mode::Clock.message(100), ([0xf8, 0, 0], 1));
+    }
+
+    #[test]
+    fn parses_paced_and_saturation_commands() {
+        let saturated = Command::Send(Run {
+            count: 100,
+            interval_ns: 0,
+            start_ns: 0,
+            mode: Mode::Control,
+        });
+        assert_eq!("send 100 0 0".parse(), Ok(saturated));
+        let paced = Command::Send(Run {
+            count: 100,
+            interval_ns: 200,
+            start_ns: 300,
+            mode: Mode::Note,
+        });
+        assert_eq!("send 100 200 300 note".parse(), Ok(paced));
+        assert!("send 16257 200 300 note".parse::<Command>().is_err());
+        assert!("send 0 0 0".parse::<Command>().is_err());
+        assert!("send 1 -1 0".parse::<Command>().is_err());
+        assert_eq!("wait 3 100".parse(), Ok(Command::Wait(3, 100)));
+    }
+}
