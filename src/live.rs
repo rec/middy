@@ -5,6 +5,7 @@ use middy::{events as model, events::Payload};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyTuple};
+use std::borrow::Cow;
 #[doc = events_doc!(StreamDiagnostic)]
 #[pyclass(frozen, module = "middy.events")]
 pub struct StreamDiagnostic {
@@ -197,29 +198,45 @@ pub fn prepare_resolved(
     message: &Bound<'_, PyAny>,
     channel: Option<u8>,
 ) -> PyResult<Py<PyAny>> {
-    // Scalar MIDI 1 sends ignore source metadata. Resolve and encode in Rust
-    // without constructing a second Python message or copying frozen bytes.
     if encoding == Encoding::Midi1Bytes {
-        if let Ok(bytes) = message.cast_exact::<PyBytes>() {
-            if (1..=i32::MAX as usize).contains(&bytes.as_bytes().len()) {
-                return Ok(message.clone().unbind());
-            }
-        } else if message.is_instance_of::<crate::messages::Message>() {
-            if let Ok(Payload::Message(value)) = crate::event_values::payload(message) {
-                if value.version() == 1 && value.group().is_none() {
-                    use middy::messages::PrimitiveMessage;
-                    let channel = channel.or(value.channel()).unwrap_or(1);
-                    let bytes = value
-                        .with_channel(channel.into())
-                        .and_then(|v| v.encode())
-                        .map_err(|e| PyValueError::new_err(e.to_string()))?;
-                    return Ok(PyBytes::new(py, &bytes).into_any().unbind());
-                }
-            }
+        match prepare_bytes(message, channel)? {
+            Some(Cow::Borrowed(_)) => return Ok(message.clone().unbind()),
+            Some(Cow::Owned(bytes)) => return Ok(PyBytes::new(py, &bytes).into_any().unbind()),
+            None => {}
         }
     }
     let resolved = resolve_output_channel(py, message, channel)?;
     prepare_output(py, encoding, resolved.bind(py))
+}
+
+pub(crate) fn prepare_bytes<'py>(
+    message: &'py Bound<'_, PyAny>,
+    channel: Option<u8>,
+) -> PyResult<Option<Cow<'py, [u8]>>> {
+    if let Ok(bytes) = message.cast_exact::<PyBytes>() {
+        let bytes = bytes.as_bytes();
+        return Ok((1..=i32::MAX as usize)
+            .contains(&bytes.len())
+            .then_some(Cow::Borrowed(bytes)));
+    }
+    if !message.is_instance_of::<crate::messages::Message>() {
+        return Ok(None);
+    }
+    // Immediate MIDI 1 sends can resolve primitive values without source metadata.
+    let Ok(Payload::Message(value)) = crate::messages::extract_message(message).map(Payload::from)
+    else {
+        return Ok(None);
+    };
+    if value.version() != 1 || value.group().is_some() {
+        return Ok(None);
+    }
+    use middy::messages::PrimitiveMessage;
+    let channel = channel.or(value.channel()).unwrap_or(1);
+    let bytes = value
+        .with_channel(channel.into())
+        .and_then(|v| v.encode())
+        .map_err(|e| PyValueError::new_err(e.to_string()))?;
+    Ok(Some(Cow::Owned(bytes)))
 }
 
 #[pyfunction]
@@ -365,4 +382,82 @@ pub fn live_size(item: &Bound<'_, PyAny>) -> PyResult<usize> {
     Err(pyo3::exceptions::PyTypeError::new_err(
         "expected Message or StreamDiagnostic",
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use middy::messages::{AnyMessage, ControlChange, NoteOn, ProgramChange};
+    use pyo3::types::PyByteArray;
+
+    #[test]
+    fn prepare_bytes_borrows_exact_bytes() {
+        Python::initialize();
+        Python::attach(|py| {
+            let bytes = PyBytes::new(py, &[0x96, 60, 90]);
+            let Some(Cow::Borrowed(prepared)) = prepare_bytes(bytes.as_any(), Some(2)).unwrap()
+            else {
+                panic!("expected borrowed bytes");
+            };
+            assert!(std::ptr::eq(prepared, bytes.as_bytes()));
+            let resolved =
+                prepare_resolved(py, Encoding::Midi1Bytes, bytes.as_any(), Some(2)).unwrap();
+            assert!(resolved.bind(py).is(&bytes));
+
+            let empty = PyBytes::new(py, &[]);
+            assert!(prepare_bytes(empty.as_any(), None).unwrap().is_none());
+            assert!(prepare_resolved(py, Encoding::Midi1Bytes, empty.as_any(), None).is_err());
+            let buffer = PyByteArray::new(py, bytes.as_bytes());
+            assert!(prepare_bytes(buffer.as_any(), None).unwrap().is_none());
+        });
+    }
+
+    #[test]
+    fn prepare_bytes_resolves_and_validates_the_channel() {
+        Python::initialize();
+        Python::attach(|py| {
+            let note = NoteOn::new(60).unwrap();
+            let unassigned =
+                crate::messages::to_python(py, AnyMessage::NoteOn(note.clone())).unwrap();
+            let assigned =
+                crate::messages::to_python(py, AnyMessage::NoteOn(note.with_channel(7).unwrap()))
+                    .unwrap();
+            for (note, channel, status) in [
+                (unassigned.bind(py), None, 0x90),
+                (assigned.bind(py), Some(2), 0x91),
+                (assigned.bind(py), None, 0x96),
+            ] {
+                assert!(matches!(
+                    prepare_bytes(note, channel).unwrap(),
+                    Some(Cow::Owned(bytes)) if bytes == [status, 60, 90]
+                ));
+            }
+            for channel in [0, 17] {
+                let error = prepare_bytes(assigned.bind(py), Some(channel)).unwrap_err();
+                assert!(error.is_instance_of::<PyValueError>(py));
+                assert!(error.to_string().contains("channel"));
+            }
+        });
+    }
+
+    #[test]
+    fn prepare_bytes_defers_grouped_messages_and_compound_commands() {
+        Python::initialize();
+        Python::attach(|py| {
+            for message in [
+                AnyMessage::NoteOn(NoteOn::new(60).unwrap().with_group(1).unwrap()),
+                AnyMessage::NoteOn(NoteOn::new_midi2(60).unwrap()),
+                AnyMessage::ControlChange(
+                    ControlChange::new(1, 100)
+                        .unwrap()
+                        .with_resolution(14)
+                        .unwrap(),
+                ),
+                AnyMessage::ProgramChange(ProgramChange::new(1).unwrap().with_bank(0, 1).unwrap()),
+            ] {
+                let message = crate::messages::to_python(py, message).unwrap();
+                assert!(prepare_bytes(message.bind(py), Some(2)).unwrap().is_none());
+            }
+        });
+    }
 }

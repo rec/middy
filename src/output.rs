@@ -370,6 +370,47 @@ impl OutputConnection {
         })
     }
 
+    /// Return None before dispatch when the general playback path is required.
+    #[pyo3(signature = (message, channel, byte_limit, state))]
+    fn try_send_immediate(
+        &self,
+        py: Python<'_>,
+        message: &Bound<'_, PyAny>,
+        channel: Option<u8>,
+        byte_limit: &Bound<'_, pyo3::types::PyInt>,
+        mut state: PyRefMut<'_, OutputState>,
+    ) -> PyResult<Option<crate::playback::PlaybackReport>> {
+        check_blocking_thread()?;
+        if self.encoding.native() != transport::Encoding::Midi1Bytes
+            || self.client.get().subprocess.is_some()
+            // Avoid encoding a long SysEx twice when falling back.
+            || message.is_instance_of::<crate::messages::SysEx>()
+        {
+            return Ok(None);
+        }
+        let Some(bytes) = crate::live::prepare_bytes(message, channel)? else {
+            return Ok(None);
+        };
+        if bytes.len() > 3 {
+            return Ok(None);
+        }
+        if byte_limit.lt(bytes.len())? {
+            return Err(PyValueError::new_err(
+                "untimed playback exceeds the sequence byte limit",
+            ));
+        }
+        // As in scheduled playback, sample lateness before tracker and driver work.
+        let deadline = std::time::Instant::now();
+        let lateness = deadline.elapsed().as_nanos() as u64;
+        state
+            .value
+            .check_packets(std::iter::once(bytes.as_ref()))
+            .map_err(crate::files::os_error)?;
+        self.send_short(py, &bytes)?;
+        state.feed(&bytes)?;
+        crate::playback::output_immediate_report(py, lateness, None).map(Some)
+    }
+
     fn send(&self, py: Python<'_>, packet: &Bound<'_, PyAny>) -> PyResult<()> {
         check_blocking_thread()?;
         let short = self.encoding.native() == transport::Encoding::Midi1Bytes

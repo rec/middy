@@ -315,7 +315,7 @@ fn output_sequence(
 
 #[pyfunction]
 #[pyo3(signature=(lateness_ns=0, *, error=None))]
-fn output_immediate_report(
+pub(crate) fn output_immediate_report(
     py: Python<'_>,
     lateness_ns: u64,
     error: Option<Bound<'_, PyBaseException>>,
