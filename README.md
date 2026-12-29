@@ -53,17 +53,29 @@ for live connections and supports UMP encoding, decoding and file operations.
 On Linux, install `libasound.so.2` even when using a wheel. ALSA sequencer
 connections also need access to `/dev/snd/seq`.
 
-## Play middle C
-
-Connect a synthesizer. This Python example plays middle C on the first output.
+## In code
 
 ```python
 import middy as md
 
-o = md.Output()
+# Play C4 for half a second
+md.Output().send(md.NoteOnOff('500 ms', 'C4'))  # 0.5 also works
 
-# all these work.
-o.send(md.NoteOnOff(0.5, 60))
-o.send(md.NoteOnOff('500 ms', 60))
-o.send(md.NoteOnOff('1/2 second', 60))
+# Transpose everything up an octave
+with md.Output() as o:
+    for msg inmd.Input():
+        o.send(msg.transpose('1 octave'))  # 12 also works
+
+@ Split to two channels, do not pass non-channel messages.
+with md.Output() as o:
+    o.send(md.ProgramChange(34, channel=2))
+    o.send(md.ProgramChange(81, channel=3))
+
+    for msg in md.Input(channel=1):
+        if (note := getattr(msg, 'note', None) is None:
+            o.send(m.replace(channel=2))
+            o.send(m.replace(channel=3))
+        else:
+            channel = 2 if m.note < md.notes.C4 else 3
+            o.send(m.replace(channel=channel))
 ```
