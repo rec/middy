@@ -976,6 +976,8 @@ def test_empty_playback_does_not_initialize_transport(
         else []
     )
     output = midi.Output(subprocess=run_in_subprocess)
+    assert output.send(None).sent_events == 0
+    assert output.send([None, None]).sent_events == 0
     report = output.send(iter(source))
     assert report.sent_events == 0
     assert not output.closed
@@ -989,7 +991,7 @@ def test_scalar_archive_records_share_preflight_with_adjacent_messages() -> None
         assert output.send(clock, stream).sent_events == 0
         gap = archive.Gap(stream="a", lost=1, reason="lost")
         with pytest.raises(events.PlaybackError, match="input loss") as failure:
-            output.send(messages.NoteOn(60), stream, gap)
+            output.send(messages.NoteOn(60), None, stream, gap)
         assert failure.value.report.sent_events == 0
         assert output.drain_packets() == []
         assert output.send(clock, stream, messages.NoteOn(60)).sent_events == 1
