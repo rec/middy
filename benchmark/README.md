@@ -1,0 +1,155 @@
+# Middy benchmarks
+
+These tests compare the Python APIs of Middy, Mido with its RtMidi backend and
+python-rtmidi. Direct Rust calls provide a reference for CPU work. A separate
+Rust program uses CoreMIDI directly to time live delivery. Neither reference
+is a Python competitor.
+
+## One local run
+
+These are medians from the quick preset on an Apple M1 Max running macOS
+14.5 and CPython 3.13.12, using Middy 0.5.0 (library revision `c3fe874`),
+Mido 1.3.3 and python-rtmidi 1.5.8. Several pyperf trials had too few samples
+to resolve small differences reliably. Use these numbers to choose what to
+measure on your own machine.
+
+| Operation | Middy Python | Mido | Middy Rust |
+|---|---:|---:|---:|
+| Construct a fully specified Note On | 227 ns | 1,954 ns | 14 ns |
+| Read note, velocity and channel | 911 ns | 43 ns | 2 ns |
+| Transpose one note by an octave | 4,370 ns | 3,691 ns | 8 ns |
+| Encode one message | 93 ns | 211 ns | 22 ns |
+| Decode one message | 304 ns | 1,410 ns | 41 ns |
+| Decode 1,024 messages, per message | 56 ns | 2,646 ns | 15 ns |
+| Decode one 1 MiB SysEx payload | 0.57 ms | 604 ms | 0.45 ms |
+| Read 49,157 file records | 14.7 ms | 127.6 ms | 6.7 ms |
+| Write the loaded file | 85.3 ms | 49.6 ms | 76.7 ms |
+| Read, transpose and write | 104.4 ms | 198.9 ms | 85.3 ms |
+
+Middy imported in 75 ms, Mido in 28 ms and python-rtmidi in 6 ms. Keeping a
+million Note On objects alive took peak process memory to 124 MiB for Middy
+and 201 MiB for Mido. With the smaller file workload, Mido used less memory
+(34 MiB versus 40 MiB for the combined operation).
+
+At 500 events/s, the quick live run gave these median latencies in
+microseconds. The two typed APIs reached the input callback in about the
+same time. More of the difference appeared on output.
+
+| API | Input | Output | Forwarding |
+|---|---:|---:|---:|
+| Middy typed | 56 | 96 | 157 |
+| Mido typed | 56 | 40 | 99 |
+| Middy raw | 50 | 90 | 146 |
+| python-rtmidi raw | 41 | 35 | 104 |
+
+The quick run found no missing messages after draining. At a requested
+100,000 events/s, Middy typed received 7,015 of 16,384 forwarded events
+by the first drain check. The rest arrived during the extended wait.
+Including drain time, the delivery rate was about 19,200 events/s for
+Middy typed, 95,400 for Mido and 101,300 for python-rtmidi.
+
+The largest delay appeared when a second thread ran a tight Python loop.
+To repeat that case, run `just benchmark-native --only '*/load/*/python_cpu'`.
+Across three trials of 256 events at 500 events/s, median forwarding latency
+ranged from 429 to 533 ms for Middy, 6.1 to 7.2 ms for Mido and 6.6 to 8.1 ms
+for python-rtmidi. All events eventually arrived. This test measures contention
+across the entire forwarding path. It doesn't isolate the cause.
+
+## Run locally
+
+From the repository root, with the [build requirements](../README.md#build-requirements),
+uv and just installed, run the following commands one at a time.
+
+```sh
+just test-benchmarks
+just benchmark --quick
+just benchmark-native --quick
+just benchmark-report
+```
+
+Only `benchmark-native` requires macOS and opens MIDI ports. It creates fresh
+virtual sources and destinations, connects by exact name and disposes of them
+after each trial. Other programs that automatically subscribe to every MIDI
+source can hear the test traffic. Close those programs first.
+
+Open `target/benchmark/index.html`. The report reads the latest available
+`cpu.json`, `rust.json` and `live.json` in the same directory. Each complete run
+replaces its own results. Keep a copy of the JSON
+before rerunning. Run on an idle machine with a consistent power setting and
+repeat any surprising result. Omit `--quick` for longer Python measurements
+and three randomized trials per live case. Rust uses the same release build
+and repetition count in both presets.
+
+To investigate one operation, use e.g. `just benchmark --case transpose` or
+`just benchmark-native --only 'Middy/load/*'`. The live filter matches
+`library/workload/mode/condition`. A missing condition is written as `-`.
+Filtered Python runs write `cpu-selected.json` or `live-selected.json` and
+leave the complete Python results alone. The report lists filtered trials in
+separate tables and excludes them from the charts. The Rust suite always runs in full.
+Both suites use a separate locked environment with a non-editable build of
+the local Middy package. The benchmarks are independent of release checks.
+
+## How to read the measurements
+
+### CPU, files and memory
+
+The CPU suite checks message contents before measuring. It reports medians of
+pyperf samples in nanoseconds per message, including the cost of the Python
+call. For streams it divides by the number of decoded messages. A single
+decode uses a new Middy decoder or Mido's `Message.from_bytes`. Batch
+decoding reuses a parser across calls.
+Construction with defaults exercises each API's own defaults. The fully
+specified case uses the same channel, note and velocity on the wire.
+
+Each import sample uses a fresh interpreter. It measures the import itself,
+excluding interpreter startup. File and memory trials also use fresh processes.
+Peak RSS includes the interpreter, modules and any live fixtures. The JSON
+includes the high-water mark before the operation. Don't infer the size of
+one object from whole-process memory.
+
+The format 1 MIDI file has a tempo track and three note tracks with 8,192
+pairs of note-on and note-off events each. Reading materializes all records.
+Writing starts with a loaded file. The combined workload transposes up an
+octave while reading and rewriting the file. Middy can stream this operation.
+Mido loads the tracks first. Verification checks track, absolute tick and
+event contents outside the timer. A missing result has a reason in the JSON.
+For instance, python-rtmidi exposes MIDI ports without a typed message model.
+
+### Live delivery and load
+
+The instrument timestamps sends and destination callbacks on the same host
+clock as Python. Input latency ends at entry to the Python callback. Output
+latency starts immediately before sending a prebuilt message. Forwarding
+includes both directions and a queue between the Python callback and the
+sending thread. The CoreMIDI baseline forwards directly in native code.
+Raw MIDI bytes and typed messages are reported separately.
+CoreMIDI can deliver multiple messages in one input packet. For Middy's raw
+path the consumer sends each three-byte channel message or one-byte clock
+separately. The JSON counts packets that required splitting.
+
+Compare the median with p95, p99 and the maximum. All four are in microseconds.
+Check lost, duplicate, reordered and unexpected messages alongside the timing
+of delivered messages. A low latency with substantial loss can be misleading.
+Each trial runs in a new process. CPU time covers the Python process and its
+threads, including setup and verification, and excludes child processes.
+
+- The rate sweep requests 10 through 100,000 events/s and an unpaced burst.
+  Compare the observed source rate with the requested rate. A short burst
+  cannot establish sustained throughput. After collecting the source trace,
+  the harness waits up to 250 ms for the forwarded messages and records
+  the number received. It allows another two seconds for any backlog before
+  counting missing messages. Delivery rate includes the time to drain.
+- Interval jitter is the absolute error between successive arrivals relative
+  to the requested spacing. MIDI clock uses 24 ticks per quarter note. Equal
+  clock bytes can be checked by count only.
+- Chord spread measures the time between first and last attack for a chord.
+- Timed playback measures absolute error relative to the first arrival for
+  a three-track file whose tempo doubles halfway through. A sequence mismatch
+  invalidates the score.
+- Load cases exercise competing Python computation, allocations, native CPU
+  work, multiple inputs or outputs and deliberate stalls. Middy also runs with
+  subprocess isolation and with file recording verified by rereading the archive.
+
+These figures describe software delivery through local virtual ports. Physical
+MIDI transport, synthesizer latency and audio buffering would add their own
+delays.

@@ -9,7 +9,7 @@ The API is designed to make simple things easy, and harder things straight-forwa
 [Python examples](https://github.com/rec/middy/blob/main/doc/examples.md) ·
 [Rust examples](https://github.com/rec/middy/blob/main/doc/rust-examples.md) ·
 [Migration guide](https://github.com/rec/middy/blob/main/doc/migration.md) ·
-[Test without MIDI equipment](https://github.com/rec/middy/blob/main/doc/testing.md)
+[Test without MIDI equipment](https://github.com/rec/middy/blob/main/doc/testing.md) · [Benchmarks](https://github.com/rec/middy/blob/main/benchmark/README.md)
 
 ## Install for Python
 

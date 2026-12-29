@@ -25,3 +25,22 @@ test-python workers="auto":
 test-rust:
     cargo test --locked --workspace --exclude middy-python
     uv run --locked --no-editable --all-extras python scripts/test_rust_bindings.py
+
+# Compare CPU, memory and file operations without opening MIDI ports.
+benchmark *args:
+    cargo build --manifest-path benchmark/rust/Cargo.toml --target-dir target/benchmark-rust --release --locked
+    uv run --project benchmark --locked --no-editable benchmark/cpu.py {{args}}
+    cargo run --quiet --manifest-path benchmark/rust/Cargo.toml --target-dir target/benchmark-rust --release --locked -- --smf-input target/benchmark/smf-input.mid > target/benchmark/rust.json
+
+# Measure live MIDI on macOS with disposable CoreMIDI endpoints.
+benchmark-native *args:
+    cargo build --manifest-path benchmark/native/Cargo.toml --target-dir target/benchmark-native --release --locked
+    uv run --project benchmark --locked --no-editable benchmark/live.py {{args}}
+
+benchmark-report:
+    uv run --project benchmark --locked --no-editable benchmark/report.py
+
+test-benchmarks:
+    uv run --project benchmark --locked --no-editable pytest benchmark
+    cargo test --manifest-path benchmark/rust/Cargo.toml --target-dir target/benchmark-rust --locked
+    cargo test --manifest-path benchmark/native/Cargo.toml --target-dir target/benchmark-native --locked
