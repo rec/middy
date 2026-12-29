@@ -82,3 +82,48 @@ def split_on_c4() -> None:
                 channel = 2 if m.note < md.notes.C4 else 3
                 o.send(m.replace(channel=channel))
 ```
+
+```rust,no_run
+use middy::{events::Payload, notes, AnyMessage, Input, Message, NoteOnOff, Output, ProgramChange};
+use std::time::Duration;
+
+fn play_c4(duration: Duration) {
+    let note = NoteOnOff::new(duration, "C4").unwrap();
+    Output::new().send(note).unwrap();
+}
+
+play_c4(Duration::from_secs_f64(0.5));
+play_c4(Duration::from_millis(500));
+play_c4(Duration::from_secs(1) / 2);
+
+fn transpose_up_one_octave() {
+    let mut o = Output::new();
+    for msg in Input::new() {
+        o.send(msg.unwrap().transpose(12).unwrap()).unwrap();
+    }
+}
+
+fn split_on_c4() {
+    let mut o = Output::new();
+    let bass = ProgramChange::new(34).unwrap().with_channel(2).unwrap();
+    let lead = ProgramChange::new(81).unwrap().with_channel(3).unwrap();
+    o.send((bass, lead)).unwrap();
+
+    for msg in Input::new().with_channel(1).unwrap() {
+        let Payload::Message(msg) = msg.unwrap() else { continue };
+        let note = match &msg {
+            AnyMessage::NoteOn(m) => m.note(),
+            AnyMessage::NoteOff(m) => m.note(),
+            AnyMessage::PolyPressure(m) => m.note(),
+            _ => {
+                let bass = msg.clone().with_channel(2).unwrap();
+                let lead = msg.with_channel(3).unwrap();
+                o.send((bass, lead)).unwrap();
+                continue;
+            }
+        };
+        let channel = if note < notes::C4 { 2 } else { 3 };
+        o.send(msg.with_channel(channel).unwrap()).unwrap();
+    }
+}
+```
