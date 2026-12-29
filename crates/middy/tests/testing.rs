@@ -388,6 +388,51 @@ fn rejected_mpe_attack_does_not_release_a_held_note() {
 }
 
 #[test]
+fn send_ignores_none_in_tuples_and_iterables() {
+    let tick = || middy::TimingClock::new().unwrap();
+    let mut output = Output::new().with_sequence_limit(2).unwrap();
+    assert_eq!(output.send(None::<NoteOn>).unwrap().sent_events, 0);
+    assert!(output.clock().deadlines_ns().is_empty());
+    let report = output
+        .send((
+            tick(),
+            None::<NoteOn>,
+            Some(tick()),
+            [None, None, None, Some(tick()), None],
+        ))
+        .unwrap();
+    assert_eq!(report.sent_events, 3);
+    assert_eq!(output.drain_packets(), vec![Packet::Bytes(vec![0xf8]); 3]);
+    let mut baseline = Output::new();
+    baseline.send((tick(), Some(tick()), [tick()])).unwrap();
+    assert_eq!(
+        output.clock().deadlines_ns(),
+        baseline.clock().deadlines_ns()
+    );
+}
+
+#[test]
+fn send_keeps_timestamps_across_dropped_messages() {
+    let source_clock = clock();
+    let source = [None, Some(100), None, Some(130), None]
+        .into_iter()
+        .map(|tick| {
+            tick.map(|ticks| {
+                middy::TimingClock::new()
+                    .unwrap()
+                    .with_timestamp(middy::Timestamp {
+                        ticks,
+                        clock: source_clock.clone(),
+                    })
+                    .unwrap()
+            })
+        });
+    let mut output = Output::new();
+    assert_eq!(output.send(source).unwrap().sent_events, 2);
+    assert_eq!(output.clock().deadlines_ns(), [0, 30]);
+}
+
+#[test]
 fn twelve_playback_arguments_preserve_independent_timing_origins() {
     let source_clock = clock();
     let timed = |start| {

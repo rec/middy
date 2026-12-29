@@ -210,7 +210,8 @@ pub enum OutputValue {
     Record(crate::archive::Record),
 }
 
-type OutputSegment<'a> = (bool, Box<dyn Iterator<Item = io::Result<OutputValue>> + 'a>);
+type OutputStep = io::Result<Option<OutputValue>>;
+type OutputSegment<'a> = (bool, Box<dyn Iterator<Item = OutputStep> + 'a>);
 
 /// Material accepted by Output::send: one value, an iterable of values/records,
 /// or a tuple containing values and iterables.
@@ -254,27 +255,37 @@ fn single_output<'a>(item: impl OutputItem + 'a) -> impl Iterator<Item = OutputS
     std::iter::once((
         false,
         Box::new(std::iter::once_with(|| item.output_item()))
-            as Box<dyn Iterator<Item = io::Result<OutputValue>> + 'a>,
+            as Box<dyn Iterator<Item = OutputStep> + 'a>,
     ))
 }
 trait OutputItem {
-    fn output_item(self) -> io::Result<OutputValue>;
+    fn output_item(self) -> OutputStep;
 }
 impl<T: Into<OutputValue>> OutputItem for T {
-    fn output_item(self) -> io::Result<OutputValue> {
-        Ok(self.into())
+    fn output_item(self) -> OutputStep {
+        Ok(Some(self.into()))
+    }
+}
+impl<T: OutputItem> OutputItem for Option<T> {
+    fn output_item(self) -> OutputStep {
+        match self {
+            Some(item) => item.output_item(),
+            None => Ok(None),
+        }
     }
 }
 impl<T: OutputItem> OutputItem for io::Result<T> {
-    fn output_item(self) -> io::Result<OutputValue> {
+    fn output_item(self) -> OutputStep {
         self?.output_item()
     }
 }
 impl<T: OutputItem> OutputItem for crate::events::GapItem<T> {
-    fn output_item(self) -> io::Result<OutputValue> {
+    fn output_item(self) -> OutputStep {
         match self {
             Self::Item(i) => {
-                let value = i.output_item()?;
+                let Some(value) = i.output_item()? else {
+                    return Ok(None);
+                };
                 let message = match &value {
                     OutputValue::Message(message) => Some(message),
                     OutputValue::Record(crate::archive::Record::Event(message)) => Some(&**message),
@@ -283,16 +294,16 @@ impl<T: OutputItem> OutputItem for crate::events::GapItem<T> {
                 if message.is_some_and(|m| m.timestamp().is_some()) {
                     return Err(invalid("with_gap requires untimestamped items"));
                 }
-                Ok(value)
+                Ok(Some(value))
             }
-            Self::Rest(rest) => Ok(OutputValue::Rest(rest)),
+            Self::Rest(rest) => rest.output_item(),
         }
     }
 }
 impl OutputItem for crate::files::Record {
-    fn output_item(self) -> io::Result<OutputValue> {
+    fn output_item(self) -> OutputStep {
         match self {
-            crate::files::Record::Archive(record) => Ok(OutputValue::Record(record)),
+            crate::files::Record::Archive(record) => record.output_item(),
             _ => Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "use Reader::timed for MIDI-file playback",
@@ -301,9 +312,9 @@ impl OutputItem for crate::files::Record {
     }
 }
 impl OutputItem for crate::live::Item {
-    fn output_item(self) -> io::Result<OutputValue> {
+    fn output_item(self) -> OutputStep {
         match self {
-            crate::live::Item::Message(message) => Ok(OutputValue::Message(*message)),
+            crate::live::Item::Message(message) => (*message).output_item(),
             crate::live::Item::Diagnostic(diagnostic) => Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 format!(
@@ -329,7 +340,7 @@ where
         std::iter::once((
             true,
             Box::new(std::iter::once(self).flatten().map(OutputItem::output_item))
-                as Box<dyn Iterator<Item = io::Result<OutputValue>> + 'a>,
+                as Box<dyn Iterator<Item = OutputStep> + 'a>,
         ))
     }
 }
@@ -624,7 +635,8 @@ impl Output {
                         let next = match segment.next() {
                             Some(Err(error)) => return Some(Err(error)),
                             _ if cancel.cancelled() => return None,
-                            Some(Ok(value)) => value,
+                            Some(Ok(None)) => continue,
+                            Some(Ok(Some(value))) => value,
                             None if !timestamps
                                 && segments.peek().is_some_and(|(timed, _)| !timed) =>
                             {
@@ -2076,6 +2088,8 @@ mod tests {
     fn empty_replay_and_invalid_first_record_do_not_open_ports() {
         let mut output = Output::new();
         assert_eq!(output.send([] as [OutputValue; 0]).unwrap().sent_events, 0);
+        assert_eq!(output.send(None::<OutputValue>).unwrap().sent_events, 0);
+        assert_eq!(output.send([None::<Rest>, None]).unwrap().sent_events, 0);
         let stream = crate::archive::Record::Stream {
             id: "keys".into(),
             label: String::new(),

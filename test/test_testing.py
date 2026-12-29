@@ -412,6 +412,34 @@ def test_rejected_mpe_attack_does_not_release_a_held_note() -> None:
         output.silence([2])
 
 
+def test_send_ignores_none_in_arguments_and_iterables() -> None:
+    tick = messages.TimingClock()
+    with testing.Output(sequence_limit=2) as output:
+        assert output.send(None, None, None).sent_events == 0
+        assert output.clock.deadlines_ns == []
+        report = output.send(tick, None, tick, [None, None, None, tick, None])
+        assert report.sent_events == 3
+        assert output.drain_packets() == [b"\xf8"] * 3
+        with testing.Output() as baseline:
+            baseline.send(tick, tick, [tick])
+            assert output.clock.deadlines_ns == baseline.clock.deadlines_ns
+
+
+def test_send_keeps_timestamps_across_dropped_messages() -> None:
+    source_clock = clock()
+    with testing.Output() as output:
+        report = output.send(
+            messages.TimingClock().replace(
+                timestamp=events.Timestamp(ticks=tick, clock=source_clock)
+            )
+            if tick is not None
+            else None
+            for tick in (None, 100, None, 130, None)
+        )
+        assert report.sent_events == 2
+        assert output.clock.deadlines_ns == [0, 30]
+
+
 def test_twelve_playback_arguments_preserve_independent_timing_origins() -> None:
     source_clock = clock()
 

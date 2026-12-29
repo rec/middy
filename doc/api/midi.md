@@ -213,6 +213,9 @@ Play a MIDI file with its original timing.
 
 Each argument can be a MIDI message, a NoteOnOff, a Chord, a Rest,
 raw MIDI bytes, a UMP packet, an archive record or an iterable of these.
+None is ignored both as an argument and inside an iterable. For example,
+output.send(transform(m) for m in messages) skips any messages for which
+transform returns None.
 
 Numeric durations and offsets are always in seconds. You can also use
 strings such as '500 ms' or '1 beat'.
@@ -268,6 +271,8 @@ See also
 
 <!-- rust -->
 Use Duration for elapsed time and Beats for musical time.
+Send an Option directly or use `output.send(messages.map(transform))`
+when transform returns an Option. None consumes no time or events.
 Tuples group up to twelve sources, preserving iterable boundaries and
 checking consecutive scalar values together before transmission.
 You can send a reader directly or collect its records first. For a MIDI

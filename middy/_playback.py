@@ -35,6 +35,8 @@ def timeline(
     for v in values:
         if cancel is not None and cancel.cancelled:
             return
+        if v is None:
+            continue
         if isinstance(
             v,
             (
@@ -127,6 +129,8 @@ def _source_items(
     for item in source:
         if cancel is not None and cancel.cancelled:
             return
+        if item is None:
+            continue
         timestamped = (
             isinstance(item, messages.Message) and item.timestamp is not None
             if _playable(item)

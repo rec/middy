@@ -704,7 +704,8 @@ class PlaybackOutput(ResourceModel, frozen=False):
         | bytearray
         | memoryview
         | UmpPacket
-        | Iterable[object],
+        | Iterable[object]
+        | None,
         origin: events.Timestamp | None = None,
         mappings: list[events.ClockMapping]
         | tuple[events.ClockMapping, ...]
@@ -742,6 +743,9 @@ class PlaybackOutput(ResourceModel, frozen=False):
 
         Each argument can be a MIDI message, a NoteOnOff, a Chord, a Rest,
         raw MIDI bytes, a UMP packet, an archive record or an iterable of these.
+        None is ignored both as an argument and inside an iterable. For example,
+        output.send(transform(m) for m in messages) skips any messages for which
+        transform returns None.
 
         Numeric durations and offsets are always in seconds. You can also use
         strings such as '500 ms' or '1 beat'.
