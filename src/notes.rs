@@ -186,6 +186,23 @@ pub(crate) fn note_value(value: &Bound<'_, PyAny>) -> PyResult<middy::Note> {
 }
 
 pub(crate) fn intern(py: Python<'_>, value: middy::Note) -> PyResult<Py<Note>> {
+    // Keep only the bounded set of canonical spellings alive. Arbitrary
+    // accidentals and octave conventions still use weak interning below.
+    static CANONICAL: [pyo3::sync::PyOnceLock<Py<Note>>; 128] =
+        [const { pyo3::sync::PyOnceLock::new() }; 128];
+    let number = value.number();
+    let slot = &CANONICAL[usize::from(number)];
+    let canonical = slot.get_or_try_init(py, || {
+        Py::new(
+            py,
+            Note {
+                value: middy::Note::new(number).map_err(value_error)?,
+            },
+        )
+    })?;
+    if value.name() == canonical.get().value.name() {
+        return Ok(canonical.clone_ref(py));
+    }
     let cache = py.get_type::<Note>().getattr("_cache")?;
     let key = (value.number(), value.name());
     let existing = cache.call_method1("get", (key,))?;

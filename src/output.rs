@@ -364,7 +364,7 @@ impl OutputConnection {
 
     fn send_byte_batch(&self, py: Python<'_>, packets: Vec<Vec<u8>>) -> PyResult<()> {
         check_blocking_thread()?;
-        self.send_value(py, &packets, |native, packets| {
+        self.send_value(py, &packets, false, |native, packets, _| {
             native.port.send_byte_batch(packets)
         })
     }
@@ -374,7 +374,18 @@ impl OutputConnection {
         let packet = extract_packet(packet)?;
         transport::validate_packet(self.encoding.native(), &packet)
             .map_err(|e| transport_error(e, "send"))?;
-        self.send_value(py, &packet, Sender::send)
+        let short = self.client.get().subprocess.is_none()
+            && matches!(&packet, transport::Packet::Bytes(bytes) if bytes.len() <= 3);
+        self.send_value(py, &packet, short, |native, packet, token| {
+            let Some(py) = token else {
+                return native.send(packet);
+            };
+            let SenderPort::Single(port) = &native.port else {
+                return py.detach(|| native.send(packet));
+            };
+            port.send_with_wait(packet, |reply| wait_for_send(py, reply))
+                .map_err(middy::midi::Error::Send)
+        })
     }
     fn send_mpe(
         &self,
@@ -392,7 +403,7 @@ impl OutputConnection {
             PreparedWire::Packet(extract_packet(prepared)?)
         };
         let encoding = self.encoding.native();
-        self.send_value(py, &wire, move |native, wire| {
+        self.send_value(py, &wire, false, move |native, wire, _| {
             native.send_mpe(&payload, wire, start, end, encoding)
         })
     }
@@ -458,22 +469,26 @@ impl OutputConnection {
         &self,
         py: Python<'_>,
         value: &P,
-        send: impl FnOnce(&mut Sender, &P) -> middy::midi::Result<()> + Send,
+        bounded: bool,
+        send: impl FnOnce(&mut Sender, &P, Option<Python<'_>>) -> middy::midi::Result<()> + Send,
     ) -> PyResult<()> {
         let mut failure = None;
-        let result =
-            self.resource
-                .native
-                .send(&self.resource.client, py, value, |native, value| {
-                    if let Err(error) = send(native, value) {
-                        let terminal = native.port.send_failure_is_terminal();
-                        failure = Some((error, terminal));
-                        if terminal {
-                            return Err(crate::errors::SendError::new_err("MIDI send failed"));
-                        }
+        let result = self.resource.native.send_with_wait(
+            &self.resource.client,
+            py,
+            value,
+            bounded,
+            |native, value, token| {
+                if let Err(error) = send(native, value, token) {
+                    let terminal = native.port.send_failure_is_terminal();
+                    failure = Some((error, terminal));
+                    if terminal {
+                        return Err(crate::errors::SendError::new_err("MIDI send failed"));
                     }
-                    Ok(())
-                });
+                }
+                Ok(())
+            },
+        );
         // Build Python progress exceptions after releasing the connection lock.
         match failure {
             Some((error, terminal)) => {
@@ -528,6 +543,22 @@ impl OutputConnection {
         Ok(connection)
     }
 }
+fn wait_for_send(
+    py: Python<'_>,
+    reply: std::sync::mpsc::Receiver<transport::Result<()>>,
+) -> transport::Result<()> {
+    use std::sync::mpsc::RecvTimeoutError;
+    // A GIL handoff for each short message can cost a whole Python switch
+    // interval. If the driver stalls, wait for the same reply without Python.
+    match reply.recv_timeout(std::time::Duration::from_micros(100)) {
+        Ok(result) => result,
+        Err(RecvTimeoutError::Disconnected) => Err(transport::Error::Closed),
+        Err(RecvTimeoutError::Timeout) => {
+            py.detach(move || reply.recv().map_err(|_| transport::Error::Closed)?)
+        }
+    }
+}
+
 impl Drop for OutputConnection {
     fn drop(&mut self) {
         lifecycle::defer(self.resource.clone());
@@ -539,6 +570,22 @@ pub(crate) mod tests {
     use super::*;
     use crate::state::Connection;
     use std::sync::Mutex;
+
+    #[test]
+    fn slow_send_releases_python_and_retains_the_driver_error() {
+        Python::initialize();
+        let (sender, reply) = std::sync::mpsc::channel();
+        Python::attach(|py| {
+            let worker = std::thread::spawn(move || {
+                Python::attach(|_| sender.send(Err(transport::Error::Busy)).unwrap());
+            });
+            assert!(matches!(
+                wait_for_send(py, reply),
+                Err(transport::Error::Busy)
+            ));
+            py.detach(move || worker.join().unwrap());
+        });
+    }
     #[pyclass(frozen)]
     pub(crate) struct OutputDriver {
         connection: Connection<()>,

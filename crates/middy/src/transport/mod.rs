@@ -915,12 +915,22 @@ impl OutputConnection {
     /// Backend acceptance, not physical delivery. A multi-packet UMP send can
     /// fail after accepting a prefix; its error reports that word count. No retry.
     pub fn send(&self, packet: &Packet) -> Result<()> {
+        self.send_with_wait(packet, |reply| reply.recv().map_err(|_| Error::Closed)?)
+    }
+
+    /// Binding hook for releasing the interpreter during a slow driver call.
+    #[doc(hidden)]
+    pub fn send_with_wait(
+        &self,
+        packet: &Packet,
+        wait: impl FnOnce(std::sync::mpsc::Receiver<Result<()>>) -> Result<()>,
+    ) -> Result<()> {
         validate_packet(self.encoding, packet)?;
         let owned = match packet {
             Packet::Bytes(bytes) => Packet::Bytes(native::copy(bytes)?),
             Packet::Ump(words) => Packet::Ump(native::copy(words)?),
         };
-        self.worker.call(move |native| native.send(&owned))
+        wait(self.worker.submit(move |native| native.send(&owned))?)
     }
     #[doc = transport_doc!(close)]
     pub fn close(self) -> Result<Output> {

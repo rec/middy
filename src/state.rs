@@ -136,6 +136,7 @@ impl<T> Connection<T> {
         self.closed.load(Ordering::Acquire)
     }
 
+    #[cfg(test)]
     pub fn send<C: Send, P: Sync>(
         &self,
         client: &Client<C>,
@@ -146,23 +147,45 @@ impl<T> Connection<T> {
     where
         T: Send,
     {
+        self.send_with_wait(client, py, message, false, |native, value, _| {
+            operation(native, value)
+        })
+    }
+
+    /// Attached operations must release Python themselves before a long wait.
+    /// Never block on the connection mutex with the interpreter held.
+    pub fn send_with_wait<C: Send, P: Sync>(
+        &self,
+        client: &Client<C>,
+        py: Python<'_>,
+        message: &P,
+        bounded: bool,
+        operation: impl FnOnce(&mut T, &P, Option<Python<'_>>) -> PyResult<()> + Send,
+    ) -> PyResult<()>
+    where
+        T: Send,
+    {
         check_blocking_thread()?;
-        py.detach(|| {
+        let run = |mut handle: MutexGuard<'_, Option<T>>, token: Option<Python<'_>>| {
             self.check_failed()?;
             client.check_failed()?;
-            let mut handle = self.lock_native(client)?;
-            self.check_failed()?;
             let native = handle
                 .as_mut()
                 .ok_or_else(|| StateError::new_err("MIDI connection is closed"))?;
-            match native_call("send", || operation(native, message)) {
+            match native_call("send", || operation(native, message, token)) {
                 Ok(Ok(())) => Ok(()),
                 Ok(Err(error)) | Err(error) => {
                     self.fail(client);
                     Err(error)
                 }
             }
-        })
+        };
+        if bounded {
+            if let Ok(handle) = self.native.try_lock() {
+                return run(handle, Some(py));
+            }
+        }
+        py.detach(|| run(self.lock_native(client)?, None))
     }
 
     pub fn close<C>(

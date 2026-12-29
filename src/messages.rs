@@ -236,6 +236,11 @@ macro_rules! versioned_message {
         struct $name { value: messages::$name }
         impl $name {
             fn from_value(value: messages::$name) -> Self { Self { value } }
+            fn changed<'py>(slf: PyRef<'py,Self>, value: messages::$name) -> PyResult<Bound<'py,Self>> {
+                let py=slf.py();
+                let base=Message::clone(&slf.into_super());
+                Bound::new(py,PyClassInitializer::from(base).add_subclass(Self {value}))
+            }
             fn from_fields(fields: &Bound<'_, PyDict>) -> PyResult<MessageInitializer<Self>> {
                 Self::new($(&field(fields,stringify!($required))?,)*
                     $(optional_field(fields,stringify!($optional))?.as_ref(),)*
@@ -283,6 +288,15 @@ macro_rules! versioned_message {
             #[pyo3(signature=(**changes))]
             #[doc = fields_doc!(replace)]
             fn replace<'py>(slf:PyRef<'py,Self>, changes:Option<&Bound<'py,PyDict>>) -> PyResult<Bound<'py,PyAny>> {
+                if let Some(fields) = changes.filter(|d| d.len()==1) {
+                    if let Some(channel)=fields.get_item("channel")? {
+                        let value=slf.value.clone();
+                        let value=if channel.is_none(){value.without_channel()} else {
+                            value.with_channel(integer(&channel,"channel")?).map_err(value_error)?
+                        };
+                        return Ok(Self::changed(slf,value)?.into_any());
+                    }
+                }
                 if slf.value.version() == 2 && changes.map(|c| c.get_item("group")).transpose()?.flatten().is_some_and(|v| v.is_none()) {
                     return Err(PyValueError::new_err("MIDI 2 requires a group"));
                 }
@@ -318,13 +332,26 @@ pub(crate) fn transpose_note<'py>(
     Ok(value.call_method("replace", (), Some(&changes))?.unbind())
 }
 
+macro_rules! transpose_versioned {
+    ($slf:ident,$semitones:ident) => {{
+        if $semitones == 0 {
+            let py = $slf.py();
+            return Ok($slf.into_pyobject(py)?.into_any().unbind());
+        }
+        let value = $slf
+            .value
+            .clone()
+            .transpose($semitones)
+            .map_err(value_error)?;
+        Ok(Self::changed($slf, value)?.into_any().unbind())
+    }};
+}
 macro_rules! versioned_note {
     ($name:ident) => {
         versioned_message! { $name (note, velocity=None, channel=None, *, version=1, group=None, attribute_type=None, attribute_data=None) {note} {velocity => with_velocity} {attribute_type => with_attribute_type, attribute_data => with_attribute_data};
             #[doc = messages_doc!($name.transpose)]
             fn transpose(slf:PyRef<'_,Self>, #[pyo3(from_py_with=crate::units::semitones)] semitones:i64) -> PyResult<Py<PyAny>> {
-                let py=slf.py();
-                transpose_note(slf.into_pyobject(py)?.as_any(), semitones)
+                transpose_versioned!(slf,semitones)
             }
         }
     };
@@ -334,8 +361,7 @@ versioned_note!(NoteOff);
 versioned_message! { PolyPressure (note, pressure=None, channel=None, *, version=1, group=None) {note} {pressure => with_pressure} {};
     #[doc = messages_doc!(transpose)]
     fn transpose(slf:PyRef<'_,Self>, #[pyo3(from_py_with=crate::units::semitones)] semitones:i64) -> PyResult<Py<PyAny>> {
-        let py=slf.py();
-        transpose_note(slf.into_pyobject(py)?.as_any(), semitones)
+        transpose_versioned!(slf,semitones)
     }
 }
 #[doc = messages_doc!(ControlChange)]

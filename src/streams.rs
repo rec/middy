@@ -9,10 +9,17 @@ use std::path::PathBuf;
 
 pub enum Stream {
     File(File),
+    Buffered(io::BufWriter<File>),
     Input(io::BufReader<File>),
     Python(Py<PyAny>),
 }
 impl Stream {
+    pub fn buffered(self) -> Self {
+        match self {
+            Self::File(file) => Self::Buffered(io::BufWriter::new(file)),
+            stream => stream,
+        }
+    }
     pub fn exclusive_output(value: &Bound<'_, PyAny>) -> PyResult<Self> {
         Self::output(value, false)
     }
@@ -48,7 +55,9 @@ impl Read for Stream {
     fn read(&mut self, b: &mut [u8]) -> io::Result<usize> {
         match self {
             Self::Input(f) => f.read(b),
-            Self::File(_) => Err(io::Error::other("output stream is not readable")),
+            Self::File(_) | Self::Buffered(_) => {
+                Err(io::Error::other("output stream is not readable"))
+            }
             Self::Python(o) => Python::attach(|py| {
                 let value = o
                     .bind(py)
@@ -69,6 +78,7 @@ impl Write for Stream {
     fn write(&mut self, b: &[u8]) -> io::Result<usize> {
         match self {
             Self::File(f) => f.write(b),
+            Self::Buffered(f) => f.write(b),
             Self::Input(_) => Err(io::Error::other("input stream is not writable")),
             Self::Python(o) => Python::attach(|py| {
                 let result = o
@@ -91,6 +101,7 @@ impl Write for Stream {
     fn flush(&mut self) -> io::Result<()> {
         match self {
             Self::File(f) => f.flush(),
+            Self::Buffered(f) => f.flush(),
             Self::Input(_) => Err(io::Error::other("input stream is not writable")),
             Self::Python(o) => Python::attach(|py| {
                 o.bind(py)
@@ -105,6 +116,7 @@ impl Seek for Stream {
     fn seek(&mut self, p: SeekFrom) -> io::Result<u64> {
         match self {
             Self::File(f) => f.seek(p),
+            Self::Buffered(f) => f.seek(p),
             Self::Input(f) => f.seek(p),
             Self::Python(o) => Python::attach(|py| {
                 let (a, b) = match p {

@@ -5,7 +5,34 @@ python-rtmidi. Direct Rust calls provide a reference for CPU work. A separate
 Rust program uses CoreMIDI directly to time live delivery. Neither reference
 is a Python competitor.
 
-## One local run
+## Results on an Apple M1 Max
+
+The two runs used the same quick preset, with an additional three longer
+trials for the competing Python thread. Both runs delivered every expected
+message after draining. The live test uses macOS virtual endpoints.
+
+| Middy Python operation | Before | After |
+|---|---:|---:|
+| Forward at 500 events/s with a busy Python thread | 479 ms | 5.2 ms |
+| Forward at 500 events/s while idle | 157 µs | 118 µs |
+| Send one prepared typed message | 96 µs | 66 µs |
+| Forward a burst offered at 100,000 events/s | 19,210 events/s | 32,643 events/s |
+| Spread of 64 attacks in one Chord | 1,081 µs | 3.5 µs |
+| Read note, velocity and channel | 911 ns | 93 ns |
+| Transpose a Note On | 4,370 ns | 110 ns |
+| Change its channel | 2,293 ns | 235 ns |
+| Decode a 1 MiB SysEx payload | 572 µs | 232 µs |
+| Write a loaded MIDI file by path | 85.3 ms | 9.9 ms |
+| Read, transpose and write | 104.4 ms | 28.3 ms |
+
+Forwarding under contention is the median of the three trial medians.
+The instrument timestamps callbacks, so several events delivered together
+can have identical arrival times. For comparison, Mido's median idle
+forwarding latency in the second run was 101 µs, and its delivery rate
+at the highest paced setting was 100,322 events/s. Middy still accumulated
+a backlog there. Cold import remained around 75 ms.
+
+## Baseline before optimization
 
 These are medians from the quick preset on an Apple M1 Max running macOS
 14.5 and CPython 3.13.12, using Middy 0.5.0 (library revision `c3fe874`),
@@ -74,8 +101,11 @@ source can hear the test traffic. Close those programs first.
 
 Open `target/benchmark/index.html`. The report reads the latest available
 `cpu.json`, `rust.json` and `live.json` in the same directory. Each complete run
-replaces its own results. Keep a copy of the JSON
-before rerunning. Run on an idle machine with a consistent power setting and
+replaces its own results. To compare two builds, copy the first run's JSON
+to `target/benchmark-before/` before rerunning with the same preset. The
+report compares the medians of matching Middy trials. For latency and
+memory a smaller value is better. For throughput a larger value is better.
+Run on an idle machine with a consistent power setting and
 repeat any surprising result. Omit `--quick` for longer Python measurements
 and three randomized trials per live case. Rust uses the same release build
 and repetition count in both presets.
@@ -88,6 +118,14 @@ leave the complete Python results alone. The report lists filtered trials in
 separate tables and excludes them from the charts. The Rust suite always runs in full.
 Both suites use a separate locked environment with a non-editable build of
 the local Middy package. The benchmarks are independent of release checks.
+
+On macOS, after building the instrument with `just benchmark-native`, run
+`uv run --project benchmark --locked --no-editable benchmark/diagnose.py`
+to time the native binding, connection and public send calls separately.
+It uses a virtual destination and compares idle sends with a competing
+Python thread at two interpreter switching intervals. These elapsed times
+include waiting for the call to return. The live output chart instead
+measures time to the receiving callback.
 
 ## How to read the measurements
 
@@ -114,6 +152,10 @@ octave while reading and rewriting the file. Middy can stream this operation.
 Mido loads the tracks first. Verification checks track, absolute tick and
 event contents outside the timer. A missing result has a reason in the JSON.
 For instance, python-rtmidi exposes MIDI ports without a typed message model.
+The Rust reference keeps `smf_write` and `smf_read_transpose_write` on an
+unbuffered `File` for comparison with the baseline. `smf_write_path` measures
+the buffered `files::Writer::create` API. When passing your own Rust file to
+`smf::Writer::new`, wrap it in `std::io::BufWriter` for buffered writes.
 
 ### Live delivery and load
 
