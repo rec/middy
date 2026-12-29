@@ -61,6 +61,34 @@ class NoteOnOff:
     @property
     def channel(self) -> int | None:
         """MIDI channel from 1 to 16 when assigned."""
+    @overload
+    def transpose(self, semitones: int | str, *, overflow: _Keep) -> NoteOnOff:
+        """Shift the pitch, keeping the duration, start offset, velocity, channel
+        and pitch bends. Return None by default if the new pitch is out of range.
+
+        Keyword arguments
+
+            overflow
+                For pitches outside 0 through 127, 'drop' returns None
+                (default), 'fail' raises NoteRangeError, 'clip' uses the nearest
+                endpoint and 'fold' moves by octaves into range. Accepts an
+                Overflow member or a string.
+        """
+    @overload
+    def transpose(
+        self, semitones: int | str, *, overflow: Overflow | str = "drop"
+    ) -> NoteOnOff | None:
+        """Shift the pitch, keeping the duration, start offset, velocity, channel
+        and pitch bends. Return None by default if the new pitch is out of range.
+
+        Keyword arguments
+
+            overflow
+                For pitches outside 0 through 127, 'drop' returns None
+                (default), 'fail' raises NoteRangeError, 'clip' uses the nearest
+                endpoint and 'fold' moves by octaves into range. Accepts an
+                Overflow member or a string.
+        """
     def bend(self, at: int | float | str, semitones: float) -> NoteOnOff:
         """Return a note with a pitch change in semitones at an offset from its
         attack.
@@ -84,6 +112,54 @@ class Chord:
     @property
     def notes(self) -> tuple[NoteOnOff, ...]:
         """Notes sharing this chord's time origin."""
+    @overload
+    def transpose(self, semitones: int | str, *, overflow: _Keep) -> Chord:
+        """Shift each note independently, preserving order and duplicates.
+        By default, omit out-of-range notes and return None if none remain.
+        Playback ends when the last remaining note finishes. In fail mode,
+        one out-of-range note rejects the whole chord.
+
+        >>> import middy as md
+
+        >>> chord = md.Chord(md.NoteOnOff(1, 115), md.NoteOnOff(2, 120))
+        >>> high = chord.transpose('1 octave')
+        >>> assert [n.note for n in high.notes] == [127]
+        >>> folded = chord.transpose(12, overflow='fold')
+        >>> assert [n.note for n in folded.notes] == [127, 120]
+
+        Keyword arguments
+
+            overflow
+                For pitches outside 0 through 127, 'drop' returns None
+                (default), 'fail' raises NoteRangeError, 'clip' uses the nearest
+                endpoint and 'fold' moves by octaves into range. Accepts an
+                Overflow member or a string.
+        """
+    @overload
+    def transpose(
+        self, semitones: int | str, *, overflow: Overflow | str = "drop"
+    ) -> Chord | None:
+        """Shift each note independently, preserving order and duplicates.
+        By default, omit out-of-range notes and return None if none remain.
+        Playback ends when the last remaining note finishes. In fail mode,
+        one out-of-range note rejects the whole chord.
+
+        >>> import middy as md
+
+        >>> chord = md.Chord(md.NoteOnOff(1, 115), md.NoteOnOff(2, 120))
+        >>> high = chord.transpose('1 octave')
+        >>> assert [n.note for n in high.notes] == [127]
+        >>> folded = chord.transpose(12, overflow='fold')
+        >>> assert [n.note for n in folded.notes] == [127, 120]
+
+        Keyword arguments
+
+            overflow
+                For pitches outside 0 through 127, 'drop' returns None
+                (default), 'fail' raises NoteRangeError, 'clip' uses the nearest
+                endpoint and 'fold' moves by octaves into range. Accepts an
+                Overflow member or a string.
+        """
 
 class Rest:
     """Advance playback by a duration without sending a message.

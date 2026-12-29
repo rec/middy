@@ -357,6 +357,35 @@ def test_full_notes_delegate_midi_validation_and_keep_authored_duration() -> Non
         note.duration = 2  # ty: ignore[invalid-assignment]
 
 
+def test_full_note_transposition_preserves_performance() -> None:
+    note = messages.NoteOnOff("1 beat", 120, 71, 3, start="20 ms").bend("5 ms", 2)
+    assert note.transpose(0) is note
+    assert note.transpose("1 octave") is None
+    with pytest.raises(middy.NoteRangeError):
+        note.transpose(12, overflow="fail")
+    shifted = note.transpose(12, overflow=middy.Overflow.CLIP)
+    expected = messages.NoteOnOff("1 beat", 127, 71, 3, start="20 ms").bend("5 ms", 2)
+    assert repr(shifted) == repr(expected)
+    assert note.note == 120
+
+
+def test_chord_transposes_each_voice_in_order() -> None:
+    chord = messages.Chord(*(messages.NoteOnOff(1, n) for n in (110, 115, 120)))
+    assert chord.transpose(0) is chord
+    high = chord.transpose("1 octave")
+    assert high is not None
+    assert [n.note for n in high.notes] == [122, 127]
+    assert chord.transpose(18) is None
+    assert messages.Chord().transpose(0) is None
+    folded = chord.transpose(12, overflow="fold")
+    assert [n.note for n in folded.notes] == [122, 127, 120]
+    clipped = chord.transpose(12, overflow="clip")
+    assert [n.note for n in clipped.notes] == [122, 127, 127]
+    with pytest.raises(middy.NoteRangeError):
+        chord.transpose(12, overflow="fail")
+    assert [n.note for n in chord.notes] == [110, 115, 120]
+
+
 def test_note_transposition_checks_range_and_preserves_channel_and_velocity() -> None:
     for constructor in (messages.NoteOn, messages.NoteOff):
         note = constructor(60, 75)

@@ -3,6 +3,7 @@
 use crate::events::{Payload, Rational};
 use crate::messages::{AnyCommand, AnyMessage, NoteOff, NoteOn, PitchBend, ValueError};
 use crate::mpe::{Allocator, ZoneConfiguration};
+use crate::{NoteRangeError, Overflow};
 use std::cmp::Ordering;
 use std::io;
 use std::time::Duration;
@@ -154,6 +155,25 @@ impl NoteOnOff {
         self.attack.channel()
     }
 
+    #[doc = messages_doc!(NoteOnOff.transpose)]
+    pub fn transpose(self, semitones: i64) -> Option<Self> {
+        self.transpose_with(semitones, Overflow::Drop)
+            .expect("drop cannot fail")
+    }
+
+    #[doc = notes_doc!(Overflow)]
+    pub fn transpose_with(
+        mut self,
+        semitones: i64,
+        overflow: Overflow,
+    ) -> Result<Option<Self>, NoteRangeError> {
+        let Some(attack) = self.attack.transpose_with(semitones, overflow)? else {
+            return Ok(None);
+        };
+        self.attack = attack;
+        Ok(Some(self))
+    }
+
     pub(crate) fn resolve(&self, bpm: Option<Rational>) -> io::Result<ResolvedNote> {
         let bends = self
             .bends
@@ -225,6 +245,26 @@ impl Chord {
     #[doc = messages_doc!(Chord.notes)]
     pub fn notes(&self) -> &[NoteOnOff] {
         &self.notes
+    }
+
+    #[doc = messages_doc!(Chord.transpose)]
+    pub fn transpose(self, semitones: i64) -> Option<Self> {
+        self.transpose_with(semitones, Overflow::Drop)
+            .expect("drop cannot fail")
+    }
+
+    #[doc = messages_doc!(Chord.transpose)]
+    pub fn transpose_with(
+        self,
+        semitones: i64,
+        overflow: Overflow,
+    ) -> Result<Option<Self>, NoteRangeError> {
+        let notes = self
+            .notes
+            .into_iter()
+            .filter_map(|note| note.transpose_with(semitones, overflow).transpose())
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok((!notes.is_empty() || overflow != Overflow::Drop).then_some(Self { notes }))
     }
 }
 
