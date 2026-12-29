@@ -1255,6 +1255,44 @@ struct NoteOnOff {
     start: Py<PyAny>,
     bends: Vec<(Py<PyAny>, f64)>,
 }
+
+impl NoteOnOff {
+    fn with_attack(&self, py: Python<'_>, attack: Py<NoteOn>) -> Self {
+        Self {
+            duration: self.duration.clone_ref(py),
+            attack,
+            start: self.start.clone_ref(py),
+            bends: self
+                .bends
+                .iter()
+                .map(|(at, value)| (at.clone_ref(py), *value))
+                .collect(),
+        }
+    }
+
+    fn shifted(
+        slf: PyRef<'_, Self>,
+        semitones: i64,
+        overflow: middy::Overflow,
+    ) -> PyResult<Option<Py<Self>>> {
+        let py = slf.py();
+        if semitones == 0 {
+            return Ok(Some(slf.into_pyobject(py)?.unbind()));
+        }
+        let attack = slf.attack.borrow(py);
+        let Some(value) = attack
+            .value
+            .clone()
+            .transpose_with(semitones, overflow)
+            .map_err(crate::notes::range_error)?
+        else {
+            return Ok(None);
+        };
+        let shifted = NoteOn::changed(attack, value)?.unbind();
+        Ok(Some(Py::new(py, slf.with_attack(py, shifted))?))
+    }
+}
+
 #[pymethods]
 impl NoteOnOff {
     #[new]
@@ -1306,18 +1344,18 @@ impl NoteOnOff {
             return Err(PyValueError::new_err("bend must be within ±48 semitones"));
         }
         let py = at.py();
-        let mut bends: Vec<_> = self
-            .bends
-            .iter()
-            .map(|(offset, value)| (offset.clone_ref(py), *value))
-            .collect();
-        bends.push((at.clone().unbind(), semitones));
-        Ok(Self {
-            duration: self.duration.clone_ref(py),
-            attack: self.attack.clone_ref(py),
-            start: self.start.clone_ref(py),
-            bends,
-        })
+        let mut note = self.with_attack(py, self.attack.clone_ref(py));
+        note.bends.push((at.clone().unbind(), semitones));
+        Ok(note)
+    }
+    #[doc = messages_doc!(NoteOnOff.transpose)]
+    #[pyo3(signature=(semitones, *, overflow="drop"))]
+    fn transpose(
+        slf: PyRef<'_, Self>,
+        #[pyo3(from_py_with=crate::units::semitones)] semitones: i64,
+        overflow: &str,
+    ) -> PyResult<Option<Py<Self>>> {
+        Self::shifted(slf, semitones, crate::notes::overflow(overflow)?)
     }
     #[getter]
     #[doc = messages_doc!(NoteOnOff.note)]
@@ -1384,6 +1422,36 @@ impl Chord {
     #[doc = messages_doc!(Chord.notes)]
     fn notes(&self, py: Python<'_>) -> Py<PyTuple> {
         self.notes.clone_ref(py)
+    }
+
+    #[doc = messages_doc!(Chord.transpose)]
+    #[pyo3(signature=(semitones, *, overflow="drop"))]
+    fn transpose(
+        slf: PyRef<'_, Self>,
+        #[pyo3(from_py_with=crate::units::semitones)] semitones: i64,
+        overflow: &str,
+    ) -> PyResult<Option<Py<Self>>> {
+        let py = slf.py();
+        let overflow = crate::notes::overflow(overflow)?;
+        let original = slf.notes.bind(py);
+        if semitones == 0 && !original.is_empty() {
+            return Ok(Some(slf.into_pyobject(py)?.unbind()));
+        }
+        let mut notes = Vec::with_capacity(original.len());
+        for item in original {
+            if let Some(note) = NoteOnOff::shifted(item.extract()?, semitones, overflow)? {
+                notes.push(note);
+            }
+        }
+        if notes.is_empty() && overflow == middy::Overflow::Drop {
+            return Ok(None);
+        }
+        Ok(Some(Py::new(
+            py,
+            Self {
+                notes: PyTuple::new(py, notes)?.unbind(),
+            },
+        )?))
     }
 }
 

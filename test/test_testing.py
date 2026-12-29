@@ -412,6 +412,17 @@ def test_rejected_mpe_attack_does_not_release_a_held_note() -> None:
         output.silence([2])
 
 
+def test_dropped_chord_notes_do_not_delay_the_next_message() -> None:
+    chord = messages.Chord(
+        messages.NoteOnOff("1 beat", 110, 71, 3, start="20 ms"),
+        messages.NoteOnOff(2, 120),
+    )
+    with testing.Output() as output:
+        output.send(chord.transpose(12), chord.transpose(18), messages.TimingClock())
+        assert output.clock.now_ns == 520_000_000
+        assert output.drain_packets() == [b"\x92\x7a\x47", b"\x82\x7a\x00", b"\xf8"]
+
+
 def test_send_ignores_none_in_arguments_and_iterables() -> None:
     tick = messages.TimingClock()
     with testing.Output(sequence_limit=2) as output:

@@ -388,6 +388,83 @@ fn rejected_mpe_attack_does_not_release_a_held_note() {
 }
 
 #[test]
+fn transpose_preserves_full_note_performance() {
+    let note = |pitch| {
+        NoteOnOff::new(middy::Beats::from(1), pitch)
+            .unwrap()
+            .with_velocity(71)
+            .unwrap()
+            .with_channel(3)
+            .unwrap()
+            .with_start(Duration::from_millis(20))
+            .bend(Duration::from_millis(5), 2.0)
+            .unwrap()
+    };
+    assert_eq!(note(120).transpose(12), None);
+    assert_eq!(
+        note(120).transpose_with(12, middy::Overflow::Clip).unwrap(),
+        Some(note(127))
+    );
+    assert!(note(120).transpose_with(12, middy::Overflow::Fail).is_err());
+}
+
+#[test]
+fn chord_transposes_each_voice_in_order() {
+    use middy::{Chord, Overflow};
+    let chord = |pitches: &[i64]| {
+        Chord::new(
+            pitches
+                .iter()
+                .map(|&n| NoteOnOff::new(Duration::from_secs(1), n).unwrap()),
+        )
+    };
+    let original = chord(&[110, 115, 120]);
+    assert_eq!(original.clone().transpose(12), Some(chord(&[122, 127])));
+    assert_eq!(original.clone().transpose(18), None);
+    assert_eq!(chord(&[]).transpose(0), None);
+    assert_eq!(
+        original.clone().transpose_with(12, Overflow::Fold).unwrap(),
+        Some(chord(&[122, 127, 120]))
+    );
+    assert_eq!(
+        original.clone().transpose_with(12, Overflow::Clip).unwrap(),
+        Some(chord(&[122, 127, 127]))
+    );
+    assert!(original.transpose_with(12, Overflow::Fail).is_err());
+}
+
+#[test]
+fn dropped_chord_notes_do_not_delay_the_next_message() {
+    let chord = middy::Chord::new([
+        NoteOnOff::new(middy::Beats::from(1), 110)
+            .unwrap()
+            .with_velocity(71)
+            .unwrap()
+            .with_channel(3)
+            .unwrap()
+            .with_start(Duration::from_millis(20)),
+        NoteOnOff::new(Duration::from_secs(2), 120).unwrap(),
+    ]);
+    let mut output = Output::new();
+    output
+        .send((
+            chord.clone().transpose(12),
+            chord.transpose(18),
+            middy::TimingClock::new().unwrap(),
+        ))
+        .unwrap();
+    assert_eq!(output.clock().now_ns(), 520_000_000);
+    assert_eq!(
+        output.drain_packets(),
+        [
+            Packet::Bytes(vec![0x92, 122, 71]),
+            Packet::Bytes(vec![0x82, 122, 0]),
+            Packet::Bytes(vec![0xf8])
+        ]
+    );
+}
+
+#[test]
 fn send_skips_transposed_attacks_and_releases_outside_the_range() {
     let mut output = Output::new();
     let report = output

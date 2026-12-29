@@ -2048,6 +2048,19 @@ Keyword arguments
         MIDI channel from 1 to 16 when assigned.
     start
         Delay before the note sounds, in seconds or explicit beats."###) };
+    (NoteOnOff.transpose) => { api_text!(r###"Shift the pitch, keeping the duration, start offset, velocity, channel
+and pitch bends. Return None by default if the new pitch is out of range.
+
+Use transpose_with to select another overflow policy."###, r###"Shift the pitch, keeping the duration, start offset, velocity, channel
+and pitch bends. Return None by default if the new pitch is out of range.
+
+Keyword arguments
+
+    overflow
+        For pitches outside 0 through 127, 'drop' returns None
+        (default), 'fail' raises NoteRangeError, 'clip' uses the nearest
+        endpoint and 'fold' moves by octaves into range. Accepts an
+        Overflow member or a string."###) };
     (Chord) => { api_text!(r###"Play notes relative to a common start. Each note keeps its own offset
 and duration."###, r###"Play notes relative to a common start. Each note keeps its own offset
 and duration.
@@ -2060,6 +2073,44 @@ and duration.
 ...     md.NoteOnOff(0.5, 'G4'),
 ... )
 >>> assert len(chord.notes) == 3"###) };
+    (Chord.transpose) => { api_text!(r###"Shift each note independently, preserving order and duplicates.
+By default, omit out-of-range notes and return None if none remain.
+Playback ends when the last remaining note finishes. In fail mode,
+one out-of-range note rejects the whole chord.
+
+```rust
+use middy::{Beats, Chord, NoteOnOff, Overflow};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let chord = Chord::new([
+        NoteOnOff::new(Beats::from(1), 115)?,
+        NoteOnOff::new(Beats::from(2), 120)?,
+    ]);
+    assert_eq!(chord.clone().transpose(12).unwrap().notes().len(), 1);
+    let folded = chord.transpose_with(12, Overflow::Fold)?.unwrap();
+    assert_eq!(folded.notes()[1].note(), 120);
+    Ok(())
+}
+```"###, r###"Shift each note independently, preserving order and duplicates.
+By default, omit out-of-range notes and return None if none remain.
+Playback ends when the last remaining note finishes. In fail mode,
+one out-of-range note rejects the whole chord.
+
+>>> import middy as md
+
+>>> chord = md.Chord(md.NoteOnOff(1, 115), md.NoteOnOff(2, 120))
+>>> high = chord.transpose('1 octave')
+>>> assert [n.note for n in high.notes] == [127]
+>>> folded = chord.transpose(12, overflow='fold')
+>>> assert [n.note for n in folded.notes] == [127, 120]
+
+Keyword arguments
+
+    overflow
+        For pitches outside 0 through 127, 'drop' returns None
+        (default), 'fail' raises NoteRangeError, 'clip' uses the nearest
+        endpoint and 'fold' moves by octaves into range. Accepts an
+        Overflow member or a string."###) };
     (Rest) => { api_text!(r###"Advance playback by a duration without sending a message."###, r###"Advance playback by a duration without sending a message.
 
 >>> import middy as md

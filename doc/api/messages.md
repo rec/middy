@@ -36,6 +36,14 @@ beat = md.NoteOnOff("1 beat", md.notes.Cs4)
 assert note.note == beat.note
 ```
 
+### transpose
+
+Shift the pitch, keeping the duration, start offset, velocity, channel
+and pitch bends. Return None by default if the new pitch is out of range.
+
+<!-- rust -->
+Use transpose_with to select another overflow policy.
+
 ## Chord
 
 Play notes relative to a common start. Each note keeps its own offset
@@ -52,6 +60,37 @@ chord = md.Chord(
 assert len(chord.notes) == 3
 ```
 
+### transpose
+
+Shift each note independently, preserving order and duplicates.
+By default, omit out-of-range notes and return None if none remain.
+Playback ends when the last remaining note finishes. In fail mode,
+one out-of-range note rejects the whole chord.
+
+```python
+import middy as md
+
+chord = md.Chord(md.NoteOnOff(1, 115), md.NoteOnOff(2, 120))
+high = chord.transpose('1 octave')
+assert [n.note for n in high.notes] == [127]
+folded = chord.transpose(12, overflow='fold')
+assert [n.note for n in folded.notes] == [127, 120]
+```
+
+```rust
+use middy::{Beats, Chord, NoteOnOff, Overflow};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let chord = Chord::new([
+        NoteOnOff::new(Beats::from(1), 115)?,
+        NoteOnOff::new(Beats::from(2), 120)?,
+    ]);
+    assert_eq!(chord.clone().transpose(12).unwrap().notes().len(), 1);
+    let folded = chord.transpose_with(12, Overflow::Fold)?.unwrap();
+    assert_eq!(folded.notes()[1].note(), 120);
+    Ok(())
+}
+```
 
 ## Rest
 
