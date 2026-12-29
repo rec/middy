@@ -141,7 +141,7 @@ def _prepare_middy(case: Case) -> Callable[[], object]:
         assert decoder.finish() == []
         return decode_stream
 
-    operation: Callable[[], Message | midi1.Diagnostic]
+    operation: Callable[[], Message | midi1.Diagnostic | None]
     expected = NOTE_PACKET
     match workload:
         case "construct_full":

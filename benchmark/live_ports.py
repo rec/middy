@@ -122,11 +122,11 @@ def packet_messages(packet: bytes) -> Iterable[bytes]:
 def callback_message(message: object, operation: str) -> object:
     if isinstance(message, messages.Message):
         if operation == "transpose":
-            return message.transpose(12, overflow="fail").replace(timestamp=None)
+            return message.transpose(12, overflow="fail")
         if operation == "controller_processing":
             assert isinstance(message, messages.ControlChange)
-            return message.replace(value=(message.value + 1) & 127, timestamp=None)
-        return message.replace(timestamp=None)
+            return message.replace(value=(message.value + 1) & 127)
+        return message
     if isinstance(message, mido.Message):
         if operation == "transpose":
             return message.copy(note=message.note + 12)  # ty: ignore[missing-attribute]

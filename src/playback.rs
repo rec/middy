@@ -3,7 +3,7 @@ use crate::event_values::{Rational, Timestamp};
 use crate::files::{frozen, os_error};
 use crate::packets::Clock;
 use middy::events as model;
-use pyo3::exceptions::PyException;
+use pyo3::exceptions::{PyBaseException, PyException};
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyTuple};
 pyo3::create_exception!(
@@ -277,7 +277,7 @@ fn output_sequence(
                 return Ok(());
             };
             if !value.bind(py).is_none() {
-                // Only an untimed, preflighted run of simultaneous notes uses
+                // Only a preflighted run of simultaneous channel messages uses
                 // a list. A compound MIDI command (tuple) remains one event.
                 let run = value.bind(py).is_instance_of::<pyo3::types::PyList>();
                 let sent = send.call1((&value,));
@@ -310,6 +310,29 @@ fn output_sequence(
                 ))?,
         )),
     };
+    playback_result(py, result, report)
+}
+
+#[pyfunction]
+#[pyo3(signature=(lateness_ns=0, *, error=None))]
+fn output_immediate_report(
+    py: Python<'_>,
+    lateness_ns: u64,
+    error: Option<Bound<'_, PyBaseException>>,
+) -> PyResult<PlaybackReport> {
+    let mut report = model::PlaybackReport::default();
+    let result = match error {
+        Some(error) => Err(PyErr::from_value(error.into_any())),
+        None => report.sent(lateness_ns, false, &mut None).map_err(os_error),
+    };
+    playback_result(py, result, report)
+}
+
+fn playback_result(
+    py: Python<'_>,
+    result: PyResult<()>,
+    report: model::PlaybackReport,
+) -> PyResult<PlaybackReport> {
     match result {
         Ok(()) => Ok(PlaybackReport { value: report }),
         Err(error) => {
@@ -330,6 +353,7 @@ fn output_sequence(
 
 pub fn register_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(output_sequence, m)?)?;
+    m.add_function(wrap_pyfunction!(output_immediate_report, m)?)?;
     m.add_class::<SourceTiming>()?;
     Ok(())
 }

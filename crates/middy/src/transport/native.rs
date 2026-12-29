@@ -625,17 +625,9 @@ impl Native {
         if let Some(remote) = &self.remote {
             return remote.send(std::slice::from_ref(packet), false);
         }
-        self.check(0)?;
-        if self.output.is_null() {
-            return Err(Error::Closed);
-        }
+        self.check_output()?;
         match packet {
-            Packet::Bytes(bytes) => {
-                // SAFETY: the owned bytes live through this synchronous call.
-                let result =
-                    unsafe { ffi::md_send_bytes(self.output, bytes.as_ptr(), bytes.len()) };
-                self.check(result)
-            }
+            Packet::Bytes(bytes) => self.send_local_bytes(bytes),
             Packet::Ump(words) => {
                 let mut offset = 0;
                 while offset < words.len() {
@@ -658,6 +650,33 @@ impl Native {
                 Ok(())
             }
         }
+    }
+
+    pub fn send_short(&mut self, bytes: &[u8]) -> Result<()> {
+        if let Some(remote) = &self.remote {
+            return remote.send(&[Packet::Bytes(copy(bytes)?)], false);
+        }
+        self.check_output()?;
+        self.send_local_bytes(bytes)
+    }
+
+    fn check_output(&self) -> Result<()> {
+        self.check(0)?;
+        if self.output.is_null() {
+            return Err(Error::Closed);
+        }
+        Ok(())
+    }
+
+    fn send_local_bytes(&mut self, bytes: &[u8]) -> Result<()> {
+        #[cfg(all(test, target_os = "macos"))]
+        let started_at = super::short_send_benchmark::driver_start();
+        // SAFETY: exclusive owner with a checked handle; the borrowed bytes
+        // live through the synchronous bridge call.
+        let result = unsafe { ffi::md_send_bytes(self.output, bytes.as_ptr(), bytes.len()) };
+        #[cfg(all(test, target_os = "macos"))]
+        super::short_send_benchmark::driver_end(started_at);
+        self.check(result)
     }
 
     fn error_context(&self) -> *mut c_void {

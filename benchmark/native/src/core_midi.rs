@@ -238,7 +238,7 @@ impl Instrument {
     }
 }
 
-const CAPTURE_CAPACITY: usize = 65536;
+const CAPTURE_CAPACITY: usize = 16 * 128 * 128;
 
 struct Samples {
     items: Vec<(u64, [u8; 3])>,

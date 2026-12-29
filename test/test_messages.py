@@ -431,10 +431,13 @@ def test_transformations_preserve_metadata_and_payload_identity() -> None:
     ]:
         tagged = m.replace(timestamp=timestamp, stream="keyboard", span=span, port=port)
         assert tagged == m and hash(tagged) == hash(m)
-        assert tagged.replace().timestamp == timestamp
-        assert tagged.replace().stream == "keyboard"
-        assert tagged.replace().span == span
-        assert tagged.replace().port == port
+        copied = tagged.replace()
+        assert copied is not tagged and type(copied) is type(tagged)
+        assert copied == tagged and hash(copied) == hash(tagged)
+        assert copied.timestamp == timestamp
+        assert copied.stream == "keyboard"
+        assert copied.span == span
+        assert copied.port == port
         assert m.timestamp is None and m.stream is None and m.span is None
         assert m.port is None
         assert m.replace(port=port).port == port

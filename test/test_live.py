@@ -642,6 +642,15 @@ def test_unified_input_delivers_decoded_messages_or_unchanged_packets(
             assert isinstance(message, messages.Message)
             assert message == messages.SysEx(b"\x7d\x01\x02")
             assert message.timestamp is not None and message.timestamp.ticks == 200
+            assert message.stream == receiver.stream
+            assert message.port == events.PortInfo(
+                name="fixture",
+                backend=midi.Backend.CoreMidi,
+                backend_id=0,
+                identity=receiver.stream,
+            )
+            assert message.span is not None
+            assert (message.span.first_packet, message.span.last_packet) == (0, 1)
     assert receiver.closed
 
 

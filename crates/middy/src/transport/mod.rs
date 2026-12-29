@@ -5,6 +5,8 @@ mod ingress;
 mod native;
 pub(crate) mod scanner;
 pub(crate) mod selection;
+#[cfg(all(test, target_os = "macos"))]
+mod short_send_benchmark;
 pub mod subprocess;
 mod worker;
 
@@ -15,6 +17,8 @@ use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use native::{Native, Receiver};
+#[doc(hidden)]
+pub use worker::ShortSendReply;
 use worker::Worker;
 pub(crate) use worker::{ensure_control_thread, CallbackScope};
 
@@ -915,22 +919,28 @@ impl OutputConnection {
     /// Backend acceptance, not physical delivery. A multi-packet UMP send can
     /// fail after accepting a prefix; its error reports that word count. No retry.
     pub fn send(&self, packet: &Packet) -> Result<()> {
-        self.send_with_wait(packet, |reply| reply.recv().map_err(|_| Error::Closed)?)
-    }
-
-    /// Binding hook for releasing the interpreter during a slow driver call.
-    #[doc(hidden)]
-    pub fn send_with_wait(
-        &self,
-        packet: &Packet,
-        wait: impl FnOnce(std::sync::mpsc::Receiver<Result<()>>) -> Result<()>,
-    ) -> Result<()> {
         validate_packet(self.encoding, packet)?;
         let owned = match packet {
+            Packet::Bytes(bytes) if bytes.len() <= 3 => {
+                return self.worker.submit_short(bytes, Native::send_short)?.recv();
+            }
             Packet::Bytes(bytes) => Packet::Bytes(native::copy(bytes)?),
             Packet::Ump(words) => Packet::Ump(native::copy(words)?),
         };
-        wait(self.worker.submit(move |native| native.send(&owned))?)
+        self.worker.call(move |native| native.send(&owned))
+    }
+
+    /// Binding hook for releasing the interpreter during a slow short MIDI 1 send.
+    #[doc(hidden)]
+    pub fn send_short_with_wait(
+        &self,
+        bytes: &[u8],
+        wait: impl FnOnce(ShortSendReply) -> Result<()>,
+    ) -> Result<()> {
+        if self.encoding != Encoding::Midi1Bytes || !(1..=3).contains(&bytes.len()) {
+            return Err(Error::Invalid("invalid short MIDI 1 packet".into()));
+        }
+        wait(self.worker.submit_short(bytes, Native::send_short)?)
     }
     #[doc = transport_doc!(close)]
     pub fn close(self) -> Result<Output> {

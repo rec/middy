@@ -5,7 +5,51 @@ python-rtmidi. Direct Rust calls provide a reference for CPU work. A separate
 Rust program uses CoreMIDI directly to time live delivery. Neither reference
 is a Python competitor.
 
-## Results on an Apple M1 Max
+## Sustained forwarding
+
+On an Apple M1 Max with macOS 14.5 and CPython 3.13.12, we sent 200,000
+different controller messages through virtual CoreMIDI ports in two seconds.
+The consumer either forwarded each message immediately or sent up to 128
+messages already waiting in its queue together. It never waited to fill a batch.
+
+| Python consumer | Delivered events/s | Median latency | p99 latency | Time to drain |
+|---|---:|---:|---:|---:|
+| Middy, one at a time | 52,704 | 929 ms | 1,785 ms | 1,800 ms |
+| Middy, drain the queue | 100,240 | 132 µs | 391 µs | 0.12 ms |
+| Mido, one at a time | 98,718 | 1.67 ms | 7.30 ms | 27.19 ms |
+| Mido, drain the queue | 99,213 | 385 µs | 5.07 ms | 17.56 ms |
+
+Each column shows the median of three trials. All twelve delivered the
+complete sequence in order. The source clock can run slightly ahead of
+the requested rate. Drain time runs from the last source event to the
+last destination callback.
+
+There was substantial run-to-run variation. In a separate quick run,
+Middy's queue-draining consumer delivered 88,690 events/s and needed
+259 ms to drain. The source also missed more deadlines in that trial.
+Measure on the machine and under the load you intend to use.
+
+The shorter trials below compare the same harness on revision `314dbae`
+and after the output optimizations. Both runs forwarded typed messages
+without copying them to clear their timestamps. Each value is the median
+of three trials. The unpaced forwarding burst used 16,384 messages.
+
+| Middy typed operation | Before | After |
+|---|---:|---:|
+| Output only, unpaced | 43,519/s | 57,826/s |
+| Individual forwarding, 100,000/s requested | 30,263/s | 47,986/s |
+| Drain the queue, 100,000/s requested | 43,271/s | 100,609/s |
+| Drain the queue, unpaced | 42,244/s | 281,366/s |
+| Output latency at 500/s | 70 µs | 68 µs |
+| Forwarding latency at 500/s | 167 µs | 135 µs |
+
+For live forwarding, use `output.send(message)` for a single incoming
+message. If several are ready, `output.send(*ready)` sends them immediately
+in order. Passing the same timestamped messages as `output.send(ready)`
+requests playback with the original spacing. Mido takes one message per
+call in both tests.
+
+## Earlier results on the same machine
 
 The two runs used the same quick preset, with an additional three longer
 trials for the competing Python thread. Both runs delivered every expected
@@ -127,6 +171,13 @@ Python thread at two interpreter switching intervals. These elapsed times
 include waiting for the call to return. The live output chart instead
 measures time to the receiving callback.
 
+To profile the worker on macOS, build the same instrument first and run
+`cargo test --locked -p middy --release --lib profile_short_send_roundtrip -- --ignored --nocapture`.
+The test compares the general command queue with inline short sends using
+the same virtual destination. It times submission, worker entry, the driver
+call and receipt of the reply. Submission overlaps worker entry, so the
+reported intervals cannot all be added together.
+
 ## How to read the measurements
 
 ### CPU, files and memory
@@ -175,12 +226,24 @@ of delivered messages. A low latency with substantial loss can be misleading.
 Each trial runs in a new process. CPU time covers the Python process and its
 threads, including setup and verification, and excludes child processes.
 
+- `input_rate` measures callback delivery at 100,000 events/s. `output_rate`
+  sends 16,384 prebuilt messages as quickly as possible.
 - The rate sweep requests 10 through 100,000 events/s and an unpaced burst.
   Compare the observed source rate with the requested rate. A short burst
   cannot establish sustained throughput. After collecting the source trace,
   the harness waits up to 250 ms for the forwarded messages and records
   the number received. It allows another two seconds for any backlog before
   counting missing messages. Delivery rate includes the time to drain.
+- `batch_forward` repeats the 100,000 events/s and unpaced cases with queue
+  draining. `sustained` compares both consumers over two seconds at 100,000
+  events/s. It uses the MIDI channel and both data bytes to identify each
+  message and allows eight extra seconds for the queue to drain.
+  `delivered_by_source_end` counts messages received by the timestamp of
+  the last source send. The 250 ms check starts later, after reading the
+  source trace. To repeat the twelve trials above, run
+  `just benchmark-native --only '*/sustained/*'`. Copy `live-selected.json`
+  to `live-sustained.json` in the same results directory to keep its table
+  in the report while running other filters.
 - Interval jitter is the absolute error between successive arrivals relative
   to the requested spacing. MIDI clock uses 24 ticks per quarter note. Equal
   clock bytes can be checked by count only.

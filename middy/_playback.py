@@ -21,7 +21,7 @@ class MpeStep(NamedTuple):
 
 
 class Simultaneous(list[bytes]):
-    """Same-deadline note packets, with confirmed progress on failure."""
+    """Same-deadline channel messages, with confirmed progress on failure."""
 
     completed: int = 0
 
@@ -34,7 +34,7 @@ def timeline(
     allow_rounding: bool,
     cancel: events.Cancellation | None,
     beat_period: Fraction,
-    batch_notes: bool,
+    batch_packets: bool,
 ) -> Iterator[tuple[int, object, bool, int | None]]:
     elapsed = Fraction(0)
     pending: list[object] = []
@@ -74,7 +74,7 @@ def timeline(
             continue
         if pending:
             plan, elapsed = _prepare_sequence(output, pending, elapsed, beat_period)
-            yield from _batch(plan, batch_notes)
+            yield from _batch(plan, batch_packets)
             plan.clear()
             pending.clear()
         timing = _native.SourceTiming(output.sequence_limit)
@@ -88,7 +88,7 @@ def timeline(
             plan, elapsed = _prepare_sequence(output, items, elapsed, beat_period)
             if cancel is not None and cancel.cancelled:
                 return
-            yield from _batch(plan, batch_notes)
+            yield from _batch(plan, batch_packets)
             plan.clear()
             continue
         base = elapsed
@@ -116,12 +116,12 @@ def timeline(
             )
     if pending:
         plan, elapsed = _prepare_sequence(output, pending, elapsed, beat_period)
-        yield from _batch(plan, batch_notes)
+        yield from _batch(plan, batch_packets)
 
 
 def _batch(
     plan: list[tuple[int, object, bool]],
-    batch_notes: bool,
+    batch_packets: bool,
 ) -> Iterator[tuple[int, object, bool, int | None]]:
     end = plan[-1][0]
     index = 0
@@ -129,7 +129,7 @@ def _batch(
         deadline, value, rounded = plan[index]
         batch_end = end if index == 0 else None
         index += 1
-        if batch_notes and not rounded and _note_packet(value):
+        if batch_packets and not rounded and _channel_packet(value):
             packets = Simultaneous([value])
             # Bound driver work between Python signal checks.
             while index < len(plan) and len(packets) < 128:
@@ -137,8 +137,8 @@ def _batch(
                 if (
                     at != deadline
                     or inexact
-                    or not _note_packet(packet)
-                    or packet[0] != value[0]
+                    or not _channel_packet(packet)
+                    or packet[0] >> 4 != value[0] >> 4
                 ):
                     break
                 packets.append(packet)
@@ -148,13 +148,14 @@ def _batch(
         yield deadline, value, rounded, batch_end
 
 
-def _note_packet(packet: object) -> TypeGuard[bytes]:
+def _channel_packet(packet: object) -> TypeGuard[bytes]:
     return (
         isinstance(packet, bytes)
-        and len(packet) == 3
-        and 0x80 <= packet[0] < 0xA0
+        and len(packet) in (2, 3)
+        and 0x80 <= packet[0] < 0xF0
+        and len(packet) == (2 if 0xC0 <= packet[0] < 0xE0 else 3)
         and packet[1] < 128
-        and packet[2] < 128
+        and (len(packet) == 2 or packet[2] < 128)
     )
 
 
@@ -194,8 +195,7 @@ def _playable(item: object) -> bool:
 
 
 def prepare_packet(output: PlaybackOutput, value: object) -> object:
-    resolved = _native.resolve_output_channel(value, output.channel)
-    return _native.prepare_output(output.encoding, resolved)
+    return _native.prepare_resolved(output.encoding, value, output.channel)
 
 
 def _prepare_sequence(

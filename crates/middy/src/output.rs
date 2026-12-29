@@ -129,6 +129,13 @@ macro_rules! impl_playback_output {
                 self.sequence_byte_limit()
             }
 
+            fn send<K>(
+                &mut self,
+                source: impl OutputSource<K>,
+            ) -> Result<PlaybackReport, PlaybackError<midi::Error>> {
+                self.send(source)
+            }
+
             fn send_with<K>(
                 &mut self,
                 source: impl OutputSource<K>,
@@ -594,7 +601,7 @@ impl Output {
         &mut self,
         source: impl OutputSource<K>,
     ) -> Result<crate::playback::Report, crate::playback::Failure<crate::midi::Error>> {
-        PlaybackOutput::send(self, source)
+        self.play(source, &PlaybackOptions::default(), true)
     }
 
     /// Send with playback options scoped to this call.
@@ -603,6 +610,15 @@ impl Output {
         source: impl OutputSource<K>,
         options: &PlaybackOptions,
     ) -> Result<crate::playback::Report, crate::playback::Failure<crate::midi::Error>> {
+        self.play(source, options, false)
+    }
+
+    fn play<K>(
+        &mut self,
+        source: impl OutputSource<K>,
+        options: &PlaybackOptions,
+        batch: bool,
+    ) -> Result<PlaybackReport, PlaybackError<midi::Error>> {
         use crate::playback::{Cause, Failure, Planner, Report};
         let bpm = self.bpm();
         let mut histogram = options.metrics.then(crate::metrics::Histogram::default);
@@ -737,7 +753,20 @@ impl Output {
                     start
                         .checked_add(end)
                         .ok_or_else(|| Cause::Source(invalid("sequence deadline overflow")))?;
-                    for event in plan {
+                    // Only default live sends have no external cancellation,
+                    // clock observers or per-event histogram to service.
+                    let batch = batch
+                        && !self.run_in_subprocess
+                        && matches!(self.connection, Some(Connection::Native(_)));
+                    let mut events = plan.into_iter();
+                    while !events.as_slice().is_empty() {
+                        if batch {
+                            if let Some(packets) = Self::take_batch(&mut events) {
+                                self.emit_batch(start, packets, cancel, &mut report)?;
+                                continue;
+                            }
+                        }
+                        let event = events.next().expect("nonempty plan");
                         if !self.emit(start, event, cancel, &mut report, &mut histogram)? {
                             break;
                         }
@@ -1053,6 +1082,96 @@ impl Output {
             )),
         }
     }
+    fn take_batch(
+        events: &mut std::vec::IntoIter<(u64, Option<Prepared>, bool)>,
+    ) -> Option<Vec<Vec<u8>>> {
+        let pending = events.as_slice();
+        let status = Self::channel_status(pending.first()?)?;
+        let count = pending
+            .iter()
+            .take(128)
+            .take_while(|event| Self::channel_status(event) == Some(status))
+            .count();
+        if count < 2 {
+            return None;
+        }
+        Some(
+            events
+                .by_ref()
+                .take(count)
+                .map(|(_, packet, _)| {
+                    let Some(Prepared::Packet(Packet::Bytes(bytes))) = packet else {
+                        unreachable!()
+                    };
+                    bytes
+                })
+                .collect(),
+        )
+    }
+
+    fn channel_status(event: &(u64, Option<Prepared>, bool)) -> Option<u8> {
+        let (0, Some(Prepared::Packet(Packet::Bytes(bytes))), false) = event else {
+            return None;
+        };
+        match bytes.as_slice() {
+            [status @ 0xc0..=0xdf, 0..=127]
+            | [status @ (0x80..=0xbf | 0xe0..=0xef), 0..=127, 0..=127] => Some(status >> 4),
+            _ => None,
+        }
+    }
+
+    fn emit_batch(
+        &mut self,
+        start: u64,
+        packets: Vec<Vec<u8>>,
+        cancel: &Cancellation,
+        report: &mut PlaybackReport,
+    ) -> Result<(), crate::playback::Cause<midi::Error>> {
+        use crate::playback::Cause;
+        // If a limit could be exceeded, send individually up to the exact failure.
+        if self
+            .state
+            .check_packets(packets.iter().map(Vec::as_slice))
+            .is_err()
+        {
+            for bytes in packets {
+                self.emit(
+                    start,
+                    (0, Some(Prepared::Packet(Packet::Bytes(bytes))), false),
+                    cancel,
+                    report,
+                    &mut None,
+                )?;
+            }
+            return Ok(());
+        }
+        let lateness = self.clock.now_ns().saturating_sub(start);
+        let result = self
+            .connection
+            .as_mut()
+            .expect("connected")
+            .send_byte_batch(&packets);
+        let (completed, error) = match result {
+            Ok(()) => (packets.len(), None),
+            Err(midi::Error::Send(transport::Error::CompoundSend {
+                completed_messages,
+                cause,
+                ..
+            })) => (
+                completed_messages.unwrap_or(0),
+                Some(midi::Error::Send(*cause)),
+            ),
+            Err(e) => (0, Some(e)),
+        };
+        for bytes in packets.iter().take(completed) {
+            self.state.feed(bytes).map_err(|e| Cause::Send(e.into()))?;
+            report
+                .sent(lateness, false, &mut None)
+                .map_err(Cause::Source)?;
+        }
+        error.map_or(Ok(()), |e| Err(Cause::Send(e)))
+    }
+
     fn emit(
         &mut self,
         start: u64,
@@ -2380,6 +2499,48 @@ mod tests {
         assert_eq!(f.packets(), bytes(&[&[0x90, 60, 90]]));
         f.output.close().unwrap();
         assert!(f.output.send(messages::NoteOn::new(62).unwrap()).is_err());
+    }
+
+    #[test]
+    fn controller_batch_reports_only_the_accepted_prefix() {
+        let mut f = Fixture::new();
+        f.sink = Arc::new(Mutex::new(
+            crate::testing::PacketOutput::new(Encoding::Midi1Bytes, 1, 3).unwrap(),
+        ));
+        f.output.connection = Some(Connection::Test(f.sink.clone()));
+        let mut report = PlaybackReport::default();
+        let mut events = vec![
+            (
+                0,
+                Some(Prepared::Packet(Packet::Bytes(vec![0xb0, 64, 100]))),
+                false,
+            ),
+            (
+                0,
+                Some(Prepared::Packet(Packet::Bytes(vec![0xb1, 64, 100]))),
+                false,
+            ),
+            (
+                1,
+                Some(Prepared::Packet(Packet::Bytes(vec![0xb1, 64, 0]))),
+                false,
+            ),
+        ]
+        .into_iter();
+        let packets = Output::take_batch(&mut events).unwrap();
+        assert_eq!(events.len(), 1);
+        let failure = f
+            .output
+            .emit_batch(0, packets, &Cancellation::default(), &mut report)
+            .unwrap_err();
+        assert!(matches!(
+            failure,
+            crate::playback::Cause::Send(midi::Error::Send(_))
+        ));
+        assert_eq!(report.sent_events, 1);
+        assert_eq!(f.packets(), bytes(&[&[0xb0, 64, 100]]));
+        f.output.close().unwrap();
+        assert_eq!(f.packets(), bytes(&[&[0xb0, 64, 0]]));
     }
 
     #[test]

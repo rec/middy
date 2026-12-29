@@ -704,18 +704,15 @@ pub(crate) fn replacement<'py>(
     changes: Option<&Bound<'py, PyDict>>,
 ) -> PyResult<Bound<'py, PyAny>> {
     let mut metadata = object
-        .extract::<PyRef<'_, Message>>()
+        .cast::<Message>()
         .ok()
-        .map(|m| m.metadata().cloned());
-    let values = PyDict::new(object.py());
-    for field in fields {
-        values.set_item(*field, object.getattr(*field)?)?;
-    }
+        .map(|m| m.get().metadata().cloned());
+    let mut values = None;
     if let Some(changes) = changes {
         for (name, value) in changes {
-            let name = name.extract::<String>()?;
+            let name = name.extract::<&str>()?;
             if let Some(metadata) = &mut metadata {
-                match name.as_str() {
+                match name {
                     "port" => {
                         std::sync::Arc::make_mut(metadata.get_or_insert_default()).port = value
                             .extract::<Option<PyRef<'_, crate::ports::PortInfo>>>()?
@@ -731,7 +728,7 @@ pub(crate) fn replacement<'py>(
                     }
                     "stream" => {
                         std::sync::Arc::make_mut(metadata.get_or_insert_default()).stream =
-                            value.extract::<Option<String>>()?.map(Into::into);
+                            value.extract::<Option<&str>>()?.map(Into::into);
                         continue;
                     }
                     "span" => {
@@ -743,17 +740,41 @@ pub(crate) fn replacement<'py>(
                     _ => {}
                 }
             }
-            if !fields.contains(&name.as_str()) {
+            if !fields.contains(&name) {
                 return Err(PyTypeError::new_err(format!("unknown field: {name}")));
             }
+            let values = match &mut values {
+                Some(values) => values,
+                None => values.insert(replacement_fields(object, fields)?),
+            };
             values.set_item(name, value)?;
         }
     }
+    if let Some(metadata) = metadata.as_ref().filter(|_| values.is_none()) {
+        if let Some(value) = crate::messages::copy_with_metadata(object, metadata)? {
+            return Ok(value.into_bound(object.py()));
+        }
+    }
+    let values = match values {
+        Some(values) => values,
+        None => replacement_fields(object, fields)?,
+    };
     if let Some(metadata) = metadata {
         return crate::messages::construct(object, &values, &metadata)
             .map(|v| v.into_bound(object.py()));
     }
     object.get_type().call((), Some(&values))
+}
+
+fn replacement_fields<'py>(
+    object: &Bound<'py, PyAny>,
+    fields: &[&str],
+) -> PyResult<Bound<'py, PyDict>> {
+    let values = PyDict::new(object.py());
+    for field in fields {
+        values.set_item(*field, object.getattr(*field)?)?;
+    }
+    Ok(values)
 }
 
 pub(crate) fn decoded_object(py: Python<'_>, value: model::Decoded) -> PyResult<Py<PyAny>> {

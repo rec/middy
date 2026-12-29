@@ -45,7 +45,7 @@ def measure() -> None:
         output = open_output(stack, "Middy", sink.destination)
         assert isinstance(output, Output)
         # This diagnostic intentionally times layers outside the public stubs.
-        connection = output._connection  # ty: ignore[missing-attribute]
+        connection = output._session.connection  # ty: ignore[missing-attribute]
         assert connection is not None
         native = connection._native
         assert native is not None

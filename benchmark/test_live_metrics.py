@@ -1,9 +1,29 @@
 """Verify live benchmark accounting without opening MIDI ports."""
 
 import pytest
+from middy import events, messages
 
 from live_metrics import compare, payload, timing_row
-from live_ports import packet_messages
+from live_ports import callback_message, packet_messages
+from live_workloads import _consumer
+
+
+def test_scalar_passthrough_keeps_the_received_message() -> None:
+    note = messages.NoteOn(60).replace(
+        timestamp=events.Timestamp(ticks=12, clock=events.Clock(identity="source"))
+    )
+    assert callback_message(note, "passthrough_typed") is note
+
+
+def test_queue_drain_preserves_order_and_flushes_the_last_batch() -> None:
+    batches: list[list[object]] = []
+    with _consumer(
+        lambda _: pytest.fail("unexpected scalar send"), batches.append
+    ) as put:
+        for i in range(321):
+            put(i)
+    assert [v for group in batches for v in group] == list(range(321))
+    assert all(1 <= len(group) <= 128 for group in batches)
 
 
 def test_grouped_packet_preserves_message_boundaries() -> None:
@@ -37,6 +57,14 @@ def test_rate_includes_time_to_finish_delivering_the_backlog() -> None:
     assert row["offered_events_s"] == pytest.approx(1000)
     assert row["value"] == pytest.approx(250)
     assert row["latency_p99_us"] == pytest.approx(3000)
+    assert row["delivered_by_source_end"] == 1
+    assert row["drain_ms"] == 3
+
+
+def test_sustained_sequence_uses_all_sixteen_channels() -> None:
+    assert payload(16_383, "cc") == bytes((0xB0, 127, 127))
+    assert payload(16_384, "cc") == bytes((0xB1, 0, 0))
+    assert payload(262_143, "cc") == bytes((0xBF, 127, 127))
 
 
 def test_missing_clock_tick_does_not_produce_positional_jitter() -> None:

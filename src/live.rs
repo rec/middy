@@ -91,6 +91,15 @@ impl PacketDecoder {
         py: Python<'_>,
         packet: PyRef<'_, ReceivedPacket>,
     ) -> PyResult<Vec<Py<PyAny>>> {
+        self._feed_with_port(py, packet, None)
+    }
+    #[pyo3(signature=(packet, port))]
+    fn _feed_with_port(
+        &mut self,
+        py: Python<'_>,
+        packet: PyRef<'_, ReceivedPacket>,
+        port: Option<&crate::ports::PortInfo>,
+    ) -> PyResult<Vec<Py<PyAny>>> {
         items(
             py,
             self.value
@@ -101,6 +110,7 @@ impl PacketDecoder {
                     packet.sequence,
                 )
                 .map_err(os_error)?,
+            port,
         )
     }
     #[pyo3(signature=(*,lost,reason))]
@@ -130,15 +140,28 @@ impl PacketDecoder {
     }
     #[doc = events_doc!(PacketDecoder.finish)]
     fn finish(&mut self, py: Python<'_>) -> PyResult<Vec<Py<PyAny>>> {
-        items(py, self.value.finish())
+        items(py, self.value.finish(), None)
     }
 }
-fn items(py: Python<'_>, v: Vec<model::InputItem>) -> PyResult<Vec<Py<PyAny>>> {
-    v.into_iter().map(|v| item(py, v)).collect()
+fn items(
+    py: Python<'_>,
+    v: Vec<model::InputItem>,
+    port: Option<&crate::ports::PortInfo>,
+) -> PyResult<Vec<Py<PyAny>>> {
+    v.into_iter().map(|v| item_with_port(py, v, port)).collect()
 }
 pub(crate) fn item(py: Python<'_>, v: model::InputItem) -> PyResult<Py<PyAny>> {
+    item_with_port(py, v, None)
+}
+fn item_with_port(
+    py: Python<'_>,
+    v: model::InputItem,
+    port: Option<&crate::ports::PortInfo>,
+) -> PyResult<Py<PyAny>> {
     match v {
-        model::InputItem::Message(value) => crate::event_values::to_python(py, *value),
+        model::InputItem::Message(value) => {
+            crate::event_values::to_python_with_port(py, *value, port)
+        }
         model::InputItem::Diagnostic(value) => {
             Ok(Py::new(py, StreamDiagnostic { value })?.into_any())
         }
@@ -166,6 +189,39 @@ pub fn resolve_output_channel(
         Err(e) => Err(e),
     }
 }
+#[pyfunction]
+#[pyo3(signature=(encoding, message, channel))]
+pub fn prepare_resolved(
+    py: Python<'_>,
+    encoding: Encoding,
+    message: &Bound<'_, PyAny>,
+    channel: Option<u8>,
+) -> PyResult<Py<PyAny>> {
+    // Scalar MIDI 1 sends ignore source metadata. Resolve and encode in Rust
+    // without constructing a second Python message or copying frozen bytes.
+    if encoding == Encoding::Midi1Bytes {
+        if let Ok(bytes) = message.cast_exact::<PyBytes>() {
+            if (1..=i32::MAX as usize).contains(&bytes.as_bytes().len()) {
+                return Ok(message.clone().unbind());
+            }
+        } else if message.is_instance_of::<crate::messages::Message>() {
+            if let Ok(Payload::Message(value)) = crate::event_values::payload(message) {
+                if value.version() == 1 && value.group().is_none() {
+                    use middy::messages::PrimitiveMessage;
+                    let channel = channel.or(value.channel()).unwrap_or(1);
+                    let bytes = value
+                        .with_channel(channel.into())
+                        .and_then(|v| v.encode())
+                        .map_err(|e| PyValueError::new_err(e.to_string()))?;
+                    return Ok(PyBytes::new(py, &bytes).into_any().unbind());
+                }
+            }
+        }
+    }
+    let resolved = resolve_output_channel(py, message, channel)?;
+    prepare_output(py, encoding, resolved.bind(py))
+}
+
 #[pyfunction]
 pub fn prepare_output(
     py: Python<'_>,

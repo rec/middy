@@ -303,6 +303,9 @@ class PacketDecoder:
         sysex_limit
             Maximum size of an assembled System Exclusive message in bytes.
     """
+    def _feed_with_port(
+        self, packet: ReceivedPacket, port: PortInfo | None
+    ) -> list[InputItem]: ...
     def _skip_lost_packets(self, lost: int, reason: str) -> StreamDiagnostic: ...
     def __init__(
         self,

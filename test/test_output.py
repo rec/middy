@@ -1104,6 +1104,20 @@ def test_simultaneous_notes_retain_progress_and_cleanup(
     assert transport.packets() == [b"\x80\x3c\x00"]
 
 
+def test_controller_batch_retains_confirmed_prefix_across_channels(
+    transport: NativeConnection,
+) -> None:
+    output = midi.Output()
+    transport.partial = 2
+    with pytest.raises(events.PlaybackError) as failure:
+        output.send([messages.ControlChange(64, 100, channel=c) for c in (1, 2, 3)])
+    assert failure.value.report.sent_events == 2
+    assert isinstance(failure.value.__cause__, midi.SendError)
+    assert transport.packets() == [bytes((status, 64, 100)) for status in (0xB0, 0xB1)]
+    output.close()
+    assert transport.packets() == [bytes((status, 64, 0)) for status in (0xB0, 0xB1)]
+
+
 def test_immediate_send_respects_byte_limit_and_metrics(
     transport: NativeConnection,
 ) -> None:
@@ -1113,7 +1127,47 @@ def test_immediate_send_respects_byte_limit_and_metrics(
         assert failure.value.report.sent_events == 0
         report = output.send(b"\xf8", metrics=True)
         assert report.sent_events == 1 and report.lateness is not None
+        assert report.lateness.count == 1
         assert transport.packets() == [b"\xf8"]
+
+
+def test_immediate_send_dispatches_without_a_timeline(
+    transport: NativeConnection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def unexpected_sequence(*args: object, **kwargs: object) -> None:
+        pytest.fail("immediate send built a playback timeline")
+
+    monkeypatch.setattr(_native, "output_sequence", unexpected_sequence)
+    output = midi.Output(channel=2)
+    report = output.send(messages.NoteOn(60))
+    assert report.sent_events == 1
+    assert not report.cancelled
+    assert report.rounded_events == 0
+    assert report.lateness is None
+    assert transport.packets() == [b"\x91\x3c\x5a"]
+
+    transport.fail_release = True
+    with pytest.raises(events.PlaybackError, match="release failed") as failure:
+        output.send(messages.NoteOff(60))
+    assert isinstance(failure.value.__cause__, midi.SendError)
+    assert failure.value.report.sent_events == 0
+    assert transport.packets() == []
+
+    transport.fail_release = False
+    output.close()
+    assert transport.packets() == [b"\x81\x3c\x00"]
+
+
+def test_immediate_send_cancelled_while_opening_sends_nothing(
+    transport: NativeConnection,
+) -> None:
+    cancel = events.Cancellation()
+    transport.before_open = cancel.cancel
+    with midi.Output() as output:
+        report = output.send(messages.NoteOn(60), cancel=cancel, metrics=True)
+        assert report.cancelled and report.sent_events == 0
+        assert report.lateness is not None and report.lateness.count == 0
+        assert transport.packets() == []
 
 
 def test_root_api_sends_a_full_note(transport: NativeConnection) -> None:
