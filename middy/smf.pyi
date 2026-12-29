@@ -8,7 +8,7 @@ from typing import BinaryIO, overload
 
 from . import events, messages, translation
 from .events import Rational
-from .notes import Overflow, _Keep
+from .notes import Note, Overflow, _Keep
 
 class Header:
     """File format, number of tracks and exact 16-bit timing division.
@@ -156,21 +156,40 @@ class Event:
     def channel(self) -> int | None:
         """MIDI channel from 1 to 16 when assigned."""
     @overload
-    def transpose(self, semitones: int | str, *, overflow: _Keep) -> Event:
+    def transpose(
+        self,
+        semitones: int | str,
+        *,
+        overflow: _Keep,
+        min: int | str | Note = 0,
+        max: int | str | Note = 127,
+    ) -> Event:
         """Shift note addresses while preserving the tick and track. Return None
         for out-of-range notes by default.
 
         Keyword arguments
 
             overflow
-                For pitches outside 0 through 127, 'drop' returns None
-                (default), 'fail' raises NoteRangeError, 'clip' uses the nearest
-                endpoint and 'fold' moves by octaves into range. Accepts an
-                Overflow member or a string.
+                Outside the range, 'drop' returns None (default), 'fail' raises
+                NoteRangeError, 'clip' uses the nearest endpoint and 'fold'
+                moves by octaves into range. Folding requires at least 12
+                pitches. Accepts an Overflow member or a string.
+            min
+                Lowest allowed pitch after transposition, inclusive. Use a MIDI
+                number, note name or Note. Defaults to 0.
+            max
+                Highest allowed pitch after transposition, inclusive. Use a MIDI
+                number, note name or Note. Defaults to 127. Must be at least
+                min.
         """
     @overload
     def transpose(
-        self, semitones: int | str, *, overflow: Overflow | str = "drop"
+        self,
+        semitones: int | str,
+        *,
+        overflow: Overflow | str = "drop",
+        min: int | str | Note = 0,
+        max: int | str | Note = 127,
     ) -> Event | None:
         """Shift note addresses while preserving the tick and track. Return None
         for out-of-range notes by default.
@@ -178,10 +197,17 @@ class Event:
         Keyword arguments
 
             overflow
-                For pitches outside 0 through 127, 'drop' returns None
-                (default), 'fail' raises NoteRangeError, 'clip' uses the nearest
-                endpoint and 'fold' moves by octaves into range. Accepts an
-                Overflow member or a string.
+                Outside the range, 'drop' returns None (default), 'fail' raises
+                NoteRangeError, 'clip' uses the nearest endpoint and 'fold'
+                moves by octaves into range. Folding requires at least 12
+                pitches. Accepts an Overflow member or a string.
+            min
+                Lowest allowed pitch after transposition, inclusive. Use a MIDI
+                number, note name or Note. Defaults to 0.
+            max
+                Highest allowed pitch after transposition, inclusive. Use a MIDI
+                number, note name or Note. Defaults to 127. Must be at least
+                min.
         """
     def replace(self, **changes: object) -> Event:
         """Return a validated copy with the specified fields changed. Pass the

@@ -6,6 +6,53 @@ use middy::{
 };
 
 #[test]
+fn transpose_applies_inclusive_bounds_to_the_result() {
+    use middy::{notes, NoteRangeError, Overflow};
+    let low = Overflow::Drop.with_min("C4").unwrap();
+    let high = Overflow::Drop.with_max(notes::B4).unwrap();
+    assert_eq!(notes::B3.transpose_with(1, low).unwrap(), Some(notes::C4));
+    assert_eq!(notes::C5.transpose_with(-1, high).unwrap(), Some(notes::B4));
+    assert_eq!(notes::C4.transpose_with(-1, low).unwrap(), None);
+    assert_eq!(notes::B4.transpose_with(1, high).unwrap(), None);
+    let single = Overflow::Clip.with_range(61, 61).unwrap();
+    assert_eq!(
+        notes::C4.transpose_with(20, single).unwrap(),
+        Some(notes::Db4)
+    );
+    assert_eq!(
+        notes::Db4
+            .transpose_with(0, single)
+            .unwrap()
+            .unwrap()
+            .name(),
+        "Db4"
+    );
+    let strict = Overflow::Fail.with_range(60, 71).unwrap();
+    assert_eq!(
+        notes::B4.transpose_with(1, strict),
+        Err(NoteRangeError {
+            number: 72,
+            min: 60,
+            max: 71
+        })
+    );
+}
+
+#[test]
+fn fold_uses_whole_octaves_even_for_extreme_shifts() {
+    use middy::{notes, Overflow};
+    let register = Overflow::Fold.with_range("C4", notes::B4).unwrap();
+    for shift in [i64::MIN, -35, -1, 0, 11, 12, 50, i64::MAX] {
+        let note = notes::C4.transpose_with(shift, register).unwrap().unwrap();
+        assert_eq!(note.number(), 60 + shift.rem_euclid(12) as u8);
+    }
+    assert!(Overflow::Fold.with_range(60, 70).is_err());
+    assert!(Overflow::Drop.with_range(61, 60).is_err());
+    assert!(Overflow::Clip.with_min(-1).is_err());
+    assert!(Overflow::Fail.with_max(128).is_err());
+}
+
+#[test]
 fn transpose_handles_overflow_without_losing_pitch_class() {
     use middy::{Note, NoteRangeError, Overflow};
     for (number, shift, folded, clipped) in [
@@ -30,7 +77,9 @@ fn transpose_handles_overflow_without_losing_pitch_class() {
         assert_eq!(
             note.transpose_with(shift, Overflow::Fail),
             Err(NoteRangeError {
-                number: i128::from(number) + i128::from(shift)
+                number: i128::from(number) + i128::from(shift),
+                min: 0,
+                max: 127,
             })
         );
     }

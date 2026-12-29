@@ -5,17 +5,28 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyInt, PyString};
 
-pub(crate) fn overflow(value: &str) -> PyResult<middy::Overflow> {
+pub(crate) fn bound(value: &Bound<'_, PyAny>) -> PyResult<u8> {
+    Ok(note_value(value)?.number())
+}
+
+pub(crate) fn transpose_options(
+    value: &str,
+    min: u8,
+    max: u8,
+) -> PyResult<middy::TransposeOptions> {
     use middy::Overflow;
-    match value {
-        "drop" => Ok(Overflow::Drop),
-        "fail" => Ok(Overflow::Fail),
-        "fold" => Ok(Overflow::Fold),
-        "clip" => Ok(Overflow::Clip),
-        _ => Err(PyValueError::new_err(
-            "overflow must be 'drop', 'fail', 'fold' or 'clip'",
-        )),
-    }
+    let overflow = match value {
+        "drop" => Overflow::Drop,
+        "fail" => Overflow::Fail,
+        "fold" => Overflow::Fold,
+        "clip" => Overflow::Clip,
+        _ => {
+            return Err(PyValueError::new_err(
+                "overflow must be 'drop', 'fail', 'fold' or 'clip'",
+            ))
+        }
+    };
+    overflow.with_range(min, max).map_err(value_error)
 }
 
 pub(crate) fn range_error(error: middy::NoteRangeError) -> PyErr {
@@ -348,15 +359,20 @@ impl Note {
             .into_any())
     }
     #[doc = notes_doc!(Note.transpose)]
-    #[pyo3(signature=(semitones, *, overflow="drop"))]
+    #[pyo3(signature=(semitones, *, overflow="drop", min=0, max=127))]
     fn transpose(
         &self,
         py: Python<'_>,
         #[pyo3(from_py_with=crate::messages::strict_integer)] semitones: i64,
         overflow: &str,
+        #[pyo3(from_py_with=crate::notes::bound)] min: u8,
+        #[pyo3(from_py_with=crate::notes::bound)] max: u8,
     ) -> PyResult<Option<Py<Self>>> {
         self.value
-            .transpose_with(semitones, crate::notes::overflow(overflow)?)
+            .transpose_with(
+                semitones,
+                crate::notes::transpose_options(overflow, min, max)?,
+            )
             .map_err(range_error)?
             .map(|v| intern(py, v))
             .transpose()

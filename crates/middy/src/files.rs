@@ -354,13 +354,13 @@ impl Record {
     pub fn transpose_with(
         self,
         semitones: i64,
-        overflow: crate::Overflow,
+        options: impl Into<crate::TransposeOptions>,
     ) -> Result<Option<Self>, crate::NoteRangeError> {
         use crate::messages::Message;
         Ok(match self {
-            Self::Event(event) => event.transpose_with(semitones, overflow)?.map(Self::Event),
+            Self::Event(event) => event.transpose_with(semitones, options)?.map(Self::Event),
             Self::Archive(crate::archive::Record::Event(message)) => message
-                .transpose_with(semitones, overflow)?
+                .transpose_with(semitones, options)?
                 .map(|m| Self::Archive(crate::archive::Record::Event(Box::new(m)))),
             other => Some(other),
         })

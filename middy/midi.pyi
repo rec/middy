@@ -161,8 +161,8 @@ class WorkerError(MidiError):
     """The MIDI worker exited or communication failed."""
 
 class NoteRangeError(MidiError, ValueError):
-    """A transposition in fail mode would move a note outside MIDI numbers 0
-    through 127.
+    """A transposition in fail mode would move a note outside the selected
+    range.
     """
 
 class WorkerTimeoutError(MidiError, TimeoutError):

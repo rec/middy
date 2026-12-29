@@ -67,7 +67,7 @@ pub trait Message: fmt::Debug {
     fn transpose_with(
         self,
         _semitones: i64,
-        _overflow: crate::Overflow,
+        _options: impl Into<crate::TransposeOptions>,
     ) -> Result<Option<Self>, crate::NoteRangeError>
     where
         Self: Sized,
@@ -139,8 +139,8 @@ macro_rules! transpose_methods {
             crate::messages::Message::transpose(self, semitones)
         }
         #[doc = notes_doc!(Overflow)]
-        pub fn transpose_with(mut self, semitones: i64, overflow: crate::Overflow) -> Result<Option<Self>, crate::NoteRangeError> {
-            let Some(shifted) = self.$field.transpose_with(semitones, overflow)? else {
+        pub fn transpose_with(mut self, semitones: i64, options: impl Into<crate::TransposeOptions>) -> Result<Option<Self>, crate::NoteRangeError> {
+            let Some(shifted) = self.$field.transpose_with(semitones, options)? else {
                 return Ok(None);
             };
             self.$field = shifted;
@@ -148,8 +148,8 @@ macro_rules! transpose_methods {
         }
     };
     (@trait; @field $field:ident) => {
-        fn transpose_with(self, semitones: i64, overflow: crate::Overflow) -> Result<Option<Self>, crate::NoteRangeError> {
-            Self::transpose_with(self, semitones, overflow)
+        fn transpose_with(self, semitones: i64, options: impl Into<crate::TransposeOptions>) -> Result<Option<Self>, crate::NoteRangeError> {
+            Self::transpose_with(self, semitones, options)
         }
     };
     (@$kind:ident; note $(, $rest:ident)*) => {
@@ -196,8 +196,8 @@ pub(crate) use value_metadata;
 macro_rules! enum_metadata {
     ($name:ident { $($variant:ident),* $(,)? }) => {
         impl crate::messages::Message for $name {
-            fn transpose_with(self, semitones: i64, overflow: crate::Overflow) -> Result<Option<Self>, crate::NoteRangeError> {
-                match self { $(Self::$variant(v) => Ok(crate::messages::Message::transpose_with(v, semitones, overflow)?.map(Self::$variant))),* }
+            fn transpose_with(self, semitones: i64, options: impl Into<crate::TransposeOptions>) -> Result<Option<Self>, crate::NoteRangeError> {
+                match self { $(Self::$variant(v) => Ok(crate::messages::Message::transpose_with(v, semitones, options)?.map(Self::$variant))),* }
             }
             fn metadata(&self) -> Option<&crate::messages::Metadata> {
                 match self { $(Self::$variant(v) => crate::messages::Message::metadata(v)),* }

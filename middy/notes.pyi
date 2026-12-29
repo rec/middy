@@ -30,11 +30,18 @@ __all__ = [
 def _constant_names() -> Iterator[tuple[str, Note]]: ...
 
 class Overflow(StrEnum):
-    """Choose how transpose handles pitches outside MIDI numbers 0 through 127.
+    """Choose how transpose handles pitches outside the selected range.
     Drop returns None (the default). Fail reports NoteRangeError. Clip uses
-    the nearest endpoint. Fold shifts by octaves until the note is in range.
+    the nearest endpoint. Fold shifts by octaves until the note is in range
+    and requires at least 12 consecutive pitches. The default range is 0
+    through 127, including both endpoints.
 
     Pass overflow='fold' or overflow=md.Overflow.FOLD to transpose.
+
+    >>> import middy as md
+
+    >>> note = md.Note("E6")
+    >>> assert note.transpose(0, min="C4", max="B4", overflow="fold") == md.notes.E4
     """
 
     DROP = "drop"
@@ -111,38 +118,66 @@ class Note:
     @overload
     def __sub__(self, other: Note) -> int: ...
     @overload
-    def transpose(self, semitones: int, *, overflow: _Keep) -> Note:
+    def transpose(
+        self,
+        semitones: int,
+        *,
+        overflow: _Keep,
+        min: int | str | Note = 0,
+        max: int | str | Note = 127,
+    ) -> Note:
         """Shift the pitch by a signed number of semitones. A positive value raises
         the pitch. Return None for out-of-range notes by default.
 
-        A shift of zero keeps the spelling. Other shifts use Unicode sharps and
-        keep the octave convention of the original note.
+        A shift of zero still applies the bounds and keeps the spelling of notes
+        already in range. Other shifts use Unicode sharps and keep the original
+        octave convention.
 
         Keyword arguments
 
             overflow
-                For pitches outside 0 through 127, 'drop' returns None
-                (default), 'fail' raises NoteRangeError, 'clip' uses the nearest
-                endpoint and 'fold' moves by octaves into range. Accepts an
-                Overflow member or a string.
+                Outside the range, 'drop' returns None (default), 'fail' raises
+                NoteRangeError, 'clip' uses the nearest endpoint and 'fold'
+                moves by octaves into range. Folding requires at least 12
+                pitches. Accepts an Overflow member or a string.
+            min
+                Lowest allowed pitch after transposition, inclusive. Use a MIDI
+                number, note name or Note. Defaults to 0.
+            max
+                Highest allowed pitch after transposition, inclusive. Use a MIDI
+                number, note name or Note. Defaults to 127. Must be at least
+                min.
         """
     @overload
     def transpose(
-        self, semitones: int, *, overflow: Overflow | str = "drop"
+        self,
+        semitones: int,
+        *,
+        overflow: Overflow | str = "drop",
+        min: int | str | Note = 0,
+        max: int | str | Note = 127,
     ) -> Note | None:
         """Shift the pitch by a signed number of semitones. A positive value raises
         the pitch. Return None for out-of-range notes by default.
 
-        A shift of zero keeps the spelling. Other shifts use Unicode sharps and
-        keep the octave convention of the original note.
+        A shift of zero still applies the bounds and keeps the spelling of notes
+        already in range. Other shifts use Unicode sharps and keep the original
+        octave convention.
 
         Keyword arguments
 
             overflow
-                For pitches outside 0 through 127, 'drop' returns None
-                (default), 'fail' raises NoteRangeError, 'clip' uses the nearest
-                endpoint and 'fold' moves by octaves into range. Accepts an
-                Overflow member or a string.
+                Outside the range, 'drop' returns None (default), 'fail' raises
+                NoteRangeError, 'clip' uses the nearest endpoint and 'fold'
+                moves by octaves into range. Folding requires at least 12
+                pitches. Accepts an Overflow member or a string.
+            min
+                Lowest allowed pitch after transposition, inclusive. Use a MIDI
+                number, note name or Note. Defaults to 0.
+            max
+                Highest allowed pitch after transposition, inclusive. Use a MIDI
+                number, note name or Note. Defaults to 127. Must be at least
+                min.
         """
     def as_sharp(self) -> Note:
         """Spell black keys with sharps and white keys with natural letters.

@@ -419,6 +419,16 @@ fn chord_transposes_each_voice_in_order() {
         )
     };
     let original = chord(&[110, 115, 120]);
+    let register = Overflow::Fold.with_range("C4", "B4").unwrap();
+    assert_eq!(
+        original.clone().transpose_with(0, register).unwrap(),
+        Some(chord(&[62, 67, 60]))
+    );
+    let limited = Overflow::Drop.with_max(115).unwrap();
+    assert_eq!(
+        original.clone().transpose_with(0, limited).unwrap(),
+        Some(chord(&[110, 115]))
+    );
     assert_eq!(original.clone().transpose(12), Some(chord(&[122, 127])));
     assert_eq!(original.clone().transpose(18), None);
     assert_eq!(chord(&[]).transpose(0), None);
