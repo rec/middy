@@ -115,11 +115,14 @@ impl Message {
             .map(|value| crate::ports::PortInfo { value })
     }
     #[doc = messages_doc!(Message.transpose)]
+    #[pyo3(signature=(semitones, *, overflow="drop"))]
     fn transpose(
         slf: PyRef<'_, Self>,
         #[pyo3(from_py_with = crate::units::semitones)] semitones: i64,
+        overflow: &str,
     ) -> PyResult<Py<PyAny>> {
         let _ = semitones;
+        crate::notes::overflow(overflow)?;
         let py = slf.py();
         Ok(slf.into_pyobject(py)?.into_any().unbind())
     }
@@ -320,38 +323,49 @@ macro_rules! versioned_message {
 pub(crate) fn transpose_note<'py>(
     value: &Bound<'py, PyAny>,
     semitones: i64,
+    overflow: middy::Overflow,
 ) -> PyResult<Py<PyAny>> {
     if semitones == 0 {
         return Ok(value.clone().unbind());
     }
     let py = value.py();
     let note = crate::notes::note_value(&value.getattr("note")?)?;
-    let shifted = note.transpose(semitones).map_err(value_error)?;
+    let Some(shifted) = note
+        .transpose_with(semitones, overflow)
+        .map_err(crate::notes::range_error)?
+    else {
+        return Ok(py.None());
+    };
     let changes = PyDict::new(py);
     changes.set_item("note", crate::notes::intern(py, shifted)?)?;
     Ok(value.call_method("replace", (), Some(&changes))?.unbind())
 }
 
 macro_rules! transpose_versioned {
-    ($slf:ident,$semitones:ident) => {{
+    ($slf:ident,$semitones:ident,$overflow:ident) => {{
+        let overflow = crate::notes::overflow($overflow)?;
         if $semitones == 0 {
             let py = $slf.py();
             return Ok($slf.into_pyobject(py)?.into_any().unbind());
         }
-        let value = $slf
+        let Some(value) = $slf
             .value
             .clone()
-            .transpose($semitones)
-            .map_err(value_error)?;
+            .transpose_with($semitones, overflow)
+            .map_err(crate::notes::range_error)?
+        else {
+            return Ok($slf.py().None());
+        };
         Ok(Self::changed($slf, value)?.into_any().unbind())
     }};
 }
 macro_rules! versioned_note {
     ($name:ident) => {
         versioned_message! { $name (note, velocity=None, channel=None, *, version=1, group=None, attribute_type=None, attribute_data=None) {note} {velocity => with_velocity} {attribute_type => with_attribute_type, attribute_data => with_attribute_data};
-            #[doc = messages_doc!($name.transpose)]
-            fn transpose(slf:PyRef<'_,Self>, #[pyo3(from_py_with=crate::units::semitones)] semitones:i64) -> PyResult<Py<PyAny>> {
-                transpose_versioned!(slf,semitones)
+            #[doc = messages_doc!(Message.transpose)]
+            #[pyo3(signature=(semitones, *, overflow="drop"))]
+            fn transpose(slf:PyRef<'_,Self>, #[pyo3(from_py_with=crate::units::semitones)] semitones:i64, overflow:&str) -> PyResult<Py<PyAny>> {
+                transpose_versioned!(slf,semitones,overflow)
             }
         }
     };
@@ -359,9 +373,10 @@ macro_rules! versioned_note {
 versioned_note!(NoteOn);
 versioned_note!(NoteOff);
 versioned_message! { PolyPressure (note, pressure=None, channel=None, *, version=1, group=None) {note} {pressure => with_pressure} {};
-    #[doc = messages_doc!(transpose)]
-    fn transpose(slf:PyRef<'_,Self>, #[pyo3(from_py_with=crate::units::semitones)] semitones:i64) -> PyResult<Py<PyAny>> {
-        transpose_versioned!(slf,semitones)
+    #[doc = messages_doc!(Message.transpose)]
+    #[pyo3(signature=(semitones, *, overflow="drop"))]
+    fn transpose(slf:PyRef<'_,Self>, #[pyo3(from_py_with=crate::units::semitones)] semitones:i64, overflow:&str) -> PyResult<Py<PyAny>> {
+        transpose_versioned!(slf,semitones,overflow)
     }
 }
 #[doc = messages_doc!(ControlChange)]

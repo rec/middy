@@ -6,6 +6,37 @@ use middy::{
 };
 
 #[test]
+fn transpose_handles_overflow_without_losing_pitch_class() {
+    use middy::{Note, NoteRangeError, Overflow};
+    for (number, shift, folded, clipped) in [
+        (127, 2, 117, 127),
+        (0, -2, 10, 0),
+        (60, 68, 116, 127),
+        (60, -61, 11, 0),
+        (127, i64::MAX, 122, 127),
+        (0, i64::MIN, 4, 0),
+    ] {
+        let note = Note::new(number).unwrap();
+        assert_eq!(note.transpose(shift), None);
+        assert_eq!(note.transpose_with(shift, Overflow::Drop), Ok(None));
+        assert_eq!(
+            note.transpose_with(shift, Overflow::Fold).unwrap(),
+            Some(Note::new(folded).unwrap())
+        );
+        assert_eq!(
+            note.transpose_with(shift, Overflow::Clip).unwrap(),
+            Some(Note::new(clipped).unwrap())
+        );
+        assert_eq!(
+            note.transpose_with(shift, Overflow::Fail),
+            Err(NoteRangeError {
+                number: i128::from(number) + i128::from(shift)
+            })
+        );
+    }
+}
+
+#[test]
 fn sources_are_independent_and_loss_before_notes_remains_visible() {
     let mut tracker = Tracker::new(3).unwrap();
     let on = Payload::Message(messages::AnyMessage::NoteOn(
@@ -122,7 +153,7 @@ fn accidentals_and_arithmetic_cross_octaves() {
     assert_eq!(Note::new("A𝄫4").unwrap().distance(&b), 7);
     assert_eq!(Note::new("F##4").unwrap().unicode().name(), "F𝄪4");
     assert_eq!(Note::new("Abb4").unwrap().accidental(), -2);
-    assert!(b.transpose(i64::MAX).is_err());
+    assert!(b.transpose(i64::MAX).is_none());
     for name in ["C#b4", "G#9", "Cb-1", "C+4", "C", "H4"] {
         assert!(Note::new(name).is_err())
     }

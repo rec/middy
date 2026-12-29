@@ -212,14 +212,14 @@ def test_transpose_loop_preserves_header_tracks_tempo_and_fragments(
         for m in md.Reader(source):
             assert isinstance(m, (md.smf.Header, md.smf.Event))
             if isinstance(m, md.smf.Event) and getattr(m, "channel", 10) != 10:
-                m = m.transpose(7)
+                m = m.transpose(7, overflow="fail")
             writer.write(m)
     with md.Reader(destination) as reader:
         transformed = list(reader)
         assert reader.complete
         assert reader.failure is None
     assert transformed[0] == header
-    records[2] = records[2].transpose(7)
+    records[2] = records[2].transpose(7, overflow="fail")
     assert records[2].record == md.NoteOn(127, channel=1)
     assert transformed[1:] == records
     assert source.read_bytes() != destination.read_bytes()
@@ -297,8 +297,10 @@ def test_file_event_transpose_matches_message_transform(
     assert event.channel == 1
     assert event.transpose(7) == event.replace(record=message.transpose(7))
     if out_of_range:
-        with pytest.raises(ValueError, match="note must be in"):
-            event.transpose(12)
+        assert event.transpose(12) is None
+        assert event.transpose(12, overflow="fold") == event
+        with pytest.raises(md.NoteRangeError, match="note must be in"):
+            event.transpose(12, overflow="fail")
     else:
         assert event.transpose(12) == event
     assert event.record == message

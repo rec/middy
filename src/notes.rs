@@ -5,6 +5,23 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyInt, PyString};
 
+pub(crate) fn overflow(value: &str) -> PyResult<middy::Overflow> {
+    use middy::Overflow;
+    match value {
+        "drop" => Ok(Overflow::Drop),
+        "fail" => Ok(Overflow::Fail),
+        "fold" => Ok(Overflow::Fold),
+        "clip" => Ok(Overflow::Clip),
+        _ => Err(PyValueError::new_err(
+            "overflow must be 'drop', 'fail', 'fold' or 'clip'",
+        )),
+    }
+}
+
+pub(crate) fn range_error(error: middy::NoteRangeError) -> PyErr {
+    crate::errors::NoteRangeError::new_err(error.to_string())
+}
+
 #[doc = notes_doc!(Tracker)]
 #[pyclass(module = "middy.notes")]
 struct Tracker {
@@ -215,6 +232,17 @@ pub(crate) fn intern(py: Python<'_>, value: middy::Note) -> PyResult<Py<Note>> {
     Ok(note)
 }
 
+impl Note {
+    fn shift(&self, py: Python<'_>, semitones: i64) -> PyResult<Py<Self>> {
+        let note = self
+            .value
+            .transpose_with(semitones, middy::Overflow::Fail)
+            .map_err(range_error)?
+            .expect("fail never drops a note");
+        intern(py, note)
+    }
+}
+
 #[pymethods]
 impl Note {
     #[classattr]
@@ -303,7 +331,7 @@ impl Note {
         Ok(py.NotImplemented().into_bound(py))
     }
     fn __add__(&self, other: &Bound<'_, PyAny>) -> PyResult<Py<Self>> {
-        self.transpose(other.py(), crate::messages::strict_integer(other)?)
+        self.shift(other.py(), crate::messages::strict_integer(other)?)
     }
     fn __radd__(&self, other: &Bound<'_, PyAny>) -> PyResult<Py<Self>> {
         self.__add__(other)
@@ -316,16 +344,22 @@ impl Note {
                 .unbind());
         }
         Ok(self
-            .transpose(py, crate::messages::strict_integer(other)?.saturating_neg())?
+            .shift(py, crate::messages::strict_integer(other)?.saturating_neg())?
             .into_any())
     }
     #[doc = notes_doc!(Note.transpose)]
+    #[pyo3(signature=(semitones, *, overflow="drop"))]
     fn transpose(
         &self,
         py: Python<'_>,
         #[pyo3(from_py_with=crate::messages::strict_integer)] semitones: i64,
-    ) -> PyResult<Py<Self>> {
-        intern(py, self.value.transpose(semitones).map_err(value_error)?)
+        overflow: &str,
+    ) -> PyResult<Option<Py<Self>>> {
+        self.value
+            .transpose_with(semitones, crate::notes::overflow(overflow)?)
+            .map_err(range_error)?
+            .map(|v| intern(py, v))
+            .transpose()
     }
     #[doc = notes_doc!(Note.as_sharp)]
     fn as_sharp(&self, py: Python<'_>) -> PyResult<Py<Self>> {

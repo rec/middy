@@ -84,6 +84,7 @@ from .midi import (
     Encoding,
     Input,
     MidiError,
+    NoteRangeError,
     Output,
     PlaybackOutput,
     Port,
@@ -92,7 +93,7 @@ from .midi import (
     TimestampMode,
     UmpPacket,
 )
-from .notes import Note, NoteNamer
+from .notes import Note, NoteNamer, Overflow
 
 
 class _Middy(ModuleType):
@@ -124,7 +125,9 @@ __all__ = [
     "NoteOff",
     "NoteOn",
     "NoteOnOff",
+    "NoteRangeError",
     "Output",
+    "Overflow",
     "ParameterSet",
     "ParameterStep",
     "PitchBend",

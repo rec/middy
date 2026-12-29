@@ -1,6 +1,6 @@
 pub use crate::file_timing::{export_smf as export_event, ExportReport, SmfTimeline as Timeline};
 use crate::files::{invalid, Source};
-use crate::messages::{AnyMessage, Message, PrimitiveMessage, ValueError};
+use crate::messages::{AnyMessage, Message, PrimitiveMessage};
 use crate::midi1::{DecodeItem, Decoder};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 
@@ -138,11 +138,24 @@ impl Event {
     }
 
     #[doc = smf_doc!(Event.transpose)]
-    pub fn transpose(mut self, semitones: i64) -> Result<Self, ValueError> {
+    pub fn transpose(self, semitones: i64) -> Option<Self> {
+        self.transpose_with(semitones, crate::Overflow::Drop)
+            .expect("drop cannot fail")
+    }
+
+    #[doc = notes_doc!(Overflow)]
+    pub fn transpose_with(
+        mut self,
+        semitones: i64,
+        overflow: crate::Overflow,
+    ) -> Result<Option<Self>, crate::NoteRangeError> {
         if let Record::Message(message) = self.record {
-            self.record = Record::Message(message.transpose(semitones)?);
+            let Some(shifted) = message.transpose_with(semitones, overflow)? else {
+                return Ok(None);
+            };
+            self.record = Record::Message(shifted);
         }
-        Ok(self)
+        Ok(Some(self))
     }
 }
 

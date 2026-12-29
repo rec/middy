@@ -65,7 +65,9 @@ accidentals and C3, C4 or C5 for middle C.
 
 Notes compare and hash by pitch. Subtract two notes to get their distance
 in semitones. Add or subtract an integer to transpose a note. Going outside
-the MIDI range raises `ValueError`. To change spelling while keeping the
+the MIDI range with these operators raises `md.NoteRangeError`.
+The `transpose()` method returns `None` by default for an out-of-range pitch.
+To change spelling while keeping the
 pitch, use `note.spell('B')`, `note.as_flat()` or `note.as_sharp()`.
 
 ## Choose a port

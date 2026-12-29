@@ -166,3 +166,4 @@ create_exception!(
 );
 create_exception!(middy.midi, WorkerError, MidiError, midi_doc!(WorkerError));
 pyo3::import_exception!(middy.midi, WorkerTimeoutError);
+pyo3::import_exception!(middy.midi, NoteRangeError);

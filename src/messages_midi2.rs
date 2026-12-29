@@ -45,11 +45,13 @@ macro_rules! values {
             }
             $(#[getter] #[doc = messages_doc!($name.$field)] fn $field(&self,py:Python<'_>)->PyResult<Py<PyAny>>{field_value!($field,py,self.value.$field())})*
             #[getter] #[doc = messages_doc!($name.version)] fn version(&self) -> u8 { self.value.version() }
-            #[doc = messages_doc!($name.transpose)]
-            fn transpose(slf: PyRef<'_, Self>, #[pyo3(from_py_with=crate::units::semitones)] semitones: i64) -> PyResult<Py<PyAny>> {
+            #[doc = messages_doc!(Message.transpose)]
+            #[pyo3(signature=(semitones, *, overflow="drop"))]
+            fn transpose(slf: PyRef<'_, Self>, #[pyo3(from_py_with=crate::units::semitones)] semitones: i64, overflow:&str) -> PyResult<Py<PyAny>> {
+                let overflow = crate::notes::overflow(overflow)?;
                 let py = slf.py();
                 let fields: &[&str] = &[$(stringify!($field)),*];
-                if fields.contains(&"note") { crate::messages::transpose_note(slf.into_pyobject(py)?.as_any(), semitones) }
+                if fields.contains(&"note") { crate::messages::transpose_note(slf.into_pyobject(py)?.as_any(), semitones, overflow) }
                 else { Ok(slf.into_pyobject(py)?.into_any().unbind()) }
             }
             fn __eq__(&self, other: &Bound<'_, PyAny>) -> bool {
@@ -135,10 +137,12 @@ macro_rules! family_values {
             $(#[getter] #[doc = messages_doc!($name.$field)] fn $field(&self,py:Python<'_>)->PyResult<Py<PyAny>>{field_value!($field,py,self.value.$field())})*
             #[getter] #[doc = messages_doc!($name.version)] fn version(&self)->u8 { 2 }
             #[getter] #[doc = messages_doc!($name.family)] fn family(&self)->ControllerFamily {self.value.family().into()}
-            #[doc = messages_doc!($name.transpose)]
-            fn transpose(slf:PyRef<'_,Self>,#[pyo3(from_py_with=crate::units::semitones)] semitones:i64)->PyResult<Py<PyAny>> {
+            #[doc = messages_doc!(Message.transpose)]
+            #[pyo3(signature=(semitones, *, overflow="drop"))]
+            fn transpose(slf:PyRef<'_,Self>,#[pyo3(from_py_with=crate::units::semitones)] semitones:i64, overflow:&str)->PyResult<Py<PyAny>> {
+                let overflow = crate::notes::overflow(overflow)?;
                 let py=slf.py(); let fields:&[&str]=&[$(stringify!($field)),*];
-                if fields.contains(&"note") {crate::messages::transpose_note(slf.into_pyobject(py)?.as_any(),semitones)} else {Ok(slf.into_pyobject(py)?.into_any().unbind())}
+                if fields.contains(&"note") {crate::messages::transpose_note(slf.into_pyobject(py)?.as_any(),semitones,overflow)} else {Ok(slf.into_pyobject(py)?.into_any().unbind())}
             }
             fn __eq__(&self,other:&Bound<'_,PyAny>)->bool {other.extract::<PyRef<'_,Self>>().is_ok_and(|v|self.value==v.value)}
             fn __hash__(&self)->u64 {crate::messages::value_hash(&self.value)}

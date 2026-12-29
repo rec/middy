@@ -345,14 +345,24 @@ impl Record {
         }
     }
     #[doc = files_doc!(transpose)]
-    pub fn transpose(self, semitones: i64) -> Result<Self, crate::messages::ValueError> {
+    pub fn transpose(self, semitones: i64) -> Option<Self> {
+        self.transpose_with(semitones, crate::Overflow::Drop)
+            .expect("drop cannot fail")
+    }
+
+    #[doc = notes_doc!(Overflow)]
+    pub fn transpose_with(
+        self,
+        semitones: i64,
+        overflow: crate::Overflow,
+    ) -> Result<Option<Self>, crate::NoteRangeError> {
         use crate::messages::Message;
         Ok(match self {
-            Self::Event(event) => Self::Event(event.transpose(semitones)?),
-            Self::Archive(crate::archive::Record::Event(message)) => Self::Archive(
-                crate::archive::Record::Event(Box::new(message.transpose(semitones)?)),
-            ),
-            other => other,
+            Self::Event(event) => event.transpose_with(semitones, overflow)?.map(Self::Event),
+            Self::Archive(crate::archive::Record::Event(message)) => message
+                .transpose_with(semitones, overflow)?
+                .map(|m| Self::Archive(crate::archive::Record::Event(Box::new(m)))),
+            other => Some(other),
         })
     }
 }

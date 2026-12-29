@@ -6,10 +6,10 @@ preserve that information. Assign a channel before encoding directly.
 """
 
 from enum import Enum
-from typing import Literal, Self
+from typing import Literal, Self, overload
 
 from . import controls, events
-from .notes import Note
+from .notes import Note, Overflow, _Keep
 
 class ControllerFamily(Enum):
     """Choose the registered or assignable MIDI 2 controller namespace."""
@@ -105,15 +105,49 @@ class Message:
 
     In Python, call replace on a concrete message to copy it with changed fields.
     """
-    def transpose(self, semitones: int | str) -> Self:
-        """Shift note addresses by semitones. Reject pitches outside MIDI numbers
-        0 through 127. Leave other messages unchanged.
+    @overload
+    def transpose(self, semitones: int | str, *, overflow: _Keep) -> Self:
+        """Shift note addresses by semitones. Leave other messages unchanged.
+        Return None for out-of-range notes by default.
 
         >>> import middy as md
 
         >>> low = md.NoteOn('C3', channel=2)
         >>> high = low.transpose('1 octave')
         >>> assert high.note == md.notes.C4 and high.channel == 2
+        >>> assert md.NoteOn(127).transpose(2) is None
+        >>> assert md.NoteOn(127).transpose(2, overflow='fold').note == 117
+
+        Keyword arguments
+
+            overflow
+                For pitches outside 0 through 127, 'drop' returns None
+                (default), 'fail' raises NoteRangeError, 'clip' uses the nearest
+                endpoint and 'fold' moves by octaves into range. Accepts an
+                Overflow member or a string.
+        """
+    @overload
+    def transpose(
+        self, semitones: int | str, *, overflow: Overflow | str = "drop"
+    ) -> Self | None:
+        """Shift note addresses by semitones. Leave other messages unchanged.
+        Return None for out-of-range notes by default.
+
+        >>> import middy as md
+
+        >>> low = md.NoteOn('C3', channel=2)
+        >>> high = low.transpose('1 octave')
+        >>> assert high.note == md.notes.C4 and high.channel == 2
+        >>> assert md.NoteOn(127).transpose(2) is None
+        >>> assert md.NoteOn(127).transpose(2, overflow='fold').note == 117
+
+        Keyword arguments
+
+            overflow
+                For pitches outside 0 through 127, 'drop' returns None
+                (default), 'fail' raises NoteRangeError, 'clip' uses the nearest
+                endpoint and 'fold' moves by octaves into range. Accepts an
+                Overflow member or a string.
         """
         ...
     @property
@@ -182,16 +216,6 @@ class NoteOn(Message):
         attribute_type: int | None = None,
         attribute_data: int | None = None,
     ) -> None: ...
-    def transpose(self, semitones: int | str) -> NoteOn:
-        """Shift note addresses by semitones. Reject pitches outside MIDI numbers
-        0 through 127. Leave other messages unchanged.
-
-        >>> import middy as md
-
-        >>> low = md.NoteOn('C3', channel=2)
-        >>> high = low.transpose('1 octave')
-        >>> assert high.note == md.notes.C4 and high.channel == 2
-        """
     @property
     def version(self) -> Literal[1, 2]:
         """MIDI protocol version, either 1 or 2."""
@@ -302,16 +326,6 @@ class NoteOff(Message):
         attribute_type: int | None = None,
         attribute_data: int | None = None,
     ) -> None: ...
-    def transpose(self, semitones: int | str) -> NoteOff:
-        """Shift note addresses by semitones. Reject pitches outside MIDI numbers
-        0 through 127. Leave other messages unchanged.
-
-        >>> import middy as md
-
-        >>> low = md.NoteOn('C3', channel=2)
-        >>> high = low.transpose('1 octave')
-        >>> assert high.note == md.notes.C4 and high.channel == 2
-        """
     @property
     def version(self) -> Literal[1, 2]:
         """MIDI protocol version, either 1 or 2."""

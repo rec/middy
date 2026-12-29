@@ -227,10 +227,10 @@ frozen!(Event; track,tick,record; {
         self.value.channel()
     }
     #[doc = smf_doc!(Event.transpose)]
-    fn transpose(&self, #[pyo3(from_py_with=crate::units::semitones)] semitones: i64) -> PyResult<Self> {
-        Ok(Self {
-            value: self.value.clone().transpose(semitones).map_err(messages::value_error)?,
-        })
+    #[pyo3(signature=(semitones, *, overflow="drop"))]
+    fn transpose(&self, #[pyo3(from_py_with=crate::units::semitones)] semitones: i64, overflow: &str) -> PyResult<Option<Self>> {
+        Ok(self.value.clone().transpose_with(semitones, crate::notes::overflow(overflow)?)
+            .map_err(crate::notes::range_error)?.map(|value| Self { value }))
     }
 });
 fn extract_record(v: &Bound<'_, PyAny>) -> PyResult<smf::Record> {

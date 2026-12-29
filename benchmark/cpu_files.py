@@ -82,7 +82,7 @@ def measure_middy(
             with smf.Reader(source) as reader:
                 writer = smf.Writer(destination, header=reader.header)
                 for record in reader:
-                    writer.write(record.transpose(TRANSPOSE))
+                    writer.write(record.transpose(TRANSPOSE, overflow="fail"))
                 writer.finish()
         case _:
             raise ValueError(f"Unknown SMF workload: {workload}")

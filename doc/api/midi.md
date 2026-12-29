@@ -482,6 +482,7 @@ returned by start_recording().
 - `NativePanicError` A recoverable native MIDI panic occurred.
 - `ResourceError` MIDI lifecycle resources could not be allocated.
 - `WorkerError` The MIDI worker exited or communication failed.
+- `NoteRangeError` A transposition in fail mode would move a note outside MIDI numbers 0 through 127.
 - `WorkerTimeoutError` A MIDI worker operation exceeded its deadline.
 - `completed_messages` Number of component sends known to have succeeded, when available.
 - `total_messages` Number of component messages in the original send.

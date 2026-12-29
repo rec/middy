@@ -388,6 +388,27 @@ fn rejected_mpe_attack_does_not_release_a_held_note() {
 }
 
 #[test]
+fn send_skips_transposed_attacks_and_releases_outside_the_range() {
+    let mut output = Output::new();
+    let report = output
+        .send((
+            NoteOn::new(115).unwrap().transpose(12),
+            NoteOn::new(116).unwrap().transpose(12),
+            middy::NoteOff::new(116).unwrap().transpose(12),
+            middy::NoteOff::new(115).unwrap().transpose(12),
+        ))
+        .unwrap();
+    assert_eq!(report.sent_events, 2);
+    assert_eq!(
+        output.drain_packets(),
+        [
+            Packet::Bytes(vec![0x90, 127, 90]),
+            Packet::Bytes(vec![0x80, 127, 0])
+        ]
+    );
+}
+
+#[test]
 fn send_ignores_none_in_tuples_and_iterables() {
     let tick = || middy::TimingClock::new().unwrap();
     let mut output = Output::new().with_sequence_limit(2).unwrap();

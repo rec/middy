@@ -197,8 +197,10 @@ def test_midi2_controller_families_preserve_values_and_per_note_validation() -> 
     )
     with pytest.raises(ValueError):
         per_note.replace(family=messages.ControllerFamily.Registered)
-    assert per_note.transpose(12).family == messages.ControllerFamily.Assignable
-    assert per_note.transpose(12).note == 72
+    transposed = per_note.transpose(12)
+    assert transposed is not None
+    assert transposed.family == messages.ControllerFamily.Assignable
+    assert transposed.note == 72
 
 
 def test_program_changes_preserve_bank_pairs_and_derive_midi2_bank_validity() -> None:
@@ -359,13 +361,15 @@ def test_note_transposition_checks_range_and_preserves_channel_and_velocity() ->
     for constructor in (messages.NoteOn, messages.NoteOff):
         note = constructor(60, 75)
         shifted = note.transpose(12)
+        assert shifted is not None
         assert (shifted.note, shifted.velocity, shifted.channel) == (72, 75, None)
         assert note.note == 60
         assert note.transpose(-60).note == 0
         assert note.transpose(67).note == 127
         for semitones in (-61, 68):
-            with pytest.raises(ValueError, match="note must be in"):
-                note.transpose(semitones)
+            assert note.transpose(semitones) is None
+            with pytest.raises(middy.NoteRangeError, match="note must be in"):
+                note.transpose(semitones, overflow="fail")
         assert constructor(120, 50, 3).transpose(7).channel == 3
 
 
@@ -401,7 +405,7 @@ def test_transformations_preserve_metadata_and_payload_identity() -> None:
         )
     for m in [messages.NoteOn(120, channel=2), messages.NoteOff(120, channel=2)]:
         tagged = m.replace(timestamp=timestamp, stream="keyboard", span=span, port=port)
-        changed = tagged.transpose(7).replace(velocity=33)
+        changed = tagged.transpose(7, overflow="fail").replace(velocity=33)
         assert changed.note == 127 and changed.velocity == 33
         assert changed.port == port
         assert (changed.timestamp, changed.stream, changed.span) == (
@@ -485,8 +489,11 @@ def test_transpose_shifts_all_note_addresses_and_preserves_other_fields() -> Non
         tagged = m.replace(note=note, timestamp=timestamp, stream="keyboard", span=span)
         assert tagged.transpose(0) is tagged
         for semitones in (-(2**63), 2**63 - 1):
-            with pytest.raises(ValueError, match="note must be in"):
-                tagged.transpose(semitones)
+            assert tagged.transpose(semitones) is None
+            with pytest.raises(middy.NoteRangeError, match="note must be in"):
+                tagged.transpose(semitones, overflow="fail")
+        assert tagged.transpose(67, overflow="fold") == tagged.replace(note=116)
+        assert tagged.transpose(67, overflow="clip") == tagged.replace(note=127)
         shifted = tagged.transpose("1 octave")
         assert shifted == tagged.replace(note=73)
         assert shifted.note.name == "C♯4"

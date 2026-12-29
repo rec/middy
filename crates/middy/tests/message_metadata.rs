@@ -202,7 +202,7 @@ fn metadata_rejects_inconsistent_clocks_spans_and_empty_sources() {
 
 #[test]
 fn generic_transpose_preserves_default_values_and_dispatches_note_addresses() {
-    fn shift<M: Message>(value: M, semitones: i64) -> Result<M, messages::ValueError> {
+    fn shift<M: Message>(value: M, semitones: i64) -> Option<M> {
         value.transpose(semitones)
     }
     let control = middy::messages::ControlChange::new(7, 90)
@@ -235,8 +235,12 @@ fn generic_transpose_preserves_default_values_and_dispatches_note_addresses() {
     assert_eq!(shifted.metadata(), pressure.metadata());
     let payload =
         middy::events::Payload::Message(middy::messages::AnyMessage::PolyPressure(pressure));
-    assert!(shift(payload.clone(), i64::MAX).is_err());
-    assert!(shift(payload.clone(), i64::MIN).is_err());
+    assert!(shift(payload.clone(), i64::MAX).is_none());
+    assert!(shift(payload.clone(), i64::MIN).is_none());
+    assert!(payload
+        .clone()
+        .transpose_with(67, middy::Overflow::Fail)
+        .is_err());
     let shifted = shift(payload, 12).unwrap();
     let middy::events::Payload::Message(middy::messages::AnyMessage::PolyPressure(shifted)) =
         shifted
@@ -314,7 +318,7 @@ fn key_based_control_transposes_its_note_address() {
         .unwrap()
         .with_metadata(metadata())
         .unwrap();
-    assert!(control.clone().transpose(67).is_err());
+    assert!(control.clone().transpose(67).is_none());
     let shifted = control.clone().transpose(12).unwrap();
     assert_eq!(shifted.note().name(), "C♯4");
     assert_eq!(shifted.note().number(), 73);

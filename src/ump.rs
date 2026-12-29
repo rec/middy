@@ -14,9 +14,11 @@ macro_rules! note_methods {
     ($name:ident; [$($all:ident),*]; [note $(, $rest:ident)*]; {$($methods:item)*}) => {
         value_methods_impl!($name; $($all),*; {
             $($methods)*
-            fn transpose(slf: PyRef<'_, Self>, #[pyo3(from_py_with = crate::units::semitones)] semitones: i64) -> PyResult<Py<PyAny>> {
+            #[doc = messages_doc!(Message.transpose)]
+            #[pyo3(signature=(semitones, *, overflow="drop"))]
+            fn transpose(slf: PyRef<'_, Self>, #[pyo3(from_py_with = crate::units::semitones)] semitones: i64, overflow:&str) -> PyResult<Py<PyAny>> {
                 let py = slf.py();
-                messages::transpose_note(slf.into_pyobject(py)?.as_any(), semitones)
+                messages::transpose_note(slf.into_pyobject(py)?.as_any(), semitones, crate::notes::overflow(overflow)?)
             }
         });
     };

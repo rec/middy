@@ -12,6 +12,13 @@ if TYPE_CHECKING:
 
 
 @_help.public_class
+class NoteRangeError(MidiError, ValueError):
+    """A transposition in fail mode would move a note outside MIDI numbers 0
+    through 127.
+    """
+
+
+@_help.public_class
 class WorkerTimeoutError(MidiError, TimeoutError):
     """A MIDI worker operation exceeded its deadline."""
 
