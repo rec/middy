@@ -208,7 +208,7 @@ fn defaults_require_channel_resolution_and_transposition_checks_note_range() {
     assert_eq!(high.encode().unwrap(), [0x92, 127, 90]);
     assert_eq!(note.clone().transpose(-60).unwrap().note(), 0);
     for shift in [-61, 68, i64::MIN, i64::MAX] {
-        assert!(note.clone().transpose(shift).is_err());
+        assert!(note.clone().transpose(shift).is_none());
     }
     assert_eq!(note.clone().without_channel().channel(), None);
     assert!(note.without_channel().encode().is_err());

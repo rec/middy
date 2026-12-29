@@ -158,6 +158,7 @@ def test_transposition_converts_intervals_and_preserves_metadata(
 ) -> None:
     value = message.replace(stream="keys")
     shifted = value.transpose("1 octave")
+    assert shifted is not None
     assert shifted == value.transpose(12)
     assert shifted.stream == "keys"
     for interval in ("50 cents", "1 s"):
@@ -170,7 +171,7 @@ def test_non_note_and_file_record_transposition_accepts_intervals() -> None:
     assert message.transpose("100 cents") is message
     event = smf.Event(track=0, tick="1 tick", record=messages.NoteOn(60, channel=1))
     assert event.transpose("-1 octave") == event.transpose(-12)
-    assert event.transpose("-1 octave").tick == 1
+    assert event.transpose("-1 octave", overflow="fail").tick == 1
     smf.validate_meta(81, b"\x07\xa1\x20", offset="1 KiB")
     with pytest.raises(ValueError):
         smf.validate_meta(81, b"\x07\xa1\x20", offset="1 bit")

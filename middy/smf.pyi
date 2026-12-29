@@ -4,10 +4,11 @@ ticks when editing events. Use Timeline to convert ticks to elapsed time.
 
 from collections.abc import Iterator
 from os import PathLike
-from typing import BinaryIO
+from typing import BinaryIO, overload
 
 from . import events, messages, translation
 from .events import Rational
+from .notes import Overflow, _Keep
 
 class Header:
     """File format, number of tracks and exact 16-bit timing division.
@@ -154,9 +155,33 @@ class Event:
     @property
     def channel(self) -> int | None:
         """MIDI channel from 1 to 16 when assigned."""
-    def transpose(self, semitones: int | str) -> Event:
-        """Shift note addresses while preserving the tick and track. Reject
-        pitches outside MIDI numbers 0 through 127.
+    @overload
+    def transpose(self, semitones: int | str, *, overflow: _Keep) -> Event:
+        """Shift note addresses while preserving the tick and track. Return None
+        for out-of-range notes by default.
+
+        Keyword arguments
+
+            overflow
+                For pitches outside 0 through 127, 'drop' returns None
+                (default), 'fail' raises NoteRangeError, 'clip' uses the nearest
+                endpoint and 'fold' moves by octaves into range. Accepts an
+                Overflow member or a string.
+        """
+    @overload
+    def transpose(
+        self, semitones: int | str, *, overflow: Overflow | str = "drop"
+    ) -> Event | None:
+        """Shift note addresses while preserving the tick and track. Return None
+        for out-of-range notes by default.
+
+        Keyword arguments
+
+            overflow
+                For pitches outside 0 through 127, 'drop' returns None
+                (default), 'fail' raises NoteRangeError, 'clip' uses the nearest
+                endpoint and 'fold' moves by octaves into range. Accepts an
+                Overflow member or a string.
         """
     def replace(self, **changes: object) -> Event:
         """Return a validated copy with the specified fields changed. Pass the

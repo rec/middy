@@ -142,12 +142,15 @@ frozen!(KeyBasedControl;device_id,channel,note,entries;{
     fn note(&self,py:Python<'_>)->PyResult<Py<crate::notes::Note>> {
         crate::notes::intern(py,self.value.note())
     }
+    #[doc = messages_doc!(Message.transpose)]
+    #[pyo3(signature=(semitones, *, overflow="drop"))]
     fn transpose(
         slf: PyRef<'_, Self>,
         #[pyo3(from_py_with = crate::units::semitones)] semitones: i64,
+        overflow: &str,
     ) -> PyResult<Py<PyAny>> {
         let py = slf.py();
-        messages::transpose_note(slf.into_pyobject(py)?.as_any(), semitones)
+        messages::transpose_note(slf.into_pyobject(py)?.as_any(), semitones, crate::notes::overflow(overflow)?)
     }
     #[getter]
     #[doc = gm_doc!(KeyBasedControl.entries)]

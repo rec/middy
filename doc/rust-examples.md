@@ -32,6 +32,7 @@ use middy::{Note, NoteNamer};
 fn main() -> Result<(), middy::messages::ValueError> {
     let keyboard = NoteNamer::new(3, true, false)?;
     let note = keyboard.parse("Db3")?;
+    assert_eq!(note.transpose(12), Some(keyboard.parse("Db4")?));
     assert_eq!(note, Note::new(61)?);
     assert_eq!(note.name(), "Db3");
     assert_eq!(note.to_string(), "C♯4");

@@ -14,7 +14,9 @@ fn main() -> Result<(), ValueError> {
         .with_velocity(70)?
         .with_channel(2)?
         .with_stream("keyboard")?;
-    println!("{:?}", note.transpose(12)?.encode()?);
+    if let Some(high) = note.transpose(12) {
+        println!("{:?}", high.encode()?);
+    }
     Ok(())
 }
 ```
@@ -146,7 +148,12 @@ assert md.midi1.encode(request).hex() == 'f07e7f0601f7'
 - `start` Delay from the sequence or chord origin to the attack.
 - `bend` Return a note with a pitch change in semitones at an offset from its attack.
 - `notes` Notes sharing this chord's time origin.
-- `transpose` Shift note addresses by semitones. Reject pitches outside MIDI numbers 0 through 127. Leave other messages unchanged.
+- `transpose` Shift note addresses by semitones. Leave other messages unchanged. Return None for out-of-range notes by default.
+
+<!-- rust -->
+Use transpose_with to select another overflow policy.
+
+<!-- python -->
 
 ```python
 import middy as md
@@ -154,6 +161,8 @@ import middy as md
 low = md.NoteOn('C3', channel=2)
 high = low.transpose('1 octave')
 assert high.note == md.notes.C4 and high.channel == 2
+assert md.NoteOn(127).transpose(2) is None
+assert md.NoteOn(127).transpose(2, overflow='fold').note == 117
 ```
 
 - `port` Description of the port that supplied this message, if known.

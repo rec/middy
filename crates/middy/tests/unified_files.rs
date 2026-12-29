@@ -465,7 +465,7 @@ fn unified_loop_preserves_file_structure_and_transposes_only_selected_channels()
 }
 
 #[test]
-fn file_record_transposition_rejects_out_of_range_notes() {
+fn file_record_transposition_handles_out_of_range_notes() {
     let note = AnyMessage::NoteOn(NoteOn::new(120).unwrap().with_channel(1).unwrap());
     let smf_event = smf::Event {
         track: 0,
@@ -473,12 +473,23 @@ fn file_record_transposition_rejects_out_of_range_notes() {
         record: smf::Record::Message(note.clone()),
     };
     let archive_event = archive::Record::Event(Box::new(note.into()));
-    assert!(smf_event.clone().transpose(12).is_err());
+    assert!(smf_event.clone().transpose(12).is_none());
     for record in [
         files::Record::Event(smf_event),
         files::Record::Archive(archive_event),
     ] {
-        assert!(record.transpose(12).is_err());
+        assert!(record.clone().transpose(12).is_none());
+        assert!(record
+            .clone()
+            .transpose_with(12, middy::Overflow::Fail)
+            .is_err());
+        assert_eq!(
+            record
+                .clone()
+                .transpose_with(12, middy::Overflow::Fold)
+                .unwrap(),
+            Some(record)
+        );
     }
 }
 

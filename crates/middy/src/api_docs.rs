@@ -1566,8 +1566,9 @@ seeking. Clip configuration is included only on request.
     (Header) => { r###"A Standard MIDI File header."### };
     (Event) => { r###"An event with a track and tick position."### };
     (Clip) => { r###"One entry from a MIDI Clip file."### };
-    (transpose) => { r###"Shift note addresses in SMF and archive events. Reject pitches outside
-MIDI numbers 0 through 127."### };
+    (transpose) => { r###"Shift note addresses in SMF and archive events. Return None for
+out-of-range notes by default. Use transpose_with to choose another
+overflow policy."### };
     (create) => { r###"Open a destination for incremental writing."### };
     (finish_with_status) => { r###"Finalize a recovered prefix with a completion flag and the reader's
 terminal error."### };
@@ -2017,7 +2018,9 @@ fn main() -> Result<(), ValueError> {
         .with_velocity(70)?
         .with_channel(2)?
         .with_stream("keyboard")?;
-    println!("{:?}", note.transpose(12)?.encode()?);
+    if let Some(high) = note.transpose(12) {
+        println!("{:?}", high.encode()?);
+    }
     Ok(())
 }
 ```"###, r###"Build immutable MIDI messages and timed sequences. Channel numbers run
@@ -2398,15 +2401,19 @@ Keyword arguments
     (bend) => { r###"Return a note with a pitch change in semitones at an offset from its
 attack."### };
     (notes) => { r###"Notes sharing this chord's time origin."### };
-    (transpose) => { api_text!(r###"Shift note addresses by semitones. Reject pitches outside MIDI numbers
-0 through 127. Leave other messages unchanged."###, r###"Shift note addresses by semitones. Reject pitches outside MIDI numbers
-0 through 127. Leave other messages unchanged.
+    (transpose) => { api_text!(r###"Shift note addresses by semitones. Leave other messages unchanged.
+Return None for out-of-range notes by default.
+
+Use transpose_with to select another overflow policy."###, r###"Shift note addresses by semitones. Leave other messages unchanged.
+Return None for out-of-range notes by default.
 
 >>> import middy as md
 
 >>> low = md.NoteOn('C3', channel=2)
 >>> high = low.transpose('1 octave')
->>> assert high.note == md.notes.C4 and high.channel == 2"###) };
+>>> assert high.note == md.notes.C4 and high.channel == 2
+>>> assert md.NoteOn(127).transpose(2) is None
+>>> assert md.NoteOn(127).transpose(2, overflow='fold').note == 117"###) };
     (port) => { r###"Description of the port that supplied this message, if known."### };
     (span) => { r###"First and last packets contributing to the message."### };
     (attribute_type) => { r###"MIDI 2 code specifying how to interpret the note attribute."### };
@@ -2471,6 +2478,27 @@ quarter note."### };
     (NoteOnOff.new) => { r###"Pair a pitch with an elapsed duration or explicit beat count."### };
     (Rest.new) => { r###"Wait for the given elapsed duration or beat count."### };
     (Chord.new) => { r###"Combine notes without changing their relative offsets."### };
+    (Message.transpose) => { api_text!(r###"Shift note addresses by semitones. Leave other messages unchanged.
+Return None for out-of-range notes by default.
+
+Use transpose_with to select another overflow policy."###, r###"Shift note addresses by semitones. Leave other messages unchanged.
+Return None for out-of-range notes by default.
+
+>>> import middy as md
+
+>>> low = md.NoteOn('C3', channel=2)
+>>> high = low.transpose('1 octave')
+>>> assert high.note == md.notes.C4 and high.channel == 2
+>>> assert md.NoteOn(127).transpose(2) is None
+>>> assert md.NoteOn(127).transpose(2, overflow='fold').note == 117
+
+Keyword arguments
+
+    overflow
+        For pitches outside 0 through 127, 'drop' returns None
+        (default), 'fail' raises NoteRangeError, 'clip' uses the nearest
+        endpoint and 'fold' moves by octaves into range. Accepts an
+        Overflow member or a string."###) };
     ($owner:ident.$field:ident) => { messages_doc!($field) };
     ($field:ident) => { fields_doc!($field) };
 }
@@ -3107,6 +3135,8 @@ device."### };
     (NativePanicError) => { r###"A recoverable native MIDI panic occurred."### };
     (ResourceError) => { r###"MIDI lifecycle resources could not be allocated."### };
     (WorkerError) => { r###"The MIDI worker exited or communication failed."### };
+    (NoteRangeError) => { r###"A transposition in fail mode would move a note outside MIDI numbers 0
+through 127."### };
     (WorkerTimeoutError) => { r###"A MIDI worker operation exceeded its deadline."### };
     (completed_messages) => { r###"Number of component sends known to have succeeded, when available."### };
     (total_messages) => { r###"Number of component messages in the original send."### };
@@ -3480,7 +3510,7 @@ fn main() -> Result<(), middy::messages::ValueError> {
     assert_eq!(note, notes::Cs4);
     assert_eq!(note.name(), "Db4");
     assert_eq!(note.to_string(), "C♯4");
-    assert_eq!(note.transpose(12)?, notes::Db5);
+    assert_eq!(note.transpose(12), Some(notes::Db5));
     assert_eq!(note.distance(&notes::C4), 1);
     Ok(())
 }
@@ -3516,11 +3546,25 @@ A double flat gives −2 and a natural gives 0."### };
     (Note.octave) => { r###"The written octave. B♯3 has octave 3 even though it sounds like C4."### };
     (Note.middle_c) => { r###"The octave number assigned to middle C when interpreting this spelling."### };
     (Note.pitch_class) => { r###"The MIDI number modulo 12. C is 0, C♯ and D♭ are 1, and B is 11."### };
-    (Note.transpose) => { r###"Shift the pitch by a signed number of semitones. A positive value raises
-the pitch. The result must fit in the MIDI range from 0 to 127.
+    (Note.transpose) => { api_text!(r###"Shift the pitch by a signed number of semitones. A positive value raises
+the pitch. Return None for out-of-range notes by default.
 
 A shift of zero keeps the spelling. Other shifts use Unicode sharps and
-keep the octave convention of the original note."### };
+keep the octave convention of the original note.
+
+Use transpose_with to select another overflow policy."###, r###"Shift the pitch by a signed number of semitones. A positive value raises
+the pitch. Return None for out-of-range notes by default.
+
+A shift of zero keeps the spelling. Other shifts use Unicode sharps and
+keep the octave convention of the original note.
+
+Keyword arguments
+
+    overflow
+        For pitches outside 0 through 127, 'drop' returns None
+        (default), 'fail' raises NoteRangeError, 'clip' uses the nearest
+        endpoint and 'fold' moves by octaves into range. Accepts an
+        Overflow member or a string."###) };
     (Note.distance) => { r###"The signed distance in semitones from the other note to this one.
 The result is positive when this note is higher."### };
     (Note.as_sharp) => { r###"Spell black keys with sharps and white keys with natural letters.
@@ -3533,6 +3577,15 @@ For example, F𝄪4 becomes F##4."### };
     (Note.spell) => { r###"Keep the pitch and use the requested letter from A to G.
 Choose the octave that requires the fewest accidentals.
 For example, spelling G4 with the letter F gives F𝄪4."### };
+    (Overflow) => { api_text!(r###"Choose how transpose handles pitches outside MIDI numbers 0 through 127.
+Drop returns None (the default). Fail reports NoteRangeError. Clip uses
+the nearest endpoint. Fold shifts by octaves until the note is in range.
+
+Use transpose_with(semitones, Overflow::Fold) to select a policy."###, r###"Choose how transpose handles pitches outside MIDI numbers 0 through 127.
+Drop returns None (the default). Fail reports NoteRangeError. Clip uses
+the nearest endpoint. Fold shifts by octaves until the note is in range.
+
+Pass overflow='fold' or overflow=md.Overflow.FOLD to transpose."###) };
     (NoteNamer) => { api_text!(r###"Read and display note names using one octave convention.
 
 The default namer uses Unicode sharps and calls middle C C4.
@@ -3963,8 +4016,8 @@ items."### };
     (tick) => { r###"Absolute tick within the track."### };
     (track) => { r###"Zero-based track number."### };
     (tracks) => { r###"Track count declared by the header."### };
-    (transpose) => { r###"Shift note addresses while preserving the tick and track. Reject
-pitches outside MIDI numbers 0 through 127."### };
+    (transpose) => { r###"Shift note addresses while preserving the tick and track. Return None
+for out-of-range notes by default."### };
     (write) => { r###"Append an event to its track in tick order."### };
     (Timeline.finish) => { r###"Complete the timeline and return any remaining input items."### };
     (Header.new) => { r###"Check the format, track count and division and retain additional
@@ -3974,6 +4027,17 @@ header bytes."### };
     (Chunk) => { r###"Unrecognized chunk with its original identifier."### };
     (Timeline.new) => { r###"Build a time converter for the supplied header and sequence."### };
     (vlq) => { r###"Encode a file value as a variable-length quantity."### };
+    (Event.transpose) => { api_text!(r###"Shift note addresses while preserving the tick and track. Return None
+for out-of-range notes by default."###, r###"Shift note addresses while preserving the tick and track. Return None
+for out-of-range notes by default.
+
+Keyword arguments
+
+    overflow
+        For pitches outside 0 through 127, 'drop' returns None
+        (default), 'fail' raises NoteRangeError, 'clip' uses the nearest
+        endpoint and 'fold' moves by octaves into range. Accepts an
+        Overflow member or a string."###) };
     ($owner:ident.$field:ident) => { smf_doc!($field) };
     ($field:ident) => { fields_doc!($field) };
 }

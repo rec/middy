@@ -9,7 +9,8 @@ Constants cover naturals, single and double accidentals.
 """
 
 from collections.abc import Iterator
-from typing import Final, overload
+from enum import StrEnum
+from typing import Final, Literal, overload
 
 from pydantic import BaseModel
 
@@ -20,12 +21,30 @@ __all__ = [
     "Note",
     "NoteNamer",
     "NoteState",
+    "Overflow",
     "Report",
     "Tracker",
     "namer",
 ]
 
 def _constant_names() -> Iterator[tuple[str, Note]]: ...
+
+class Overflow(StrEnum):
+    """Choose how transpose handles pitches outside MIDI numbers 0 through 127.
+    Drop returns None (the default). Fail reports NoteRangeError. Clip uses
+    the nearest endpoint. Fold shifts by octaves until the note is in range.
+
+    Pass overflow='fold' or overflow=md.Overflow.FOLD to transpose.
+    """
+
+    DROP = "drop"
+    FAIL = "fail"
+    FOLD = "fold"
+    CLIP = "clip"
+
+type _Keep = Literal[
+    "fail", "fold", "clip", Overflow.FAIL, Overflow.FOLD, Overflow.CLIP
+]
 
 class Note:
     """An immutable MIDI pitch with a written spelling.
@@ -91,12 +110,39 @@ class Note:
     def __sub__(self, other: int) -> Note: ...
     @overload
     def __sub__(self, other: Note) -> int: ...
-    def transpose(self, semitones: int) -> Note:
+    @overload
+    def transpose(self, semitones: int, *, overflow: _Keep) -> Note:
         """Shift the pitch by a signed number of semitones. A positive value raises
-        the pitch. The result must fit in the MIDI range from 0 to 127.
+        the pitch. Return None for out-of-range notes by default.
 
         A shift of zero keeps the spelling. Other shifts use Unicode sharps and
         keep the octave convention of the original note.
+
+        Keyword arguments
+
+            overflow
+                For pitches outside 0 through 127, 'drop' returns None
+                (default), 'fail' raises NoteRangeError, 'clip' uses the nearest
+                endpoint and 'fold' moves by octaves into range. Accepts an
+                Overflow member or a string.
+        """
+    @overload
+    def transpose(
+        self, semitones: int, *, overflow: Overflow | str = "drop"
+    ) -> Note | None:
+        """Shift the pitch by a signed number of semitones. A positive value raises
+        the pitch. Return None for out-of-range notes by default.
+
+        A shift of zero keeps the spelling. Other shifts use Unicode sharps and
+        keep the octave convention of the original note.
+
+        Keyword arguments
+
+            overflow
+                For pitches outside 0 through 127, 'drop' returns None
+                (default), 'fail' raises NoteRangeError, 'clip' uses the nearest
+                endpoint and 'fold' moves by octaves into range. Accepts an
+                Overflow member or a string.
         """
     def as_sharp(self) -> Note:
         """Spell black keys with sharps and white keys with natural letters.

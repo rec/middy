@@ -55,11 +55,24 @@ pub trait Message: fmt::Debug {
         Self: Sized;
 
     #[doc = messages_doc!(Message.transpose)]
-    fn transpose(self, _semitones: i64) -> Result<Self, ValueError>
+    fn transpose(self, semitones: i64) -> Option<Self>
     where
         Self: Sized,
     {
-        Ok(self)
+        self.transpose_with(semitones, crate::Overflow::Drop)
+            .expect("drop cannot fail")
+    }
+
+    #[doc = notes_doc!(Overflow)]
+    fn transpose_with(
+        self,
+        _semitones: i64,
+        _overflow: crate::Overflow,
+    ) -> Result<Option<Self>, crate::NoteRangeError>
+    where
+        Self: Sized,
+    {
+        Ok(Some(self))
     }
 
     #[doc = messages_doc!(Message.timestamp)]
@@ -120,24 +133,30 @@ pub trait Message: fmt::Debug {
 }
 
 macro_rules! transpose_methods {
-    (@inherent; note $(, $rest:ident)*) => {
+    (@inherent; @field $field:ident) => {
         #[doc = messages_doc!(transpose)]
-        pub fn transpose(mut self, semitones: i64) -> Result<Self, crate::messages::ValueError> {
-            self.note = self.note.transpose(semitones)?;
-            Ok(self)
+        pub fn transpose(self, semitones: i64) -> Option<Self> {
+            crate::messages::Message::transpose(self, semitones)
+        }
+        #[doc = notes_doc!(Overflow)]
+        pub fn transpose_with(mut self, semitones: i64, overflow: crate::Overflow) -> Result<Option<Self>, crate::NoteRangeError> {
+            let Some(shifted) = self.$field.transpose_with(semitones, overflow)? else {
+                return Ok(None);
+            };
+            self.$field = shifted;
+            Ok(Some(self))
         }
     };
-    (@inherent; message $(, $rest:ident)*) => {
-        pub fn transpose(mut self, semitones: i64) -> Result<Self, crate::messages::ValueError> {
-            self.message = crate::messages::Message::transpose(self.message, semitones)?;
-            Ok(self)
+    (@trait; @field $field:ident) => {
+        fn transpose_with(self, semitones: i64, overflow: crate::Overflow) -> Result<Option<Self>, crate::NoteRangeError> {
+            Self::transpose_with(self, semitones, overflow)
         }
     };
-    (@trait; note $(, $rest:ident)*) => {
-        fn transpose(self, semitones: i64) -> Result<Self, crate::messages::ValueError> { Self::transpose(self, semitones) }
+    (@$kind:ident; note $(, $rest:ident)*) => {
+        crate::messages::transpose_methods!(@$kind; @field note);
     };
-    (@trait; message $(, $rest:ident)*) => {
-        fn transpose(self, semitones: i64) -> Result<Self, crate::messages::ValueError> { Self::transpose(self, semitones) }
+    (@$kind:ident; message $(, $rest:ident)*) => {
+        crate::messages::transpose_methods!(@$kind; @field message);
     };
     (@$kind:ident; $field:ident $(, $rest:ident)*) => {
         crate::messages::transpose_methods!(@$kind; $($rest),*);
@@ -177,8 +196,8 @@ pub(crate) use value_metadata;
 macro_rules! enum_metadata {
     ($name:ident { $($variant:ident),* $(,)? }) => {
         impl crate::messages::Message for $name {
-            fn transpose(self, semitones: i64) -> Result<Self, crate::messages::ValueError> {
-                match self { $(Self::$variant(v) => crate::messages::Message::transpose(v, semitones).map(Self::$variant)),* }
+            fn transpose_with(self, semitones: i64, overflow: crate::Overflow) -> Result<Option<Self>, crate::NoteRangeError> {
+                match self { $(Self::$variant(v) => Ok(crate::messages::Message::transpose_with(v, semitones, overflow)?.map(Self::$variant))),* }
             }
             fn metadata(&self) -> Option<&crate::messages::Metadata> {
                 match self { $(Self::$variant(v) => crate::messages::Message::metadata(v)),* }

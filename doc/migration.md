@@ -32,10 +32,15 @@ a pitch. Messages and observations expose pitches as `Note` values. Use
 `note.number` in Python or `note.number()` in Rust when you need an integer.
 CLI JSON continues to use MIDI numbers.
 
-Transposition preserves the pitch's middle C convention. Shifting a pitch
-outside 0 through 127 now raises `ValueError` in Python and returns an error
-in Rust. Propagate it with `let shifted = message.transpose(12)?;` or
-handle the error before writing the result.
+Transposition preserves the pitch's middle C convention. Outside MIDI
+numbers 0 through 127, `transpose` now returns `None` in both languages.
+Pass the result directly to `send` to skip those notes.
+
+To keep range errors, use `message.transpose(12, overflow='fail')` in Python
+or `message.transpose_with(12, Overflow::Fail)?` in Rust. Python's
+`NoteRangeError` inherits from both `MidiError` and `ValueError`.
+Use `fold` to shift by whole octaves until the note fits or `clip` to use
+the nearest endpoint.
 
 ## Connections and playback
 

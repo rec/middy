@@ -7,6 +7,35 @@ use std::{
     sync::{Arc, LazyLock},
 };
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[doc = notes_doc!(Overflow)]
+pub enum Overflow {
+    /// Omit the note.
+    #[default]
+    Drop,
+    /// Return a NoteRangeError.
+    Fail,
+    /// Move by whole octaves until the note is in range.
+    Fold,
+    /// Clamp to MIDI number 0 or 127.
+    Clip,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[doc = midi_doc!(NoteRangeError)]
+pub struct NoteRangeError {
+    /// Requested MIDI number before applying the range policy.
+    pub number: i128,
+}
+
+impl fmt::Display for NoteRangeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "note must be in 0..=127, got {}", self.number)
+    }
+}
+
+impl std::error::Error for NoteRangeError {}
+
 #[derive(Clone, Debug)]
 #[doc = notes_doc!(Note)]
 pub struct Note(Pitch);
@@ -186,17 +215,35 @@ impl Note {
     }
 
     #[doc = notes_doc!(Note.transpose)]
-    pub fn transpose(&self, semitones: i64) -> Result<Self, ValueError> {
+    pub fn transpose(&self, semitones: i64) -> Option<Self> {
+        self.transpose_with(semitones, Overflow::Drop)
+            .expect("drop cannot fail")
+    }
+
+    #[doc = notes_doc!(Overflow)]
+    pub fn transpose_with(
+        &self,
+        semitones: i64,
+        overflow: Overflow,
+    ) -> Result<Option<Self>, NoteRangeError> {
         if semitones == 0 {
-            return Ok(self.clone());
+            return Ok(Some(self.clone()));
         }
-        let number = checked(i64::from(self.number()).saturating_add(semitones))?;
+        let number = i128::from(self.number()) + i128::from(semitones);
+        let number = match (number, overflow) {
+            (0..=127, _) => number,
+            (_, Overflow::Drop) => return Ok(None),
+            (_, Overflow::Fail) => return Err(NoteRangeError { number }),
+            (_, Overflow::Clip) => number.clamp(0, 127),
+            (..0, Overflow::Fold) => number.rem_euclid(12),
+            (_, Overflow::Fold) => 127 - (127 - number).rem_euclid(12),
+        } as u8;
         let middle_c = self.middle_c();
         if middle_c == NAMER.middle_c {
-            return Ok(Self::from_number(number));
+            return Ok(Some(Self::from_number(number)));
         }
         let namer = NoteNamer { middle_c, ..NAMER };
-        Ok(Self::written(number, namer.format(number)))
+        Ok(Some(Self::written(number, namer.format(number))))
     }
 
     #[doc = notes_doc!(Note.distance)]

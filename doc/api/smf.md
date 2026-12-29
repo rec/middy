@@ -48,7 +48,7 @@ offset so the diagnostic identifies the offending bytes.
 - `tick` Absolute tick within the track.
 - `track` Zero-based track number.
 - `tracks` Track count declared by the header.
-- `transpose` Shift note addresses while preserving the tick and track. Reject pitches outside MIDI numbers 0 through 127.
+- `transpose` Shift note addresses while preserving the tick and track. Return None for out-of-range notes by default.
 - `write` Append an event to its track in tick order.
 - `Timeline.finish` Complete the timeline and return any remaining input items.
 

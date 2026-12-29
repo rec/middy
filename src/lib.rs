@@ -201,6 +201,7 @@ fn populate_midi(module: &Bound<'_, PyModule>) -> PyResult<()> {
     for name in [
         "CompoundSendError",
         "BroadcastSendError",
+        "NoteRangeError",
         "WorkerTimeoutError",
     ] {
         let error = errors.getattr(name)?;

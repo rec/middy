@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import sys
 from collections.abc import Iterator
+from enum import StrEnum, auto
 from typing import TYPE_CHECKING
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -23,6 +24,7 @@ __all__ = [
     "Note",
     "NoteNamer",
     "NoteState",
+    "Overflow",
     "Report",
     "Tracker",
     "namer",
@@ -38,6 +40,20 @@ if TYPE_CHECKING:
 _core.populate_notes(sys.modules[__name__])
 
 del sys, _core, events
+
+
+class Overflow(StrEnum):
+    """Choose how transpose handles pitches outside MIDI numbers 0 through 127.
+    Drop returns None (the default). Fail reports NoteRangeError. Clip uses
+    the nearest endpoint. Fold shifts by octaves until the note is in range.
+
+    Pass overflow='fold' or overflow=md.Overflow.FOLD to transpose.
+    """
+
+    DROP = auto()
+    FAIL = auto()
+    FOLD = auto()
+    CLIP = auto()
 
 
 @_help.public_class

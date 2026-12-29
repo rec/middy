@@ -76,7 +76,11 @@ pub fn measure(
         let (output, file) = OutputFile::new(input)?;
         let mut writer = Writer::new(file, reader.header.clone(), DEFAULT_PAYLOAD_LIMIT)?;
         for event in reader {
-            writer.write(&event?.transpose(SEMITONES)?)?;
+            writer.write(
+                &event?
+                    .transpose(SEMITONES)
+                    .ok_or_else(|| io::Error::other("note outside MIDI range"))?,
+            )?;
         }
         writer.finish()?;
         transforms.push(start.elapsed().as_secs_f64() * 1000.0);
@@ -85,7 +89,7 @@ pub fn measure(
         assert_eq!(output_header, header);
         assert_eq!(events.len(), expected.len());
         for (actual, original) in events.iter().zip(&expected) {
-            assert_eq!(actual, &original.clone().transpose(SEMITONES)?);
+            assert_eq!(Some(actual), original.clone().transpose(SEMITONES).as_ref());
         }
     }
     report.row("smf_read", "ms/file", &reads, &dimensions)?;

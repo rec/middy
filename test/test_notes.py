@@ -2,7 +2,18 @@
 
 import pytest
 
-from middy import Note, NoteNamer, events, messages, midi, midi1, notes
+from middy import (
+    MidiError,
+    Note,
+    NoteNamer,
+    NoteRangeError,
+    Overflow,
+    events,
+    messages,
+    midi,
+    midi1,
+    notes,
+)
 
 
 def event(
@@ -19,8 +30,9 @@ def test_transpose_and_channel_change_preserve_metadata_and_attributes() -> None
         "Db4", 1000, channel=2, version=2, group=3, attribute_type=1, attribute_data=23
     )
     source = event(on)
+    assert isinstance(source, messages.NoteOn)
     assert source.transpose(0) is source
-    shifted = source.transpose(12).replace(channel=4)
+    shifted = source.transpose(12, overflow="fail").replace(channel=4)
     assert shifted == on.replace(note=73, channel=4)
     assert shifted.timestamp == source.timestamp and shifted.stream == "s"
     assert shifted.note is notes.Cs5
@@ -250,10 +262,39 @@ def test_message_spellings_and_wire_round_trip() -> None:
         assert message.note is note
         assert message.replace(channel=2).note is note
         assert message.replace(note="C#4").note is Note("C#4")
-        assert message.transpose(0).note is note
-        assert message.transpose(12).note == 73
+        assert message.transpose(0) is message
+        assert message.transpose(12, overflow=Overflow.FAIL).note == 73
     assert messages.NoteOnOff(1, "Db4").note is note
     wire = midi1.encode(messages.NoteOn(note, channel=1))
     assert wire == bytes([0x90, 61, 90])
     (decoded,) = midi1.Decoder().feed(wire)
     assert isinstance(decoded, messages.NoteOn) and decoded.note is notes.Cs4
+
+
+@pytest.mark.parametrize(
+    ("number", "shift", "folded", "clipped"),
+    [
+        (127, 2, 117, 127),
+        (0, -2, 10, 0),
+        (60, 68, 116, 127),
+        (60, -61, 11, 0),
+        (127, 2**63 - 1, 122, 127),
+        (0, -(2**63), 4, 0),
+    ],
+)
+def test_transpose_overflow(number: int, shift: int, folded: int, clipped: int) -> None:
+    note = Note(number)
+    assert note.transpose(shift) is None
+    assert note.transpose(shift, overflow=Overflow.DROP) is None
+    assert note.transpose(shift, overflow=Overflow.FOLD) == folded
+    assert note.transpose(shift, overflow="clip") == clipped
+    with pytest.raises(NoteRangeError) as caught:
+        note.transpose(shift, overflow="fail")
+    assert isinstance(caught.value, MidiError)
+    assert isinstance(caught.value, ValueError)
+
+
+def test_overflow_is_validated_even_without_a_pitch_change() -> None:
+    for value in (notes.C4, messages.NoteOn(60), messages.TimingClock()):
+        with pytest.raises(ValueError, match="overflow"):
+            value.transpose(0, overflow="wrap")

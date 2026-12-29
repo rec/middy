@@ -81,6 +81,7 @@ These terms recur across modules. A class can describe a more specific use.
 
 ## Python arguments
 
+- `argument.overflow` For pitches outside 0 through 127, 'drop' returns None (default), 'fail' raises NoteRangeError, 'clip' uses the nearest endpoint and 'fold' moves by octaves into range. Accepts an Overflow member or a string.
 - `argument.destination` Path for the recording. Omit it to keep records in memory.
 - `argument.best_effort` Allow gaps in the recording if the writer falls behind.
 - `argument.record_limit` Maximum number of records in memory or waiting to be written.

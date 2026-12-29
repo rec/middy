@@ -59,11 +59,7 @@ import middy as md
 
 with md.Output() as output, md.Input() as input:
     for msg in input:
-        try:
-            shifted = msg.transpose('1 octave')  # 12 also works
-        except ValueError:
-            continue
-        output.send(shifted)
+        output.send(msg.transpose('1 octave'))  # 12 also works
 ```
 
 Ordinary iteration skips stream diagnostics and raises terminal input failures.
@@ -78,11 +74,7 @@ import middy as md
 with md.Output() as output, md.Input() as input:
     for msg in input.items():
         if isinstance(msg, md.Message):
-            try:
-                shifted = msg.transpose('1 octave')
-            except ValueError:
-                continue
-            output.send(shifted)
+            output.send(msg.transpose('1 octave'))
         else:
             print('ERROR', msg, file=sys.stderr)
 ```
@@ -144,7 +136,7 @@ def up_an_octave(song):
     for m in song:
         # Some messages don't have a channel!
         if isinstance(m, md.smf.Event) and getattr(m, 'channel', 10) != 10:
-            m = m.transpose(12)  # '1 octave' works too
+            m = m.transpose(12, overflow='fail')  # '1 octave' works too
         yield m
 
 

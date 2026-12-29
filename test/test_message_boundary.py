@@ -27,6 +27,7 @@ def test_grouped_messages_require_explicit_byte_address_removal() -> None:
     with pytest.raises(ValueError, match="group"):
         midi1.encode(note)
     edited = note.replace(channel=2).transpose(1)
+    assert edited is not None
     assert edited.stream == "keys" and edited.group == 16
     assert midi1.encode(edited.replace(group=None)) == b"\x91\x3d\x7f"
     assert ump.encode(messages.TimingClock(group=2)) == (0x11F80000,)
