@@ -29,7 +29,7 @@ pub mod midi1;
 pub mod mpe;
 #[doc = notes_doc!(notes)]
 pub mod notes;
-pub use notes::{Note, NoteNamer, NoteRangeError, Overflow};
+pub use notes::{Note, NoteNamer, NoteRangeError, Overflow, TransposeOptions};
 #[doc = routing_doc!(routing)]
 pub mod routing;
 #[doc = state_doc!(state)]

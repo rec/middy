@@ -43,11 +43,18 @@ del sys, _core, events
 
 
 class Overflow(StrEnum):
-    """Choose how transpose handles pitches outside MIDI numbers 0 through 127.
+    """Choose how transpose handles pitches outside the selected range.
     Drop returns None (the default). Fail reports NoteRangeError. Clip uses
-    the nearest endpoint. Fold shifts by octaves until the note is in range.
+    the nearest endpoint. Fold shifts by octaves until the note is in range
+    and requires at least 12 consecutive pitches. The default range is 0
+    through 127, including both endpoints.
 
     Pass overflow='fold' or overflow=md.Overflow.FOLD to transpose.
+
+    >>> import middy as md
+
+    >>> note = md.Note("E6")
+    >>> assert note.transpose(0, min="C4", max="B4", overflow="fold") == md.notes.E4
     """
 
     DROP = auto()

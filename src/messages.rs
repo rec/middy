@@ -115,14 +115,16 @@ impl Message {
             .map(|value| crate::ports::PortInfo { value })
     }
     #[doc = messages_doc!(Message.transpose)]
-    #[pyo3(signature=(semitones, *, overflow="drop"))]
+    #[pyo3(signature=(semitones, *, overflow="drop", min=0, max=127))]
     fn transpose(
         slf: PyRef<'_, Self>,
         #[pyo3(from_py_with = crate::units::semitones)] semitones: i64,
         overflow: &str,
+        #[pyo3(from_py_with=crate::notes::bound)] min: u8,
+        #[pyo3(from_py_with=crate::notes::bound)] max: u8,
     ) -> PyResult<Py<PyAny>> {
         let _ = semitones;
-        crate::notes::overflow(overflow)?;
+        crate::notes::transpose_options(overflow, min, max)?;
         let py = slf.py();
         Ok(slf.into_pyobject(py)?.into_any().unbind())
     }
@@ -323,15 +325,15 @@ macro_rules! versioned_message {
 pub(crate) fn transpose_note<'py>(
     value: &Bound<'py, PyAny>,
     semitones: i64,
-    overflow: middy::Overflow,
+    options: middy::TransposeOptions,
 ) -> PyResult<Py<PyAny>> {
-    if semitones == 0 {
-        return Ok(value.clone().unbind());
-    }
     let py = value.py();
     let note = crate::notes::note_value(&value.getattr("note")?)?;
+    if semitones == 0 && (options.min()..=options.max()).contains(&note.number()) {
+        return Ok(value.clone().unbind());
+    }
     let Some(shifted) = note
-        .transpose_with(semitones, overflow)
+        .transpose_with(semitones, options)
         .map_err(crate::notes::range_error)?
     else {
         return Ok(py.None());
@@ -342,16 +344,16 @@ pub(crate) fn transpose_note<'py>(
 }
 
 macro_rules! transpose_versioned {
-    ($slf:ident,$semitones:ident,$overflow:ident) => {{
-        let overflow = crate::notes::overflow($overflow)?;
-        if $semitones == 0 {
+    ($slf:ident,$semitones:ident,$overflow:ident,$min:ident,$max:ident) => {{
+        let options = crate::notes::transpose_options($overflow, $min, $max)?;
+        if $semitones == 0 && ($min..=$max).contains(&$slf.value.note().number()) {
             let py = $slf.py();
             return Ok($slf.into_pyobject(py)?.into_any().unbind());
         }
         let Some(value) = $slf
             .value
             .clone()
-            .transpose_with($semitones, overflow)
+            .transpose_with($semitones, options)
             .map_err(crate::notes::range_error)?
         else {
             return Ok($slf.py().None());
@@ -363,9 +365,10 @@ macro_rules! versioned_note {
     ($name:ident) => {
         versioned_message! { $name (note, velocity=None, channel=None, *, version=1, group=None, attribute_type=None, attribute_data=None) {note} {velocity => with_velocity} {attribute_type => with_attribute_type, attribute_data => with_attribute_data};
             #[doc = messages_doc!(Message.transpose)]
-            #[pyo3(signature=(semitones, *, overflow="drop"))]
-            fn transpose(slf:PyRef<'_,Self>, #[pyo3(from_py_with=crate::units::semitones)] semitones:i64, overflow:&str) -> PyResult<Py<PyAny>> {
-                transpose_versioned!(slf,semitones,overflow)
+            #[pyo3(signature=(semitones, *, overflow="drop", min=0, max=127))]
+            fn transpose(slf:PyRef<'_,Self>, #[pyo3(from_py_with=crate::units::semitones)] semitones:i64, overflow:&str,
+                #[pyo3(from_py_with=crate::notes::bound)] min: u8, #[pyo3(from_py_with=crate::notes::bound)] max: u8) -> PyResult<Py<PyAny>> {
+                transpose_versioned!(slf,semitones,overflow,min,max)
             }
         }
     };
@@ -374,9 +377,10 @@ versioned_note!(NoteOn);
 versioned_note!(NoteOff);
 versioned_message! { PolyPressure (note, pressure=None, channel=None, *, version=1, group=None) {note} {pressure => with_pressure} {};
     #[doc = messages_doc!(Message.transpose)]
-    #[pyo3(signature=(semitones, *, overflow="drop"))]
-    fn transpose(slf:PyRef<'_,Self>, #[pyo3(from_py_with=crate::units::semitones)] semitones:i64, overflow:&str) -> PyResult<Py<PyAny>> {
-        transpose_versioned!(slf,semitones,overflow)
+    #[pyo3(signature=(semitones, *, overflow="drop", min=0, max=127))]
+    fn transpose(slf:PyRef<'_,Self>, #[pyo3(from_py_with=crate::units::semitones)] semitones:i64, overflow:&str,
+        #[pyo3(from_py_with=crate::notes::bound)] min: u8, #[pyo3(from_py_with=crate::notes::bound)] max: u8) -> PyResult<Py<PyAny>> {
+        transpose_versioned!(slf,semitones,overflow,min,max)
     }
 }
 #[doc = messages_doc!(ControlChange)]
@@ -1273,17 +1277,19 @@ impl NoteOnOff {
     fn shifted(
         slf: PyRef<'_, Self>,
         semitones: i64,
-        overflow: middy::Overflow,
+        options: middy::TransposeOptions,
     ) -> PyResult<Option<Py<Self>>> {
         let py = slf.py();
-        if semitones == 0 {
+        let attack = slf.attack.borrow(py);
+        if semitones == 0 && (options.min()..=options.max()).contains(&attack.value.note().number())
+        {
+            drop(attack);
             return Ok(Some(slf.into_pyobject(py)?.unbind()));
         }
-        let attack = slf.attack.borrow(py);
         let Some(value) = attack
             .value
             .clone()
-            .transpose_with(semitones, overflow)
+            .transpose_with(semitones, options)
             .map_err(crate::notes::range_error)?
         else {
             return Ok(None);
@@ -1349,13 +1355,19 @@ impl NoteOnOff {
         Ok(note)
     }
     #[doc = messages_doc!(NoteOnOff.transpose)]
-    #[pyo3(signature=(semitones, *, overflow="drop"))]
+    #[pyo3(signature=(semitones, *, overflow="drop", min=0, max=127))]
     fn transpose(
         slf: PyRef<'_, Self>,
         #[pyo3(from_py_with=crate::units::semitones)] semitones: i64,
         overflow: &str,
+        #[pyo3(from_py_with=crate::notes::bound)] min: u8,
+        #[pyo3(from_py_with=crate::notes::bound)] max: u8,
     ) -> PyResult<Option<Py<Self>>> {
-        Self::shifted(slf, semitones, crate::notes::overflow(overflow)?)
+        Self::shifted(
+            slf,
+            semitones,
+            crate::notes::transpose_options(overflow, min, max)?,
+        )
     }
     #[getter]
     #[doc = messages_doc!(NoteOnOff.note)]
@@ -1425,25 +1437,27 @@ impl Chord {
     }
 
     #[doc = messages_doc!(Chord.transpose)]
-    #[pyo3(signature=(semitones, *, overflow="drop"))]
+    #[pyo3(signature=(semitones, *, overflow="drop", min=0, max=127))]
     fn transpose(
         slf: PyRef<'_, Self>,
         #[pyo3(from_py_with=crate::units::semitones)] semitones: i64,
         overflow: &str,
+        #[pyo3(from_py_with=crate::notes::bound)] min: u8,
+        #[pyo3(from_py_with=crate::notes::bound)] max: u8,
     ) -> PyResult<Option<Py<Self>>> {
         let py = slf.py();
-        let overflow = crate::notes::overflow(overflow)?;
+        let options = crate::notes::transpose_options(overflow, min, max)?;
         let original = slf.notes.bind(py);
-        if semitones == 0 && !original.is_empty() {
+        if semitones == 0 && min == 0 && max == 127 && !original.is_empty() {
             return Ok(Some(slf.into_pyobject(py)?.unbind()));
         }
         let mut notes = Vec::with_capacity(original.len());
         for item in original {
-            if let Some(note) = NoteOnOff::shifted(item.extract()?, semitones, overflow)? {
+            if let Some(note) = NoteOnOff::shifted(item.extract()?, semitones, options)? {
                 notes.push(note);
             }
         }
-        if notes.is_empty() && overflow == middy::Overflow::Drop {
+        if notes.is_empty() && options.overflow() == middy::Overflow::Drop {
             return Ok(None);
         }
         Ok(Some(Py::new(

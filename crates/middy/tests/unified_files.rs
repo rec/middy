@@ -479,6 +479,8 @@ fn file_record_transposition_handles_out_of_range_notes() {
         files::Record::Archive(archive_event),
     ] {
         assert!(record.clone().transpose(12).is_none());
+        let limited = middy::Overflow::Drop.with_max(119).unwrap();
+        assert!(record.clone().transpose_with(0, limited).unwrap().is_none());
         assert!(record
             .clone()
             .transpose_with(12, middy::Overflow::Fail)

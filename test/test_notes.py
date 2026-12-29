@@ -294,6 +294,37 @@ def test_transpose_overflow(number: int, shift: int, folded: int, clipped: int) 
     assert isinstance(caught.value, ValueError)
 
 
+def test_transpose_checks_inclusive_bounds_after_shifting() -> None:
+    assert notes.B3.transpose(1, min="C4") == notes.C4
+    assert notes.C5.transpose(-1, max=notes.B4) == notes.B4
+    assert notes.C4.transpose(-1, min=60) is None
+    assert notes.B4.transpose(1, max="B4") is None
+    assert notes.Db4.transpose(0, min=61, max=61) is notes.Db4
+    assert notes.C4.transpose(20, min=61, max=61, overflow="clip") == 61
+    with pytest.raises(NoteRangeError, match=r"60\.\.=71, got 72"):
+        notes.B4.transpose(1, min=60, max=71, overflow="fail")
+
+
+@pytest.mark.parametrize("shift", [-(2**63), -35, -1, 0, 11, 12, 50, 2**63 - 1])
+def test_fold_inside_one_octave(shift: int) -> None:
+    shifted = notes.C4.transpose(shift, min="C4", max=notes.B4, overflow="fold")
+    assert shifted.number == 60 + shift % 12
+
+
+def test_transpose_rejects_invalid_bounds_before_shifting() -> None:
+    for value in (notes.C4, messages.TimingClock(), messages.Chord()):
+        with pytest.raises(ValueError, match="min"):
+            value.transpose(0, min=61, max=60)
+        with pytest.raises(ValueError, match="12 consecutive"):
+            value.transpose(0, min=60, max=70, overflow="fold")
+        with pytest.raises(ValueError):
+            value.transpose(0, min=-1)
+        with pytest.raises(ValueError):
+            value.transpose(0, max=128)
+        with pytest.raises(TypeError):
+            value.transpose(0, min=True)
+
+
 def test_overflow_is_validated_even_without_a_pitch_change() -> None:
     for value in (notes.C4, messages.NoteOn(60), messages.TimingClock()):
         with pytest.raises(ValueError, match="overflow"):

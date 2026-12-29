@@ -3,7 +3,7 @@
 use crate::events::{Payload, Rational};
 use crate::messages::{AnyCommand, AnyMessage, NoteOff, NoteOn, PitchBend, ValueError};
 use crate::mpe::{Allocator, ZoneConfiguration};
-use crate::{NoteRangeError, Overflow};
+use crate::{NoteRangeError, Overflow, TransposeOptions};
 use std::cmp::Ordering;
 use std::io;
 use std::time::Duration;
@@ -165,9 +165,9 @@ impl NoteOnOff {
     pub fn transpose_with(
         mut self,
         semitones: i64,
-        overflow: Overflow,
+        options: impl Into<TransposeOptions>,
     ) -> Result<Option<Self>, NoteRangeError> {
-        let Some(attack) = self.attack.transpose_with(semitones, overflow)? else {
+        let Some(attack) = self.attack.transpose_with(semitones, options)? else {
             return Ok(None);
         };
         self.attack = attack;
@@ -257,14 +257,15 @@ impl Chord {
     pub fn transpose_with(
         self,
         semitones: i64,
-        overflow: Overflow,
+        options: impl Into<TransposeOptions>,
     ) -> Result<Option<Self>, NoteRangeError> {
+        let options = options.into();
         let notes = self
             .notes
             .into_iter()
-            .filter_map(|note| note.transpose_with(semitones, overflow).transpose())
+            .filter_map(|note| note.transpose_with(semitones, options).transpose())
             .collect::<Result<Vec<_>, _>>()?;
-        Ok((!notes.is_empty() || overflow != Overflow::Drop).then_some(Self { notes }))
+        Ok((!notes.is_empty() || options.overflow() != Overflow::Drop).then_some(Self { notes }))
     }
 }
 

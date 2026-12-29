@@ -81,7 +81,9 @@ These terms recur across modules. A class can describe a more specific use.
 
 ## Python arguments
 
-- `argument.overflow` For pitches outside 0 through 127, 'drop' returns None (default), 'fail' raises NoteRangeError, 'clip' uses the nearest endpoint and 'fold' moves by octaves into range. Accepts an Overflow member or a string.
+- `argument.overflow` Outside the range, 'drop' returns None (default), 'fail' raises NoteRangeError, 'clip' uses the nearest endpoint and 'fold' moves by octaves into range. Folding requires at least 12 pitches. Accepts an Overflow member or a string.
+- `argument.min` Lowest allowed pitch after transposition, inclusive. Use a MIDI number, note name or Note. Defaults to 0.
+- `argument.max` Highest allowed pitch after transposition, inclusive. Use a MIDI number, note name or Note. Defaults to 127. Must be at least min.
 - `argument.destination` Path for the recording. Omit it to keep records in memory.
 - `argument.best_effort` Allow gaps in the recording if the writer falls behind.
 - `argument.record_limit` Maximum number of records in memory or waiting to be written.

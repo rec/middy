@@ -3,7 +3,7 @@ use crate::{
     events::{InputItemRef, Payload},
     messages::{self, Message},
 };
-pub use pitch::{IntoNote, Note, NoteNamer, NoteRangeError, Overflow, NAMER};
+pub use pitch::{IntoNote, Note, NoteNamer, NoteRangeError, Overflow, TransposeOptions, NAMER};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, PartialEq, Eq)]

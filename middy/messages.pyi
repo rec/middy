@@ -62,21 +62,40 @@ class NoteOnOff:
     def channel(self) -> int | None:
         """MIDI channel from 1 to 16 when assigned."""
     @overload
-    def transpose(self, semitones: int | str, *, overflow: _Keep) -> NoteOnOff:
+    def transpose(
+        self,
+        semitones: int | str,
+        *,
+        overflow: _Keep,
+        min: int | str | Note = 0,
+        max: int | str | Note = 127,
+    ) -> NoteOnOff:
         """Shift the pitch, keeping the duration, start offset, velocity, channel
         and pitch bends. Return None by default if the new pitch is out of range.
 
         Keyword arguments
 
             overflow
-                For pitches outside 0 through 127, 'drop' returns None
-                (default), 'fail' raises NoteRangeError, 'clip' uses the nearest
-                endpoint and 'fold' moves by octaves into range. Accepts an
-                Overflow member or a string.
+                Outside the range, 'drop' returns None (default), 'fail' raises
+                NoteRangeError, 'clip' uses the nearest endpoint and 'fold'
+                moves by octaves into range. Folding requires at least 12
+                pitches. Accepts an Overflow member or a string.
+            min
+                Lowest allowed pitch after transposition, inclusive. Use a MIDI
+                number, note name or Note. Defaults to 0.
+            max
+                Highest allowed pitch after transposition, inclusive. Use a MIDI
+                number, note name or Note. Defaults to 127. Must be at least
+                min.
         """
     @overload
     def transpose(
-        self, semitones: int | str, *, overflow: Overflow | str = "drop"
+        self,
+        semitones: int | str,
+        *,
+        overflow: Overflow | str = "drop",
+        min: int | str | Note = 0,
+        max: int | str | Note = 127,
     ) -> NoteOnOff | None:
         """Shift the pitch, keeping the duration, start offset, velocity, channel
         and pitch bends. Return None by default if the new pitch is out of range.
@@ -84,10 +103,17 @@ class NoteOnOff:
         Keyword arguments
 
             overflow
-                For pitches outside 0 through 127, 'drop' returns None
-                (default), 'fail' raises NoteRangeError, 'clip' uses the nearest
-                endpoint and 'fold' moves by octaves into range. Accepts an
-                Overflow member or a string.
+                Outside the range, 'drop' returns None (default), 'fail' raises
+                NoteRangeError, 'clip' uses the nearest endpoint and 'fold'
+                moves by octaves into range. Folding requires at least 12
+                pitches. Accepts an Overflow member or a string.
+            min
+                Lowest allowed pitch after transposition, inclusive. Use a MIDI
+                number, note name or Note. Defaults to 0.
+            max
+                Highest allowed pitch after transposition, inclusive. Use a MIDI
+                number, note name or Note. Defaults to 127. Must be at least
+                min.
         """
     def bend(self, at: int | float | str, semitones: float) -> NoteOnOff:
         """Return a note with a pitch change in semitones at an offset from its
@@ -113,7 +139,14 @@ class Chord:
     def notes(self) -> tuple[NoteOnOff, ...]:
         """Notes sharing this chord's time origin."""
     @overload
-    def transpose(self, semitones: int | str, *, overflow: _Keep) -> Chord:
+    def transpose(
+        self,
+        semitones: int | str,
+        *,
+        overflow: _Keep,
+        min: int | str | Note = 0,
+        max: int | str | Note = 127,
+    ) -> Chord:
         """Shift each note independently, preserving order and duplicates.
         By default, omit out-of-range notes and return None if none remain.
         Playback ends when the last remaining note finishes. In fail mode,
@@ -126,18 +159,32 @@ class Chord:
         >>> assert [n.note for n in high.notes] == [127]
         >>> folded = chord.transpose(12, overflow='fold')
         >>> assert [n.note for n in folded.notes] == [127, 120]
+        >>> middle = chord.transpose(0, min='C4', max='B4', overflow='fold')
+        >>> assert [n.note for n in middle.notes] == [67, 60]
 
         Keyword arguments
 
             overflow
-                For pitches outside 0 through 127, 'drop' returns None
-                (default), 'fail' raises NoteRangeError, 'clip' uses the nearest
-                endpoint and 'fold' moves by octaves into range. Accepts an
-                Overflow member or a string.
+                Outside the range, 'drop' returns None (default), 'fail' raises
+                NoteRangeError, 'clip' uses the nearest endpoint and 'fold'
+                moves by octaves into range. Folding requires at least 12
+                pitches. Accepts an Overflow member or a string.
+            min
+                Lowest allowed pitch after transposition, inclusive. Use a MIDI
+                number, note name or Note. Defaults to 0.
+            max
+                Highest allowed pitch after transposition, inclusive. Use a MIDI
+                number, note name or Note. Defaults to 127. Must be at least
+                min.
         """
     @overload
     def transpose(
-        self, semitones: int | str, *, overflow: Overflow | str = "drop"
+        self,
+        semitones: int | str,
+        *,
+        overflow: Overflow | str = "drop",
+        min: int | str | Note = 0,
+        max: int | str | Note = 127,
     ) -> Chord | None:
         """Shift each note independently, preserving order and duplicates.
         By default, omit out-of-range notes and return None if none remain.
@@ -151,14 +198,23 @@ class Chord:
         >>> assert [n.note for n in high.notes] == [127]
         >>> folded = chord.transpose(12, overflow='fold')
         >>> assert [n.note for n in folded.notes] == [127, 120]
+        >>> middle = chord.transpose(0, min='C4', max='B4', overflow='fold')
+        >>> assert [n.note for n in middle.notes] == [67, 60]
 
         Keyword arguments
 
             overflow
-                For pitches outside 0 through 127, 'drop' returns None
-                (default), 'fail' raises NoteRangeError, 'clip' uses the nearest
-                endpoint and 'fold' moves by octaves into range. Accepts an
-                Overflow member or a string.
+                Outside the range, 'drop' returns None (default), 'fail' raises
+                NoteRangeError, 'clip' uses the nearest endpoint and 'fold'
+                moves by octaves into range. Folding requires at least 12
+                pitches. Accepts an Overflow member or a string.
+            min
+                Lowest allowed pitch after transposition, inclusive. Use a MIDI
+                number, note name or Note. Defaults to 0.
+            max
+                Highest allowed pitch after transposition, inclusive. Use a MIDI
+                number, note name or Note. Defaults to 127. Must be at least
+                min.
         """
 
 class Rest:
@@ -182,7 +238,14 @@ class Message:
     In Python, call replace on a concrete message to copy it with changed fields.
     """
     @overload
-    def transpose(self, semitones: int | str, *, overflow: _Keep) -> Self:
+    def transpose(
+        self,
+        semitones: int | str,
+        *,
+        overflow: _Keep,
+        min: int | str | Note = 0,
+        max: int | str | Note = 127,
+    ) -> Self:
         """Shift note addresses by semitones. Leave other messages unchanged.
         Return None for out-of-range notes by default.
 
@@ -197,14 +260,26 @@ class Message:
         Keyword arguments
 
             overflow
-                For pitches outside 0 through 127, 'drop' returns None
-                (default), 'fail' raises NoteRangeError, 'clip' uses the nearest
-                endpoint and 'fold' moves by octaves into range. Accepts an
-                Overflow member or a string.
+                Outside the range, 'drop' returns None (default), 'fail' raises
+                NoteRangeError, 'clip' uses the nearest endpoint and 'fold'
+                moves by octaves into range. Folding requires at least 12
+                pitches. Accepts an Overflow member or a string.
+            min
+                Lowest allowed pitch after transposition, inclusive. Use a MIDI
+                number, note name or Note. Defaults to 0.
+            max
+                Highest allowed pitch after transposition, inclusive. Use a MIDI
+                number, note name or Note. Defaults to 127. Must be at least
+                min.
         """
     @overload
     def transpose(
-        self, semitones: int | str, *, overflow: Overflow | str = "drop"
+        self,
+        semitones: int | str,
+        *,
+        overflow: Overflow | str = "drop",
+        min: int | str | Note = 0,
+        max: int | str | Note = 127,
     ) -> Self | None:
         """Shift note addresses by semitones. Leave other messages unchanged.
         Return None for out-of-range notes by default.
@@ -220,10 +295,17 @@ class Message:
         Keyword arguments
 
             overflow
-                For pitches outside 0 through 127, 'drop' returns None
-                (default), 'fail' raises NoteRangeError, 'clip' uses the nearest
-                endpoint and 'fold' moves by octaves into range. Accepts an
-                Overflow member or a string.
+                Outside the range, 'drop' returns None (default), 'fail' raises
+                NoteRangeError, 'clip' uses the nearest endpoint and 'fold'
+                moves by octaves into range. Folding requires at least 12
+                pitches. Accepts an Overflow member or a string.
+            min
+                Lowest allowed pitch after transposition, inclusive. Use a MIDI
+                number, note name or Note. Defaults to 0.
+            max
+                Highest allowed pitch after transposition, inclusive. Use a MIDI
+                number, note name or Note. Defaults to 127. Must be at least
+                min.
         """
         ...
     @property

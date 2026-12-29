@@ -84,8 +84,9 @@ The MIDI number modulo 12. C is 0, C♯ and D♭ are 1, and B is 11.
 Shift the pitch by a signed number of semitones. A positive value raises
 the pitch. Return None for out-of-range notes by default.
 
-A shift of zero keeps the spelling. Other shifts use Unicode sharps and
-keep the octave convention of the original note.
+A shift of zero still applies the bounds and keeps the spelling of notes
+already in range. Other shifts use Unicode sharps and keep the original
+octave convention.
 
 <!-- rust -->
 Use transpose_with to select another overflow policy.
@@ -122,15 +123,35 @@ For example, spelling G4 with the letter F gives F𝄪4.
 
 ## Overflow
 
-Choose how transpose handles pitches outside MIDI numbers 0 through 127.
+Choose how transpose handles pitches outside the selected range.
 Drop returns None (the default). Fail reports NoteRangeError. Clip uses
-the nearest endpoint. Fold shifts by octaves until the note is in range.
+the nearest endpoint. Fold shifts by octaves until the note is in range
+and requires at least 12 consecutive pitches. The default range is 0
+through 127, including both endpoints.
 
 <!-- python -->
 Pass overflow='fold' or overflow=md.Overflow.FOLD to transpose.
 
+```python
+import middy as md
+
+note = md.Note("E6")
+assert note.transpose(0, min="C4", max="B4", overflow="fold") == md.notes.E4
+```
+
 <!-- rust -->
 Use transpose_with(semitones, Overflow::Fold) to select a policy.
+Set one bound with with_min or with_max, or both with with_range.
+
+```rust
+use middy::{notes, Overflow};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let register = Overflow::Fold.with_range("C4", notes::B4)?;
+    assert_eq!(notes::E6.transpose_with(0, register)?, Some(notes::E4));
+    Ok(())
+}
+```
 
 ## NoteNamer
 

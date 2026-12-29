@@ -2057,10 +2057,17 @@ and pitch bends. Return None by default if the new pitch is out of range.
 Keyword arguments
 
     overflow
-        For pitches outside 0 through 127, 'drop' returns None
-        (default), 'fail' raises NoteRangeError, 'clip' uses the nearest
-        endpoint and 'fold' moves by octaves into range. Accepts an
-        Overflow member or a string."###) };
+        Outside the range, 'drop' returns None (default), 'fail' raises
+        NoteRangeError, 'clip' uses the nearest endpoint and 'fold'
+        moves by octaves into range. Folding requires at least 12
+        pitches. Accepts an Overflow member or a string.
+    min
+        Lowest allowed pitch after transposition, inclusive. Use a MIDI
+        number, note name or Note. Defaults to 0.
+    max
+        Highest allowed pitch after transposition, inclusive. Use a MIDI
+        number, note name or Note. Defaults to 127. Must be at least
+        min."###) };
     (Chord) => { api_text!(r###"Play notes relative to a common start. Each note keeps its own offset
 and duration."###, r###"Play notes relative to a common start. Each note keeps its own offset
 and duration.
@@ -2089,6 +2096,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(chord.clone().transpose(12).unwrap().notes().len(), 1);
     let folded = chord.transpose_with(12, Overflow::Fold)?.unwrap();
     assert_eq!(folded.notes()[1].note(), 120);
+    let register = Overflow::Fold.with_range("C4", "B4")?;
+    let middle = folded.transpose_with(0, register)?.unwrap();
+    assert_eq!(middle.notes()[0].note(), 67);
     Ok(())
 }
 ```"###, r###"Shift each note independently, preserving order and duplicates.
@@ -2103,14 +2113,23 @@ one out-of-range note rejects the whole chord.
 >>> assert [n.note for n in high.notes] == [127]
 >>> folded = chord.transpose(12, overflow='fold')
 >>> assert [n.note for n in folded.notes] == [127, 120]
+>>> middle = chord.transpose(0, min='C4', max='B4', overflow='fold')
+>>> assert [n.note for n in middle.notes] == [67, 60]
 
 Keyword arguments
 
     overflow
-        For pitches outside 0 through 127, 'drop' returns None
-        (default), 'fail' raises NoteRangeError, 'clip' uses the nearest
-        endpoint and 'fold' moves by octaves into range. Accepts an
-        Overflow member or a string."###) };
+        Outside the range, 'drop' returns None (default), 'fail' raises
+        NoteRangeError, 'clip' uses the nearest endpoint and 'fold'
+        moves by octaves into range. Folding requires at least 12
+        pitches. Accepts an Overflow member or a string.
+    min
+        Lowest allowed pitch after transposition, inclusive. Use a MIDI
+        number, note name or Note. Defaults to 0.
+    max
+        Highest allowed pitch after transposition, inclusive. Use a MIDI
+        number, note name or Note. Defaults to 127. Must be at least
+        min."###) };
     (Rest) => { api_text!(r###"Advance playback by a duration without sending a message."###, r###"Advance playback by a duration without sending a message.
 
 >>> import middy as md
@@ -2546,10 +2565,17 @@ Return None for out-of-range notes by default.
 Keyword arguments
 
     overflow
-        For pitches outside 0 through 127, 'drop' returns None
-        (default), 'fail' raises NoteRangeError, 'clip' uses the nearest
-        endpoint and 'fold' moves by octaves into range. Accepts an
-        Overflow member or a string."###) };
+        Outside the range, 'drop' returns None (default), 'fail' raises
+        NoteRangeError, 'clip' uses the nearest endpoint and 'fold'
+        moves by octaves into range. Folding requires at least 12
+        pitches. Accepts an Overflow member or a string.
+    min
+        Lowest allowed pitch after transposition, inclusive. Use a MIDI
+        number, note name or Note. Defaults to 0.
+    max
+        Highest allowed pitch after transposition, inclusive. Use a MIDI
+        number, note name or Note. Defaults to 127. Must be at least
+        min."###) };
     ($owner:ident.$field:ident) => { messages_doc!($field) };
     ($field:ident) => { fields_doc!($field) };
 }
@@ -3186,8 +3212,8 @@ device."### };
     (NativePanicError) => { r###"A recoverable native MIDI panic occurred."### };
     (ResourceError) => { r###"MIDI lifecycle resources could not be allocated."### };
     (WorkerError) => { r###"The MIDI worker exited or communication failed."### };
-    (NoteRangeError) => { r###"A transposition in fail mode would move a note outside MIDI numbers 0
-through 127."### };
+    (NoteRangeError) => { r###"A transposition in fail mode would move a note outside the selected
+range."### };
     (WorkerTimeoutError) => { r###"A MIDI worker operation exceeded its deadline."### };
     (completed_messages) => { r###"Number of component sends known to have succeeded, when available."### };
     (total_messages) => { r###"Number of component messages in the original send."### };
@@ -3600,22 +3626,31 @@ A double flat gives −2 and a natural gives 0."### };
     (Note.transpose) => { api_text!(r###"Shift the pitch by a signed number of semitones. A positive value raises
 the pitch. Return None for out-of-range notes by default.
 
-A shift of zero keeps the spelling. Other shifts use Unicode sharps and
-keep the octave convention of the original note.
+A shift of zero still applies the bounds and keeps the spelling of notes
+already in range. Other shifts use Unicode sharps and keep the original
+octave convention.
 
 Use transpose_with to select another overflow policy."###, r###"Shift the pitch by a signed number of semitones. A positive value raises
 the pitch. Return None for out-of-range notes by default.
 
-A shift of zero keeps the spelling. Other shifts use Unicode sharps and
-keep the octave convention of the original note.
+A shift of zero still applies the bounds and keeps the spelling of notes
+already in range. Other shifts use Unicode sharps and keep the original
+octave convention.
 
 Keyword arguments
 
     overflow
-        For pitches outside 0 through 127, 'drop' returns None
-        (default), 'fail' raises NoteRangeError, 'clip' uses the nearest
-        endpoint and 'fold' moves by octaves into range. Accepts an
-        Overflow member or a string."###) };
+        Outside the range, 'drop' returns None (default), 'fail' raises
+        NoteRangeError, 'clip' uses the nearest endpoint and 'fold'
+        moves by octaves into range. Folding requires at least 12
+        pitches. Accepts an Overflow member or a string.
+    min
+        Lowest allowed pitch after transposition, inclusive. Use a MIDI
+        number, note name or Note. Defaults to 0.
+    max
+        Highest allowed pitch after transposition, inclusive. Use a MIDI
+        number, note name or Note. Defaults to 127. Must be at least
+        min."###) };
     (Note.distance) => { r###"The signed distance in semitones from the other note to this one.
 The result is positive when this note is higher."### };
     (Note.as_sharp) => { r###"Spell black keys with sharps and white keys with natural letters.
@@ -3628,15 +3663,35 @@ For example, F𝄪4 becomes F##4."### };
     (Note.spell) => { r###"Keep the pitch and use the requested letter from A to G.
 Choose the octave that requires the fewest accidentals.
 For example, spelling G4 with the letter F gives F𝄪4."### };
-    (Overflow) => { api_text!(r###"Choose how transpose handles pitches outside MIDI numbers 0 through 127.
+    (Overflow) => { api_text!(r###"Choose how transpose handles pitches outside the selected range.
 Drop returns None (the default). Fail reports NoteRangeError. Clip uses
-the nearest endpoint. Fold shifts by octaves until the note is in range.
+the nearest endpoint. Fold shifts by octaves until the note is in range
+and requires at least 12 consecutive pitches. The default range is 0
+through 127, including both endpoints.
 
-Use transpose_with(semitones, Overflow::Fold) to select a policy."###, r###"Choose how transpose handles pitches outside MIDI numbers 0 through 127.
+Use transpose_with(semitones, Overflow::Fold) to select a policy.
+Set one bound with with_min or with_max, or both with with_range.
+
+```rust
+use middy::{notes, Overflow};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let register = Overflow::Fold.with_range("C4", notes::B4)?;
+    assert_eq!(notes::E6.transpose_with(0, register)?, Some(notes::E4));
+    Ok(())
+}
+```"###, r###"Choose how transpose handles pitches outside the selected range.
 Drop returns None (the default). Fail reports NoteRangeError. Clip uses
-the nearest endpoint. Fold shifts by octaves until the note is in range.
+the nearest endpoint. Fold shifts by octaves until the note is in range
+and requires at least 12 consecutive pitches. The default range is 0
+through 127, including both endpoints.
 
-Pass overflow='fold' or overflow=md.Overflow.FOLD to transpose."###) };
+Pass overflow='fold' or overflow=md.Overflow.FOLD to transpose.
+
+>>> import middy as md
+
+>>> note = md.Note("E6")
+>>> assert note.transpose(0, min="C4", max="B4", overflow="fold") == md.notes.E4"###) };
     (NoteNamer) => { api_text!(r###"Read and display note names using one octave convention.
 
 The default namer uses Unicode sharps and calls middle C C4.
@@ -4085,10 +4140,17 @@ for out-of-range notes by default.
 Keyword arguments
 
     overflow
-        For pitches outside 0 through 127, 'drop' returns None
-        (default), 'fail' raises NoteRangeError, 'clip' uses the nearest
-        endpoint and 'fold' moves by octaves into range. Accepts an
-        Overflow member or a string."###) };
+        Outside the range, 'drop' returns None (default), 'fail' raises
+        NoteRangeError, 'clip' uses the nearest endpoint and 'fold'
+        moves by octaves into range. Folding requires at least 12
+        pitches. Accepts an Overflow member or a string.
+    min
+        Lowest allowed pitch after transposition, inclusive. Use a MIDI
+        number, note name or Note. Defaults to 0.
+    max
+        Highest allowed pitch after transposition, inclusive. Use a MIDI
+        number, note name or Note. Defaults to 127. Must be at least
+        min."###) };
     ($owner:ident.$field:ident) => { smf_doc!($field) };
     ($field:ident) => { fields_doc!($field) };
 }

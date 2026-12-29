@@ -17,8 +17,76 @@ pub enum Overflow {
     Fail,
     /// Move by whole octaves until the note is in range.
     Fold,
-    /// Clamp to MIDI number 0 or 127.
+    /// Clamp to the nearest endpoint.
     Clip,
+}
+
+/// A validated inclusive range and overflow policy for `transpose_with`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct TransposeOptions {
+    overflow: Overflow,
+    min: u8,
+    max: u8,
+}
+
+impl From<Overflow> for TransposeOptions {
+    fn from(overflow: Overflow) -> Self {
+        Self {
+            overflow,
+            min: 0,
+            max: 127,
+        }
+    }
+}
+
+impl TransposeOptions {
+    /// Policy applied outside the range.
+    pub fn overflow(self) -> Overflow {
+        self.overflow
+    }
+    /// Lowest permitted note number.
+    pub fn min(self) -> u8 {
+        self.min
+    }
+    /// Highest permitted note number.
+    pub fn max(self) -> u8 {
+        self.max
+    }
+}
+
+impl Overflow {
+    /// Set both inclusive endpoints. Folding needs at least twelve pitches.
+    pub fn with_range(
+        self,
+        min: impl IntoNote,
+        max: impl IntoNote,
+    ) -> Result<TransposeOptions, ValueError> {
+        let min = min.into_note()?.number();
+        let max = max.into_note()?.number();
+        if min > max {
+            return Err(ValueError("min must not exceed max".into()));
+        }
+        if self == Self::Fold && max - min < 11 {
+            return Err(ValueError(
+                "fold requires at least 12 consecutive pitches".into(),
+            ));
+        }
+        Ok(TransposeOptions {
+            overflow: self,
+            min,
+            max,
+        })
+    }
+
+    /// Set the lowest permitted pitch, keeping 127 as the upper bound.
+    pub fn with_min(self, min: impl IntoNote) -> Result<TransposeOptions, ValueError> {
+        self.with_range(min, 127)
+    }
+
+    /// Set the highest permitted pitch, keeping 0 as the lower bound.
+    pub fn with_max(self, max: impl IntoNote) -> Result<TransposeOptions, ValueError> {
+        self.with_range(0, max)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -26,11 +94,19 @@ pub enum Overflow {
 pub struct NoteRangeError {
     /// Requested MIDI number before applying the range policy.
     pub number: i128,
+    /// Lowest permitted note number.
+    pub min: u8,
+    /// Highest permitted note number.
+    pub max: u8,
 }
 
 impl fmt::Display for NoteRangeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "note must be in 0..=127, got {}", self.number)
+        write!(
+            f,
+            "note must be in {}..={}, got {}",
+            self.min, self.max, self.number
+        )
     }
 }
 
@@ -224,19 +300,24 @@ impl Note {
     pub fn transpose_with(
         &self,
         semitones: i64,
-        overflow: Overflow,
+        options: impl Into<TransposeOptions>,
     ) -> Result<Option<Self>, NoteRangeError> {
-        if semitones == 0 {
-            return Ok(Some(self.clone()));
-        }
+        let TransposeOptions { overflow, min, max } = options.into();
+        let low = i128::from(min);
+        let high = i128::from(max);
         let number = i128::from(self.number()) + i128::from(semitones);
-        let number = match (number, overflow) {
-            (0..=127, _) => number,
-            (_, Overflow::Drop) => return Ok(None),
-            (_, Overflow::Fail) => return Err(NoteRangeError { number }),
-            (_, Overflow::Clip) => number.clamp(0, 127),
-            (..0, Overflow::Fold) => number.rem_euclid(12),
-            (_, Overflow::Fold) => 127 - (127 - number).rem_euclid(12),
+        let number = match overflow {
+            _ if (low..=high).contains(&number) => {
+                if semitones == 0 {
+                    return Ok(Some(self.clone()));
+                }
+                number
+            }
+            Overflow::Drop => return Ok(None),
+            Overflow::Fail => return Err(NoteRangeError { number, min, max }),
+            Overflow::Clip => number.clamp(low, high),
+            Overflow::Fold if number < low => low + (number - low).rem_euclid(12),
+            Overflow::Fold => high - (high - number).rem_euclid(12),
         } as u8;
         let middle_c = self.middle_c();
         if middle_c == NAMER.middle_c {

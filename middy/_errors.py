@@ -13,8 +13,8 @@ if TYPE_CHECKING:
 
 @_help.public_class
 class NoteRangeError(MidiError, ValueError):
-    """A transposition in fail mode would move a note outside MIDI numbers 0
-    through 127.
+    """A transposition in fail mode would move a note outside the selected
+    range.
     """
 
 

@@ -147,10 +147,10 @@ impl Event {
     pub fn transpose_with(
         mut self,
         semitones: i64,
-        overflow: crate::Overflow,
+        options: impl Into<crate::TransposeOptions>,
     ) -> Result<Option<Self>, crate::NoteRangeError> {
         if let Record::Message(message) = self.record {
-            let Some(shifted) = message.transpose_with(semitones, overflow)? else {
+            let Some(shifted) = message.transpose_with(semitones, options)? else {
                 return Ok(None);
             };
             self.record = Record::Message(shifted);
