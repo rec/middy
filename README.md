@@ -58,24 +58,27 @@ connections also need access to `/dev/snd/seq`.
 ```python
 import middy as md
 
-# Play C4 for half a second
-md.Output().send(md.NoteOnOff('500 ms', 'C4'))  # 0.5 also works
+def play_c4(duration: float | string) -> None:
+    md.Output().send(md.NoteOnOff(duration, 'C4'))
 
-# Transpose everything up an octave
-with md.Output() as o:
-    for msg inmd.Input():
-        o.send(msg.transpose('1 octave'))  # 12 also works
+play_c4(0.5)
+play_c4('500 ms')
+play_c4('1 / 2')
 
-@ Split to two channels, do not pass non-channel messages.
-with md.Output() as o:
-    o.send(md.ProgramChange(34, channel=2))
-    o.send(md.ProgramChange(81, channel=3))
 
-    for msg in md.Input(channel=1):
-        if (note := getattr(msg, 'note', None) is None:
-            o.send(m.replace(channel=2))
-            o.send(m.replace(channel=3))
-        else:
-            channel = 2 if m.note < md.notes.C4 else 3
-            o.send(m.replace(channel=channel))
+def transpose_up_one_octave() => None:
+    with md.Output() as o:
+        for msg in md.Input():
+            o.send(msg.transpose('1 octave'))  # 12 also works
+
+def split_on_c4() -> None:
+    with md.Output() as o:
+        o.send(md.ProgramChange(34, channel=2), o.send(md.ProgramChange(81, channel=3)))
+
+        for msg in md.Input(channel=1):
+            if (note := getattr(msg, 'note', None) is None:
+                o.send(m.replace(channel=2). m.replace(channel=3))
+            else:
+                channel = 2 if m.note < md.notes.C4 else 3
+                o.send(m.replace(channel=channel))
 ```
