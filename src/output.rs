@@ -7,10 +7,11 @@ use crate::state::Client;
 use middy::transport;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
-use pyo3::types::PyTuple;
+use pyo3::types::{PyBytes, PyTuple};
 use pyo3::{PyTraverseError, PyVisit};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
 
 /// Binding to the same confirmed-output tracker used by Rust's Output.
 #[pyclass(module = "middy._native")]
@@ -371,21 +372,27 @@ impl OutputConnection {
 
     fn send(&self, py: Python<'_>, packet: &Bound<'_, PyAny>) -> PyResult<()> {
         check_blocking_thread()?;
+        let short = self.encoding.native() == transport::Encoding::Midi1Bytes
+            && self.client.get().subprocess.is_none();
+        if short {
+            if let Ok(bytes) = packet.cast::<PyBytes>() {
+                let bytes = bytes.as_bytes();
+                if (1..=3).contains(&bytes.len()) {
+                    return self.send_short(py, bytes);
+                }
+            }
+        }
         let packet = extract_packet(packet)?;
         transport::validate_packet(self.encoding.native(), &packet)
             .map_err(|e| transport_error(e, "send"))?;
-        let short = self.client.get().subprocess.is_none()
-            && matches!(&packet, transport::Packet::Bytes(bytes) if bytes.len() <= 3);
-        self.send_value(py, &packet, short, |native, packet, token| {
-            let Some(py) = token else {
-                return native.send(packet);
-            };
-            let SenderPort::Single(port) = &native.port else {
-                return py.detach(|| native.send(packet));
-            };
-            port.send_with_wait(packet, |reply| wait_for_send(py, reply))
-                .map_err(middy::midi::Error::Send)
-        })
+        if short {
+            if let transport::Packet::Bytes(bytes) = &packet {
+                if bytes.len() <= 3 {
+                    return self.send_short(py, bytes);
+                }
+            }
+        }
+        self.send_value(py, &packet, false, |native, packet, _| native.send(packet))
     }
     fn send_mpe(
         &self,
@@ -465,6 +472,29 @@ impl OutputConnection {
     }
 }
 impl OutputConnection {
+    fn send_short(&self, py: Python<'_>, bytes: &[u8]) -> PyResult<()> {
+        self.send_value(py, &bytes, true, |native, bytes, token| {
+            if let SenderPort::Single(port) = &native.port {
+                return port
+                    .send_short_with_wait(bytes, |reply| match token {
+                        Some(py) => wait_for_send(
+                            py,
+                            reply,
+                            transport::ShortSendReply::recv_timeout,
+                            transport::ShortSendReply::recv,
+                        ),
+                        None => reply.recv(),
+                    })
+                    .map_err(middy::midi::Error::Send);
+            }
+            let mut send = || native.send(&transport::Packet::Bytes(bytes.to_vec()));
+            match token {
+                Some(py) => py.detach(send),
+                None => send(),
+            }
+        })
+    }
+
     fn send_value<P: Sync>(
         &self,
         py: Python<'_>,
@@ -543,19 +573,17 @@ impl OutputConnection {
         Ok(connection)
     }
 }
-fn wait_for_send(
+fn wait_for_send<R: Send>(
     py: Python<'_>,
-    reply: std::sync::mpsc::Receiver<transport::Result<()>>,
+    reply: R,
+    recv_timeout: impl FnOnce(&R, Duration) -> Option<transport::Result<()>>,
+    recv: impl FnOnce(R) -> transport::Result<()> + Send,
 ) -> transport::Result<()> {
-    use std::sync::mpsc::RecvTimeoutError;
     // A GIL handoff for each short message can cost a whole Python switch
     // interval. If the driver stalls, wait for the same reply without Python.
-    match reply.recv_timeout(std::time::Duration::from_micros(100)) {
-        Ok(result) => result,
-        Err(RecvTimeoutError::Disconnected) => Err(transport::Error::Closed),
-        Err(RecvTimeoutError::Timeout) => {
-            py.detach(move || reply.recv().map_err(|_| transport::Error::Closed)?)
-        }
+    match recv_timeout(&reply, Duration::from_micros(100)) {
+        Some(result) => result,
+        None => py.detach(move || recv(reply)),
     }
 }
 
@@ -580,7 +608,12 @@ pub(crate) mod tests {
                 Python::attach(|_| sender.send(Err(transport::Error::Busy)).unwrap());
             });
             assert!(matches!(
-                wait_for_send(py, reply),
+                wait_for_send(
+                    py,
+                    reply,
+                    |reply, timeout| reply.recv_timeout(timeout).ok(),
+                    |reply| reply.recv().unwrap_or(Err(transport::Error::Closed)),
+                ),
                 Err(transport::Error::Busy)
             ));
             py.detach(move || worker.join().unwrap());

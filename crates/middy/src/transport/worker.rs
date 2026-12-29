@@ -1,15 +1,30 @@
 use std::cell::Cell;
+use std::mem;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc::{self, SyncSender, TrySendError};
+use std::sync::mpsc::{self, RecvTimeoutError, SyncSender, TrySendError};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, ThreadId};
+use std::time::Duration;
 
 use super::{Error, Result};
 
-type Command<T> = Box<dyn FnOnce(&mut T) + Send>;
+type Operation<T> = Box<dyn FnOnce(&mut T) + Send>;
+type ShortOperation<T> = fn(&mut T, &[u8]) -> Result<()>;
+
+enum Command<T> {
+    General(Operation<T>),
+    Short {
+        bytes: [u8; 3],
+        len: usize,
+        operation: ShortOperation<T>,
+        reply: ShortReplySender,
+    },
+}
 
 pub(super) struct Worker<T> {
     sender: SyncSender<Command<T>>,
     owner: ThreadId,
+    short_reply: Arc<ReplySlot>,
 }
 
 impl<T: 'static> Worker<T> {
@@ -53,7 +68,15 @@ impl<T: 'static> Worker<T> {
                 let _ = ready.send(result);
                 if initialized {
                     while let Ok(command) = receiver.recv() {
-                        command(&mut state);
+                        match command {
+                            Command::General(operation) => operation(&mut state),
+                            Command::Short {
+                                bytes,
+                                len,
+                                operation,
+                                reply,
+                            } => reply.send(operation(&mut state, &bytes[..len])),
+                        }
                     }
                 }
             })
@@ -64,7 +87,11 @@ impl<T: 'static> Worker<T> {
         // queue; native state is then destroyed on its owning thread.
         drop(thread);
         startup.recv().map_err(|_| Error::Closed)??;
-        Ok(Self { sender, owner })
+        Ok(Self {
+            sender,
+            owner,
+            short_reply: Arc::new(ReplySlot::default()),
+        })
     }
 
     pub fn call<R: Send + 'static>(
@@ -78,18 +105,205 @@ impl<T: 'static> Worker<T> {
         &self,
         operation: impl FnOnce(&mut T) -> Result<R> + Send + 'static,
     ) -> Result<mpsc::Receiver<Result<R>>> {
-        if IN_CALLBACK.get() || thread::current().id() == self.owner {
-            return Err(Error::CallbackThread);
-        }
+        self.check_caller()?;
         let (reply, result) = mpsc::sync_channel(1);
         let command = Box::new(move |state: &mut T| {
             let _ = reply.send(operation(state));
         });
-        match self.sender.try_send(command) {
-            Ok(()) => Ok(result),
-            Err(TrySendError::Full(_)) => Err(Error::Busy),
-            Err(TrySendError::Disconnected(_)) => Err(Error::Closed),
+        self.enqueue(Command::General(command))?;
+        Ok(result)
+    }
+
+    pub fn submit_short(
+        &self,
+        bytes: &[u8],
+        operation: ShortOperation<T>,
+    ) -> Result<ShortSendReply> {
+        self.check_caller()?;
+        let len = bytes.len();
+        let mut inline = [0; 3];
+        inline[..len].copy_from_slice(bytes);
+        let (reply, receiver) = if self.short_reply.claim() {
+            (
+                ShortReplySender::Cached(CachedReplySender(Some(Arc::clone(&self.short_reply)))),
+                ShortReplyReceiver::Cached(CachedReply(
+                    Arc::clone(&self.short_reply),
+                    Cell::new(false),
+                )),
+            )
+        } else {
+            // A concurrent sender can still queue behind an active send.
+            let (sender, receiver) = mpsc::sync_channel(1);
+            (
+                ShortReplySender::Channel(sender),
+                ShortReplyReceiver::Channel(receiver),
+            )
+        };
+        self.enqueue(Command::Short {
+            bytes: inline,
+            len,
+            operation,
+            reply,
+        })?;
+        Ok(ShortSendReply(receiver))
+    }
+
+    fn check_caller(&self) -> Result<()> {
+        if IN_CALLBACK.get() || thread::current().id() == self.owner {
+            Err(Error::CallbackThread)
+        } else {
+            Ok(())
         }
+    }
+
+    fn enqueue(&self, command: Command<T>) -> Result<()> {
+        self.sender.try_send(command).map_err(|error| match error {
+            TrySendError::Full(_) => Error::Busy,
+            TrySendError::Disconnected(_) => Error::Closed,
+        })
+    }
+}
+
+/// A pending short send on the native owner thread.
+pub struct ShortSendReply(ShortReplyReceiver);
+
+impl ShortSendReply {
+    /// Wait for backend acceptance or the driver error.
+    pub fn recv(self) -> Result<()> {
+        match self.0 {
+            ShortReplyReceiver::Cached(reply) => reply.wait(None).expect("no timeout"),
+            ShortReplyReceiver::Channel(reply) => reply.recv().unwrap_or(Err(Error::Closed)),
+        }
+    }
+
+    /// Wait up to `timeout`. A timeout leaves the reply available for `recv`.
+    pub fn recv_timeout(&self, timeout: Duration) -> Option<Result<()>> {
+        match &self.0 {
+            ShortReplyReceiver::Cached(reply) => reply.wait(Some(timeout)),
+            ShortReplyReceiver::Channel(reply) => match reply.recv_timeout(timeout) {
+                Ok(result) => Some(result),
+                Err(RecvTimeoutError::Disconnected) => Some(Err(Error::Closed)),
+                Err(RecvTimeoutError::Timeout) => None,
+            },
+        }
+    }
+}
+
+enum ShortReplyReceiver {
+    Cached(CachedReply),
+    Channel(mpsc::Receiver<Result<()>>),
+}
+
+enum ShortReplySender {
+    Cached(CachedReplySender),
+    Channel(SyncSender<Result<()>>),
+}
+
+impl ShortReplySender {
+    fn send(self, result: Result<()>) {
+        match self {
+            Self::Cached(mut sender) => sender.0.take().unwrap().publish(result),
+            Self::Channel(sender) => {
+                let _ = sender.send(result);
+            }
+        }
+    }
+}
+
+struct CachedReplySender(Option<Arc<ReplySlot>>);
+
+impl Drop for CachedReplySender {
+    fn drop(&mut self) {
+        if let Some(slot) = self.0.take() {
+            slot.publish(Err(Error::Closed));
+        }
+    }
+}
+
+struct CachedReply(Arc<ReplySlot>, Cell<bool>);
+
+impl CachedReply {
+    fn wait(&self, timeout: Option<Duration>) -> Option<Result<()>> {
+        if self.1.get() {
+            return Some(Err(Error::Closed));
+        }
+        let value = self.0.wait(timeout)?;
+        self.1.set(true);
+        Some(value)
+    }
+}
+
+impl Drop for CachedReply {
+    fn drop(&mut self) {
+        if self.1.get() {
+            return;
+        }
+        let mut state = self.0.state.lock().unwrap_or_else(|p| p.into_inner());
+        *state = if matches!(*state, ReplyState::Pending) {
+            ReplyState::Abandoned
+        } else {
+            ReplyState::Idle
+        };
+    }
+}
+
+#[derive(Default)]
+enum ReplyState {
+    #[default]
+    Idle,
+    Pending,
+    Ready(Result<()>),
+    Abandoned,
+}
+
+#[derive(Default)]
+struct ReplySlot {
+    state: Mutex<ReplyState>,
+    ready: Condvar,
+}
+
+impl ReplySlot {
+    fn claim(&self) -> bool {
+        let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        if matches!(*state, ReplyState::Idle) {
+            *state = ReplyState::Pending;
+            true
+        } else {
+            false
+        }
+    }
+
+    fn publish(&self, result: Result<()>) {
+        let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        if matches!(*state, ReplyState::Abandoned) {
+            *state = ReplyState::Idle;
+        } else {
+            *state = ReplyState::Ready(result);
+            drop(state);
+            self.ready.notify_one();
+        }
+    }
+
+    fn wait(&self, timeout: Option<Duration>) -> Option<Result<()>> {
+        let state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        let pending = |state: &mut ReplyState| matches!(state, ReplyState::Pending);
+        let mut state = if let Some(timeout) = timeout {
+            self.ready
+                .wait_timeout_while(state, timeout, pending)
+                .unwrap_or_else(|p| p.into_inner())
+                .0
+        } else {
+            self.ready
+                .wait_while(state, pending)
+                .unwrap_or_else(|p| p.into_inner())
+        };
+        if matches!(*state, ReplyState::Pending) {
+            return None;
+        }
+        let ReplyState::Ready(result) = mem::take(&mut *state) else {
+            unreachable!("reply slot is exclusively owned by the sender and receiver");
+        };
+        Some(result)
     }
 }
 
@@ -177,8 +391,75 @@ mod tests {
         let worker = Worker::spawn(|| (), |_| Ok(())).unwrap();
         let scope = CallbackScope::enter();
         assert_eq!(worker.call(|_| Ok(())), Err(Error::CallbackThread));
+        assert_eq!(
+            worker.submit_short(&[0xf8], |_, _| Ok(())).err(),
+            Some(Error::CallbackThread)
+        );
         drop(scope);
         worker.call(|_| Ok(())).unwrap();
+    }
+
+    #[test]
+    fn short_sends_preserve_queue_capacity_after_a_reply_is_abandoned() {
+        let (entered, running) = mpsc::channel();
+        let (release, blocked) = mpsc::channel();
+        let worker = Worker::spawn(move || (entered, blocked, Vec::new()), |_| Ok(())).unwrap();
+        let first = worker
+            .submit_short(&[0xf8], |(entered, blocked, packets), bytes| {
+                entered.send(()).unwrap();
+                blocked.recv().unwrap();
+                packets.push(bytes.to_vec());
+                Ok(())
+            })
+            .unwrap();
+        running.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert_eq!(first.recv_timeout(Duration::ZERO), None);
+        drop(first);
+
+        let second = worker
+            .submit_short(&[0xb0, 7, 100], |(_, _, packets), bytes| {
+                packets.push(bytes.to_vec());
+                Err(Error::Native("test driver error".into()))
+            })
+            .unwrap();
+        assert_eq!(
+            worker.submit_short(&[0xf8], |_, _| Ok(())).err(),
+            Some(Error::Busy)
+        );
+        release.send(()).unwrap();
+        assert_eq!(
+            second.recv(),
+            Err(Error::Native("test driver error".into()))
+        );
+
+        let third = worker
+            .submit_short(&[0xc0, 1], |(_, _, packets), bytes| {
+                packets.push(bytes.to_vec());
+                Ok(())
+            })
+            .unwrap();
+        assert!(matches!(&third.0, ShortReplyReceiver::Cached(_)));
+        assert_eq!(third.recv_timeout(Duration::from_secs(2)), Some(Ok(())));
+        assert_eq!(third.recv(), Err(Error::Closed));
+        assert_eq!(
+            worker
+                .call(|(_, _, packets)| Ok(mem::take(packets)))
+                .unwrap(),
+            [vec![0xf8], vec![0xb0, 7, 100], vec![0xc0, 1]]
+        );
+    }
+
+    #[test]
+    fn short_reply_closes_if_the_owner_panics() {
+        let worker = Worker::spawn(|| (), |_| Ok(())).unwrap();
+        let reply = worker
+            .submit_short(&[0xf8], |_, _| panic!("test worker panic"))
+            .unwrap();
+        assert_eq!(
+            reply.recv_timeout(Duration::from_secs(2)),
+            Some(Err(Error::Closed))
+        );
+        assert_eq!(worker.call(|_| Ok(())), Err(Error::Closed));
     }
 
     #[test]

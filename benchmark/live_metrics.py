@@ -12,7 +12,7 @@ def payload(sequence: int, mode: str) -> bytes:
         return b"\xf8"
     if mode == "note":
         return bytes((0x90, sequence % 128, sequence // 128 + 1))
-    return bytes((0xB0, sequence % 128, sequence // 128))
+    return bytes((0xB0 + (sequence >> 14), sequence % 128, sequence // 128 % 128))
 
 
 def distribution(samples_ns: list[int]) -> dict[str, float | int | None]:
@@ -94,6 +94,13 @@ def timing_row(
         raise ValueError("A receive timestamp preceded its matching send")
     latency = distribution(latencies)
     fields: dict[str, object] = {**counts}
+    if throughput and sent:
+        fields["delivered_by_source_end"] = sum(
+            t <= sent[-1][2] for t in matched.values()
+        )
+        fields["drain_ms"] = (
+            max(0, max(matched.values(), default=0) - sent[-1][2]) / 1e6
+        )
     if len(sent) >= 2:
         source_span = sent[-1][2] - sent[0][2]
         deadline_error = distribution([abs(stamp - due) for _, due, stamp in sent])

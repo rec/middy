@@ -87,11 +87,11 @@ class Output(_clients.PlaybackOutput, frozen=True):
         connection = _clients._OutputState._create(self)
         connection._native = sink
         connection._closed = False
-        self._connection = connection
+        self._session.connection = connection
 
     def _connection_locked(self) -> _clients._OutputState:
-        assert self._connection is not None
-        return self._connection
+        assert self._session.connection is not None
+        return self._session.connection
 
     @property
     def clock(self) -> ManualClock:

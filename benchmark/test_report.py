@@ -53,3 +53,26 @@ def test_comparison_matches_workloads_and_indicates_direction(tmp_path: Path) ->
     html = report(results)
     assert html.count("2.00×") == 2
     assert "busy Python thread" in html
+
+
+def test_sustained_forwarding_separates_individual_and_drained_rates(
+    tmp_path: Path,
+) -> None:
+    rows = [
+        dict(
+            library="Middy",
+            workload="sustained",
+            condition=condition,
+            value=rate,
+            unit="events/s",
+            drain_ms=0.25,
+        )
+        for condition, rate in (("individual", 40_000), ("drain", 100_000))
+    ]
+    (tmp_path / "live.json").write_text(json.dumps(rows))
+    (tmp_path / "live-sustained.json").write_text(json.dumps(rows))
+    html = report(tmp_path)
+    assert "drain_ms" in html
+    assert "Sustained forwarding" in html
+    assert html.count("<b>40,000</b>") == 1
+    assert html.count("<b>100,000</b>") == 1

@@ -50,6 +50,9 @@ def chart(title: str, groups: dict[str, dict[str, list[float]]]) -> str:
 def graphs(rows: list[Row]) -> str:
     latency: dict[str, dict[str, list[float]]] = defaultdict(lambda: defaultdict(list))
     rates: dict[str, dict[str, list[float]]] = defaultdict(lambda: defaultdict(list))
+    throughput: dict[str, dict[str, list[float]]] = defaultdict(
+        lambda: defaultdict(list)
+    )
     batches: dict[str, dict[str, list[float]]] = defaultdict(lambda: defaultdict(list))
     for row in sorted(
         rows,
@@ -66,6 +69,18 @@ def graphs(rows: list[Row]) -> str:
         value = row.get("value")
         if not isinstance(value, (int, float)):
             continue
+        if workload in {"input_rate", "output_rate", "sustained", "batch_forward"}:
+            if workload == "sustained":
+                label = f"Two seconds at 100,000/s · {row['condition']}"
+            elif workload == "batch_forward":
+                label = "Queue drain · " + (
+                    "100,000/s" if row.get("rate_hz") else "unpaced"
+                )
+            elif workload == "input_rate":
+                label = "Input only · 100,000/s"
+            else:
+                label = "Output only · unpaced"
+            throughput[label][library].append(float(value))
         if workload == "decode_stream" and row["unit"] == "ns/message" and value > 0:
             batches[f"{row['batch']} messages"][library].append(1000 / value)
         if workload == "rate_sweep" and row.get("latency_p99_us") is not None:
@@ -84,6 +99,7 @@ def graphs(rows: list[Row]) -> str:
                     latency[f"{workload} {p}"][library].append(float(str(row[p])))
     return (
         chart("Delivery latency · µs · lower is better", latency)
+        + chart("Delivery rate · events/s · higher is better", throughput)
         + chart("Forwarding by requested rate · p99 µs · lower is better", rates)
         + chart("Stream decoding · million messages/s · higher is better", batches)
     )
@@ -128,6 +144,7 @@ def title(name: str, rows: list[Row]) -> str:
         "cpu": "Python CPU, memory and files",
         "rust": "Rust reference",
         "live": "Live MIDI",
+        "live-sustained": "Sustained forwarding · 200,000 events per trial",
     }[name]
 
 
@@ -209,7 +226,14 @@ Check the orange rows for loss or sequence errors before comparing speeds.</p>""
     before = []
     after = []
     tables = []
-    for name in ("cpu", "rust", "live", "cpu-selected", "live-selected"):
+    for name in (
+        "cpu",
+        "rust",
+        "live",
+        "cpu-selected",
+        "live-selected",
+        "live-sustained",
+    ):
         path = results / f"{name}.json"
         if not path.exists():
             continue
@@ -220,7 +244,7 @@ Check the orange rows for loss or sequence errors before comparing speeds.</p>""
             previous_rows: list[Row] = json.loads(previous.read_text())
             before.extend(dict(r, suite=suite) for r in previous_rows)
             after.extend(dict(r, suite=suite) for r in rows)
-        if not name.endswith("-selected"):
+        if not name.endswith("-selected") and name != "live-sustained":
             all_rows.extend(rows)
         meta = " · ".join(
             str(rows[0][key])
@@ -235,7 +259,8 @@ Check the orange rows for loss or sequence errors before comparing speeds.</p>""
             "p50 p95 p99 max latency_p99_us "
             "offered_events_s expected received "
             "lost duplicates out_of_order unexpected "
-            "stream_diagnostics grouped_packets received_by_250ms "
+            "stream_diagnostics grouped_packets delivered_by_source_end "
+            "drain_ms received_by_250ms "
             "recorded cpu_ns wall_ns reason error"
         ).split()
         ordering = (

@@ -5,7 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
 from hashlib import pbkdf2_hmac
 from pathlib import Path
-from queue import SimpleQueue
+from queue import Empty, SimpleQueue
 from tempfile import TemporaryDirectory
 from threading import Event, Thread
 from time import monotonic_ns, sleep
@@ -44,7 +44,7 @@ def run(case: Case, quick: bool) -> dict[str, object]:
     with ExitStack() as stack:
         instrument = stack.enter_context(Instrument())
         match case.workload:
-            case "output_latency":
+            case "output_latency" | "output_rate":
                 return _output_latency(case, stack, instrument)
             case "chord_spread":
                 return _chord_spread(case, stack, instrument)
@@ -66,7 +66,7 @@ def _input_workload(
     callback_done = Event()
     stalled = False
     grouped = 0
-    input_only = case.workload == "input_callback"
+    input_only = case.workload in {"input_callback", "input_rate"}
     recording = case.condition == "recording"
     isolate = case.condition == "subprocess"
     native = case.library == "CoreMIDI"
@@ -96,7 +96,16 @@ def _input_workload(
             else:
                 send(callback_message(message, case.workload))
 
-        enqueue = stack.enter_context(_consumer(forward))
+        def batch(values: list[object]) -> None:
+            if case.library == "Middy":
+                # Direct scalar arguments ignore source timestamps.
+                send(*values)
+            else:
+                for value in values:
+                    send(value)
+
+        drain = case.workload == "batch_forward" or case.condition == "drain"
+        enqueue = stack.enter_context(_consumer(forward, batch if drain else None))
 
     def callback(stamp: int, message: object) -> None:
         if isinstance(message, events.StreamDiagnostic):
@@ -138,10 +147,11 @@ def _input_workload(
             callback_done.wait(0.25)
             arrivals = callback_arrivals(observed.copy())
         else:
+            drain_seconds = 8.0 if case.workload == "sustained" else 2.0
             at_cutoff = instrument.wait(case.count)
             if at_cutoff < case.count:
                 # Distinguish a slow queue from traffic still missing after draining.
-                instrument.wait(case.count, timeout=2.0)
+                instrument.wait(case.count, timeout=drain_seconds)
             arrivals = instrument.drain()
 
     expected = [payload(n, packet_mode) for n in range(case.count)]
@@ -157,7 +167,8 @@ def _input_workload(
         arrivals,
         sent,
         interval_ns=interval,
-        throughput=case.workload == "rate_sweep",
+        throughput=case.workload
+        in {"rate_sweep", "input_rate", "batch_forward", "sustained"},
     )
     row["stream_diagnostics"] = len(diagnostics)
     if not input_only and case.library == "Middy" and case.mode == "raw":
@@ -165,7 +176,7 @@ def _input_workload(
     if not input_only:
         row["forwarding"] = "native_callback" if native else "callback_to_consumer"
         row["received_by_250ms"] = at_cutoff
-        row["drain_timeout_ms"] = 2250
+        row["drain_timeout_ms"] = 250 + int(drain_seconds * 1000)
     if recording:
         assert source is not None
         report = source.stop_recording()
@@ -196,7 +207,9 @@ def _output_latency(
         send(value)
         sent.append((n, deadline, actual))
     instrument.wait(case.count)
-    return timing_row(expected, instrument.drain(), sent)
+    return timing_row(
+        expected, instrument.drain(), sent, throughput=case.workload == "output_rate"
+    )
 
 
 def _chord_spread(
@@ -310,7 +323,10 @@ def _multiple_ports(
 
 
 @contextmanager
-def _consumer(forward: Callable[[object], None]) -> Generator[Callable[[object], None]]:
+def _consumer(
+    forward: Callable[[object], None],
+    batch: Callable[[list[object]], None] | None = None,
+) -> Generator[Callable[[object], None]]:
     # Middy requires blocking sends outside the input callback. Use the same
     # callback and FIFO handoff for each Python library.
     items: SimpleQueue[object] = SimpleQueue()
@@ -318,7 +334,20 @@ def _consumer(forward: Callable[[object], None]) -> Generator[Callable[[object],
 
     def consume() -> None:
         while (item := items.get()) is not end:
-            forward(item)
+            if batch is None:
+                forward(item)
+                continue
+            available = [item]
+            while len(available) < 128:
+                try:
+                    item = items.get_nowait()
+                except Empty:
+                    break
+                if item is end:
+                    batch(available)
+                    return
+                available.append(item)
+            batch(available)
 
     with ThreadPoolExecutor(max_workers=1) as pool:
         result = pool.submit(consume)

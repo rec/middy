@@ -66,15 +66,16 @@ impl Mode {
     fn max_count(self) -> u64 {
         match self {
             Self::Note => 128 * 127,
-            Self::Control | Self::Clock => 128 * 128,
+            Self::Control => 16 * 128 * 128,
+            Self::Clock => 128 * 128,
         }
     }
 
     fn message(self, sequence: u64) -> ([u8; 3], u16) {
         let low = (sequence % 128) as u8;
-        let high = (sequence / 128) as u8;
+        let high = ((sequence / 128) % 128) as u8;
         match self {
-            Self::Control => ([0xb0, low, high], 3),
+            Self::Control => ([0xb0 | (sequence >> 14) as u8, low, high], 3),
             Self::Note => ([0x90, low, high + 1], 3),
             Self::Clock => ([0xf8, 0, 0], 1),
         }
@@ -200,6 +201,9 @@ mod tests {
     fn sequence_numbers_fit_in_midi_data_bytes() {
         assert_eq!(Mode::Control.message(0), ([0xb0, 0, 0], 3));
         assert_eq!(Mode::Control.message(16383), ([0xb0, 127, 127], 3));
+        assert_eq!(Mode::Control.message(16384), ([0xb1, 0, 0], 3));
+        assert_eq!(Mode::Control.message(262143), ([0xbf, 127, 127], 3));
+        assert!("send 262145 0 0 cc".parse::<Command>().is_err());
         assert_eq!(Mode::Note.message(128), ([0x90, 0, 2], 3));
         assert_eq!(Mode::Note.message(16255), ([0x90, 127, 127], 3));
         assert_eq!(Mode::Clock.message(100), ([0xf8, 0, 0], 1));

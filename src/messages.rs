@@ -860,6 +860,27 @@ macro_rules! short_messages {
             }
         }
 
+        pub(crate) fn copy_with_metadata(
+            object: &Bound<'_, PyAny>,
+            metadata: &Option<std::sync::Arc<Metadata>>,
+        ) -> PyResult<Option<Py<PyAny>>> {
+            macro_rules! copy_message {
+                ($class:ident) => {
+                    if let Ok(source) = object.cast::<$class>() {
+                        let base = Message::from_metadata(metadata.clone())?;
+                        let value = $class { value: source.get().value.clone() };
+                        let initializer = PyClassInitializer::from(base).add_subclass(value);
+                        return Ok(Some(Py::new(object.py(), initializer)?.into_any()));
+                    }
+                };
+            }
+            $(copy_message!($name);)*
+            copy_message!(SysEx);
+            copy_message!(ParameterSet);
+            copy_message!(ParameterStep);
+            Ok(None)
+        }
+
         fn construct_primitive(object: &Bound<'_, PyAny>, fields: &Bound<'_, PyDict>, metadata: &Option<std::sync::Arc<Metadata>>) -> PyResult<Option<Py<PyAny>>> {
             construct_message!(object, metadata;
                 SysEx => SysEx::new(&field(fields, "data")?, optional_field(fields, "group")?.as_ref()),

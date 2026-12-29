@@ -31,6 +31,40 @@ def cases(quick: bool) -> list[Case]:
     sample_count = 64 if quick else 256
     cases = []
     for library, mode in (*PYTHON_PATHS, ("Middy", "raw")):
+        for workload, interval in (("input_rate", 10_000), ("output_rate", 0)):
+            cases.append(
+                Case(
+                    library=library,
+                    mode=mode,
+                    workload=workload,
+                    count=16_384,
+                    interval_ns=interval,
+                )
+            )
+        if mode == "typed":
+            for condition in ("individual", "drain"):
+                cases.append(
+                    Case(
+                        library=library,
+                        mode=mode,
+                        workload="sustained",
+                        condition=condition,
+                        count=200_000,
+                        interval_ns=10_000,
+                        rate_hz=100_000,
+                    )
+                )
+            for interval in (10_000, 0):
+                cases.append(
+                    Case(
+                        library=library,
+                        mode=mode,
+                        workload="batch_forward",
+                        count=16_384,
+                        interval_ns=interval,
+                        rate_hz=100_000 if interval else None,
+                    )
+                )
         for workload in ("input_callback", "output_latency"):
             cases.append(
                 Case(
@@ -81,7 +115,7 @@ def cases(quick: bool) -> list[Case]:
             ]
         )
     for library, mode in ALL_PATHS:
-        for rate in (10, 100, 1_000, 10_000, 100_000, None):
+        for rate in (10, 100, 1_000, 10_000, 30_000, 40_000, 60_000, 100_000, None):
             if rate is None:
                 count = 8_000 if quick else 16_384
             elif rate == 10:

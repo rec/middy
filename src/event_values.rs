@@ -71,15 +71,26 @@ pub fn payload(v: &Bound<'_, PyAny>) -> PyResult<model::Payload> {
     Err(PyTypeError::new_err("Message requires a primitive MIDI message, UMP value or supported command; explicitly encode profile messages as SysEx"))
 }
 pub fn to_python(py: Python<'_>, v: model::Payload) -> PyResult<Py<PyAny>> {
-    let metadata = v.metadata().cloned().unwrap_or_default();
-    let base = crate::messages::Message::from_metadata(Some(std::sync::Arc::new(
-        crate::messages::Metadata {
-            port: metadata.port,
-            timestamp: metadata.timestamp,
-            stream: metadata.stream,
-            span: metadata.span,
-        },
-    )))?;
+    to_python_with_port(py, v, None)
+}
+pub(crate) fn to_python_with_port(
+    py: Python<'_>,
+    v: model::Payload,
+    port: Option<&crate::ports::PortInfo>,
+) -> PyResult<Py<PyAny>> {
+    let metadata = v.metadata();
+    let base = crate::messages::Message::from_metadata(
+        (metadata.is_some() || port.is_some()).then(|| {
+            std::sync::Arc::new(crate::messages::Metadata {
+                port: port
+                    .map(|p| p.value.clone())
+                    .or_else(|| metadata.and_then(|m| m.port.clone())),
+                timestamp: metadata.and_then(|m| m.timestamp.clone()),
+                stream: metadata.and_then(|m| m.stream.clone()),
+                span: metadata.and_then(|m| m.span.clone()),
+            })
+        }),
+    )?;
     match v.without_metadata() {
         model::Payload::Message(v) => crate::messages::to_python_with_base(py, v, base),
         model::Payload::Ump(v) => crate::ump::to_python(py, v, base),
