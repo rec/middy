@@ -271,6 +271,73 @@ impl Diagnostics {
     }
 }
 
+// Only this capability can leave the owner thread. Native retains ownership
+// of the port, runtime, observer and teardown, including on worker unwind.
+pub(super) struct DirectSender {
+    handle: Mutex<Option<SendHandle>>,
+    pending: AtomicUsize,
+    diagnostics: Arc<Diagnostics>,
+    observer: Option<Arc<Diagnostics>>,
+}
+
+struct SendHandle(ptr::NonNull<c_void>);
+
+// SAFETY: only local MIDI 1 outputs selected below are eligible. CoreMIDI
+// and WinMM use port handles, ALSA uses mutable per-handle state. All access,
+// including worker commands, is serialized by DirectSender::handle. The
+// owner revokes the pointer under that lock before closing the port.
+unsafe impl Send for SendHandle {}
+
+pub(super) struct Pending<'a>(&'a AtomicUsize);
+
+impl Drop for Pending<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Release);
+    }
+}
+
+impl DirectSender {
+    // Reserve before enqueue so a tight direct loop cannot jump ahead of a
+    // queued worker command while the worker is waking up.
+    pub(super) fn reserve_worker(&self) -> Pending<'_> {
+        self.pending.fetch_add(1, Ordering::AcqRel);
+        Pending(&self.pending)
+    }
+
+    // Contended calls can still use the bounded worker queue. Once the driver
+    // has been entered the result is final, even on failure.
+    pub(super) fn try_send(&self, bytes: &[u8]) -> Option<Result<()>> {
+        let guard = match self.handle.try_lock() {
+            Ok(guard) => guard,
+            Err(std::sync::TryLockError::WouldBlock) => return None,
+            Err(std::sync::TryLockError::Poisoned(_)) => return Some(Err(Error::Closed)),
+        };
+        if self.pending.load(Ordering::Acquire) != 0 {
+            return None;
+        }
+        Some(match guard.as_ref() {
+            Some(handle) => self.send_locked(handle, bytes),
+            None => Err(Error::Closed),
+        })
+    }
+
+    fn send_locked(&self, handle: &SendHandle, bytes: &[u8]) -> Result<()> {
+        self.check(0)?;
+        // SAFETY: the lock keeps the output live and exclusively borrowed.
+        // These short non-SysEx sends consume the buffer synchronously.
+        let result = unsafe { ffi::md_send_bytes(handle.0.as_ptr(), bytes.as_ptr(), bytes.len()) };
+        self.check(result)
+    }
+
+    fn check(&self, code: i32) -> Result<()> {
+        self.diagnostics.check(code, false)?;
+        if let Some(observer) = &self.observer {
+            observer.check(0, false)?;
+        }
+        Ok(())
+    }
+}
+
 pub(super) struct Native {
     input_direction: bool,
     backend: Backend,
@@ -280,10 +347,11 @@ pub(super) struct Native {
     observer: *mut c_void,
     input: *mut c_void,
     output: *mut c_void,
+    direct: Option<Arc<DirectSender>>,
     // The allocation behind Arc has a stable callback context address.
     receiver: Option<Arc<Receiver>>,
-    diagnostics: Box<Diagnostics>,
-    observer_diagnostics: Box<Diagnostics>,
+    diagnostics: Arc<Diagnostics>,
+    observer_diagnostics: Arc<Diagnostics>,
     runtime: bool,
     retained: bool,
     remote_options: Option<(
@@ -306,9 +374,10 @@ impl Native {
             observer: ptr::null_mut(),
             input: ptr::null_mut(),
             output: ptr::null_mut(),
+            direct: None,
             receiver: None,
-            diagnostics: Box::default(),
-            observer_diagnostics: Box::default(),
+            diagnostics: Arc::default(),
+            observer_diagnostics: Arc::default(),
             runtime: false,
             retained: false,
             remote_options: None,
@@ -346,7 +415,7 @@ impl Native {
         // SAFETY: called only by the owning thread; shutdown is balanced there.
         status(unsafe { ffi::md_thread_init() })?;
         self.runtime = true;
-        // SAFETY: diagnostics is boxed and lives until all native handles retire.
+        // SAFETY: diagnostics has a stable address until all native handles retire.
         let result = unsafe {
             ffi::md_observer_new(
                 self.backend as i32,
@@ -483,7 +552,9 @@ impl Native {
             );
         }
         let port = self.port(port)?;
-        self.diagnostics.input = Some((Arc::downgrade(&receiver), failure));
+        Arc::get_mut(&mut self.diagnostics)
+            .expect("input diagnostics are private")
+            .input = Some((Arc::downgrade(&receiver), failure));
         self.receiver = Some(receiver);
         let receiver = self.receiver.as_mut().unwrap();
         let config = ffi::InputConfig {
@@ -499,7 +570,7 @@ impl Native {
             error: on_error,
         };
         // SAFETY: config/name/port live through the call; its stored callback
-        // contexts are boxed and retained until checked free succeeds.
+        // contexts have stable addresses and are retained until checked free succeeds.
         let result = unsafe { ffi::md_input_new(&config, &mut self.input) };
         let result = self.check(result);
         if result.is_err() {
@@ -592,7 +663,36 @@ impl Native {
         Ok(())
     }
 
+    pub(super) fn enable_direct(&mut self) -> Option<Arc<DirectSender>> {
+        if let Some(direct) = &self.direct {
+            return Some(Arc::clone(direct));
+        }
+        if self.remote.is_some()
+            || !matches!(
+                self.backend,
+                Backend::CoreMidi | Backend::AlsaSeq | Backend::AlsaRaw | Backend::WinMm
+            )
+        {
+            return None;
+        }
+        let direct = Arc::new(DirectSender {
+            handle: Mutex::new(Some(SendHandle(ptr::NonNull::new(self.output)?))),
+            pending: AtomicUsize::new(0),
+            diagnostics: Arc::clone(&self.diagnostics),
+            observer: (!self.is_coremidi()).then(|| Arc::clone(&self.observer_diagnostics)),
+        });
+        self.direct = Some(Arc::clone(&direct));
+        Some(direct)
+    }
+
     pub fn close_output(&mut self) -> Result<()> {
+        if let Some(direct) = self.direct.take() {
+            direct
+                .handle
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .take();
+        }
         if let Some(remote) = &self.remote {
             return remote.close();
         }
@@ -608,16 +708,25 @@ impl Native {
         Ok(())
     }
 
+    fn output_guard(&self) -> Result<Option<std::sync::MutexGuard<'_, Option<SendHandle>>>> {
+        self.direct
+            .as_ref()
+            .map(|direct| direct.handle.lock().map_err(|_| Error::Closed))
+            .transpose()
+    }
+
     pub fn send_packets(&mut self, packets: &[Packet]) -> Result<()> {
         if let Some(remote) = &self.remote {
             return remote.send(packets, true);
         }
+        let _guard = self.output_guard()?;
         for (completed_messages, packet) in packets.iter().enumerate() {
-            self.send(packet).map_err(|cause| Error::CompoundSend {
-                completed_messages: Some(completed_messages),
-                total_messages: packets.len(),
-                cause: Box::new(cause),
-            })?;
+            self.send_local(packet)
+                .map_err(|cause| Error::CompoundSend {
+                    completed_messages: Some(completed_messages),
+                    total_messages: packets.len(),
+                    cause: Box::new(cause),
+                })?;
         }
         Ok(())
     }
@@ -625,6 +734,11 @@ impl Native {
         if let Some(remote) = &self.remote {
             return remote.send(std::slice::from_ref(packet), false);
         }
+        let _guard = self.output_guard()?;
+        self.send_local(packet)
+    }
+
+    fn send_local(&self, packet: &Packet) -> Result<()> {
         self.check_output()?;
         match packet {
             Packet::Bytes(bytes) => self.send_local_bytes(bytes),
@@ -656,6 +770,7 @@ impl Native {
         if let Some(remote) = &self.remote {
             return remote.send(&[Packet::Bytes(copy(bytes)?)], false);
         }
+        let _guard = self.output_guard()?;
         self.check_output()?;
         self.send_local_bytes(bytes)
     }
@@ -668,7 +783,7 @@ impl Native {
         Ok(())
     }
 
-    fn send_local_bytes(&mut self, bytes: &[u8]) -> Result<()> {
+    fn send_local_bytes(&self, bytes: &[u8]) -> Result<()> {
         #[cfg(all(test, target_os = "macos"))]
         let started_at = super::short_send_benchmark::driver_start();
         // SAFETY: exclusive owner with a checked handle; the borrowed bytes
@@ -823,7 +938,7 @@ unsafe extern "C" fn on_error(
     _: *const c_void,
 ) {
     let _ = catch_unwind(AssertUnwindSafe(|| {
-        // SAFETY: native error callbacks borrow the boxed diagnostics and text.
+        // SAFETY: native error callbacks borrow the retained diagnostics and text.
         let diagnostics = unsafe { &*ctx.cast::<Diagnostics>() };
         let mut error = diagnostics.error.lock().unwrap_or_else(|p| p.into_inner());
         if error.is_none() {

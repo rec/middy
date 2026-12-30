@@ -516,6 +516,82 @@ fn compound_send_stops_at_each_failed_boundary_and_reports_known_progress() {
 }
 
 #[test]
+fn direct_short_sends_use_the_caller_and_preserve_worker_boundaries() {
+    // Set the experiment only in a fresh process, never in the parallel test runner.
+    const FLAG: &str = "MIDDY_EXPERIMENTAL_DIRECT_SEND";
+    if std::env::var_os(FLAG).is_none_or(|value| value != "1") {
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .env(FLAG, "1")
+            .args([
+                "--exact",
+                "direct_short_sends_use_the_caller_and_preserve_worker_boundaries",
+                "simultaneous_raw_and_compound_sends_do_not_interleave_command_messages",
+                "compound_send_stops_at_each_failed_boundary_and_reports_known_progress",
+            ])
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return;
+    }
+    let _fixture = enable_fixture();
+    let (observed, events) = mpsc::channel();
+    let target = Arc::new(Mutex::new(std::sync::Weak::<
+        middy::transport::OutputConnection,
+    >::new()));
+    let callback_target = Arc::clone(&target);
+    let name = "direct-short-send";
+    let input = Input::new(InputOptions::default())
+        .unwrap()
+        .create_virtual(name, move |packet| {
+            let connection = callback_target.lock().unwrap().upgrade().unwrap();
+            let nested = connection.send(&Packet::Bytes(vec![0xf8]));
+            observed
+                .send((std::thread::current().id(), packet.packet, nested))
+                .unwrap();
+        })
+        .unwrap();
+    let mut output = Output::new(OutputOptions::default()).unwrap();
+    for pass in 0..2 {
+        let port = output
+            .ports()
+            .unwrap()
+            .into_iter()
+            .find(|p| p.name() == name)
+            .unwrap();
+        let connection = Arc::new(output.connect(&port).unwrap());
+        assert!(connection.uses_direct_send());
+        *target.lock().unwrap() = Arc::downgrade(&connection);
+        let caller = std::thread::current().id();
+        for bytes in [
+            vec![0xb0, 7, 1],
+            vec![0xf0, 1, 0xf7],
+            vec![0xf0, 2, 3, 0xf7],
+        ] {
+            let short = bytes[0] != 0xf0;
+            let packet = Packet::Bytes(bytes);
+            connection.send(&packet).unwrap();
+            let (thread, delivered, nested) = events.recv_timeout(Duration::from_secs(2)).unwrap();
+            assert_eq!(thread == caller, short);
+            assert_eq!(delivered, packet);
+            assert_eq!(nested, Err(Error::CallbackThread));
+        }
+        let connection = Arc::into_inner(connection).unwrap();
+        if pass == 1 {
+            fail_send_after(port.backend_id().try_into().unwrap(), 0);
+            let packet = Packet::Bytes(vec![0xf8]);
+            let error = connection.send(&packet).unwrap_err();
+            assert!(matches!(error, Error::Native(_)));
+            assert_eq!(connection.send(&packet), Err(error));
+            assert!(events.try_recv().is_err());
+            assert!(connection.close().is_err());
+            break;
+        }
+        output = connection.close().unwrap();
+    }
+    input.close().unwrap();
+}
+
+#[test]
 fn simultaneous_raw_and_compound_sends_do_not_interleave_command_messages() {
     use std::sync::{Barrier, Mutex};
     let _fixture = enable_fixture();

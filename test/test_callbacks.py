@@ -49,6 +49,14 @@ def test_native_callback_lifecycle_completes_without_deadlock() -> None:
             check=True,
             timeout=15,
         )
+        if sys.platform == "darwin":
+            subprocess.run(
+                [executable, "transport_tests::", "--test-threads=1"],
+                cwd=project,
+                env={**os.environ, "MIDDY_EXPERIMENTAL_DIRECT_SEND": "1"},
+                check=True,
+                timeout=15,
+            )
 
         for t in (
             "callback::tests::interpreter_finalization_drains_a_live_input",

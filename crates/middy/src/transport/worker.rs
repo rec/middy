@@ -148,7 +148,7 @@ impl<T: 'static> Worker<T> {
         Ok(ShortSendReply(receiver))
     }
 
-    fn check_caller(&self) -> Result<()> {
+    pub(super) fn check_caller(&self) -> Result<()> {
         if IN_CALLBACK.get() || thread::current().id() == self.owner {
             Err(Error::CallbackThread)
         } else {

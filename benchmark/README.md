@@ -187,6 +187,49 @@ cost of sending without a handoff per message. It excludes Python dispatch,
 tracking and the time until a receiver processes the message. It does not
 exercise calls from a different thread or change how applications send.
 
+## Compare direct sends with the worker
+
+The worker remains the default. Set `MIDDY_EXPERIMENTAL_DIRECT_SEND=1`
+before opening an output to try synchronous caller-thread sends in Rust or
+Python. This experiment uses the existing libremidi output on CoreMIDI,
+ALSA sequencer, ALSA raw MIDI and WinMM. It applies to individual local
+MIDI 1 byte packets of length 1–3, except packets starting with `0xf0`.
+Longer packets, compound command batches, UMP and subprocess outputs use
+the worker. The setting is experimental and may change.
+
+The worker still opens and closes the port. A lock serializes direct calls
+with worker operations, including entire command batches. A busy output
+routes the send through the bounded queue before entering the driver.
+Middy never retries a driver failure. A driver can block the caller.
+Python releases the GIL before the direct call, so another Python thread
+can delay its return.
+
+On macOS, build the instrument and run the paired Python benchmark from the
+repository root. It alternates the order of the two paths across three trials
+per workload, using the same installed wheel and disposable destinations.
+
+```sh
+cargo build --manifest-path benchmark/native/Cargo.toml --target-dir target/benchmark-native --release --locked
+uv run --project benchmark --locked --no-editable benchmark/compare_send.py
+```
+
+Inspect `target/benchmark/send-worker.json` and `send-direct.json`. Check
+`sequence_valid` for every trial. For sustained forwarding, compare
+`delivered_by_source_end` as well as the final throughput. A fast drain can
+hide a backlog that grew while the source was active.
+
+To time Rust's public `Output::send`, run the following command first with
+the experiment unset and then with it enabled.
+
+```sh
+cargo test --manifest-path benchmark/native/Cargo.toml --target-dir target/benchmark-native --release --locked --test public_output benchmark_public_output -- --ignored --nocapture
+```
+
+Each phase checks all 500 warmup and 5,000 measured controller messages in
+order. Rust reports elapsed time inside the call. Python's live latency
+includes delivery to the receiving callback. Compare each language against
+its own worker baseline.
+
 ## How to read the measurements
 
 ### CPU, files and memory

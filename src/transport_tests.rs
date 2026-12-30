@@ -122,6 +122,67 @@ fn python_adapter_preserves_native_bytes_ump_clocks_and_owner_reuse() {
 }
 
 #[test]
+fn blocked_short_send_allows_python_to_run_and_close_safely() {
+    use std::{sync::mpsc, thread, time::Duration};
+    const TIMEOUT: Duration = Duration::from_secs(3);
+    middy_coremidi_fixture::enable();
+    Python::initialize();
+    Python::attach(|py| {
+        crate::lifecycle::initialize(py).unwrap();
+        let name = "blocked-short-send";
+        let (entered, started) = mpsc::channel();
+        let (resume, release) = mpsc::channel();
+        let (progress, result) = mpsc::channel();
+        // The fake driver delivers synchronously. Keep it inside the send
+        // until another thread has acquired the interpreter.
+        let input = middy::transport::Input::new(Default::default())
+            .unwrap()
+            .create_virtual(name, move |_| {
+                entered.send(thread::current().id()).unwrap();
+                progress
+                    .send(release.recv_timeout(TIMEOUT).is_ok())
+                    .unwrap();
+            })
+            .unwrap();
+        let options = PyDict::new(py);
+        options.set_item("identity", name).unwrap();
+        let output = py
+            .get_type::<crate::output::Output>()
+            .call((), Some(&options))
+            .unwrap();
+        let port = output
+            .call_method0("ports")
+            .unwrap()
+            .try_iter()
+            .unwrap()
+            .map(Result::unwrap)
+            .find(|p| p.getattr("name").unwrap().eq(name).unwrap())
+            .unwrap();
+        let connection = output.call_method1("connect", (port,)).unwrap();
+        let closer = connection.clone().unbind();
+        let other = thread::spawn(move || {
+            let sender = started.recv_timeout(TIMEOUT).unwrap();
+            Python::attach(|py| {
+                resume.send(()).unwrap();
+                closer.call_method0(py, "close").unwrap();
+            });
+            sender
+        });
+        let packet = PyBytes::new(py, &[0x90, 60, 90]);
+        connection.call_method1("send", (&packet,)).unwrap();
+        let sender = py.detach(move || other.join().unwrap());
+        assert!(result.recv_timeout(TIMEOUT).unwrap());
+        assert_eq!(
+            sender == thread::current().id(),
+            std::env::var_os("MIDDY_EXPERIMENTAL_DIRECT_SEND").is_some_and(|s| s == "1")
+        );
+        assert!(connection.getattr("closed").unwrap().is_truthy().unwrap());
+        assert!(connection.call_method1("send", (&packet,)).is_err());
+        input.close().unwrap();
+    });
+}
+
+#[test]
 fn immediate_sends_track_only_confirmed_packets() {
     with_failing_destination("immediate", |py, outgoing, received, endpoint| {
         let state = py.get_type::<crate::output::OutputState>().call0().unwrap();

@@ -6,3 +6,6 @@ rust-version = "1.87"
 publish = false
 
 [workspace]
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+middy = { path = "../../crates/middy" }

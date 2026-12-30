@@ -3,5 +3,12 @@
 version = 4
 
 [[package]]
+name = "middy"
+version = "0.5.0"
+
+[[package]]
 name = "middy-native-bench"
 version = "0.1.0"
+dependencies = [
+ "middy",
+]

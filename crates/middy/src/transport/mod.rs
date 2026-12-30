@@ -395,6 +395,7 @@ pub struct InputConnection {
 }
 #[doc = transport_doc!(OutputConnection)]
 pub struct OutputConnection {
+    direct: Option<Arc<native::DirectSender>>,
     failure: Arc<FailureState>,
     worker: Worker<Native>,
     encoding: Encoding,
@@ -746,23 +747,34 @@ impl Output {
     }
     #[doc = midi_doc!(Output.connect)]
     pub fn connect(self, port: &Port) -> Result<OutputConnection> {
-        self.open(Some(port.clone()), "")
+        self.open(Some(port.clone()), "", direct_requested())
     }
     #[doc = midi_doc!(Output.create_virtual)]
     pub fn create_virtual(self, name: &str) -> Result<OutputConnection> {
-        self.open(None, name)
+        self.open(None, name, direct_requested())
     }
-    fn open(self, port: Option<Port>, name: &str) -> Result<OutputConnection> {
+    fn open(self, port: Option<Port>, name: &str, experimental: bool) -> Result<OutputConnection> {
         let name = native::port_name(name)?;
-        self.worker
-            .call(move |native| native.open_output(port.as_ref(), &name))?;
+        let direct = self.worker.call(move |native| {
+            native.open_output(port.as_ref(), &name)?;
+            Ok(if experimental {
+                native.enable_direct()
+            } else {
+                None
+            })
+        })?;
         Ok(OutputConnection {
+            direct,
             failure: self.failure,
             worker: self.worker,
             encoding: self.encoding,
             backend: self.backend,
         })
     }
+}
+
+fn direct_requested() -> bool {
+    std::env::var_os("MIDDY_EXPERIMENTAL_DIRECT_SEND").as_deref() == Some(std::ffi::OsStr::new("1"))
 }
 
 impl InputConnection {
@@ -900,6 +912,7 @@ impl OutputConnection {
 
     fn send_prepared_batch(&self, packets: Vec<Packet>) -> Result<()> {
         let total_messages = packets.len();
+        let _pending = self.direct.as_ref().map(|d| d.reserve_worker());
         self.worker
             .call(move |native| native.send_packets(&packets))
             .map_err(|cause| {
@@ -922,12 +935,19 @@ impl OutputConnection {
         validate_packet(self.encoding, packet)?;
         let owned = match packet {
             Packet::Bytes(bytes) if bytes.len() <= 3 => {
-                return self.worker.submit_short(bytes, Native::send_short)?.recv();
+                return self.send_short_with_wait(bytes, ShortSendReply::recv);
             }
             Packet::Bytes(bytes) => Packet::Bytes(native::copy(bytes)?),
             Packet::Ump(words) => Packet::Ump(native::copy(words)?),
         };
+        let _pending = self.direct.as_ref().map(|d| d.reserve_worker());
         self.worker.call(move |native| native.send(&owned))
+    }
+
+    /// Binding hook. Release the interpreter before calling the driver directly.
+    #[doc(hidden)]
+    pub fn uses_direct_send(&self) -> bool {
+        self.direct.is_some()
     }
 
     /// Binding hook for releasing the interpreter during a slow short MIDI 1 send.
@@ -939,6 +959,16 @@ impl OutputConnection {
     ) -> Result<()> {
         if self.encoding != Encoding::Midi1Bytes || !(1..=3).contains(&bytes.len()) {
             return Err(Error::Invalid("invalid short MIDI 1 packet".into()));
+        }
+        if let Some(direct) = &self.direct {
+            self.worker.check_caller()?;
+            if bytes[0] != 0xf0 {
+                if let Some(result) = direct.try_send(bytes) {
+                    return result;
+                }
+            }
+            let _pending = direct.reserve_worker();
+            return self.worker.submit_short(bytes, Native::send_short)?.recv();
         }
         wait(self.worker.submit_short(bytes, Native::send_short)?)
     }
