@@ -36,10 +36,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 | Operation | What you receive | When to use it |
 |---|---|---|
 | Ordinary iteration | Messages | Listen or forward messages |
+| `batches()` | Nonempty groups of messages | Process several ready messages together |
 | `items()` | Messages and stream diagnostics | Track state that must reset after input loss |
 | `receive()` | One message or diagnostic, or no item on timeout | Check for silence or cancellation |
 
-All three report terminal failures. Python raises an exception and Rust returns
+Each operation reports terminal failures. Python raises an exception and Rust returns
 `Err`. If opening the input this way fails, create a new input to try again.
 To keep ownership in Rust, iterate over `&mut receiver`. Breaking out of a
 borrowed loop leaves the input open. Call `close()` when done, use a `with`
@@ -51,8 +52,33 @@ when opening the input in Python or configure Rust with `with_callback(...)`
 before opening. Receive and iteration are unavailable in callback mode.
 
 Use `Input(raw=True)` in Python or `Input::new().raw()?` in Rust to read
-received packets. Ordinary iteration yields packets. Use `items()`,
+received packets. Ordinary iteration and batching yield packets. Use `items()`,
 `receive()` or a callback to see packet loss diagnostics as well.
+
+`batches()` waits for the first message, then takes more from the queue up
+to the requested limit. The limit defaults to 128 in Python and is an
+explicit argument in Rust. Each batch preserves receive order.
+
+```python
+import middy as md
+
+with md.Input(port="Keyboard") as receiver:
+    for batch in receiver.batches():
+        print(batch)
+```
+
+```rust,no_run
+use middy::Input;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut receiver = Input::new().with_port("Keyboard")?;
+    for batch in receiver.batches(128)? {
+        println!("{:?}", batch?);
+    }
+    receiver.close()?;
+    Ok(())
+}
+```
 
 Input has separate packet and event queues. By default each can hold 128 items
 and 8 MiB of MIDI payload. Diagnostics count as items and carry no MIDI payload.

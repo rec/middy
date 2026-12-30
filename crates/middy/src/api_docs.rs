@@ -2631,8 +2631,9 @@ An empty list follows none. Empty strings are invalid. Unmatched patterns
 can match later arrivals. Use connect with a port from the current scan
 to select a single endpoint.
 
-Decoded iteration yields messages. Use items to include stream diagnostics,
-or receive to wait for one item with an optional timeout. All three report
+Decoded iteration yields messages. Use batches to process ready messages
+together, items to include stream diagnostics, or receive to wait for one
+item with an optional timeout. These operations report
 terminal failures. If opening implicitly fails, the input retains the
 failure and closes. Create a new input to try again.
 Callbacks and attached recording share a bounded dispatcher. Raw input
@@ -2680,8 +2681,9 @@ An empty list follows none. Empty strings are invalid. Unmatched patterns
 can match later arrivals. Use connect with a port from the current scan
 to select a single endpoint.
 
-Decoded iteration yields messages. Use items to include stream diagnostics,
-or receive to wait for one item with an optional timeout. All three report
+Decoded iteration yields messages. Use batches to process ready messages
+together, items to include stream diagnostics, or receive to wait for one
+item with an optional timeout. These operations report
 terminal failures. If opening implicitly fails, the input retains the
 failure and closes. Create a new input to try again.
 Callbacks and attached recording share a bounded dispatcher. Raw input
@@ -3029,6 +3031,23 @@ send() opens the destination when it has something to send."### };
     (close) => { r###"Close the connection and release its transport resources."### };
     (items) => { r###"Yield messages or raw packets and stream diagnostics, raising on
 terminal failure."### };
+    (Input.batches) => { api_text!(r###"Wait for the first message or raw packet, then group it with further
+items already available.
+
+Each batch is nonempty. Like ordinary iteration, batching skips stream
+diagnostics. Queued messages precede a terminal failure. A batch iterator
+borrows the input. Breaking out of the loop leaves it open."###, r###"Wait for the first message or raw packet, then group it with further
+items already available.
+
+Each batch is nonempty. Like ordinary iteration, batching skips stream
+diagnostics. Queued messages precede a terminal failure. A batch iterator
+borrows the input. Breaking out of the loop leaves it open.
+
+Keyword arguments
+
+    max_items
+        Positive maximum number of messages or packets per batch. The
+        default is 128."###) };
     (receive) => { api_text!(r###"Wait for the next input item. Use a zero timeout to poll.
 
 A timeout returns no item. Cancellation returns an error without
@@ -3840,13 +3859,35 @@ all routes. The caller retains the connections and handles cleanup.
 Before sending anything or reading input, run looks up every configured
 destination, including those with no pending messages. If a name is missing,
 correct the mapping and retry with the same router. Deliveries already
-queued by Router.feed are sent before reading new input."###, r###"Forward input in arrival order. Loss, overload or a failed send stops
+queued by Router.feed are sent before reading new input.
+
+With built-in inputs and outputs and only MIDI 1 channel routes, run
+takes up to 128 ready items at a time. It never waits to fill a batch.
+It sends consecutive deliveries to the same destination together, within
+the router and output limits. It checks for input loss before each send.
+If a send fails, the router confirms the successful prefix. Check the
+report for the first uncertain delivery and any further pending deliveries.
+
+Supplying a cancellation token keeps per-delivery checks. Custom endpoints,
+UMP routes and routes that include nonchannel messages also keep individual
+sends."###, r###"Forward input in arrival order. Loss, overload or a failed send stops
 all routes. The caller retains the connections and handles cleanup.
 
 Before sending anything or reading input, run looks up every configured
 destination, including those with no pending messages. If a name is missing,
 correct the mapping and retry with the same router. Deliveries already
 queued by Router.feed are sent before reading new input.
+
+With built-in inputs and outputs and only MIDI 1 channel routes, run
+takes up to 128 ready items at a time. It never waits to fill a batch.
+It sends consecutive deliveries to the same destination together, within
+the router and output limits. It checks for input loss before each send.
+If a send fails, the router confirms the successful prefix. Check the
+report for the first uncertain delivery and any further pending deliveries.
+
+Supplying a cancellation token keeps per-delivery checks. Custom endpoints,
+UMP routes and routes that include nonchannel messages also keep individual
+sends.
 
 Pass a Router, its input and a dictionary mapping each route's
 destination name to an output. Use preview_file() to try the same
@@ -4490,6 +4531,17 @@ Malformed or partial messages are allowed."### };
     (receive) => { r###"Poll immediately, even for a positive timeout. Cancellation consumes
 nothing. On overflow, the accepted prefix precedes a terminal resource
 error."### };
+    (Input.batches) => { api_text!(r###"Yield ready messages in bounded groups, skipping stream diagnostics.
+Iteration ends when the queue is empty and reports a terminal failure
+after the accepted messages."###, r###"Yield ready messages in bounded groups, skipping stream diagnostics.
+Iteration ends when the queue is empty and reports a terminal failure
+after the accepted messages.
+
+Keyword arguments
+
+    max_items
+        Positive maximum number of messages per batch. The default is
+        128."###) };
     (lose) => { r###"Simulate a gap of the given number of packets."### };
     (fail) => { r###"Simulate a terminal input failure with the supplied reason."### };
     (clock) => { r###"Manual clock used to schedule test playback."### };

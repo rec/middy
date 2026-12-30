@@ -74,6 +74,16 @@ struct Input<'a, 'py> {
     object: Bound<'py, PyAny>,
 }
 impl Receiver for Input<'_, '_> {
+    fn supports_routing_batches(&self) -> bool {
+        self.object.is_exact_instance_of::<crate::testing::Input>()
+            || self
+                .calls
+                .py
+                .import("middy._clients")
+                .and_then(|module| module.getattr("Input"))
+                .is_ok_and(|class| self.object.get_type().is(class))
+    }
+
     fn single_source(&self) -> midi::Result<Option<(String, middy::events::Clock)>> {
         let Some(source) = self
             .calls
@@ -137,6 +147,77 @@ impl Receiver for Input<'_, '_> {
     }
 }
 impl Sender for Output<'_, '_> {
+    fn routing_limit(&self) -> usize {
+        let built_in = ["middy._clients", "middy.testing"].iter().any(|module| {
+            self.calls
+                .py
+                .import(*module)
+                .and_then(|m| m.getattr("Output"))
+                .is_ok_and(|class| self.object.get_type().is(class))
+        });
+        if !built_in
+            || !self
+                .object
+                .getattr("encoding")
+                .and_then(|e| e.extract::<crate::packets::Encoding>().map_err(PyErr::from))
+                .is_ok_and(|e| e == crate::packets::Encoding::Midi1Bytes)
+        {
+            return 1;
+        }
+        let limit = |name| {
+            self.object
+                .getattr(name)
+                .and_then(|v| v.extract::<usize>())
+                .unwrap_or(usize::MAX)
+        };
+        limit("sequence_limit")
+            .min(limit("sequence_byte_limit") / 3)
+            .clamp(1, 128)
+    }
+
+    fn send_routed(
+        &mut self,
+        deliveries: &[middy::routing::Delivery],
+    ) -> Result<(), (usize, midi::Error)> {
+        let mut completed = 0;
+        let mut closed = false;
+        let result = (|| {
+            self.calls.check()?;
+            closed = self
+                .calls
+                .convert(
+                    self.object
+                        .getattr_opt("closed")
+                        .and_then(|v| v.map(|v| v.is_truthy()).transpose()),
+                )?
+                .unwrap_or(false);
+            if let [delivery] = deliveries {
+                return self.send(delivery.event.clone());
+            }
+            let py = self.calls.py;
+            let args = self.calls.convert(
+                deliveries
+                    .iter()
+                    .map(|d| crate::event_values::to_python(py, d.event.clone()))
+                    .collect::<PyResult<Vec<_>>>()
+                    .and_then(|values| pyo3::types::PyTuple::new(py, values)),
+            )?;
+            // Positional messages are immediate even with source timestamps.
+            let result = self.object.call_method1("send", args);
+            if let Err(error) = &result {
+                if let Ok(report) = error.value(py).getattr("report").and_then(|r| {
+                    r.cast_into::<crate::playback::PlaybackReport>()
+                        .map_err(PyErr::from)
+                }) {
+                    completed = report.borrow().value.sent_events as usize;
+                }
+            }
+            self.calls.convert(result)?;
+            Ok(())
+        })();
+        result.map_err(|error| (completed, if closed { midi::Error::Closed } else { error }))
+    }
+
     fn send_management(&mut self, message: middy::ci::Management) -> midi::Result<()> {
         self.calls.check()?;
         let message = self
@@ -447,43 +528,30 @@ pub(crate) fn run_routing(
         .map(crate::units::duration)
         .transpose()?
         .map(Duration::from_nanos);
-    let token = cancel.map(|c| c.value.clone()).unwrap_or_default();
-    let bindings: BTreeMap<_, _> = router
+    let calls = Calls::new(py);
+    let mut bindings: BTreeMap<_, _> = router
         .value
         .destinations()
-        .map(|destination| Ok((destination.to_owned(), outputs.get_item(destination)?)))
+        .map(|destination| {
+            Ok((
+                destination.to_owned(),
+                Output {
+                    calls: &calls,
+                    object: outputs.get_item(destination)?,
+                },
+            ))
+        })
         .collect::<PyResult<_>>()?;
-    let calls = Calls::new(py);
     let mut receiver = Input {
         calls: &calls,
         object: receiver,
     };
-    let result = middy::routing::run_with(
+    let result = middy::routing::run(
         &mut router.value,
         &mut receiver,
-        |delivery| {
-            let object = bindings[&delivery.destination].clone();
-            let closed = calls
-                .convert(
-                    object
-                        .getattr_opt("closed")
-                        .and_then(|v| v.map(|v| v.is_truthy()).transpose()),
-                )?
-                .unwrap_or(false);
-            let result = Output {
-                calls: &calls,
-                object,
-            }
-            .send(delivery.event.clone());
-            if closed {
-                result.map_err(|_| midi::Error::Closed)
-            } else {
-                result
-            }
-        },
-        &mut middy::events::MonotonicClock::default(),
+        &mut bindings,
         duration,
-        &token,
+        cancel.as_ref().map(|c| &c.value),
     );
     if let Some(error) = calls.failure.borrow_mut().take() {
         return Err(error);

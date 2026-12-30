@@ -74,6 +74,33 @@ fn live_routing_drains_pending_deliveries_before_receiving() {
 }
 
 #[test]
+fn routed_batch_failure_confirms_only_the_accepted_prefix() {
+    let mut source = middy::testing::Input::new("s").unwrap();
+    let output = middy::testing::Output::with_limits(Encoding::Midi1Bytes, 1, 64).unwrap();
+    let mut outputs = std::collections::BTreeMap::from([("out".into(), output)]);
+    let mut router = routing::Router::new(vec![route("out", "s")], 3, 9).unwrap();
+    let clock = events::Clock::new("c".into(), 1, 1_000_000_000, "test".into(), None).unwrap();
+    for status in [0x90, 0xb0, 0x80, 0xe0] {
+        source
+            .inject(
+                middy::transport::Packet::Bytes(vec![status, 60, 90]),
+                clock.clone(),
+                None,
+            )
+            .unwrap();
+    }
+    routing::run(&mut router, &mut source, &mut outputs, None, None).unwrap_err();
+    let report = router.snapshot();
+    assert_eq!(report.received, 3);
+    assert!(source.receive(None, None).unwrap().is_some());
+    assert_eq!(report.confirmed, 1);
+    assert_eq!(report.uncertain_delivery, Some(1));
+    assert_eq!((report.pending, report.queued_bytes), (2, 6));
+    assert_eq!(report.routes["out"].confirmed, 1);
+    assert_eq!(outputs["out"].snapshot().attempts, 2);
+}
+
+#[test]
 fn live_routing_stops_without_uncertainty_when_output_is_closed() {
     let mut source = middy::testing::Input::new("s").unwrap();
     let mut output = middy::testing::Output::new();

@@ -10,8 +10,9 @@ An empty list follows none. Empty strings are invalid. Unmatched patterns
 can match later arrivals. Use connect with a port from the current scan
 to select a single endpoint.
 
-Decoded iteration yields messages. Use items to include stream diagnostics,
-or receive to wait for one item with an optional timeout. All three report
+Decoded iteration yields messages. Use batches to process ready messages
+together, items to include stream diagnostics, or receive to wait for one
+item with an optional timeout. These operations report
 terminal failures. If opening implicitly fails, the input retains the
 failure and closes. Create a new input to try again.
 Callbacks and attached recording share a bounded dispatcher. Raw input
@@ -322,6 +323,12 @@ send() opens the destination when it has something to send.
 - `create_virtual` Create a named virtual endpoint on a backend that supports it.
 - `close` Close the connection and release its transport resources.
 - `items` Yield messages or raw packets and stream diagnostics, raising on terminal failure.
+- `Input.batches` Wait for the first message or raw packet, then group it with further items already available.
+
+Each batch is nonempty. Like ordinary iteration, batching skips stream
+diagnostics. Queued messages precede a terminal failure. A batch iterator
+borrows the input. Breaking out of the loop leaves it open.
+
 - `receive` Wait for the next input item. Use a zero timeout to poll.
 
 <!-- python -->
@@ -528,6 +535,7 @@ returned by start_recording().
 
 - `argument.callback` Function called for each input item. Omit to read from the queue yourself.
 - `argument.channels` Iterable of MIDI channels from 1 to 16. Omit to silence all channels.
+- `argument.Input.batches.max_items` Positive maximum number of messages or packets per batch. The default is 128.
 - `argument.Input.receive.timeout` Seconds or a time expression. Use 0 to poll or None to wait indefinitely.
 - `argument.Input.stop_recording.timeout` Maximum wait for pending input and the writer to finish, in seconds or as a time expression.
 - `encoding` Wire representation. Defaults to Encoding.Midi1Bytes. Use Encoding.Ump for Universal MIDI Packets.

@@ -51,7 +51,10 @@ class NativeConnection:
         for i, packet in enumerate(packets):
             if self.partial == i:
                 raise midi.CompoundSendError("partial", i, len(packets))
-            self.send(packet)
+            try:
+                self.send(packet)
+            except midi.SendError as error:
+                raise midi.CompoundSendError(str(error), i, len(packets)) from error
 
     def send_cleanup(self, packet: bytes | midi.UmpPacket) -> None:
         assert isinstance(packet, bytes)
@@ -628,7 +631,6 @@ def test_full_notes_and_rests_schedule_beats_and_release_before_next_attack(
     assert deadlines == [
         0,
         1_000_000_000,
-        1_000_000_000,
         1_500_000_000,
         2_000_000_000,
         2_250_000_000,
@@ -1104,18 +1106,49 @@ def test_simultaneous_notes_retain_progress_and_cleanup(
     assert transport.packets() == [b"\x80\x3c\x00"]
 
 
-def test_controller_batch_retains_confirmed_prefix_across_channels(
+def test_mixed_channel_batch_retains_confirmed_prefix_for_cleanup(
     transport: NativeConnection,
 ) -> None:
     output = midi.Output()
     transport.partial = 2
     with pytest.raises(events.PlaybackError) as failure:
-        output.send([messages.ControlChange(64, 100, channel=c) for c in (1, 2, 3)])
+        output.send(
+            messages.NoteOn(60, channel=1),
+            messages.ControlChange(64, 100, channel=2),
+            messages.ProgramChange(4, channel=3),
+            messages.NoteOff(60, channel=1),
+        )
     assert failure.value.report.sent_events == 2
     assert isinstance(failure.value.__cause__, midi.SendError)
-    assert transport.packets() == [bytes((status, 64, 100)) for status in (0xB0, 0xB1)]
+    assert transport.packets() == [b"\x90\x3c\x5a", b"\xb1\x40\x64"]
     output.close()
-    assert transport.packets() == [bytes((status, 64, 0)) for status in (0xB0, 0xB1)]
+    assert transport.packets() == [b"\x80\x3c\x00", b"\xb1\x40\x00"]
+
+
+def test_mixed_channel_batches_follow_deadlines_and_stop_at_128_packets(
+    transport: NativeConnection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    output = midi.Output()
+    clock = testing.ManualClock()
+    monkeypatch.setattr(output, "_playback_clock", clock)
+    transport.sink = testing._PacketOutput(packet_limit=132)
+    batches: list[tuple[int, tuple[bytes, ...]]] = []
+    send_byte_batch = transport.send_byte_batch
+
+    def record_batch(packets: tuple[bytes, ...]) -> None:
+        batches.append((clock.now_ns, packets))
+        send_byte_batch(packets)
+
+    monkeypatch.setattr(transport, "send_byte_batch", record_batch)
+    pair = (b"\xc2\x04", b"\xb1\x40\x00")
+    with output:
+        report = output.send(
+            messages.Rest("1 ms"), *pair * 65, messages.Rest("1 ms"), *pair
+        )
+
+    assert report.sent_events == 132 and report.max_lateness_ns == 0
+    assert batches == [(1_000_000, pair * 64), (1_000_000, pair), (2_000_000, pair)]
+    assert transport.packets() == list(pair * 66)
 
 
 def test_immediate_send_respects_byte_limit_and_metrics(

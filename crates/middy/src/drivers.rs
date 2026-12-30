@@ -7,6 +7,12 @@ use std::time::Duration;
 
 /// Supplies decoded input items and reports the health of the input connection.
 pub trait Receiver {
+    /// Only built-in queues support immediate read-ahead during routing.
+    #[doc(hidden)]
+    fn supports_routing_batches(&self) -> bool {
+        false
+    }
+
     /// Return the next queued message or diagnostic, waiting at most `timeout`.
     /// A zero timeout polls immediately. Return `Ok(None)` when no item is available.
     fn receive(&mut self, timeout: Duration) -> midi::Result<Option<InputItem>>;
@@ -51,6 +57,10 @@ impl StreamReceiver for midi::Input {
     }
 }
 impl Receiver for midi::Input {
+    fn supports_routing_batches(&self) -> bool {
+        true
+    }
+
     fn dropped_packets(&self) -> midi::Result<u64> {
         Ok(self.dropped_packets())
     }
@@ -69,6 +79,25 @@ impl Receiver for midi::Input {
 }
 /// Sends a workflow's outgoing MIDI messages or packets.
 pub trait Sender {
+    /// Maximum number of short channel messages for one routing call.
+    #[doc(hidden)]
+    fn routing_limit(&self) -> usize {
+        1
+    }
+
+    /// On failure return the confirmed prefix and the original error.
+    #[doc(hidden)]
+    fn send_routed(
+        &mut self,
+        deliveries: &[crate::routing::Delivery],
+    ) -> Result<(), (usize, midi::Error)> {
+        for (index, delivery) in deliveries.iter().enumerate() {
+            self.send(delivery.event.clone())
+                .map_err(|error| (index, error))?;
+        }
+        Ok(())
+    }
+
     /// Send a single payload and report any failure or cancellation.
     fn send(&mut self, message: Payload) -> midi::Result<()>;
 
@@ -80,6 +109,37 @@ pub trait Sender {
     }
 }
 impl<T: midi::PlaybackOutput> Sender for T {
+    fn routing_limit(&self) -> usize {
+        if self.supports_routing_batches() {
+            self.sequence_limit()
+                .min(self.sequence_byte_limit() / 3)
+                .clamp(1, 128)
+        } else {
+            1
+        }
+    }
+
+    fn send_routed(
+        &mut self,
+        deliveries: &[crate::routing::Delivery],
+    ) -> Result<(), (usize, midi::Error)> {
+        use crate::messages::Message;
+        if let [delivery] = deliveries {
+            return Sender::send(self, delivery.event.clone()).map_err(|error| (0, error));
+        }
+        // Routed events are immediate. Preserve timestamps in the router's
+        // pending deliveries, but never schedule playback from them.
+        let messages = deliveries
+            .iter()
+            .map(|d| d.event.clone().without_metadata());
+        let result = midi::PlaybackOutput::send(self, messages);
+        let completed = match &result {
+            Ok(report) => report.sent_events,
+            Err(failure) => failure.report.sent_events,
+        };
+        sent(result).map_err(|error| (completed as usize, error))
+    }
+
     fn send(&mut self, message: Payload) -> midi::Result<()> {
         sent(midi::PlaybackOutput::send(self, message))
     }

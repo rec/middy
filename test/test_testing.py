@@ -156,6 +156,31 @@ def test_worker_failure_is_visible_and_close_retires_input_without_devices() -> 
         i.receive()
 
 
+def test_input_batches_use_the_fifo_and_report_terminal_overflow_once() -> None:
+    source = testing.Input(stream="s", event_limit=2)
+    source.inject(b"\x90\x3c\x64", clock=clock())
+    source.lose(1)
+    source.inject(b"\x90\x3d\x64\x3e\x64", clock=clock())
+    assert next(source.batches(1)) == [messages.NoteOn(60, 100, 1)]
+    batches = source.batches()
+    assert next(batches) == [messages.NoteOn(61, 100, 1)]
+    assert source.snapshot().queued_bytes == 0
+    source.close()
+    with pytest.raises(midi.ResourceError, match="overflow"):
+        next(batches)
+    assert next(batches, None) is None
+
+
+def test_input_batches_end_at_empty_queue_without_waiting() -> None:
+    source = testing.Input(stream="s")
+    assert list(source.batches()) == []
+    assert source.inject(b"\xf8\xfa\xfc", clock=clock())
+    taken = next(source.batches(2))
+    assert taken == [messages.TimingClock(), messages.Start()]
+    assert source.receive() == messages.Stop()
+    assert list(source.batches()) == []
+
+
 @pytest.mark.parametrize("accepted", [False, True])
 def test_send_failure_records_explicit_sink_effect_without_claiming_a_returned_handoff(
     accepted: bool,

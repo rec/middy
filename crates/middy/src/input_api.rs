@@ -734,6 +734,13 @@ impl<T: Send + 'static> Input<T> {
             finished: false,
         }
     }
+    #[doc = midi_doc!(Input.batches)]
+    pub fn batches(
+        &mut self,
+        max_items: usize,
+    ) -> midi::Result<impl Iterator<Item = midi::Result<Vec<T>>> + '_> {
+        ready_batches(max_items, |timeout| self.receive(timeout, None))
+    }
     #[doc = midi_doc!(Input.close)]
     pub fn close(&mut self) -> midi::Result<()> {
         transport::ensure_control_thread().map_err(midi::Error::Transport)?;
@@ -1024,6 +1031,46 @@ fn add_cleanup_error(primary: &mut Option<Arc<midi::Error>>, cleanup: Arc<midi::
         Some(primary) => Arc::new(midi::Error::Cleanup { primary, cleanup }),
         None => cleanup,
     });
+}
+pub(crate) fn ready_batches<T>(
+    max_items: usize,
+    mut receive: impl FnMut(Option<Duration>) -> midi::Result<Option<Item<T>>>,
+) -> midi::Result<impl Iterator<Item = midi::Result<Vec<T>>>> {
+    if max_items == 0 {
+        return Err(invalid("batch limit must be positive").into());
+    }
+    let mut finished = false;
+    let mut terminal = None;
+    Ok(std::iter::from_fn(move || {
+        if finished {
+            return terminal.take().map(Err);
+        }
+        let mut batch = Vec::new();
+        while batch.len() < max_items {
+            let timeout = (!batch.is_empty()).then_some(Duration::ZERO);
+            match receive(timeout) {
+                Ok(Some(Item::Message(value))) => batch.push(*value),
+                Ok(Some(Item::Diagnostic(_))) => {}
+                Ok(None) => {
+                    finished = batch.is_empty();
+                    break;
+                }
+                Err(midi::Error::Closed) => {
+                    finished = true;
+                    break;
+                }
+                Err(error) => {
+                    finished = true;
+                    if batch.is_empty() {
+                        return Some(Err(error));
+                    }
+                    terminal = Some(error);
+                    break;
+                }
+            }
+        }
+        (!batch.is_empty()).then_some(Ok(batch))
+    }))
 }
 impl<T: Send + 'static> Iterator for Input<T> {
     type Item = midi::Result<T>;

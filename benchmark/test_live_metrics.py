@@ -67,6 +67,19 @@ def test_sustained_sequence_uses_all_sixteen_channels() -> None:
     assert payload(262_143, "cc") == bytes((0xBF, 127, 127))
 
 
+def test_mixed_sequence_pairs_notes_and_uniquely_identifies_each_event() -> None:
+    first_group = [payload(n, "mixed") for n in range(4)]
+    assert first_group == [
+        b"\x90\x24\x20",
+        b"\xb0\x10\x00",
+        b"\xe0\x00\x30",
+        b"\x80\x24\x20",
+    ]
+    assert payload(16_384, "mixed") == b"\x91\x24\x20"
+    assert payload(262_143, "mixed") == b"\x8f\x63\x5f"
+    assert len({payload(n, "mixed") for n in range(262_144)}) == 262_144
+
+
 def test_missing_clock_tick_does_not_produce_positional_jitter() -> None:
     tick = payload(0, "clock")
     sent = [(0, 0, 0), (1, 1_000_000, 1_000_000), (2, 2_000_000, 2_000_000)]

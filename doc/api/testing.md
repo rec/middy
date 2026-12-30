@@ -83,6 +83,7 @@ with md.testing.Output() as output:
 - `advance` Move forward by the given nanoseconds. Overflow leaves the clock unchanged.
 - `inject` Offer a raw packet in the configured encoding and report acceptance. Malformed or partial messages are allowed.
 - `receive` Poll immediately, even for a positive timeout. Cancellation consumes nothing. On overflow, the accepted prefix precedes a terminal resource error.
+- `Input.batches` Yield ready messages in bounded groups, skipping stream diagnostics. Iteration ends when the queue is empty and reports a terminal failure after the accepted messages.
 - `lose` Simulate a gap of the given number of packets.
 - `fail` Simulate a terminal input failure with the supplied reason.
 - `clock` Manual clock used to schedule test playback.
@@ -124,3 +125,4 @@ before deciding whether a retry could duplicate a message.
 - `argument.Input.inject.clock` Source clock for the injected packet.
 - `argument.accepted` Set True to simulate an error after the packet was accepted.
 - `argument.Input.receive.timeout` Polls immediately even if a positive timeout is supplied.
+- `argument.Input.batches.max_items` Positive maximum number of messages per batch. The default is 128.

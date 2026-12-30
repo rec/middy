@@ -13,6 +13,7 @@ mod recording;
 pub use recording::Recording;
 #[path = "input_api.rs"]
 mod api;
+pub(crate) use api::ready_batches;
 pub use api::{AttachedRecording, Input, InputItems, PortPatterns, RecordingOptions};
 
 /// Iterate over all current and subsequently connected inputs.
@@ -1106,6 +1107,55 @@ mod tests {
                     && error.to_string().contains("receive timeout exceeds clock range")
         ));
         assert!(input.with_receive_limits(1, 1, 8192, 1024).is_ok());
+    }
+
+    #[test]
+    fn batches_skip_loss_and_leave_items_beyond_the_limit_queued() {
+        let core = input(transport::Encoding::Midi1Bytes);
+        core.queue.push(packet(0, &[0x90, 60, 90]));
+        core.queue.push(packet(2, &[0x90, 62, 90]));
+        core.queue.push(packet(3, &[0x90, 64, 90]));
+        let mut input = Input::decoded(core);
+        assert!(input.batches(0).is_err());
+        let batch = input.batches(2).unwrap().next().unwrap().unwrap();
+        let notes: Vec<_> = batch
+            .into_iter()
+            .map(|payload| match payload {
+                Payload::Message(AnyMessage::NoteOn(note)) => note.note().number(),
+                _ => panic!("expected a note-on"),
+            })
+            .collect();
+        assert_eq!(notes, [60, 62]);
+        let Some(Item::Message(message)) = input.receive(Some(Duration::ZERO), None).unwrap()
+        else {
+            panic!("expected the remaining note");
+        };
+        assert!(
+            matches!(*message, Payload::Message(AnyMessage::NoteOn(note)) if note.note() == 64)
+        );
+        assert!(input.receive(Some(Duration::ZERO), None).unwrap().is_none());
+        assert!(!input.closed());
+    }
+
+    #[test]
+    fn batches_yield_the_accepted_prefix_before_terminal_overflow() {
+        let core = input(transport::Encoding::Midi1Bytes)
+            .with_receive_limits(8, 1, 1_024, 1_024)
+            .unwrap();
+        core.queue.push(packet(0, &[0x90, 60, 90, 62, 90]));
+        let mut input = Input::decoded(core);
+        let mut batches = input.batches(128).unwrap();
+        assert!(matches!(
+            batches.next().unwrap().unwrap().as_slice(),
+            [Payload::Message(AnyMessage::NoteOn(note))] if note.note() == 60
+        ));
+        assert!(batches
+            .next()
+            .unwrap()
+            .unwrap_err()
+            .to_string()
+            .contains("overflow"));
+        assert!(batches.next().is_none());
     }
 
     #[test]

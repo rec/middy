@@ -230,6 +230,44 @@ order. Rust reports elapsed time inside the call. Python's live latency
 includes delivery to the receiving callback. Compare each language against
 its own worker baseline.
 
+## Compare public forwarding paths
+
+The forwarding comparison sends the same sequence of Note On, Control
+Change, Pitch Bend and Note Off messages through a fresh virtual CoreMIDI
+source and destination on each trial. The low-rate workload sends 256 events
+at 500 events/s. The sustained workload sends 200,000 at 100,000 events/s.
+Each event has distinct wire bytes, so both suites detect lost, duplicate or
+reordered messages. The receive queues are large enough to retain a backlog
+up to the workload size.
+
+Run from the repository root on macOS.
+
+```sh
+cargo build --manifest-path benchmark/native/Cargo.toml --target-dir target/benchmark-native --release --locked
+uv run --project benchmark --locked --no-editable benchmark/forwarding.py
+cargo test --manifest-path benchmark/native/Cargo.toml --target-dir target/benchmark-native --release --locked --test public_forwarding benchmark_public_forwarding -- --ignored --nocapture
+```
+
+Both suites compare ordinary input iteration, `Input.batches` with limits of
+8, 16, 32, 64 and 128, and a single pass-through route using `routing.run`.
+The `direct` trial repeats ordinary iteration with
+`MIDDY_EXPERIMENTAL_DIRECT_SEND=1` in its trial process. Batch output is
+immediate. Python sends `output.send(*group)` and Rust removes metadata
+before passing the group to `output.send`.
+
+The source and sink timestamps measure time from each native send to the
+destination callback. Compare p50, p95, p99 and maximum latency, offered and
+delivered events per second, the number delivered when the source finishes,
+and how long the queue takes to drain. The instrument waits up to eight
+seconds after sending the last event. The harness limits each trial to
+twenty seconds and rejects trials with a sequence mismatch.
+
+The Python suite writes `target/benchmark/forwarding-python.json`, including
+the batch count and largest batch observed for each cap. The Rust suite
+prints those fields alongside the timing results. Pass `--trials 3` in
+Python or set `MIDDY_BENCH_FORWARD_TRIALS=3` for Rust to repeat the suite.
+The trial order reverses on successive repetitions.
+
 ## How to read the measurements
 
 ### CPU, files and memory

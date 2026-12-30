@@ -110,6 +110,18 @@ impl Input {
             .map(|v| crate::live::item(py, v))
             .transpose()
     }
+    #[pyo3(signature=(max_items=128))]
+    #[doc = testing_doc!(Input.batches)]
+    fn batches(
+        slf: Py<Self>,
+        py: Python<'_>,
+        #[pyo3(from_py_with=limit)] max_items: usize,
+    ) -> PyResult<Py<PyAny>> {
+        Ok(PyModule::import(py, "middy.testing")?
+            .getattr("_input_batches")?
+            .call1((slf, max_items))?
+            .unbind())
+    }
     #[doc = testing_doc!(Input.lose)]
     fn lose(&mut self, #[pyo3(from_py_with=uint)] count: u64) -> PyResult<()> {
         self.value.lose(count).map_err(error)

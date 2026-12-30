@@ -82,6 +82,9 @@ immediately, even with a positive timeout. An empty queue returns `None`.
 No manual clock advances. Pass `cancel=token` in Python or
 `receive(None, Some(&token))?` in Rust. Cancellation leaves queued data in place.
 
+Use `source.batches()` in Python or `source.batches(128)?` in Rust to read
+bounded groups of messages. Iteration ends once the simulated queue is empty.
+
 The packet and event queues each hold up to 128 items and 8 MiB by default.
 When the packet queue fills, `inject` returns false and the input reports
 loss. If decoded events overflow their queue, you can read the accepted

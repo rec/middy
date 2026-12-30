@@ -8,6 +8,7 @@ real-time waits. The caller supplies packets and controls the clock.
 >>> assert clock.now_ns == 500
 """
 
+from collections.abc import Iterator
 from types import TracebackType
 from typing import Self
 
@@ -103,6 +104,17 @@ class Input:
             cancel
                 Pass a Cancellation object. Call its cancel() method to stop the
                 operation.
+        """
+    def batches(self, max_items: int = 128) -> Iterator[list[messages.Message]]:
+        """Yield ready messages in bounded groups, skipping stream diagnostics.
+        Iteration ends when the queue is empty and reports a terminal failure
+        after the accepted messages.
+
+        Keyword arguments
+
+            max_items
+                Positive maximum number of messages per batch. The default is
+                128.
         """
     def lose(self, count: int) -> None:
         """Simulate a gap of the given number of packets."""
