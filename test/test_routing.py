@@ -33,6 +33,51 @@ def test_routing_stops_on_known_loss_before_sending() -> None:
     assert output.snapshot().attempts == 0
 
 
+def test_routed_batch_failure_confirms_only_the_accepted_prefix() -> None:
+    source = testing.Input(stream="s")
+    output = testing.Output(packet_limit=1)
+    router = routing.Router(routes=[route()], event_limit=3, byte_limit=9)
+    clock = events.Clock(identity="keys")
+    for status in (0x90, 0xB0, 0x80, 0xE0):
+        source.inject(bytes([status, 60, 90]), clock=clock)
+
+    with pytest.raises(events.PlaybackError) as failure:
+        routing.run(router, source, {"out": output}, duration=1)
+
+    assert failure.value.report.sent_events == 1
+    report = router.snapshot()
+    assert report.confirmed == 1 and report.uncertain_delivery == 1
+    assert report.pending == 2 and report.queued_bytes == 6
+    assert report.routes["r"].confirmed == 1
+    assert report.received == 3
+    assert source.receive(timeout=0) is not None
+    assert output.drain_packets() == [bytes([0x9F, 60, 90])]
+
+
+def test_routing_sends_the_prefix_before_a_stream_diagnostic() -> None:
+    source = testing.Input(stream="s")
+    output = testing.Output()
+    router = routing.Router(routes=[route()])
+    source.inject(b"\x90\x3c\x5a\xf4\x90\x3d\x5a", clock=events.Clock(identity="keys"))
+    report = routing.run(router, source, {"out": output}, duration=0.1)
+    assert report.stopped and report.confirmed == 1
+    assert output.drain_packets() == [b"\x9f\x3c\x5a"]
+    assert isinstance(source.receive(timeout=0), messages.NoteOn)
+
+
+def test_routing_respects_the_destination_sequence_limits() -> None:
+    source = testing.Input(stream="s")
+    output = testing.Output(sequence_limit=2, sequence_byte_limit=6)
+    router = routing.Router(routes=[route()], event_limit=3, byte_limit=9)
+    clock = events.Clock(identity="keys")
+    for i in range(7):
+        source.inject(bytes([0xB0, 7, i]), clock=clock, timestamp_ns=i * 1_000_000_000)
+    report = routing.run(router, source, {"out": output}, duration=0.05)
+    assert report.confirmed == 7 and report.capacity_rejections == 0
+    assert output.clock.now_ns == 0
+    assert output.drain_packets() == [bytes([0xBF, 7, i]) for i in range(7)]
+
+
 def route(
     *,
     encoding: midi.Encoding = midi.Encoding.Midi1Bytes,

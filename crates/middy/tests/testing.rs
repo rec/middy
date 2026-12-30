@@ -179,6 +179,30 @@ fn test_input_checks_timeout_before_consuming_a_packet() {
 }
 
 #[test]
+fn input_batches_end_at_empty_queue_without_waiting() {
+    use middy::{events::Payload, AnyMessage};
+
+    let mut source = Input::new("s").unwrap();
+    assert!(source.batches(128).unwrap().next().is_none());
+    assert!(source
+        .inject(Packet::Bytes(vec![0xf8, 0xfa, 0xfc]), clock(), None)
+        .unwrap());
+    let batch = source.batches(2).unwrap().next().unwrap().unwrap();
+    assert!(matches!(
+        batch.as_slice(),
+        [
+            Payload::Message(AnyMessage::TimingClock(_)),
+            Payload::Message(AnyMessage::Start(_))
+        ]
+    ));
+    assert!(matches!(
+        source.receive(None, None).unwrap(),
+        Some(Item::Message(message)) if matches!(*message, Payload::Message(AnyMessage::Stop(_)))
+    ));
+    assert!(source.batches(128).unwrap().next().is_none());
+}
+
+#[test]
 fn dropped_new_packets_advance_sequence_and_silence_still_reports_loss() {
     let mut i = Input::with_limits("s".into(), Encoding::Midi1Bytes, 1, 8, 1024, 64).unwrap();
     assert!(i

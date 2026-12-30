@@ -72,10 +72,23 @@ class Instrument:
         self._write("baseline 1")
         self._expect("OK")
 
-    def schedule(self, count: int, interval_ns: int, start_ns: int, mode: str) -> None:
-        self._write(f"send {count} {interval_ns} {start_ns} {mode}")
+    def schedule(
+        self,
+        count: int,
+        interval_ns: int,
+        start_ns: int,
+        mode: str,
+        *,
+        defer_trace: bool = False,
+    ) -> None:
+        command = "schedule" if defer_trace else "send"
+        self._write(f"{command} {count} {interval_ns} {start_ns} {mode}")
+        if defer_trace:
+            self._expect("OK")
 
-    def sent(self) -> list[Transmission]:
+    def sent(self, *, deferred: bool = False) -> list[Transmission]:
+        if deferred:
+            self._write("sent")
         result = []
         for _ in range(self._count("SENT")):
             sequence, scheduled, actual = map(int, self._read().split())

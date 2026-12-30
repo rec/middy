@@ -246,8 +246,9 @@ class Input[T = events.InputItem](ResourceModel):
     can match later arrivals. Use connect with a port from the current scan
     to select a single endpoint.
 
-    Decoded iteration yields messages. Use items to include stream diagnostics,
-    or receive to wait for one item with an optional timeout. All three report
+    Decoded iteration yields messages. Use batches to process ready messages
+    together, items to include stream diagnostics, or receive to wait for one
+    item with an optional timeout. These operations report
     terminal failures. If opening implicitly fails, the input retains the
     failure and closes. Create a new input to try again.
     Callbacks and attached recording share a bounded dispatcher. Raw input
@@ -467,6 +468,58 @@ class Input[T = events.InputItem](ResourceModel):
     ) -> Iterator[messages.Message]: ...
     @overload
     def __iter__(self) -> Iterator[messages.Message | events.ReceivedPacket]: ...
+    @overload
+    def batches(
+        self: Input[events.ReceivedPacket | events.StreamDiagnostic],
+        max_items: int = 128,
+    ) -> Iterator[list[events.ReceivedPacket]]:
+        """Wait for the first message or raw packet, then group it with further
+        items already available.
+
+        Each batch is nonempty. Like ordinary iteration, batching skips stream
+        diagnostics. Queued messages precede a terminal failure. A batch iterator
+        borrows the input. Breaking out of the loop leaves it open.
+
+        Keyword arguments
+
+            max_items
+                Positive maximum number of messages or packets per batch. The
+                default is 128.
+        """
+    @overload
+    def batches(
+        self: Input[events.InputItem], max_items: int = 128
+    ) -> Iterator[list[messages.Message]]:
+        """Wait for the first message or raw packet, then group it with further
+        items already available.
+
+        Each batch is nonempty. Like ordinary iteration, batching skips stream
+        diagnostics. Queued messages precede a terminal failure. A batch iterator
+        borrows the input. Breaking out of the loop leaves it open.
+
+        Keyword arguments
+
+            max_items
+                Positive maximum number of messages or packets per batch. The
+                default is 128.
+        """
+    @overload
+    def batches(
+        self, max_items: int = 128
+    ) -> Iterator[list[messages.Message] | list[events.ReceivedPacket]]:
+        """Wait for the first message or raw packet, then group it with further
+        items already available.
+
+        Each batch is nonempty. Like ordinary iteration, batching skips stream
+        diagnostics. Queued messages precede a terminal failure. A batch iterator
+        borrows the input. Breaking out of the loop leaves it open.
+
+        Keyword arguments
+
+            max_items
+                Positive maximum number of messages or packets per batch. The
+                default is 128.
+        """
     def items(self) -> Generator[T]:
         """Yield messages or raw packets and stream diagnostics, raising on
         terminal failure.

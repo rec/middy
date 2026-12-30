@@ -17,9 +17,9 @@ from pydantic import PrivateAttr
 from middy import _native, archive, events, files, inspection, messages, midi, ump
 
 
-@pytest.mark.parametrize("iteration", [False, True])
+@pytest.mark.parametrize("read", ["receive", "iterate", "batch"])
 def test_failure_opening_input_implicitly_is_terminal(
-    monkeypatch: pytest.MonkeyPatch, iteration: bool
+    monkeypatch: pytest.MonkeyPatch, read: str
 ) -> None:
     attempts = 0
 
@@ -31,8 +31,10 @@ def test_failure_opening_input_implicitly_is_terminal(
     monkeypatch.setattr(_native, "Input", unavailable)
     source = midi.Input()
     with pytest.raises(midi.InitError) as failure:
-        if iteration:
+        if read == "iterate":
             next(iter(source))
+        elif read == "batch":
+            next(source.batches())
         else:
             source.receive(timeout=0)
     assert source.closed and source.failure is failure.value
@@ -870,6 +872,58 @@ def test_direct_input_iteration_opens_all_ports_and_leaves_input_open(
         client.__enter__()
 
 
+@pytest.mark.parametrize("raw", [False, True])
+def test_input_batches_skip_loss_and_leave_items_beyond_the_limit_queued(
+    iterable_input: list[Callable[[events.ReceivedPacket], object]],
+    raw: bool,
+) -> None:
+    source = midi.Input(raw=raw)
+    with source.connect(source.ports()[0]):
+        initial = packet(b"\x90\x3c\x64", 0, 1)
+        second = packet(b"\x90\x3d\x64", 2, 2)
+        third = packet(b"\x90\x3e\x64", 3, 3)
+        iterable_input[0](second)
+        iterable_input[0](third)
+        assert next(source.batches(max_items=2)) == (
+            [initial, second]
+            if raw
+            else [messages.NoteOn(60, 100, 1), messages.NoteOn(61, 100, 1)]
+        )
+        assert source.receive(timeout=0) == (
+            third if raw else messages.NoteOn(62, 100, 1)
+        )
+        assert source.receive(timeout=0) is None
+        assert not source.closed
+
+
+def test_input_batches_open_lazily_and_default_to_128_items(
+    iterable_input: list[Callable[[events.ReceivedPacket], object]],
+) -> None:
+    source = midi.Input(event_limit=129)
+    batches = source.batches()
+    assert not iterable_input
+    assert next(batches) == [messages.NoteOn(60, 100, 1)]
+    with source:
+        for sequence in range(1, 130):
+            iterable_input[0](packet(b"\xf8", sequence, sequence))
+        assert next(batches) == [messages.TimingClock()] * 128
+        assert next(batches) == [messages.TimingClock()]
+    assert next(batches, None) is None
+
+
+@pytest.mark.parametrize(
+    ("limit", "error"), [(0, ValueError), (-1, ValueError), (True, TypeError)]
+)
+def test_input_batches_validate_limit_without_opening(
+    iterable_input: list[Callable[[events.ReceivedPacket], object]],
+    limit: int,
+    error: type[Exception],
+) -> None:
+    with pytest.raises(error):
+        midi.Input().batches(limit)
+    assert not iterable_input
+
+
 def test_open_follows_patterns_with_callback_and_connect_requires_snapshot(
     iterable_input: list[Callable[[events.ReceivedPacket], object]],
 ) -> None:
@@ -1050,16 +1104,23 @@ def test_input_iteration_reports_diagnostics_and_continues(
     assert not capsys.readouterr().err
 
 
-@pytest.mark.parametrize("include_diagnostics", [False, True])
+@pytest.mark.parametrize("read", ["messages", "items", "batches"])
 def test_input_iteration_drains_then_reports_terminal_overflow(
     iterable_input: list[Callable[[events.ReceivedPacket], object]],
     capsys: pytest.CaptureFixture[str],
-    include_diagnostics: bool,
+    read: str,
 ) -> None:
     with midi.Input(subprocess=False, event_limit=1) as receiver:
         iterable_input[0](packet(b"\x90\x3d\x64", 1, 2))
-        iterator = receiver.items() if include_diagnostics else iter(receiver)
-        assert next(iterator) == messages.NoteOn(60, 100, 1)
+        iterator = (
+            receiver.batches()
+            if read == "batches"
+            else receiver.items()
+            if read == "items"
+            else iter(receiver)
+        )
+        note = messages.NoteOn(60, 100, 1)
+        assert next(iterator) == ([note] if read == "batches" else note)
         with pytest.raises(midi.ResourceError, match="overflowed"):
             next(iterator)
         assert list(iterator) == []

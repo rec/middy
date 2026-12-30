@@ -12,6 +12,18 @@ def payload(sequence: int, mode: str) -> bytes:
         return b"\xf8"
     if mode == "note":
         return bytes((0x90, sequence % 128, sequence // 128 + 1))
+    if mode == "mixed":
+        group, kind = divmod(sequence, 4)
+        channel = group // 4096
+        note = 36 + group % 64
+        velocity = 32 + group // 64 % 64
+        if kind == 0:
+            return bytes((0x90 | channel, note, velocity))
+        if kind == 1:
+            return bytes((0xB0 | channel, 16 + group % 32, group // 32 % 128))
+        if kind == 2:
+            return bytes((0xE0 | channel, group % 128, 48 + group // 128 % 32))
+        return bytes((0x80 | channel, note, velocity))
     return bytes((0xB0 + (sequence >> 14), sequence % 128, sequence // 128 % 128))
 
 

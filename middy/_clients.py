@@ -196,8 +196,9 @@ class Input[T = events.InputItem](_Client, frozen=True):
     can match later arrivals. Use connect with a port from the current scan
     to select a single endpoint.
 
-    Decoded iteration yields messages. Use items to include stream diagnostics,
-    or receive to wait for one item with an optional timeout. All three report
+    Decoded iteration yields messages. Use batches to process ready messages
+    together, items to include stream diagnostics, or receive to wait for one
+    item with an optional timeout. These operations report
     terminal failures. If opening implicitly fails, the input retains the
     failure and closes. Create a new input to try again.
     Callbacks and attached recording share a bounded dispatcher. Raw input
@@ -513,6 +514,37 @@ class Input[T = events.InputItem](_Client, frozen=True):
         for item in self.items():
             if isinstance(item, (messages.Message, events.ReceivedPacket)):
                 yield item
+
+    def batches(
+        self, max_items: int = 128
+    ) -> Iterator[list[messages.Message | events.ReceivedPacket]]:
+        """Wait for the first message or raw packet, then group it with further
+        items already available.
+
+        Each batch is nonempty. Like ordinary iteration, batching skips stream
+        diagnostics. Queued messages precede a terminal failure. A batch iterator
+        borrows the input. Breaking out of the loop leaves it open.
+
+        Keyword arguments
+
+            max_items
+                Positive maximum number of messages or packets per batch. The
+                default is 128.
+        """
+        if type(max_items) is not int:
+            raise TypeError("expected a built-in integer")
+        if max_items <= 0:
+            raise ValueError("limit must be positive")
+        if max_items > 2 * sys.maxsize + 1:
+            raise ValueError("limit exceeds platform size")
+        return self._batches(max_items)
+
+    def _batches(
+        self, max_items: int
+    ) -> Generator[list[messages.Message | events.ReceivedPacket]]:
+        if self._connection is None and self._closed and self._open_failure is None:
+            return
+        yield from self._receive_connection().batches(max_items)
 
     def items(self) -> Generator[T]:
         """Yield messages or raw packets and stream diagnostics, raising on
@@ -1892,6 +1924,23 @@ class _InputState[T = events.InputItem]:
                 return
             if item is not None:
                 yield item
+
+    def batches(
+        self, max_items: int
+    ) -> Generator[list[messages.Message | events.ReceivedPacket]]:
+        for item in self.items():
+            if not isinstance(item, (messages.Message, events.ReceivedPacket)):
+                continue
+            batch: list[messages.Message | events.ReceivedPacket] = [item]
+            with self._lock:
+                while len(batch) < max_items:
+                    try:
+                        ready = self._queue.get_nowait()
+                    except Empty:
+                        break
+                    if isinstance(ready, (messages.Message, events.ReceivedPacket)):
+                        batch.append(ready)
+            yield batch
 
     def _trailing_loss(
         self, dropped: int | None = None

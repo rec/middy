@@ -9,6 +9,7 @@ real-time waits. The caller supplies packets and controls the clock.
 """
 
 import sys
+from collections.abc import Iterator
 from typing import TYPE_CHECKING
 
 from pydantic import PrivateAttr
@@ -18,7 +19,7 @@ from . import _clients, _core, _help, events, messages, midi, ump
 _core.populate_testing(sys.modules[__name__])
 
 if TYPE_CHECKING:
-    from .testing import ManualClock, OutputReport, _PacketOutput
+    from .testing import Input, ManualClock, OutputReport, _PacketOutput
 else:
     ManualClock = sys.modules[__name__].ManualClock
     _PacketOutput = sys.modules[__name__]._PacketOutput
@@ -130,6 +131,30 @@ class Output(_clients.PlaybackOutput, frozen=True):
     def snapshot(self) -> "OutputReport":
         """Return the current observations without clearing them."""
         return self._sink.snapshot()
+
+
+def _input_batches(source: "Input", max_items: int) -> Iterator[list[messages.Message]]:
+    from .messages import Message
+
+    while not source.closed:
+        batch: list[Message] = []
+        try:
+            while len(batch) < max_items:
+                item = source.receive()
+                if item is None:
+                    break
+                if isinstance(item, Message):
+                    batch.append(item)
+        except _clients.INPUT_ERRORS as error:
+            closed = isinstance(error, midi.StateError) and source.closed
+            if batch:
+                yield batch
+            if not closed:
+                raise
+            return
+        if not batch:
+            return
+        yield batch
 
 
 del sys, _core, events, messages, ump

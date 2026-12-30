@@ -134,12 +134,7 @@ def _batch(
             # Bound driver work between Python signal checks.
             while index < len(plan) and len(packets) < 128:
                 at, packet, inexact = plan[index]
-                if (
-                    at != deadline
-                    or inexact
-                    or not _channel_packet(packet)
-                    or packet[0] >> 4 != value[0] >> 4
-                ):
+                if at != deadline or inexact or not _channel_packet(packet):
                     break
                 packets.append(packet)
                 index += 1

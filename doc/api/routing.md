@@ -10,6 +10,17 @@ destination, including those with no pending messages. If a name is missing,
 correct the mapping and retry with the same router. Deliveries already
 queued by Router.feed are sent before reading new input.
 
+With built-in inputs and outputs and only MIDI 1 channel routes, run
+takes up to 128 ready items at a time. It never waits to fill a batch.
+It sends consecutive deliveries to the same destination together, within
+the router and output limits. It checks for input loss before each send.
+If a send fails, the router confirms the successful prefix. Check the
+report for the first uncertain delivery and any further pending deliveries.
+
+Supplying a cancellation token keeps per-delivery checks. Custom endpoints,
+UMP routes and routes that include nonchannel messages also keep individual
+sends.
+
 <!-- python -->
 Pass a Router, its input and a dictionary mapping each route's
 destination name to an output. Use preview_file() to try the same

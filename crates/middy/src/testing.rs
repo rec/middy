@@ -291,6 +291,13 @@ impl Input {
             return Ok(None);
         }
     }
+    #[doc = testing_doc!(Input.batches)]
+    pub fn batches(
+        &mut self,
+        max_items: usize,
+    ) -> midi::Result<impl Iterator<Item = midi::Result<Vec<crate::events::Payload>>> + '_> {
+        crate::input::ready_batches(max_items, |timeout| self.receive(timeout, None))
+    }
     #[doc = testing_doc!(Input.fail)]
     pub fn fail(&mut self, reason: &str) {
         if !self.closed && self.failure.is_none() {
@@ -334,6 +341,10 @@ impl Input {
     }
 }
 impl crate::drivers::Receiver for Input {
+    fn supports_routing_batches(&self) -> bool {
+        true
+    }
+
     fn receive(&mut self, timeout: std::time::Duration) -> midi::Result<Option<Item>> {
         self.receive(Some(timeout), None)
     }

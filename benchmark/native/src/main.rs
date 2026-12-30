@@ -2,6 +2,8 @@
 mod clock;
 #[cfg(target_os = "macos")]
 mod core_midi;
+#[cfg(any(target_os = "macos", test))]
+mod mixed;
 
 #[cfg(target_os = "macos")]
 use std::io::{self, BufRead, Write};
@@ -14,12 +16,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let destination = format!("{prefix}-destination");
     let mut midi = core_midi::Instrument::new(&prefix, &source, &destination, clock)?;
     let mut out = io::BufWriter::new(io::stdout().lock());
+    let mut trace = Vec::new();
     writeln!(out, "READY {source} {destination}")?;
     out.flush()?;
 
     for line in io::stdin().lock().lines() {
         match line?.parse()? {
-            Command::Send(run) => run.send(&midi, clock, &mut out)?,
+            Command::Send(run) => write_trace(&mut out, &run.send(&midi, clock)?)?,
+            Command::Schedule(run) => {
+                trace = run.send(&midi, clock)?;
+                writeln!(out, "OK")?;
+            }
+            Command::Sent => write_trace(&mut out, &trace)?,
             Command::Drain => {
                 let samples = midi.drain()?;
                 writeln!(out, "RECEIVED {}", samples.len())?;
@@ -47,6 +55,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+#[cfg(target_os = "macos")]
+fn write_trace(out: &mut impl Write, times: &[(u64, u64)]) -> io::Result<()> {
+    writeln!(out, "SENT {}", times.len())?;
+    for (sequence, (scheduled, sent)) in times.iter().enumerate() {
+        writeln!(out, "{sequence} {scheduled} {sent}")?;
+    }
+    writeln!(out, "END")
+}
+
 #[cfg(not(target_os = "macos"))]
 fn main() -> std::process::ExitCode {
     eprintln!("The native MIDI benchmark requires macOS and CoreMIDI.");
@@ -59,6 +76,7 @@ enum Mode {
     Control,
     Note,
     Clock,
+    Mixed,
 }
 
 #[cfg(any(target_os = "macos", test))]
@@ -68,6 +86,7 @@ impl Mode {
             Self::Note => 128 * 127,
             Self::Control => 16 * 128 * 128,
             Self::Clock => 128 * 128,
+            Self::Mixed => mixed::MAX_COUNT as u64,
         }
     }
 
@@ -78,6 +97,7 @@ impl Mode {
             Self::Control => ([0xb0 | (sequence >> 14) as u8, low, high], 3),
             Self::Note => ([0x90, low, high + 1], 3),
             Self::Clock => ([0xf8, 0, 0], 1),
+            Self::Mixed => (mixed::message(sequence as usize), 3),
         }
     }
 }
@@ -97,8 +117,7 @@ impl Run {
         self,
         midi: &core_midi::Instrument,
         clock: clock::Clock,
-        out: &mut impl Write,
-    ) -> Result<(), Box<dyn std::error::Error>> {
+    ) -> Result<Vec<(u64, u64)>, Box<dyn std::error::Error>> {
         let mut times = Vec::with_capacity(self.count as usize);
         let mut packet = core_midi::PacketList::single();
         let start = if self.start_ns == 0 {
@@ -122,12 +141,7 @@ impl Run {
             midi.send(&packet)?;
             times.push((scheduled, sent));
         }
-        writeln!(out, "SENT {}", times.len())?;
-        for (sequence, (scheduled, sent)) in times.into_iter().enumerate() {
-            writeln!(out, "{sequence} {scheduled} {sent}")?;
-        }
-        writeln!(out, "END")?;
-        Ok(())
+        Ok(times)
     }
 }
 
@@ -135,6 +149,8 @@ impl Run {
 #[derive(Debug, Eq, PartialEq)]
 enum Command {
     Send(Run),
+    Schedule(Run),
+    Sent,
     Drain,
     Wait(usize, u64),
     Baseline(bool),
@@ -150,12 +166,13 @@ impl std::str::FromStr for Command {
     fn from_str(line: &str) -> Result<Self, Self::Err> {
         let parts: Vec<_> = line.split_ascii_whitespace().collect();
         match parts.as_slice() {
-            ["send", count, interval, start, mode @ ..] => {
+            [command @ ("send" | "schedule"), count, interval, start, mode @ ..] => {
                 let mode = match mode {
                     [] | ["cc"] => Mode::Control,
                     ["note"] => Mode::Note,
                     ["clock"] => Mode::Clock,
-                    _ => return Err("send mode must be cc, note or clock".into()),
+                    ["mixed"] => Mode::Mixed,
+                    _ => return Err("send mode must be cc, note, clock or mixed".into()),
                 };
                 let count = parse_number(count, "count")?;
                 if !(1..=mode.max_count()).contains(&count) {
@@ -164,13 +181,19 @@ impl std::str::FromStr for Command {
                         mode.max_count()
                     ));
                 }
-                Ok(Self::Send(Run {
+                let run = Run {
                     count,
                     interval_ns: parse_number(interval, "interval_ns")?,
                     start_ns: parse_number(start, "start_ns")?,
                     mode,
-                }))
+                };
+                Ok(if *command == "send" {
+                    Self::Send(run)
+                } else {
+                    Self::Schedule(run)
+                })
             }
+            ["sent"] => Ok(Self::Sent),
             ["drain"] => Ok(Self::Drain),
             ["clear"] => Ok(Self::Clear),
             ["wait", count, timeout] => Ok(Self::Wait(
@@ -210,6 +233,22 @@ mod tests {
     }
 
     #[test]
+    fn mixed_sequence_has_unique_events_and_paired_notes() {
+        use std::collections::HashSet;
+
+        assert_eq!(Mode::Mixed.message(0), ([0x90, 36, 32], 3));
+        assert_eq!(Mode::Mixed.message(1), ([0xb0, 16, 0], 3));
+        assert_eq!(Mode::Mixed.message(2), ([0xe0, 0, 48], 3));
+        assert_eq!(Mode::Mixed.message(3), ([0x80, 36, 32], 3));
+        assert_eq!(Mode::Mixed.message(16_384), ([0x91, 36, 32], 3));
+        assert_eq!(Mode::Mixed.message(262_143), ([0x8f, 99, 95], 3));
+        let payloads: HashSet<_> = (0..Mode::Mixed.max_count())
+            .map(|n| Mode::Mixed.message(n))
+            .collect();
+        assert_eq!(payloads.len(), mixed::MAX_COUNT);
+    }
+
+    #[test]
     fn parses_paced_and_saturation_commands() {
         let saturated = Command::Send(Run {
             count: 100,
@@ -229,5 +268,16 @@ mod tests {
         assert!("send 0 0 0".parse::<Command>().is_err());
         assert!("send 1 -1 0".parse::<Command>().is_err());
         assert_eq!("wait 3 100".parse(), Ok(Command::Wait(3, 100)));
+        assert_eq!(
+            "schedule 200000 10000 0 mixed".parse(),
+            Ok(Command::Schedule(Run {
+                count: 200_000,
+                interval_ns: 10_000,
+                start_ns: 0,
+                mode: Mode::Mixed,
+            }))
+        );
+        assert_eq!("sent".parse(), Ok(Command::Sent));
+        assert!("schedule 262145 10000 0 mixed".parse::<Command>().is_err());
     }
 }

@@ -13,25 +13,41 @@ pub fn run(
     duration: Option<Duration>,
     cancel: Option<&events::Cancellation>,
 ) -> crate::midi::Result<Report> {
+    let mut limit = if cancel.is_none() && receiver.supports_routing_batches() {
+        128
+    } else {
+        1
+    };
     for destination in router.destinations() {
-        if !outputs.contains_key(destination) {
-            return Err(crate::drivers::invalid(&format!(
+        let output = outputs.get(destination).ok_or_else(|| {
+            crate::drivers::invalid(&format!(
                 "routing destination {destination:?} has no output"
-            )));
-        }
+            ))
+        })?;
+        limit = limit.min(output.routing_limit().max(1));
     }
-    run_with(
+    // Only channel-only MIDI 1 routes have a known upper bound on the size
+    // of the next fan-out before removing an item from the input.
+    if router
+        .routes
+        .iter()
+        .any(|r| r.encoding != Encoding::Midi1Bytes || r.include_nonchannel)
+    {
+        limit = 1;
+    }
+    drive(
         router,
         receiver,
-        |delivery| {
+        |deliveries| {
             outputs
-                .get_mut(&delivery.destination)
+                .get_mut(&deliveries[0].destination)
                 .expect("validated routing destination")
-                .send(delivery.event.clone())
+                .send_routed(deliveries)
         },
         &mut events::MonotonicClock::default(),
         duration,
         cancel.unwrap_or(&events::Cancellation::default()),
+        limit,
     )
 }
 
@@ -44,41 +60,98 @@ pub fn run_with(
     duration: Option<Duration>,
     cancel: &events::Cancellation,
 ) -> crate::midi::Result<Report> {
+    drive(
+        router,
+        receiver,
+        |items| send(&items[0]).map_err(|e| (0, e)),
+        clock,
+        duration,
+        cancel,
+        1,
+    )
+}
+
+fn drive(
+    router: &mut Router,
+    receiver: &mut impl crate::drivers::Receiver,
+    mut send: impl FnMut(&[Delivery]) -> Result<(), (usize, crate::midi::Error)>,
+    clock: &mut impl events::PlaybackClock,
+    duration: Option<Duration>,
+    cancel: &events::Cancellation,
+    limit: usize,
+) -> crate::midi::Result<Report> {
     let start = clock.now_ns();
     let mut elapsed = || Duration::from_nanos(clock.now_ns().saturating_sub(start));
     if duration.is_some_and(|d| elapsed() >= d) {
         return Ok(router.snapshot());
     }
     let result = (|| -> crate::midi::Result<()> {
+        let mut diagnostic: Option<events::InputItem> = None;
         while !router.report.stopped {
-            while let Some(delivery) = router.peek().cloned() {
+            while router.peek().is_some() {
                 if !routing_ready(router, receiver, cancel)? {
                     return Ok(());
                 }
-                if let Err(error) = send(&delivery) {
-                    if !matches!(error, crate::midi::Error::Closed) {
-                        router.fail(delivery.id, &error.to_string())?;
+                let pending = router.queue.make_contiguous();
+                let count = pending
+                    .iter()
+                    .take(limit)
+                    .take_while(|d| d.destination == pending[0].destination)
+                    .count();
+                let result = send(&pending[..count]);
+                let completed = result
+                    .as_ref()
+                    .map_or_else(|(n, _)| (*n).min(count), |_| count);
+                for _ in 0..completed {
+                    router.confirm(router.queue[0].id)?;
+                }
+                if let Err((_, error)) = result {
+                    if completed < count && !matches!(error, crate::midi::Error::Closed) {
+                        router.fail(router.queue[0].id, &error.to_string())?;
                     }
                     return Err(error);
                 }
-                router.confirm(delivery.id)?;
             }
-            let elapsed = elapsed();
-            if duration.is_some_and(|d| elapsed >= d) || !routing_ready(router, receiver, cancel)? {
+            if let Some(item) = diagnostic.take() {
+                router.feed(&item)?;
+                continue;
+            }
+            let now = elapsed();
+            if duration.is_some_and(|d| now >= d) || !routing_ready(router, receiver, cancel)? {
                 break;
             }
-            let wait = duration
-                .map(|d| d.saturating_sub(elapsed))
+            let mut wait = duration
+                .map(|d| d.saturating_sub(now))
                 .unwrap_or(Duration::from_millis(50))
                 .min(Duration::from_millis(50));
-            let Some(item) = receiver.receive(wait)? else {
-                continue;
-            };
-            if let Err(error) = router.feed(&item) {
-                if router.report.stopped {
+            for _ in 0..limit {
+                let Some(item) = receiver.receive(wait)? else {
+                    break;
+                };
+                // A stream diagnostic stops its routes only after deliveries
+                // preceding it on the wire have been sent.
+                if !router.queue.is_empty() && matches!(item, events::InputItem::Diagnostic(_)) {
+                    diagnostic = Some(item);
                     break;
                 }
-                return Err(error.into());
+                if let Err(error) = router.feed(&item) {
+                    if router.report.stopped {
+                        break;
+                    }
+                    return Err(error.into());
+                }
+                // Never wait to fill a batch. Leave room for every possible
+                // destination of the next message, even with tight limits.
+                let fanout = router.routes.len();
+                if router.report.stopped
+                    || router.queue.len() + fanout > limit.min(router.event_limit)
+                    || router.byte_limit - router.report.queued_bytes < 3 * fanout
+                    || cancel.cancelled()
+                    || duration.is_some_and(|d| elapsed() >= d)
+                {
+                    break;
+                }
+                wait = Duration::ZERO;
             }
         }
         Ok(())
