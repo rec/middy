@@ -186,6 +186,31 @@ def test_concurrent_send_cannot_interleave_with_an_active_playback(
     assert transport.packets() == [b"\x90\x3c\x5a", b"\x80\x3c\x00"]
 
 
+def test_close_can_retire_output_while_playback_waits_for_its_source(
+    transport: NativeConnection,
+) -> None:
+    preparing = Event()
+    release = Event()
+
+    def source() -> Iterator[messages.NoteOn]:
+        preparing.set()
+        assert release.wait(5)
+        yield messages.NoteOn(64)
+
+    with midi.Output() as output, ThreadPoolExecutor(max_workers=2) as pool:
+        output.send(messages.NoteOn(60))
+        sending = pool.submit(output.send, source())
+        try:
+            assert preparing.wait(5)
+            pool.submit(output.close).result(timeout=5)
+            assert transport.closed
+        finally:
+            release.set()
+        with pytest.raises(events.PlaybackError, match="closed"):
+            sending.result(timeout=5)
+    assert transport.packets() == [b"\x90\x3c\x5a", b"\x80\x3c\x00"]
+
+
 def test_untimed_preflight_limits_iterables_and_generated_events(
     transport: NativeConnection,
 ) -> None:

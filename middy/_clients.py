@@ -808,18 +808,6 @@ class Input[T = events.InputItem](_Client, frozen=True):
             print(error, file=sys.stderr)
 
 
-class _OutputSession:
-    """Mutable connection and its locks, separate from the frozen settings."""
-
-    __slots__ = ("closed", "connection", "initialization", "send_lock")
-
-    def __init__(self) -> None:
-        self.closed = False
-        self.connection: _OutputState | None = None
-        self.initialization = Lock()
-        self.send_lock = Lock()
-
-
 @_help.public_class
 class PlaybackOutput(ResourceModel, frozen=True):
     """Play MIDI through either a live Output or a testing.Output. Use
@@ -874,11 +862,16 @@ class PlaybackOutput(ResourceModel, frozen=True):
         default=_native.DEFAULT_SEQUENCE_BYTE_LIMIT, strict=True, gt=0
     )
 
-    _session: _OutputSession = PrivateAttr(default_factory=_OutputSession)
-    _failure: Exception | None = PrivateAttr(default=None)
+    __slots__ = ("_output",)
+    if TYPE_CHECKING:
+        _output: _OutputState
+
     _playback_clock: ManualClock | None = PrivateAttr(default=None)
     _tempo_lock: LockType = PrivateAttr(default_factory=Lock)
     _tempo_expression: tuple[str, Fraction] | None = PrivateAttr(default=None)
+
+    def model_post_init(self, context: object) -> None:
+        object.__setattr__(self, "_output", _OutputState(self.encoding))
 
     @model_validator(mode="wrap")
     @classmethod
@@ -1046,12 +1039,12 @@ class PlaybackOutput(ResourceModel, frozen=True):
                     beat_period = self._tempo_expression[1]
                 else:
                     beat_period = _units.beat_period(self.bpm_as_set)
-        send_lock = self._session.send_lock
+        send_lock = self._output.send_lock
         sending = False
 
         def prepare() -> Iterator[tuple[int, object, bool, int | None]]:
             nonlocal sending
-            if self._session.closed:
+            if self._output.closed:
                 raise midi.StateError("output is closed")
             if not send_lock.acquire(blocking=False):
                 raise midi.StateError("output is already sending")
@@ -1112,23 +1105,22 @@ class PlaybackOutput(ResourceModel, frozen=True):
                 send_lock.release()
 
     def _send_immediate(self, value: object) -> events.PlaybackReport:
-        session = self._session
-        send_lock = session.send_lock
+        output = self._output
+        send_lock = output.send_lock
         sending = False
         try:
             _native.check_thread()
-            if session.closed:
+            if output.closed:
                 raise midi.StateError("output is closed")
             if not send_lock.acquire(blocking=False):
                 raise midi.StateError("output is already sending")
             sending = True
-            if session.connection is not None:
-                with session.initialization:
-                    if session.closed:
+            if output._native is not None:
+                with output.connection_lock:
+                    if output.closed:
                         raise midi.StateError("output is closed")
-                    connection = session.connection
-                    native = connection._native
-                    state = connection._state
+                    native = output._native
+                    state = output._tracker
                     if state is not None and isinstance(
                         native, _native.OutputConnection
                     ):
@@ -1138,10 +1130,8 @@ class PlaybackOutput(ResourceModel, frozen=True):
                         if report is not None:
                             return report
             prepared = self._prepare_immediate(value)
-            with session.initialization:
-                if session.closed:
-                    raise midi.StateError("output is closed")
-                connection = session.connection or self._connection_locked()
+            with output.connection_lock:
+                connection = self._open_locked()
                 # The immediate deadline starts once the destination is ready.
                 deadline = monotonic_ns()
                 transmit = connection._send
@@ -1173,41 +1163,42 @@ class PlaybackOutput(ResourceModel, frozen=True):
                 UMP group from 1 to 16. The default is group 1.
         """
         _native.check_thread()
-        if not self._session.send_lock.acquire(blocking=False):
+        output = self._output
+        if not output.send_lock.acquire(blocking=False):
             raise midi.StateError("output is already sending")
         try:
-            if self._session.closed:
+            if output.closed:
                 raise midi.StateError("output is closed")
             packets = _native.silence_packets(
                 self.encoding, range(1, 17) if channels is None else channels, group
             )
-            with self._session.initialization:
-                if self._session.closed:
+            with output.connection_lock:
+                if output.closed:
                     raise midi.StateError("output is closed")
                 if packets:
                     connection = self._open_locked()
                     for packet in packets:
                         connection._send(packet)
         finally:
-            self._session.send_lock.release()
+            output.send_lock.release()
 
     def _send(self, value: object) -> None:
-        with self._session.initialization:
+        with self._output.connection_lock:
             self._open_locked()._send(value)
 
     def _finish_mpe(self) -> None:
-        with self._session.initialization:
-            if self._session.connection is not None and not self._session.closed:
-                self._session.connection.finish_mpe()
+        with self._output.connection_lock:
+            if not self._output.closed:
+                self._output.finish_mpe()
 
     def __enter__(self) -> Self:
         _native.check_thread()
-        with self._session.initialization:
+        with self._output.connection_lock:
             self._open_locked()
         return self
 
     def _open_locked(self) -> _OutputState:
-        if self._session.closed:
+        if self._output.closed:
             raise midi.StateError("output is closed")
         return self._connection_locked()
 
@@ -1215,10 +1206,7 @@ class PlaybackOutput(ResourceModel, frozen=True):
     def _connection_locked(self) -> _OutputState: ...
 
     def _worker_failure(self) -> Exception | None:
-        if self._session.connection is not None:
-            if (failure := self._session.connection.worker_failure) is not None:
-                return cast(Exception, failure)
-        return self._failure
+        return cast(Exception | None, self._output.worker_failure)
 
     def __exit__(
         self,
@@ -1231,12 +1219,11 @@ class PlaybackOutput(ResourceModel, frozen=True):
     @property
     def closed(self) -> bool:
         """Whether the resource has been closed."""
+        native = self._output._native
         return (
-            self._session.closed
+            self._output.closed
             or self._worker_failure() is not None
-            or (
-                self._session.connection is not None and self._session.connection.closed
-            )
+            or (native is not None and native.closed)
         )
 
     def close(self) -> None:
@@ -1246,19 +1233,19 @@ class PlaybackOutput(ResourceModel, frozen=True):
         transport even if cleanup fails.
         """
         _native.check_thread()
-        with self._session.initialization:
-            if self._session.closed:
+        output = self._output
+        with output.connection_lock:
+            if output.closed:
                 return
-            self._session.closed = True
+            output.closed = True
         try:
-            if self._session.connection is not None:
-                self._session.connection.close()
+            output.close()
         finally:
-            self._failure = self._worker_failure()
+            output._failure = self._worker_failure()
 
     def __del__(self) -> None:
         try:
-            if hasattr(self, "_session"):
+            if hasattr(self, "_output"):
                 self.close()
         except INPUT_ERRORS as error:
             print(error, file=sys.stderr)
@@ -1320,6 +1307,8 @@ class Output(_Client, PlaybackOutput, frozen=True):
     _native_client: _native.Output | None = PrivateAttr(default=None)
 
     def model_post_init(self, context: object) -> None:
+        # _Client's Pydantic initializer precedes PlaybackOutput in the MRO.
+        PlaybackOutput.model_post_init(self, context)
         self._settings = {
             "identity": uuid4().hex,
             "encoding": self.encoding,
@@ -1327,7 +1316,7 @@ class Output(_Client, PlaybackOutput, frozen=True):
         }
 
     def _client_locked(self) -> _native.Output:
-        if self._session.closed or self._session.connection is not None:
+        if self._output.closed or self._output._native is not None:
             raise midi.StateError("output is closed or already connected")
         if self._native_client is None:
             self._native_client = _native.Output(**self._native_settings())
@@ -1341,7 +1330,7 @@ class Output(_Client, PlaybackOutput, frozen=True):
         and pass the port object to connect().
         """
         _native.check_thread()
-        with self._session.initialization:
+        with self._output.connection_lock:
             return self._client_locked().ports()
 
     @property
@@ -1365,7 +1354,7 @@ class Output(_Client, PlaybackOutput, frozen=True):
         _native.check_thread()
         if not isinstance(port, midi.Port):
             raise TypeError("port must be a discovery snapshot")
-        with self._session.initialization:
+        with self._output.connection_lock:
             self._connect_locked(port)
         return self
 
@@ -1378,35 +1367,28 @@ class Output(_Client, PlaybackOutput, frozen=True):
         return self.__enter__()
 
     def _connection_locked(self) -> _OutputState:
-        if (connection := self._session.connection) is not None:
-            return connection
-        self._connect_locked(None)
-        assert self._session.connection is not None
-        return self._session.connection
+        if self._output._native is None:
+            self._connect_locked(None)
+        return self._output
 
     def _connect_locked(self, port: midi.Port | None) -> None:
         client = self._client_locked()
-        connection = _OutputState._create(self)
+        connection = self._output
         if port is None and (patterns := self._patterns()) is not None:
             connection._native = client.connect_matching(patterns)
-            connection._state = None
+            connection._tracker = None
         else:
             if port is None:
                 port = _native.select_port(client.ports(), None, "output")
             connection._native = client.connect(port)
-        connection._closed = False
-        self._session.connection = connection
 
     def create_virtual(self, name: str) -> Self:
         """Create a named virtual endpoint on a backend that supports it."""
         _native.check_thread()
         validate_open(name)
-        with self._session.initialization:
+        with self._output.connection_lock:
             client = self._client_locked()
-            connection = _OutputState._create(self)
-            connection._native = client.create_virtual(name)
-            connection._closed = False
-            self._session.connection = connection
+            self._output._native = client.create_virtual(name)
         return self
 
     def close(self) -> None:
@@ -1418,7 +1400,7 @@ class Output(_Client, PlaybackOutput, frozen=True):
         try:
             super().close()
         finally:
-            if self._session.closed:
+            if self._output.closed:
                 self._native_client = None
 
 
@@ -1496,48 +1478,45 @@ class _InputTransport:
 
 
 class _OutputState:
-    """An open destination for messages, encoded packets and timed playback."""
+    """Mutable state for one output, including before its first send."""
 
     __slots__ = (
         "_native",
-        "_closed",
-        "_state",
+        "closed",
+        "send_lock",
+        "connection_lock",
+        "_tracker",
         "_encoding",
         "_failure",
         "_mpe_pending",
-        "__weakref__",
     )
 
-    def __init__(self) -> None:
-        raise TypeError("MIDI connection handles cannot be constructed directly")
-
-    @classmethod
-    def _create(cls, client: PlaybackOutput) -> _OutputState:
-        connection = object.__new__(cls)
-        connection._failure = None
-        connection._state = _native.OutputState()
-        connection._encoding = client.encoding
-        connection._native = cast(
-            "_native.OutputConnection | _PacketOutput | None", None
-        )
-        connection._closed = True
-        connection._mpe_pending = False
-        return connection
+    def __init__(self, encoding: midi.Encoding) -> None:
+        # Exclude overlapping sends for the whole playback, but let close()
+        # retire the connection while playback waits for a source or deadline.
+        self.send_lock = Lock()
+        self.connection_lock = Lock()
+        self.closed = False
+        self._failure: BaseException | None = None
+        self._tracker: _native.OutputState | None = _native.OutputState()
+        self._encoding = encoding
+        self._native: _native.OutputConnection | _PacketOutput | None = None
+        self._mpe_pending = False
 
     def _send(self, value: object) -> None:
         _native.check_thread()
         native = self._native
         assert native is not None
-        if isinstance(value, bytes) and self._state is not None:
-            self._state.check_packets((value,))
+        if isinstance(value, bytes) and self._tracker is not None:
+            self._tracker.check_packets((value,))
             native.send(value)
-            self._state.feed(value)
+            self._tracker.feed(value)
             return
         if isinstance(value, _playback.Simultaneous):
-            assert self._state is not None
+            assert self._tracker is not None
             packets = tuple(value)
             try:
-                self._state.check_packets(packets)
+                self._tracker.check_packets(packets)
             except OSError:
                 # Preserve the accepted prefix when reaching the held-note limit.
                 for packet in packets:
@@ -1549,10 +1528,10 @@ class _OutputState:
             except CompoundSendError as error:
                 value.completed = error.completed_messages or 0
                 for packet in packets[: value.completed]:
-                    self._state.feed(packet)
+                    self._tracker.feed(packet)
                 raise error.__cause__ or midi.SendError(str(error)) from None
             for packet in packets:
-                self._state.feed(packet)
+                self._tracker.feed(packet)
             value.completed = len(packets)
             return
         mpe = value if isinstance(value, _playback.MpeStep) else None
@@ -1572,16 +1551,16 @@ class _OutputState:
             else:
                 native.send(prepared)
 
-        if self._state is None:
+        if self._tracker is None:
             transmit()
             return
         if isinstance(prepared, tuple):
-            self._state.check_packets(prepared)
+            self._tracker.check_packets(prepared)
             try:
                 transmit()
             except CompoundSendError as error:
                 for p in prepared[: error.completed_messages or 0]:
-                    self._state.feed(p)
+                    self._tracker.feed(p)
                 raise
             except (
                 _native.WorkerError,
@@ -1590,25 +1569,21 @@ class _OutputState:
             ) as error:
                 raise CompoundSendError(str(error), None, len(prepared)) from error
             for p in prepared:
-                self._state.feed(p)
+                self._tracker.feed(p)
         else:
             if isinstance(prepared, bytes):
-                self._state.check_packets((prepared,))
+                self._tracker.check_packets((prepared,))
                 transmit()
-                self._state.feed(prepared)
+                self._tracker.feed(prepared)
             else:
-                self._state.check_ump(prepared)
+                self._tracker.check_ump(prepared)
                 transmit()
-                self._state.feed_ump(prepared)
-
-    @property
-    def closed(self) -> bool:
-        return self._closed or (self._native is not None and self._native.closed)
+                self._tracker.feed_ump(prepared)
 
     def finish_mpe(self) -> None:
         if self._mpe_pending and self._native is not None:
             self._mpe_pending = False
-            self._native.finish_mpe(self._state)
+            self._native.finish_mpe(self._tracker)
 
     @property
     def worker_failure(self) -> BaseException | None:
@@ -1617,11 +1592,10 @@ class _OutputState:
         return self._failure
 
     def close(self) -> None:
-        _native.check_thread()
-        if self.closed:
-            self._close_transport()
+        native = self._native
+        if native is None:
             return
-        if self._state is None:
+        if native.closed or self._tracker is None:
             self._close_transport()
             return
         try:
@@ -1630,14 +1604,13 @@ class _OutputState:
                 self.finish_mpe()
             except INPUT_ERRORS as error:
                 failure = error
-            for packet in self._state.cleanup():
-                assert self._native is not None
+            for packet in self._tracker.cleanup():
                 try:
-                    self._native.send_cleanup(packet)
+                    native.send_cleanup(packet)
                 except INPUT_ERRORS as error:
                     if failure is None:
                         failure = error
-                    if self.closed:
+                    if native.closed:
                         break
             if failure is not None:
                 raise failure
@@ -1652,23 +1625,7 @@ class _OutputState:
                 self._native.close()
             finally:
                 self._failure = self.worker_failure
-                self._closed = True
                 self._native = None
-
-    def __enter__(self) -> _OutputState:
-        if self._native is not None:
-            self._native.__enter__()
-        elif self.closed:
-            raise _native.StateError("MIDI connection is closed or failed")
-        return self
-
-    def __exit__(
-        self,
-        exc_type: type[BaseException] | None,
-        exc_value: BaseException | None,
-        traceback: TracebackType | None,
-    ) -> None:
-        close_context(self.close, exc_value)
 
 
 class _InputState[T = events.InputItem]:
