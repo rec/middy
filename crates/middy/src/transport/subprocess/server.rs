@@ -123,11 +123,9 @@ impl Server {
                         Some(connection.diagnostics());
                     self.input_connection = Some(connection);
                 } else if let Some(output) = self.output.take() {
-                    self.output_connection = Some(if let Some(port) = port {
-                        output.connect(&port)?
-                    } else {
-                        output.create_virtual(&name)?
-                    });
+                    // The launcher can inherit the parent's experimental send
+                    // setting. Isolated drivers always stay on their worker.
+                    self.output_connection = Some(output.open(port, &name, false)?);
                 } else {
                     return Err(Error::Busy);
                 }

@@ -516,6 +516,15 @@ impl OutputConnection {
     fn send_short(&self, py: Python<'_>, bytes: &[u8]) -> PyResult<()> {
         self.send_value(py, &bytes, true, |native, bytes, token| {
             if let SenderPort::Single(port) = &native.port {
+                if let Some(py) = token.filter(|_| port.uses_direct_send()) {
+                    // A synchronous driver call has no bounded wait. Release
+                    // the GIL before entering it, including for loopback.
+                    return py
+                        .detach(|| {
+                            port.send_short_with_wait(bytes, transport::ShortSendReply::recv)
+                        })
+                        .map_err(middy::midi::Error::Send);
+                }
                 return port
                     .send_short_with_wait(bytes, |reply| match token {
                         Some(py) => wait_for_send(

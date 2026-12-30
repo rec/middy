@@ -1,4 +1,5 @@
-//! Private C ABI. Raw handles never leave the native client thread.
+//! Private C ABI. The native client owns all handles. Only DirectSender may
+//! borrow a serialized MIDI 1 output on another thread.
 
 use std::ffi::{c_char, c_void};
 
