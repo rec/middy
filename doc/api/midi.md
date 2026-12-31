@@ -499,6 +499,18 @@ returned by start_recording().
 
 ## Rust API
 
+- `select_port_index` Return the zero-based index of the only name matching a case-sensitive substring or shell pattern. An empty pattern, no matches or multiple matches cause an error. Passing None selects the first name and fails if there are no names.
+
+```rust
+use middy::midi::select_port_index;
+
+fn main() {
+    let ports = ["Keys 1", "Keys 2", "Synth"];
+    assert_eq!(select_port_index(ports, Some("Keys 2")).unwrap(), 1);
+    assert!(select_port_index(ports, Some("Keys")).is_err());
+}
+```
+
 - `Input.new` Configure lazy input with default port selection and decoding.
 - `with_transport` Set native transport options before opening a connection.
 - `check_health` Check the connection for failures without receiving an item.

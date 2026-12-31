@@ -71,7 +71,8 @@ impl<T: WriteRecord> WriteItem for io::Result<T> {
     }
 }
 
-/// Open a destination for streaming output. Shared with the language binding.
+// The binding shares our file creation flags. Opening a file this way
+// bypasses the format checks in Writer::create_with.
 #[doc(hidden)]
 pub fn open_output(path: impl AsRef<Path>, overwrite: bool) -> io::Result<std::fs::File> {
     let mut options = std::fs::OpenOptions::new();
@@ -84,7 +85,8 @@ pub fn open_output(path: impl AsRef<Path>, overwrite: bool) -> io::Result<std::f
     options.open(path)
 }
 
-/// Shared path-writing transaction used by the language binding.
+// Python needs to propagate iteration errors through the same file
+// transaction as write. The callbacks are internal to that transaction.
 #[doc(hidden)]
 pub fn write_file<E>(
     path: &Path,
@@ -583,7 +585,8 @@ impl<R: Read + Seek> Iterator for TimedMessages<R> {
 }
 
 impl<R: Read + Seek> Reader<R> {
-    /// Check view options without consuming the cursor in language bindings.
+    // Python must check options before taking ownership of the reader.
+    // Rust callers get these checks when they select a reading mode.
     #[doc(hidden)]
     pub fn validate_view(
         &self,
@@ -754,7 +757,7 @@ impl Writer {
 fn path_extension(path: &Path) -> &str {
     path.extension().and_then(|v| v.to_str()).unwrap_or("")
 }
-#[doc(hidden)]
+#[doc = files_doc!(validate_writer)]
 pub fn validate_writer(extension: &str, limits: Limits) -> io::Result<Limits> {
     match extension.to_ascii_lowercase().as_str() {
         "middy" => {

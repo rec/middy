@@ -265,6 +265,17 @@ assert md.NoteOn(127).transpose(2, overflow='fold').note == 117
 - `ParameterSet.new` Select a parameter number and its absolute value.
 - `ParameterStep.new` Select a registered parameter by number.
 - `SysEx.new` Build a System Exclusive message from its data bytes.
+- `SysEx.from_wire` Parse one complete MIDI 1 SysEx message. The first byte must be 0xF0, the last must be 0xF7 and every byte between them must be in 0..=127. The returned data excludes both framing bytes.
+
+```rust
+use middy::SysEx;
+
+fn main() {
+    let message = SysEx::from_wire(&[0xF0, 0x7D, 1, 0xF7]).unwrap();
+    assert_eq!(message.data(), &[0x7D, 1]);
+    assert!(SysEx::from_wire(&[0xF0, 0x7D, 1]).is_err());
+}
+```
 - `Beats` Musical duration expressed as an exact nonnegative fraction of a quarter note.
 - `Beats.new` Construct a beat count with a nonzero denominator.
 - `Beats.value` Reduced fraction of quarter notes.

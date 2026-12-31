@@ -38,7 +38,7 @@ impl From<usize> for Limits {
 }
 
 impl Limits {
-    #[doc(hidden)]
+    #[doc = archive_doc!(Limits.trailer_reason_limit)]
     pub fn trailer_reason_limit(self) -> io::Result<usize> {
         // The trailer contains a kind, record count, completion flag and string length.
         const TRAILER_BYTES: usize = 2 + 8 + 1 + 4;

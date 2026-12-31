@@ -42,6 +42,12 @@ Use a bounded decoder to assemble them.
 - `Bytes` Bytes received together, possibly only part of a MIDI message.
 - `Clock` Time source associated with a native input connection.
 - `OutputConnection` Connected sender that owns its client until closure.
+- `OutputConnection.send_byte_batch` Send an ordered batch of MIDI 1 byte packets in one worker request. The connection must use Midi1Bytes. Supply at least one packet, each containing 1 to i32::MAX bytes.
+
+Success means the backend accepted every packet. A failure can occur
+after it accepted some packets. For a CompoundSend error, completed_messages
+gives the number of confirmed packets when known. None means progress
+is uncertain. Retrying the whole batch can send some packets twice.
 - `Input` A native input client for discovering and connecting raw packet sources.
 - `Output` A native output client for discovering and connecting packet destinations.
 - `Input.new` Create an in-process input client with the supplied transport options.

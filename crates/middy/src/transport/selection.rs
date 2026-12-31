@@ -6,9 +6,7 @@ use std::io;
 pub(crate) fn select_port<'a>(ports: &'a [Port], pattern: Option<&str>) -> io::Result<&'a Port> {
     Ok(&ports[select_port_index(ports.iter().map(|p| p.name()), pattern)?])
 }
-/// Select the first port when omitted, or require exactly one case-sensitive
-/// substring/glob match. Empty strings, zero matches and ambiguity are errors.
-#[doc(hidden)]
+#[doc = midi_doc!(select_port_index)]
 pub fn select_port_index<'a>(
     names: impl IntoIterator<Item = &'a str>,
     pattern: Option<&str>,

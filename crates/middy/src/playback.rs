@@ -257,8 +257,8 @@ pub struct Report {
     pub lateness: Option<Box<crate::metrics::Distribution>>,
 }
 impl Report {
-    /// Schedule a single deadline. The binding supplies an interruptible wait
-    /// so Python signals can be delivered while the interpreter lock is released.
+    // The Python binding supplies an interruptible wait for signal handling.
+    // Playback owns cancellation and lateness accounting for Rust callers.
     #[doc(hidden)]
     pub fn wait<C: PlaybackClock + ?Sized, E>(
         &mut self,
@@ -273,6 +273,8 @@ impl Report {
         }
         Ok(Some(clock.now_ns().saturating_sub(deadline)))
     }
+    // Rust and Python playback share this bookkeeping. Only the playback
+    // loop knows which sends succeeded and owns the matching histogram.
     #[doc(hidden)]
     pub fn sent(
         &mut self,

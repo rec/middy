@@ -1261,7 +1261,7 @@ impl SysEx {
         Self::from_slice(&data)
     }
 
-    #[doc(hidden)]
+    #[doc = messages_doc!(SysEx.from_wire)]
     pub fn from_wire(wire: &[u8]) -> Result<Self, ValueError> {
         match wire {
             [0xf0, data @ .., 0xf7] => Self::from_slice(data),

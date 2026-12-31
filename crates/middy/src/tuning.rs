@@ -1123,7 +1123,7 @@ impl Query {
     pub fn snapshot(&self) -> QueryReport {
         self.report.clone()
     }
-    #[doc(hidden)]
+    #[doc = tuning_doc!(Query.check_receiver_stream)]
     pub fn check_receiver_stream(&self, receiver_stream: &str) -> midi::Result<()> {
         use crate::events::source_matches;
 

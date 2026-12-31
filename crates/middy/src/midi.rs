@@ -8,7 +8,6 @@ pub use crate::output::{
 #[doc(hidden)]
 pub use crate::output::{silence_packets, OutputGroup, OutputState};
 pub use crate::transport::scanner::{scan_status, set_scan_interval, ScanStatus};
-#[doc(hidden)]
 pub use crate::transport::selection::select_port_index;
 pub use crate::transport::subprocess::SubprocessOptions;
 pub use crate::transport::{compiled_backends, Backend, Encoding, Port, TimestampMode};

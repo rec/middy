@@ -144,6 +144,7 @@ assert plan.deadline(attack).delay_ns == 250_000_000
 - `Item` An input value in a sequence with explicit waits.
 - `Rest` A delay inserted between values or after the final value.
 - `Clock.new` Define the tick duration, clock identity, origin and optional resolution.
+- `Clock.validate_packet_time` Check that a received packet can use this clock and optional timestamp. The clock must identify a native backend and count nanoseconds. Pass None when timestamps are disabled.
 - `with_transport` Associate this clock with a backend and timestamp policy.
 - `validate` Check consistency of the event data and its source information.
 - `Payload` A message, UMP packet value or compound command.
@@ -160,6 +161,7 @@ assert plan.deadline(attack).delay_ns == 250_000_000
 - `Truncated` A partial message remained at the end of input.
 - `InputItem` A musical payload or a stream diagnostic.
 - `PacketDecoder.new` Select the stream, packet encoding and SysEx limit.
+- `PacketDecoder.skip_lost_packets` Report a loss, discard any partial message and advance the expected packet sequence by the number lost. Use this when the missing packets occupied sequence numbers. Calling loss alone leaves the expected sequence unchanged.
 - `with_port` Include the port description in decoded messages.
 - `ClockMapping.new` Relate two clocks with an exact rate and offset.
 - `map` Convert a timestamp to exact seconds on the destination clock.

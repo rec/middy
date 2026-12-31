@@ -293,6 +293,8 @@ pub struct NoteSchedule {
     pub members: u8,
 }
 
+// Both output implementations share the planner. Its resolved notes and
+// channel allocation are intermediate steps of send.
 #[doc(hidden)]
 pub fn schedule_notes(
     notes: &[ResolvedNote],

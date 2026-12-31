@@ -78,7 +78,8 @@ impl Header {
         &self.extra
     }
 
-    /// Validate the header before an output destination is opened.
+    // Python checks the header before opening the destination. This counts
+    // only the header payload and is already checked by the Rust writer.
     #[doc(hidden)]
     pub fn encoded_length(&self, limit: usize) -> io::Result<u32> {
         let length = HEADER_BYTES
