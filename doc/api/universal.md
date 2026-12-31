@@ -45,6 +45,33 @@ assert md.midi1.encode(request) == bytes.fromhex('F0 7E 7F 06 01 F7')
 - `value` Fourteen-bit value carried by the command.
 - `status` Outcome of the identity inquiry.
 
+## identify_with
+
+Run [identify] with a clock and an explicit input stream. Supply the
+nonempty stream name that identifies the receiver's replies. The driver
+cannot verify the connection. It drains buffered input before sending
+the request and collects replies until the clock reaches the deadline.
+
+An inquiry on an empty test input returns no replies.
+
+```rust
+use middy::{events, testing, universal};
+use std::time::Duration;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut input = testing::Input::new("synth")?;
+    let mut output = testing::Output::new();
+    let options = universal::IdentityOptions {
+        timeout: Duration::from_millis(10),
+        ..Default::default()
+    };
+    let mut clock = events::MonotonicClock::default();
+    let report = universal::identify_with(&mut input, &mut output, "synth", &options, &mut clock)?;
+    assert!(report.messages.is_empty());
+    Ok(())
+}
+```
+
 ## Rust API
 
 - `IdentityOptions` Device address, timeout, cancellation and reply limits for identity inquiry.

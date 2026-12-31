@@ -1842,7 +1842,7 @@ pub fn browse(
         options,
     )
 }
-#[doc(hidden)]
+#[doc = ci_doc!(browse_with)]
 pub fn browse_with(
     browser: &mut Browser,
     receiver: &mut impl Receiver,

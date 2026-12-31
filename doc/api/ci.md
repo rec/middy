@@ -128,6 +128,36 @@ assert len(browser.start(0)) == 1
 - `problems` Total problems, including those omitted from the diagnostic list.
 - `kind` Category of the session event or diagnostic.
 
+## browse_with
+
+Run [browse] with a caller-supplied clock and a receiver that need not
+implement `StreamReceiver`. Use a fresh browser and make sure the receiver
+supplies the input named by the browser's route. This function cannot
+check that connection before sending discovery. The clock must advance
+during the scan for deadlines to expire.
+
+Cancel before the first discovery packet to check that nothing was sent.
+
+```rust
+use middy::{ci, testing};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut input = testing::Input::new("in")?;
+    let mut output = testing::Output::new();
+    let route = ci::Route::new(input.stream().into(), "out".into(), None)?;
+    let identity = ci::Identity::new(vec![125, 0, 0], 1, 2, vec![0; 4])?;
+    let session = ci::Session::new(1, identity, route, 0, None, 1024, 2, 4, 4096)?;
+    let mut browser = ci::Browser::new(session, 3_000_000_000, 100_000_000, 4_000_000_000, 16)?;
+    let options = ci::Options::default();
+    options.cancel.cancel();
+    let mut clock = testing::ManualClock::new(0);
+    let report = ci::browse_with(&mut browser, &mut input, &mut output, &mut clock, &options)?;
+    assert_eq!(report.confirmed_actions, 0);
+    assert_eq!(report.uncertain_token, None);
+    Ok(())
+}
+```
+
 ## Rust API
 
 - `BROADCAST_MUID` Destination identifier for all participants.

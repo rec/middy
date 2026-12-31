@@ -51,7 +51,7 @@ pub fn run(
     )
 }
 
-#[doc(hidden)]
+#[doc = routing_doc!(run_with)]
 pub fn run_with(
     router: &mut Router,
     receiver: &mut impl crate::drivers::Receiver,

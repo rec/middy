@@ -66,7 +66,7 @@ pub fn identify(
         &mut MonotonicClock::default(),
     )
 }
-#[doc(hidden)]
+#[doc = universal_doc!(identify_with)]
 pub fn identify_with(
     receiver: &mut impl Receiver,
     output: &mut (impl Sender + ?Sized),

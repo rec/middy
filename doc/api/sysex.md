@@ -2,7 +2,7 @@
 
 Request and capture opaque System Exclusive dumps from instruments.
 
-## dump_sysex
+## dump
 
 Request a dump or capture one triggered from the front panel without an
 output. Omit the model to discover exactly one supported identity using
@@ -44,6 +44,41 @@ assert all(isinstance(name, str) for name in models)
 - `scope` Portion of the instrument memory requested for capture.
 - `status` Outcome of the dump operation.
 - `requests_sent` Number of dump requests successfully sent.
+
+## dump_with
+
+Run [dump] with a stream lookup function and a clock that advances
+during capture. After validating the model and options, the driver calls
+the lookup once, before reading or sending. Return the nonempty stream
+name that identifies replies from this receiver. Buffered events are
+discarded. Keep the receiver dedicated to this transfer.
+
+For a manual dump, supply the model and omit the output. With no incoming
+data, the capture times out and the report is incomplete.
+
+```rust
+use middy::{events, sysex, testing};
+use std::time::Duration;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut input = testing::Input::new("synth")?;
+    let options = sysex::DumpOptions {
+        timeout: Duration::from_millis(10),
+        ..Default::default()
+    };
+    let report = sysex::dump_with(
+        &mut input,
+        None::<&mut testing::Output>,
+        |input| Ok(input.stream().to_owned()),
+        Some("moog/subsequent-37"),
+        &options,
+        &mut events::MonotonicClock::default(),
+    )?;
+    assert_eq!(report.status, "timed_out");
+    assert!(!report.complete);
+    Ok(())
+}
+```
 
 ## Rust API
 

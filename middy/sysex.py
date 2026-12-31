@@ -17,7 +17,7 @@ del sys
 
 
 @_help.function
-def dump_sysex(
+def dump(
     receiver: midi.Input | testing.Input,
     output: midi.PlaybackOutput | None = None,
     *,

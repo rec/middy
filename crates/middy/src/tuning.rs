@@ -1182,7 +1182,7 @@ pub fn query(
         cancel.unwrap_or(&Cancellation::default()),
     )
 }
-#[doc(hidden)]
+#[doc = tuning_doc!(query_with)]
 pub fn query_with(
     query: &mut Query,
     receiver: &mut impl Receiver,

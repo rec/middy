@@ -48,7 +48,7 @@ def models() -> list[str]:
     >>> assert all(isinstance(name, str) for name in models)
     """
 
-def dump_sysex(
+def dump(
     receiver: midi.Input | testing.Input,
     output: midi.PlaybackOutput | None = None,
     *,

@@ -586,6 +586,39 @@ clock, even after reset."### };
     (diagnostics) => { r###"Retained problems in observation order."### };
     (problems) => { r###"Total problems, including those omitted from the diagnostic list."### };
     (kind) => { r###"Category of the session event or diagnostic."### };
+    (browse_with) => { api_text!(r###"Run [browse] with a caller-supplied clock and a receiver that need not
+implement `StreamReceiver`. Use a fresh browser and make sure the receiver
+supplies the input named by the browser's route. This function cannot
+check that connection before sending discovery. The clock must advance
+during the scan for deadlines to expire.
+
+Cancel before the first discovery packet to check that nothing was sent.
+
+```rust
+use middy::{ci, testing};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut input = testing::Input::new("in")?;
+    let mut output = testing::Output::new();
+    let route = ci::Route::new(input.stream().into(), "out".into(), None)?;
+    let identity = ci::Identity::new(vec![125, 0, 0], 1, 2, vec![0; 4])?;
+    let session = ci::Session::new(1, identity, route, 0, None, 1024, 2, 4, 4096)?;
+    let mut browser = ci::Browser::new(session, 3_000_000_000, 100_000_000, 4_000_000_000, 16)?;
+    let options = ci::Options::default();
+    options.cancel.cancel();
+    let mut clock = testing::ManualClock::new(0);
+    let report = ci::browse_with(&mut browser, &mut input, &mut output, &mut clock, &options)?;
+    assert_eq!(report.confirmed_actions, 0);
+    assert_eq!(report.uncertain_token, None);
+    Ok(())
+}
+```"###, r###"Run [browse] with a caller-supplied clock and a receiver that need not
+implement `StreamReceiver`. Use a fresh browser and make sure the receiver
+supplies the input named by the browser's route. This function cannot
+check that connection before sending discovery. The clock must advance
+during the scan for deadlines to expire.
+
+Cancel before the first discovery packet to check that nothing was sent."###) };
     (BROADCAST_MUID) => { r###"Destination identifier for all participants."### };
     (MAX_MUID) => { r###"Largest permitted individual participant identifier."### };
     (GROUP) => { r###"Address all channels in the group."### };
@@ -1974,6 +2007,47 @@ each file."### };
     (right_records) => { r###"Records read from the second source."### };
     (differences) => { r###"Total mismatches, including those beyond the example limit."### };
     (examples) => { r###"Retained sample differences."### };
+    (run_with) => { api_text!(r###"Run a fresh monitor with an explicit clock and cancellation token.
+The clock measures elapsed time and delivery metrics. It must advance
+for a duration limit to take effect. Event timestamps keep their source
+clock. As in [run], a receiver that follows ports must have exactly one
+matching port at startup, including silent ports. The callback may cancel
+the run but must not reenter the monitor.
+
+Stop after the first entry without waiting for a timeout.
+
+```rust
+use middy::{events, inspection, testing, Packet};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let source = events::Clock::new("keys".into(), 1, 1_000_000_000, "manual".into(), None)?;
+    let mut input = testing::Input::new("keys")?;
+    input.inject(Packet::Bytes(vec![0x90, 60, 100]), source.clone(), None)?;
+    let mut monitor = inspection::Monitor::new("keys".into(), source, Default::default())?;
+    let cancel = events::Cancellation::default();
+    let report = inspection::run_with(
+        &mut monitor,
+        &mut input,
+        |_| {
+            cancel.cancel();
+            Ok(())
+        },
+        &mut testing::ManualClock::new(0),
+        None,
+        &cancel,
+        false,
+    )?;
+    assert_eq!(report.inspection.records(), 1);
+    Ok(())
+}
+```"###, r###"Run a fresh monitor with an explicit clock and cancellation token.
+The clock measures elapsed time and delivery metrics. It must advance
+for a duration limit to take effect. Event timestamps keep their source
+clock. As in [run], a receiver that follows ports must have exactly one
+matching port at startup, including silent ports. The callback may cancel
+the run but must not reenter the monitor.
+
+Stop after the first entry without waiting for a timeout."###) };
     (Format) => { r###"Source format used for inspection and comparison."### };
     (Archive) => { r###"A middy capture with stream descriptors."### };
     (Smf) => { r###"A Standard MIDI File with track and tick positions."### };
@@ -4032,6 +4106,57 @@ cleanup messages."### };
     (Preview.routing) => { r###"Router report at the end of the preview."### };
     (examples) => { r###"Sample outgoing deliveries in routing order."### };
     (omitted_examples) => { r###"Deliveries beyond the preview detail limit."### };
+    (run_with) => { api_text!(r###"Forward one delivery at a time through a callback. The supplied clock
+measures the duration. Use a clock that advances while waiting for input
+if you set a time limit.
+
+The callback handles destination lookup. If every destination must be
+available before forwarding starts, check `router.destinations()` first
+or use [run]. Return `Ok(())` only after accepting the delivery. The
+router confirms it automatically. An error ends the run.
+
+Collect the first routed message in memory.
+
+```rust
+use middy::{events, routing, testing, transport::Encoding, Packet};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let route = routing::Route::new(
+        "piano".into(), "keys".into(), "synth".into(), Encoding::Midi1Bytes,
+        None, None, None, None, false,
+    )?;
+    let mut router = routing::Router::new(vec![route], 8, 1024)?;
+    let mut input = testing::Input::new("keys")?;
+    let source = events::Clock::new("keys".into(), 1, 1_000_000_000, "manual".into(), None)?;
+    input.inject(Packet::Bytes(vec![0x90, 60, 100]), source, None)?;
+    let cancel = events::Cancellation::default();
+    let mut deliveries = Vec::new();
+    let report = routing::run_with(
+        &mut router,
+        &mut input,
+        |delivery| {
+            deliveries.push(delivery.clone());
+            cancel.cancel();
+            Ok(())
+        },
+        &mut testing::ManualClock::new(0),
+        None,
+        &cancel,
+    )?;
+    assert_eq!(report.confirmed, 1);
+    assert_eq!(deliveries[0].destination, "synth");
+    Ok(())
+}
+```"###, r###"Forward one delivery at a time through a callback. The supplied clock
+measures the duration. Use a clock that advances while waiting for input
+if you set a time limit.
+
+The callback handles destination lookup. If every destination must be
+available before forwarding starts, check `router.destinations()` first
+or use [run]. Return `Ok(())` only after accepting the delivery. The
+router confirms it automatically. An error ends the run.
+
+Collect the first routed message in memory."###) };
     (Route.new) => { r###"Validate the route addresses and destination encoding."### };
     (Router.new) => { r###"Install the routes and bound pending deliveries by count and size."### };
     (PreviewOptions) => { r###"Queue, payload and sample limits for a file preview."### };
@@ -4349,7 +4474,7 @@ Keyword arguments
 
 macro_rules! sysex_doc {
     (sysex) => { r###"Request and capture opaque System Exclusive dumps from instruments."### };
-    (dump_sysex) => { api_text!(r###"Request a dump or capture one triggered from the front panel without an
+    (dump) => { api_text!(r###"Request a dump or capture one triggered from the front panel without an
 output. Omit the model to discover exactly one supported identity using
 the output. An explicit model skips discovery and is required for manual
 capture.
@@ -4421,6 +4546,45 @@ whether a restore will work."### };
     (scope) => { r###"Portion of the instrument memory requested for capture."### };
     (status) => { r###"Outcome of the dump operation."### };
     (requests_sent) => { r###"Number of dump requests successfully sent."### };
+    (dump_with) => { api_text!(r###"Run [dump] with a stream lookup function and a clock that advances
+during capture. After validating the model and options, the driver calls
+the lookup once, before reading or sending. Return the nonempty stream
+name that identifies replies from this receiver. Buffered events are
+discarded. Keep the receiver dedicated to this transfer.
+
+For a manual dump, supply the model and omit the output. With no incoming
+data, the capture times out and the report is incomplete.
+
+```rust
+use middy::{events, sysex, testing};
+use std::time::Duration;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut input = testing::Input::new("synth")?;
+    let options = sysex::DumpOptions {
+        timeout: Duration::from_millis(10),
+        ..Default::default()
+    };
+    let report = sysex::dump_with(
+        &mut input,
+        None::<&mut testing::Output>,
+        |input| Ok(input.stream().to_owned()),
+        Some("moog/subsequent-37"),
+        &options,
+        &mut events::MonotonicClock::default(),
+    )?;
+    assert_eq!(report.status, "timed_out");
+    assert!(!report.complete);
+    Ok(())
+}
+```"###, r###"Run [dump] with a stream lookup function and a clock that advances
+during capture. After validating the model and options, the driver calls
+the lookup once, before reading or sending. Return the nonempty stream
+name that identifies replies from this receiver. Buffered events are
+discarded. Keep the receiver dedicated to this transfer.
+
+For a manual dump, supply the model and omit the output. With no incoming
+data, the capture times out and the report is incomplete."###) };
     (DumpOptions) => { r###"Scope, timing and memory limits for an instrument dump."### };
     (silence) => { r###"Quiet interval used to detect the end of incoming traffic."### };
     ($owner:ident.$field:ident) => { sysex_doc!($field) };
@@ -5195,6 +5359,35 @@ Keyword arguments
         Name stored in the tuning dump.
     bank
         Tuning bank number when using banked messages."###) };
+    (query_with) => { api_text!(r###"Run [query] with an explicit clock and cancellation token. Pass a fresh
+query. Check the receiver's stream yourself before calling. It must match
+the query stream or be a slash-delimited ancestor or descendant. The
+request can go out even if the streams are incompatible. The clock must
+advance while the receiver waits for a reply.
+
+An empty test input lets you check how a missing reply is reported.
+
+```rust
+use middy::{events, testing, tuning};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut input = testing::Input::new("synth")?;
+    let mut output = testing::Output::new();
+    let request = tuning::BulkDumpRequest::new(1, 2)?;
+    let mut query = tuning::Query::new(request.into(), input.stream().into(), 1_000_000)?;
+    let mut clock = events::MonotonicClock::default();
+    let cancel = events::Cancellation::default();
+    let report = tuning::query_with(&mut query, &mut input, &mut output, &mut clock, &cancel)?;
+    assert_eq!(report.status, "timed_out");
+    Ok(())
+}
+```"###, r###"Run [query] with an explicit clock and cancellation token. Pass a fresh
+query. Check the receiver's stream yourself before calling. It must match
+the query stream or be a slash-delimited ancestor or descendant. The
+request can go out even if the streams are incompatible. The clock must
+advance while the receiver waits for a reply.
+
+An empty test input lets you check how a missing reply is reported."###) };
     (Pitch.new) => { r###"Check the semitone and fraction, rejecting the reserved NoChange
 encoding."### };
     (NoteTuning.new) => { r###"Associate one key with a pitch or the NoChange marker."### };
@@ -5768,6 +5961,35 @@ Keyword arguments
     (semitones) => { r###"Signed coarse tuning offset in semitones."### };
     (value) => { r###"Fourteen-bit value carried by the command."### };
     (status) => { r###"Outcome of the identity inquiry."### };
+    (identify_with) => { api_text!(r###"Run [identify] with a clock and an explicit input stream. Supply the
+nonempty stream name that identifies the receiver's replies. The driver
+cannot verify the connection. It drains buffered input before sending
+the request and collects replies until the clock reaches the deadline.
+
+An inquiry on an empty test input returns no replies.
+
+```rust
+use middy::{events, testing, universal};
+use std::time::Duration;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut input = testing::Input::new("synth")?;
+    let mut output = testing::Output::new();
+    let options = universal::IdentityOptions {
+        timeout: Duration::from_millis(10),
+        ..Default::default()
+    };
+    let mut clock = events::MonotonicClock::default();
+    let report = universal::identify_with(&mut input, &mut output, "synth", &options, &mut clock)?;
+    assert!(report.messages.is_empty());
+    Ok(())
+}
+```"###, r###"Run [identify] with a clock and an explicit input stream. Supply the
+nonempty stream name that identifies the receiver's replies. The driver
+cannot verify the connection. It drains buffered input before sending
+the request and collects replies until the clock reaches the deadline.
+
+An inquiry on an empty test input returns no replies."###) };
     (IdentityOptions) => { r###"Device address, timeout, cancellation and reply limits for identity
 inquiry."### };
     (IdentityReply.new) => { r###"Validate manufacturer, family, model and revision codes together."### };

@@ -72,8 +72,8 @@ impl Default for DumpOptions {
     }
 }
 
-#[doc = sysex_doc!(dump_sysex)]
-pub fn dump_sysex(
+#[doc = sysex_doc!(dump)]
+pub fn dump(
     receiver: &mut impl crate::drivers::StreamReceiver,
     output: Option<&mut dyn Sender>,
     model: Option<&str>,
@@ -89,7 +89,7 @@ pub fn dump_sysex(
     )
 }
 
-#[doc(hidden)]
+#[doc = sysex_doc!(dump_with)]
 pub fn dump_with<R: Receiver>(
     receiver: &mut R,
     mut output: Option<&mut (impl Sender + ?Sized)>,
