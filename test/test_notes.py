@@ -227,6 +227,7 @@ def test_intern_by_spelling_compare_by_pitch() -> None:
 def test_transposition_keeps_middle_c_convention(middle_c: int) -> None:
     key = NoteNamer(middle_c=middle_c).parse(f"Db{middle_c}")
     assert key.transpose(0) is key
+    assert key.transpose() is key
     shifted = key + 12
     assert shifted is key.transpose(12) and shifted == 73
     assert shifted.name == f"C♯{middle_c + 1}"
@@ -299,7 +300,8 @@ def test_transpose_checks_inclusive_bounds_after_shifting() -> None:
     assert notes.C5.transpose(-1, max=notes.B4) == notes.B4
     assert notes.C4.transpose(-1, min=60) is None
     assert notes.B4.transpose(1, max="B4") is None
-    assert notes.Db4.transpose(0, min=61, max=61) is notes.Db4
+    assert notes.Db4.transpose(min=61, max=61) is notes.Db4
+    assert notes.E6.transpose(min="C4", max="B4", overflow="fold") == notes.E4
     assert notes.C4.transpose(20, min=61, max=61, overflow="clip") == 61
     with pytest.raises(NoteRangeError, match=r"60\.\.=71, got 72"):
         notes.B4.transpose(1, min=60, max=71, overflow="fail")

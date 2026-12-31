@@ -136,12 +136,14 @@ Pass overflow='fold' or overflow=md.Overflow.FOLD to transpose.
 import middy as md
 
 note = md.Note("E6")
-assert note.transpose(0, min="C4", max="B4", overflow="fold") == md.notes.E4
+assert note.transpose(min="C4", max="B4", overflow="fold") == md.notes.E4
 ```
 
 <!-- rust -->
 Use transpose_with(semitones, Overflow::Fold) to select a policy.
-Set one bound with with_min or with_max, or both with with_range.
+Use with_range to set inclusive bounds. To limit only the upper pitch,
+use `Overflow::Drop.with_range(0, "B3")?`. To limit only the lower pitch,
+use `Overflow::Drop.with_range("C4", 127)?`.
 
 ```rust
 use middy::{notes, Overflow};

@@ -448,7 +448,7 @@ fn chord_transposes_each_voice_in_order() {
         original.clone().transpose_with(0, register).unwrap(),
         Some(chord(&[62, 67, 60]))
     );
-    let limited = Overflow::Drop.with_max(115).unwrap();
+    let limited = Overflow::Drop.with_range(0, 115).unwrap();
     assert_eq!(
         original.clone().transpose_with(0, limited).unwrap(),
         Some(chord(&[110, 115]))

@@ -75,7 +75,7 @@ high = chord.transpose('1 octave')
 assert [n.note for n in high.notes] == [127]
 folded = chord.transpose(12, overflow='fold')
 assert [n.note for n in folded.notes] == [127, 120]
-middle = chord.transpose(0, min='C4', max='B4', overflow='fold')
+middle = chord.transpose(min='C4', max='B4', overflow='fold')
 assert [n.note for n in middle.notes] == [67, 60]
 ```
 

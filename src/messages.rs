@@ -115,7 +115,7 @@ impl Message {
             .map(|value| crate::ports::PortInfo { value })
     }
     #[doc = messages_doc!(Message.transpose)]
-    #[pyo3(signature=(semitones, *, overflow="drop", min=0, max=127))]
+    #[pyo3(signature=(semitones=0, *, overflow="drop", min=0, max=127))]
     fn transpose(
         slf: PyRef<'_, Self>,
         #[pyo3(from_py_with = crate::units::semitones)] semitones: i64,
@@ -365,7 +365,7 @@ macro_rules! versioned_note {
     ($name:ident) => {
         versioned_message! { $name (note, velocity=None, channel=None, *, version=1, group=None, attribute_type=None, attribute_data=None) {note} {velocity => with_velocity} {attribute_type => with_attribute_type, attribute_data => with_attribute_data};
             #[doc = messages_doc!(Message.transpose)]
-            #[pyo3(signature=(semitones, *, overflow="drop", min=0, max=127))]
+            #[pyo3(signature=(semitones=0, *, overflow="drop", min=0, max=127))]
             fn transpose(slf:PyRef<'_,Self>, #[pyo3(from_py_with=crate::units::semitones)] semitones:i64, overflow:&str,
                 #[pyo3(from_py_with=crate::notes::bound)] min: u8, #[pyo3(from_py_with=crate::notes::bound)] max: u8) -> PyResult<Py<PyAny>> {
                 transpose_versioned!(slf,semitones,overflow,min,max)
@@ -377,7 +377,7 @@ versioned_note!(NoteOn);
 versioned_note!(NoteOff);
 versioned_message! { PolyPressure (note, pressure=None, channel=None, *, version=1, group=None) {note} {pressure => with_pressure} {};
     #[doc = messages_doc!(Message.transpose)]
-    #[pyo3(signature=(semitones, *, overflow="drop", min=0, max=127))]
+    #[pyo3(signature=(semitones=0, *, overflow="drop", min=0, max=127))]
     fn transpose(slf:PyRef<'_,Self>, #[pyo3(from_py_with=crate::units::semitones)] semitones:i64, overflow:&str,
         #[pyo3(from_py_with=crate::notes::bound)] min: u8, #[pyo3(from_py_with=crate::notes::bound)] max: u8) -> PyResult<Py<PyAny>> {
         transpose_versioned!(slf,semitones,overflow,min,max)
@@ -1376,7 +1376,7 @@ impl NoteOnOff {
         Ok(note)
     }
     #[doc = messages_doc!(NoteOnOff.transpose)]
-    #[pyo3(signature=(semitones, *, overflow="drop", min=0, max=127))]
+    #[pyo3(signature=(semitones=0, *, overflow="drop", min=0, max=127))]
     fn transpose(
         slf: PyRef<'_, Self>,
         #[pyo3(from_py_with=crate::units::semitones)] semitones: i64,
@@ -1458,7 +1458,7 @@ impl Chord {
     }
 
     #[doc = messages_doc!(Chord.transpose)]
-    #[pyo3(signature=(semitones, *, overflow="drop", min=0, max=127))]
+    #[pyo3(signature=(semitones=0, *, overflow="drop", min=0, max=127))]
     fn transpose(
         slf: PyRef<'_, Self>,
         #[pyo3(from_py_with=crate::units::semitones)] semitones: i64,

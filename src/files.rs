@@ -227,7 +227,7 @@ frozen!(Event; track,tick,record; {
         self.value.channel()
     }
     #[doc = smf_doc!(Event.transpose)]
-    #[pyo3(signature=(semitones, *, overflow="drop", min=0, max=127))]
+    #[pyo3(signature=(semitones=0, *, overflow="drop", min=0, max=127))]
     fn transpose(&self, #[pyo3(from_py_with=crate::units::semitones)] semitones: i64, overflow: &str,
         #[pyo3(from_py_with=crate::notes::bound)] min: u8, #[pyo3(from_py_with=crate::notes::bound)] max: u8) -> PyResult<Option<Self>> {
         Ok(self.value.clone().transpose_with(semitones, crate::notes::transpose_options(overflow, min, max)?)

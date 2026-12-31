@@ -2056,6 +2056,9 @@ and pitch bends. Return None by default if the new pitch is out of range.
 
 Keyword arguments
 
+    semitones
+        Signed pitch shift. Defaults to 0 so you can apply the range
+        without shifting first.
     overflow
         Outside the range, 'drop' returns None (default), 'fail' raises
         NoteRangeError, 'clip' uses the nearest endpoint and 'fold'
@@ -2113,11 +2116,14 @@ one out-of-range note rejects the whole chord.
 >>> assert [n.note for n in high.notes] == [127]
 >>> folded = chord.transpose(12, overflow='fold')
 >>> assert [n.note for n in folded.notes] == [127, 120]
->>> middle = chord.transpose(0, min='C4', max='B4', overflow='fold')
+>>> middle = chord.transpose(min='C4', max='B4', overflow='fold')
 >>> assert [n.note for n in middle.notes] == [67, 60]
 
 Keyword arguments
 
+    semitones
+        Signed pitch shift. Defaults to 0 so you can apply the range
+        without shifting first.
     overflow
         Outside the range, 'drop' returns None (default), 'fail' raises
         NoteRangeError, 'clip' uses the nearest endpoint and 'fold'
@@ -2564,6 +2570,9 @@ Return None for out-of-range notes by default.
 
 Keyword arguments
 
+    semitones
+        Signed pitch shift. Defaults to 0 so you can apply the range
+        without shifting first.
     overflow
         Outside the range, 'drop' returns None (default), 'fail' raises
         NoteRangeError, 'clip' uses the nearest endpoint and 'fold'
@@ -3658,6 +3667,9 @@ octave convention.
 
 Keyword arguments
 
+    semitones
+        Signed pitch shift. Defaults to 0 so you can apply the range
+        without shifting first.
     overflow
         Outside the range, 'drop' returns None (default), 'fail' raises
         NoteRangeError, 'clip' uses the nearest endpoint and 'fold'
@@ -3689,7 +3701,9 @@ and requires at least 12 consecutive pitches. The default range is 0
 through 127, including both endpoints.
 
 Use transpose_with(semitones, Overflow::Fold) to select a policy.
-Set one bound with with_min or with_max, or both with with_range.
+Use with_range to set inclusive bounds. To limit only the upper pitch,
+use `Overflow::Drop.with_range(0, "B3")?`. To limit only the lower pitch,
+use `Overflow::Drop.with_range("C4", 127)?`.
 
 ```rust
 use middy::{notes, Overflow};
@@ -3710,7 +3724,7 @@ Pass overflow='fold' or overflow=md.Overflow.FOLD to transpose.
 >>> import middy as md
 
 >>> note = md.Note("E6")
->>> assert note.transpose(0, min="C4", max="B4", overflow="fold") == md.notes.E4"###) };
+>>> assert note.transpose(min="C4", max="B4", overflow="fold") == md.notes.E4"###) };
     (NoteNamer) => { api_text!(r###"Read and display note names using one octave convention.
 
 The default namer uses Unicode sharps and calls middle C C4.
@@ -4180,6 +4194,9 @@ for out-of-range notes by default.
 
 Keyword arguments
 
+    semitones
+        Signed pitch shift. Defaults to 0 so you can apply the range
+        without shifting first.
     overflow
         Outside the range, 'drop' returns None (default), 'fail' raises
         NoteRangeError, 'clip' uses the nearest endpoint and 'fold'

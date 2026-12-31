@@ -158,7 +158,7 @@ class Event:
     @overload
     def transpose(
         self,
-        semitones: int | str,
+        semitones: int | str = 0,
         *,
         overflow: _Keep,
         min: int | str | Note = 0,
@@ -169,6 +169,9 @@ class Event:
 
         Keyword arguments
 
+            semitones
+                Signed pitch shift. Defaults to 0 so you can apply the range
+                without shifting first.
             overflow
                 Outside the range, 'drop' returns None (default), 'fail' raises
                 NoteRangeError, 'clip' uses the nearest endpoint and 'fold'
@@ -185,7 +188,7 @@ class Event:
     @overload
     def transpose(
         self,
-        semitones: int | str,
+        semitones: int | str = 0,
         *,
         overflow: Overflow | str = "drop",
         min: int | str | Note = 0,
@@ -196,6 +199,9 @@ class Event:
 
         Keyword arguments
 
+            semitones
+                Signed pitch shift. Defaults to 0 so you can apply the range
+                without shifting first.
             overflow
                 Outside the range, 'drop' returns None (default), 'fail' raises
                 NoteRangeError, 'clip' uses the nearest endpoint and 'fold'

@@ -143,7 +143,7 @@ frozen!(KeyBasedControl;device_id,channel,note,entries;{
         crate::notes::intern(py,self.value.note())
     }
     #[doc = messages_doc!(Message.transpose)]
-    #[pyo3(signature=(semitones, *, overflow="drop", min=0, max=127))]
+    #[pyo3(signature=(semitones=0, *, overflow="drop", min=0, max=127))]
     fn transpose(
         slf: PyRef<'_, Self>,
         #[pyo3(from_py_with = crate::units::semitones)] semitones: i64,
