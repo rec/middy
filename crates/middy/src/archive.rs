@@ -907,7 +907,7 @@ fn decode_command(b: &[u8]) -> io::Result<m::AnyCommand> {
             let controller = f.i64()?;
             let value = f.i64()?;
             ControlChange(
-                m::ControlChange::new_with_resolution(controller, value, 14)
+                m::ControlChange::new_with(controller, value, 14)
                     .and_then(|m| m.with_channel(channel))
                     .map_err(|e| invalid(0, e))?,
             )

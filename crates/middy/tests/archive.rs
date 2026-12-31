@@ -87,8 +87,7 @@ fn memory_recording_payload_limit_can_be_smaller_than_a_file_trailer() {
         label: String::new(),
         clock_identity: None,
     };
-    let recorder =
-        archive::Recorder::memory_with_limits(vec![stream.clone()], 12, 1, 12, false).unwrap();
+    let recorder = archive::Recorder::memory_with(vec![stream.clone()], 12, 1, 12, false).unwrap();
     assert!(recorder.stop(std::time::Duration::ZERO).unwrap().complete);
     assert_eq!(recorder.records().unwrap(), [stream]);
 }
@@ -204,7 +203,7 @@ fn saved() -> Vec<u8> {
 #[test]
 fn fourteen_bit_controller_retains_the_existing_command_encoding_and_budget() {
     use middy::messages::{AnyCommand, ControlChange, Metadata};
-    let value = ControlChange::new_with_resolution(7, 10000, 14)
+    let value = ControlChange::new_with(7, 10000, 14)
         .unwrap()
         .with_channel(2)
         .unwrap();

@@ -192,7 +192,7 @@ fn bad_trailer_prevents_copy_and_salvage_stays_incomplete() {
         writer.write(&record).unwrap();
     }
     writer
-        .finish_with_status(false, reader.failure().unwrap())
+        .finish_with(false, reader.failure().unwrap())
         .unwrap();
     drop(writer);
     let mut copy = Reader::open(&destination).unwrap();

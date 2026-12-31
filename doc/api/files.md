@@ -107,7 +107,7 @@ with md.Reader('song.mid') as reader, md.testing.Output() as output:
 - `Clip` One entry from a MIDI Clip file.
 - `transpose` Shift note addresses in SMF and archive events. Return None for out-of-range notes by default. Use transpose_with to choose another overflow policy.
 - `create` Open a destination for incremental writing.
-- `finish_with_status` Finalize a recovered prefix with a completion flag and the reader's terminal error.
+- `finish_with` Finalize a recovered prefix with a completion flag and the reader's terminal error.
 - `write_to` Write a record to the supplied writer.
 
 ## Python arguments

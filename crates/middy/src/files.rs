@@ -887,10 +887,10 @@ impl<W: Write + std::io::Seek> Writer<W> {
     }
     #[doc = files_doc!(Writer.finish)]
     pub fn finish(&mut self) -> io::Result<()> {
-        self.finish_with_status(true, "")
+        self.finish_with(true, "")
     }
-    #[doc = files_doc!(finish_with_status)]
-    pub fn finish_with_status(&mut self, complete: bool, reason: &str) -> io::Result<()> {
+    #[doc = files_doc!(finish_with)]
+    pub fn finish_with(&mut self, complete: bool, reason: &str) -> io::Result<()> {
         match self.output.as_mut() {
             Some(Output::Clip(writer)) => {
                 if !complete || !reason.is_empty() {

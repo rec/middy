@@ -2636,7 +2636,7 @@ mod tests {
         f.output.connection = Some(Connection::Test(f.sink.clone()));
         let error = f
             .output
-            .send(messages::ControlChange::new_with_resolution(1, 128, 14).unwrap())
+            .send(messages::ControlChange::new_with(1, 128, 14).unwrap())
             .unwrap_err();
         assert!(matches!(
             error.cause,
@@ -2697,7 +2697,7 @@ mod tests {
         f.output.connection = Some(Connection::Test(f.sink.clone()));
         f.output = f.output.with_channel(3).unwrap();
         let per_note = messages::PerNoteController::new(5, 7, 60, 3, 1234).unwrap();
-        let command = messages::ControlChange::new_with_resolution(7, 10000, 14)
+        let command = messages::ControlChange::new_with(7, 10000, 14)
             .unwrap()
             .with_group(3)
             .unwrap();

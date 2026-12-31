@@ -143,7 +143,7 @@ fn metadata_is_ignored_by_equality_and_hash_across_message_families() {
 fn expanded_commands_retain_the_original_provenance() {
     let commands = [
         AnyCommand::ControlChange(
-            middy::messages::ControlChange::new_with_resolution(1, 1234, 14)
+            middy::messages::ControlChange::new_with(1, 1234, 14)
                 .unwrap()
                 .with_channel(2)
                 .unwrap(),
@@ -258,7 +258,7 @@ fn transpose_keeps_per_note_controls_and_ump_wrappers_addressed_to_the_shifted_k
             messages::PerNoteController::new(3, 2, 60, 1, 1234).unwrap(),
         ),
         middy::messages::AnyMessage::PerNoteController(
-            messages::PerNoteController::new_with_family(
+            messages::PerNoteController::new_with(
                 3,
                 2,
                 60,

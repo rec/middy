@@ -622,14 +622,10 @@ value_metadata!(ControlChange {
 impl ControlChange {
     #[doc = messages_doc!(ControlChange.new)]
     pub fn new(controller: i64, value: i64) -> Result<Self, ValueError> {
-        Self::new_with_resolution(controller, value, 7)
+        Self::new_with(controller, value, 7)
     }
-    #[doc = messages_doc!(new_with_resolution)]
-    pub fn new_with_resolution(
-        controller: i64,
-        value: i64,
-        resolution: i64,
-    ) -> Result<Self, ValueError> {
+    #[doc = messages_doc!(ControlChange.new_with)]
+    pub fn new_with(controller: i64, value: i64, resolution: i64) -> Result<Self, ValueError> {
         validate_resolution(value, resolution)?;
         Ok(Self {
             metadata: None,

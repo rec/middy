@@ -132,7 +132,7 @@ macro_rules! family_values {
         impl $name {
             #[new] #[pyo3(signature=(*,$($field,)*family=ControllerFamily::Registered))]
             fn new($($field:&Bound<'_,PyAny>,)* family:ControllerFamily)->PyResult<crate::messages::MessageInitializer<Self>> {
-                let value=model::$name::new_with_family($(read_field!($field,$field),)*family.into()).map_err(crate::ump::error)?;
+                let value=model::$name::new_with($(read_field!($field,$field),)*family.into()).map_err(crate::ump::error)?;
                 Ok(crate::messages::MessageInitializer(Self{value}))
             }
             $(#[getter] #[doc = messages_doc!($name.$field)] fn $field(&self,py:Python<'_>)->PyResult<Py<PyAny>>{field_value!($field,py,self.value.$field())})*
