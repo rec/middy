@@ -41,7 +41,7 @@ class Overflow(StrEnum):
     >>> import middy as md
 
     >>> note = md.Note("E6")
-    >>> assert note.transpose(0, min="C4", max="B4", overflow="fold") == md.notes.E4
+    >>> assert note.transpose(min="C4", max="B4", overflow="fold") == md.notes.E4
     """
 
     DROP = "drop"
@@ -120,7 +120,7 @@ class Note:
     @overload
     def transpose(
         self,
-        semitones: int,
+        semitones: int = 0,
         *,
         overflow: _Keep,
         min: int | str | Note = 0,
@@ -135,6 +135,9 @@ class Note:
 
         Keyword arguments
 
+            semitones
+                Signed pitch shift. Defaults to 0 so you can apply the range
+                without shifting first.
             overflow
                 Outside the range, 'drop' returns None (default), 'fail' raises
                 NoteRangeError, 'clip' uses the nearest endpoint and 'fold'
@@ -151,7 +154,7 @@ class Note:
     @overload
     def transpose(
         self,
-        semitones: int,
+        semitones: int = 0,
         *,
         overflow: Overflow | str = "drop",
         min: int | str | Note = 0,
@@ -166,6 +169,9 @@ class Note:
 
         Keyword arguments
 
+            semitones
+                Signed pitch shift. Defaults to 0 so you can apply the range
+                without shifting first.
             overflow
                 Outside the range, 'drop' returns None (default), 'fail' raises
                 NoteRangeError, 'clip' uses the nearest endpoint and 'fold'

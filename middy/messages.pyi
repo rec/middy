@@ -64,7 +64,7 @@ class NoteOnOff:
     @overload
     def transpose(
         self,
-        semitones: int | str,
+        semitones: int | str = 0,
         *,
         overflow: _Keep,
         min: int | str | Note = 0,
@@ -75,6 +75,9 @@ class NoteOnOff:
 
         Keyword arguments
 
+            semitones
+                Signed pitch shift. Defaults to 0 so you can apply the range
+                without shifting first.
             overflow
                 Outside the range, 'drop' returns None (default), 'fail' raises
                 NoteRangeError, 'clip' uses the nearest endpoint and 'fold'
@@ -91,7 +94,7 @@ class NoteOnOff:
     @overload
     def transpose(
         self,
-        semitones: int | str,
+        semitones: int | str = 0,
         *,
         overflow: Overflow | str = "drop",
         min: int | str | Note = 0,
@@ -102,6 +105,9 @@ class NoteOnOff:
 
         Keyword arguments
 
+            semitones
+                Signed pitch shift. Defaults to 0 so you can apply the range
+                without shifting first.
             overflow
                 Outside the range, 'drop' returns None (default), 'fail' raises
                 NoteRangeError, 'clip' uses the nearest endpoint and 'fold'
@@ -141,7 +147,7 @@ class Chord:
     @overload
     def transpose(
         self,
-        semitones: int | str,
+        semitones: int | str = 0,
         *,
         overflow: _Keep,
         min: int | str | Note = 0,
@@ -159,11 +165,14 @@ class Chord:
         >>> assert [n.note for n in high.notes] == [127]
         >>> folded = chord.transpose(12, overflow='fold')
         >>> assert [n.note for n in folded.notes] == [127, 120]
-        >>> middle = chord.transpose(0, min='C4', max='B4', overflow='fold')
+        >>> middle = chord.transpose(min='C4', max='B4', overflow='fold')
         >>> assert [n.note for n in middle.notes] == [67, 60]
 
         Keyword arguments
 
+            semitones
+                Signed pitch shift. Defaults to 0 so you can apply the range
+                without shifting first.
             overflow
                 Outside the range, 'drop' returns None (default), 'fail' raises
                 NoteRangeError, 'clip' uses the nearest endpoint and 'fold'
@@ -180,7 +189,7 @@ class Chord:
     @overload
     def transpose(
         self,
-        semitones: int | str,
+        semitones: int | str = 0,
         *,
         overflow: Overflow | str = "drop",
         min: int | str | Note = 0,
@@ -198,11 +207,14 @@ class Chord:
         >>> assert [n.note for n in high.notes] == [127]
         >>> folded = chord.transpose(12, overflow='fold')
         >>> assert [n.note for n in folded.notes] == [127, 120]
-        >>> middle = chord.transpose(0, min='C4', max='B4', overflow='fold')
+        >>> middle = chord.transpose(min='C4', max='B4', overflow='fold')
         >>> assert [n.note for n in middle.notes] == [67, 60]
 
         Keyword arguments
 
+            semitones
+                Signed pitch shift. Defaults to 0 so you can apply the range
+                without shifting first.
             overflow
                 Outside the range, 'drop' returns None (default), 'fail' raises
                 NoteRangeError, 'clip' uses the nearest endpoint and 'fold'
@@ -240,7 +252,7 @@ class Message:
     @overload
     def transpose(
         self,
-        semitones: int | str,
+        semitones: int | str = 0,
         *,
         overflow: _Keep,
         min: int | str | Note = 0,
@@ -259,6 +271,9 @@ class Message:
 
         Keyword arguments
 
+            semitones
+                Signed pitch shift. Defaults to 0 so you can apply the range
+                without shifting first.
             overflow
                 Outside the range, 'drop' returns None (default), 'fail' raises
                 NoteRangeError, 'clip' uses the nearest endpoint and 'fold'
@@ -275,7 +290,7 @@ class Message:
     @overload
     def transpose(
         self,
-        semitones: int | str,
+        semitones: int | str = 0,
         *,
         overflow: Overflow | str = "drop",
         min: int | str | Note = 0,
@@ -294,6 +309,9 @@ class Message:
 
         Keyword arguments
 
+            semitones
+                Signed pitch shift. Defaults to 0 so you can apply the range
+                without shifting first.
             overflow
                 Outside the range, 'drop' returns None (default), 'fail' raises
                 NoteRangeError, 'clip' uses the nearest endpoint and 'fold'

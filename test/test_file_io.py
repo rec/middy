@@ -295,9 +295,10 @@ def test_file_event_transpose_matches_message_transform(
 ) -> None:
     event = md.smf.Event(track=2, tick=57, record=message)
     assert event.channel == 1
+    assert event.transpose() == event
     assert event.transpose(7) == event.replace(record=message.transpose(7))
     if out_of_range:
-        assert event.transpose(0, max=119) is None
+        assert event.transpose(max=119) is None
         assert event.transpose(0, max="B4", overflow="clip") == event.replace(
             record=message.transpose(0, max=71, overflow="clip")
         )

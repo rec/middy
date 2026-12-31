@@ -81,6 +81,7 @@ These terms recur across modules. A class can describe a more specific use.
 
 ## Python arguments
 
+- `argument.semitones` Signed pitch shift. Defaults to 0 so you can apply the range without shifting first.
 - `argument.overflow` Outside the range, 'drop' returns None (default), 'fail' raises NoteRangeError, 'clip' uses the nearest endpoint and 'fold' moves by octaves into range. Folding requires at least 12 pitches. Accepts an Overflow member or a string.
 - `argument.min` Lowest allowed pitch after transposition, inclusive. Use a MIDI number, note name or Note. Defaults to 0.
 - `argument.max` Highest allowed pitch after transposition, inclusive. Use a MIDI number, note name or Note. Defaults to 127. Must be at least min.

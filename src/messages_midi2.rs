@@ -46,7 +46,7 @@ macro_rules! values {
             $(#[getter] #[doc = messages_doc!($name.$field)] fn $field(&self,py:Python<'_>)->PyResult<Py<PyAny>>{field_value!($field,py,self.value.$field())})*
             #[getter] #[doc = messages_doc!($name.version)] fn version(&self) -> u8 { self.value.version() }
             #[doc = messages_doc!(Message.transpose)]
-            #[pyo3(signature=(semitones, *, overflow="drop", min=0, max=127))]
+            #[pyo3(signature=(semitones=0, *, overflow="drop", min=0, max=127))]
             fn transpose(slf: PyRef<'_, Self>, #[pyo3(from_py_with=crate::units::semitones)] semitones: i64, overflow:&str,
                 #[pyo3(from_py_with=crate::notes::bound)] min: u8, #[pyo3(from_py_with=crate::notes::bound)] max: u8) -> PyResult<Py<PyAny>> {
                 let overflow = crate::notes::transpose_options(overflow, min, max)?;
@@ -139,7 +139,7 @@ macro_rules! family_values {
             #[getter] #[doc = messages_doc!($name.version)] fn version(&self)->u8 { 2 }
             #[getter] #[doc = messages_doc!($name.family)] fn family(&self)->ControllerFamily {self.value.family().into()}
             #[doc = messages_doc!(Message.transpose)]
-            #[pyo3(signature=(semitones, *, overflow="drop", min=0, max=127))]
+            #[pyo3(signature=(semitones=0, *, overflow="drop", min=0, max=127))]
             fn transpose(slf:PyRef<'_,Self>,#[pyo3(from_py_with=crate::units::semitones)] semitones:i64, overflow:&str,
                 #[pyo3(from_py_with=crate::notes::bound)] min: u8, #[pyo3(from_py_with=crate::notes::bound)] max: u8)->PyResult<Py<PyAny>> {
                 let overflow = crate::notes::transpose_options(overflow, min, max)?;

@@ -54,7 +54,7 @@ class Overflow(StrEnum):
     >>> import middy as md
 
     >>> note = md.Note("E6")
-    >>> assert note.transpose(0, min="C4", max="B4", overflow="fold") == md.notes.E4
+    >>> assert note.transpose(min="C4", max="B4", overflow="fold") == md.notes.E4
     """
 
     DROP = auto()

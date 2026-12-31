@@ -359,7 +359,7 @@ impl Note {
             .into_any())
     }
     #[doc = notes_doc!(Note.transpose)]
-    #[pyo3(signature=(semitones, *, overflow="drop", min=0, max=127))]
+    #[pyo3(signature=(semitones=0, *, overflow="drop", min=0, max=127))]
     fn transpose(
         &self,
         py: Python<'_>,

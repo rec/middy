@@ -360,6 +360,7 @@ def test_full_notes_delegate_midi_validation_and_keep_authored_duration() -> Non
 def test_full_note_transposition_preserves_performance() -> None:
     note = messages.NoteOnOff("1 beat", 120, 71, 3, start="20 ms").bend("5 ms", 2)
     assert note.transpose(0) is note
+    assert note.transpose() is note
     assert note.transpose("1 octave") is None
     with pytest.raises(middy.NoteRangeError):
         note.transpose(12, overflow="fail")
@@ -371,20 +372,21 @@ def test_full_note_transposition_preserves_performance() -> None:
 
 def test_chord_can_be_folded_into_a_register_without_an_interval() -> None:
     chord = messages.Chord(*(messages.NoteOnOff(1, n) for n in (35, 60, 71, 84)))
-    assert chord.notes[0].transpose(0, min=60) is None
-    assert chord.notes[3].transpose(0, max=71, overflow="clip").note == 71
-    high = chord.transpose(0, min="C4", max=middy.notes.B4)
+    assert chord.notes[0].transpose(min=60) is None
+    assert chord.notes[3].transpose(max=71, overflow="clip").note == 71
+    high = chord.transpose(min="C4", max=middy.notes.B4)
     assert high is not None
     assert [n.note for n in high.notes] == [60, 71]
-    folded = chord.transpose(0, min=60, max=71, overflow="fold")
+    folded = chord.transpose(min=60, max=71, overflow="fold")
     assert [n.note for n in folded.notes] == [71, 60, 71, 60]
     with pytest.raises(middy.NoteRangeError):
-        chord.transpose(0, max=71, overflow="fail")
+        chord.transpose(max=71, overflow="fail")
 
 
 def test_chord_transposes_each_voice_in_order() -> None:
     chord = messages.Chord(*(messages.NoteOnOff(1, n) for n in (110, 115, 120)))
     assert chord.transpose(0) is chord
+    assert chord.transpose() is chord
     high = chord.transpose("1 octave")
     assert high is not None
     assert [n.note for n in high.notes] == [122, 127]
@@ -498,6 +500,7 @@ def test_transpose_defaults_to_the_same_message_object() -> None:
     ]:
         tagged = m.replace(timestamp=timestamp, stream="keyboard")
         assert tagged.transpose(semitones=12) is tagged
+        assert tagged.transpose() is tagged
         assert tagged.transpose(-12) is tagged
 
 
@@ -533,7 +536,8 @@ def test_transpose_shifts_all_note_addresses_and_preserves_other_fields() -> Non
     ]:
         tagged = m.replace(note=note, timestamp=timestamp, stream="keyboard", span=span)
         assert tagged.transpose(0) is tagged
-        assert tagged.transpose(0, min="D4") is None
+        assert tagged.transpose() is tagged
+        assert tagged.transpose(min="D4") is None
         assert tagged.transpose(0, min=62, max=73, overflow="fold") == tagged.replace(
             note=73
         )

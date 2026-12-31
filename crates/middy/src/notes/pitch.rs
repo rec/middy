@@ -77,16 +77,6 @@ impl Overflow {
             max,
         })
     }
-
-    /// Set the lowest permitted pitch, keeping 127 as the upper bound.
-    pub fn with_min(self, min: impl IntoNote) -> Result<TransposeOptions, ValueError> {
-        self.with_range(min, 127)
-    }
-
-    /// Set the highest permitted pitch, keeping 0 as the lower bound.
-    pub fn with_max(self, max: impl IntoNote) -> Result<TransposeOptions, ValueError> {
-        self.with_range(0, max)
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

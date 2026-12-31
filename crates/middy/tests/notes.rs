@@ -8,8 +8,8 @@ use middy::{
 #[test]
 fn transpose_applies_inclusive_bounds_to_the_result() {
     use middy::{notes, NoteRangeError, Overflow};
-    let low = Overflow::Drop.with_min("C4").unwrap();
-    let high = Overflow::Drop.with_max(notes::B4).unwrap();
+    let low = Overflow::Drop.with_range("C4", 127).unwrap();
+    let high = Overflow::Drop.with_range(0, notes::B4).unwrap();
     assert_eq!(notes::B3.transpose_with(1, low).unwrap(), Some(notes::C4));
     assert_eq!(notes::C5.transpose_with(-1, high).unwrap(), Some(notes::B4));
     assert_eq!(notes::C4.transpose_with(-1, low).unwrap(), None);
@@ -48,8 +48,8 @@ fn fold_uses_whole_octaves_even_for_extreme_shifts() {
     }
     assert!(Overflow::Fold.with_range(60, 70).is_err());
     assert!(Overflow::Drop.with_range(61, 60).is_err());
-    assert!(Overflow::Clip.with_min(-1).is_err());
-    assert!(Overflow::Fail.with_max(128).is_err());
+    assert!(Overflow::Clip.with_range(-1, 127).is_err());
+    assert!(Overflow::Fail.with_range(0, 128).is_err());
 }
 
 #[test]
