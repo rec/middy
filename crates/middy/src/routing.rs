@@ -120,39 +120,32 @@ fn drive(
             if duration.is_some_and(|d| now >= d) || !routing_ready(router, receiver, cancel)? {
                 break;
             }
-            let mut wait = duration
+            let wait = duration
                 .map(|d| d.saturating_sub(now))
                 .unwrap_or(Duration::from_millis(50))
                 .min(Duration::from_millis(50));
-            for _ in 0..limit {
-                let Some(item) = receiver.receive(wait)? else {
-                    break;
-                };
+            receiver.receive_routed(wait, limit, &mut |item| {
                 // A stream diagnostic stops its routes only after deliveries
                 // preceding it on the wire have been sent.
                 if !router.queue.is_empty() && matches!(item, events::InputItem::Diagnostic(_)) {
                     diagnostic = Some(item);
-                    break;
+                    return Ok(false);
                 }
                 if let Err(error) = router.feed(&item) {
                     if router.report.stopped {
-                        break;
+                        return Ok(false);
                     }
                     return Err(error.into());
                 }
                 // Never wait to fill a batch. Leave room for every possible
                 // destination of the next message, even with tight limits.
                 let fanout = router.routes.len();
-                if router.report.stopped
-                    || router.queue.len() + fanout > limit.min(router.event_limit)
-                    || router.byte_limit - router.report.queued_bytes < 3 * fanout
-                    || cancel.cancelled()
-                    || duration.is_some_and(|d| elapsed() >= d)
-                {
-                    break;
-                }
-                wait = Duration::ZERO;
-            }
+                Ok(!router.report.stopped
+                    && router.queue.len() + fanout <= limit.min(router.event_limit)
+                    && router.byte_limit - router.report.queued_bytes >= 3 * fanout
+                    && !cancel.cancelled()
+                    && duration.is_none_or(|d| elapsed() < d))
+            })?;
         }
         Ok(())
     })();

@@ -138,12 +138,56 @@ impl Receiver for Input<'_, '_> {
             self.calls.py.detach(std::thread::yield_now);
             return Ok(None);
         }
+        self.item(&value).map(Some)
+    }
+
+    fn receive_routed(
+        &mut self,
+        timeout: Duration,
+        limit: usize,
+        visit: &mut dyn FnMut(InputItem) -> midi::Result<bool>,
+    ) -> midi::Result<()> {
+        if limit == 1 || self.object.is_exact_instance_of::<crate::testing::Input>() {
+            let mut wait = timeout;
+            for _ in 0..limit {
+                let Some(item) = self.receive(wait)? else {
+                    break;
+                };
+                if !visit(item)? {
+                    break;
+                }
+                wait = Duration::ZERO;
+            }
+            return Ok(());
+        }
+        // Only exact built-in live inputs can reach this path. Leave the
+        // unread tail in the queue when admission stops partway through.
+        self.calls.check()?;
+        let items = self.calls.convert(
+            self.object
+                .call_method1("_routing_items", (timeout.as_secs_f64(),)),
+        )?;
+        let result: midi::Result<()> = (|| {
+            for value in self.calls.convert(items.try_iter())?.take(limit) {
+                if !visit(self.item(&self.calls.convert(value)?)?)? {
+                    break;
+                }
+            }
+            Ok(())
+        })();
+        let closed = items.call_method0("close");
+        result?;
+        self.calls.convert(closed).map(|_| ())
+    }
+}
+impl Input<'_, '_> {
+    fn item(&self, value: &Bound<'_, PyAny>) -> midi::Result<InputItem> {
         if let Ok(d) = value.extract::<PyRef<'_, crate::live::StreamDiagnostic>>() {
-            return Ok(Some(InputItem::Diagnostic(d.value.clone())));
+            return Ok(InputItem::Diagnostic(d.value.clone()));
         }
         self.calls
-            .convert(crate::event_values::extract_with_profiles(&value))
-            .map(|v| Some(InputItem::Message(Box::new(v))))
+            .convert(crate::event_values::extract_with_profiles(value))
+            .map(|v| InputItem::Message(Box::new(v)))
     }
 }
 impl Sender for Output<'_, '_> {

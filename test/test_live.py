@@ -48,6 +48,29 @@ def test_failure_opening_input_implicitly_is_terminal(
     assert attempts == 1
 
 
+@pytest.mark.parametrize("field", ["stream", "clock"])
+def test_input_can_open_after_a_failed_metadata_lookup(
+    iterable_input: list[Callable[[events.ReceivedPacket], object]],
+    monkeypatch: pytest.MonkeyPatch,
+    field: str,
+) -> None:
+    def unavailable(**settings: object) -> None:
+        raise midi.InitError("backend unavailable")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(_native, "Input", unavailable)
+        source = midi.Input()
+        with pytest.raises(midi.InitError, match="backend unavailable"):
+            getattr(source, field)
+        assert not source.closed and source.failure is None
+
+    metadata = getattr(source, field)
+    assert len(iterable_input) == 1
+    assert source.receive(timeout=0) == messages.NoteOn(60, 100, 1)
+    source.close()
+    assert getattr(source, field) == metadata
+
+
 def test_wait_for_returns_false_on_cancellation() -> None:
     token = events.Cancellation()
     assert token.wait_for(0)

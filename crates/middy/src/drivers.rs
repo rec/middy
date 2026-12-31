@@ -17,6 +17,28 @@ pub trait Receiver {
     /// A zero timeout polls immediately. Return `Ok(None)` when no item is available.
     fn receive(&mut self, timeout: Duration) -> midi::Result<Option<InputItem>>;
 
+    /// Visit at most `limit` items, stopping immediately when the router
+    /// declines another item. Only the first receive may wait.
+    #[doc(hidden)]
+    fn receive_routed(
+        &mut self,
+        timeout: Duration,
+        limit: usize,
+        visit: &mut dyn FnMut(InputItem) -> midi::Result<bool>,
+    ) -> midi::Result<()> {
+        let mut wait = timeout;
+        for _ in 0..limit {
+            let Some(item) = self.receive(wait)? else {
+                break;
+            };
+            if !visit(item)? {
+                break;
+            }
+            wait = Duration::ZERO;
+        }
+        Ok(())
+    }
+
     /// Report a connection or worker failure without consuming queued input.
     fn check_monitor(&self) -> midi::Result<()>;
 

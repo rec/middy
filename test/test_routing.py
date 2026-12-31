@@ -1,11 +1,59 @@
 """Pure routing and archive preview keep provenance and delivery uncertainty."""
 
+from collections.abc import Callable, Iterator
 from io import BytesIO
 from threading import Timer
 
 import pytest
 
-from middy import archive, events, messages, midi, routing, testing, ump
+from middy import _native, archive, events, messages, midi, routing, testing, ump
+
+
+@pytest.fixture
+def live_input(
+    monkeypatch: pytest.MonkeyPatch,
+) -> Iterator[tuple[midi.Input, Callable[[bytes, int], None]]]:
+    callbacks: list[Callable[[events.ReceivedPacket], object]] = []
+    capture_clock = events.Clock(
+        identity="keys", backend=midi.Backend.CoreMidi, mode=midi.TimestampMode.Absolute
+    )
+
+    class Connection:
+        clock = capture_clock
+        closed = False
+        dropped_packets = 0
+        last_packet_time = None
+        worker_failure = None
+
+        def close(self) -> None:
+            self.closed = True
+
+    class Client:
+        def __init__(self, **settings: object) -> None:
+            pass
+
+        def create_virtual(
+            self,
+            name: str,
+            callback: Callable[[events.ReceivedPacket], object],
+            identity: str,
+        ) -> Connection:
+            callbacks.append(callback)
+            return Connection()
+
+    def inject(data: bytes, sequence: int) -> None:
+        callbacks[0](
+            events.ReceivedPacket(
+                timestamp_ns=sequence,
+                clock=capture_clock,
+                packet=data,
+                sequence=sequence,
+            )
+        )
+
+    monkeypatch.setattr(_native, "Input", Client)
+    with midi.Input(subprocess=False).create_virtual("routing") as source:
+        yield source, inject
 
 
 def test_idle_routing_allows_another_thread_to_cancel() -> None:
@@ -65,6 +113,49 @@ def test_routing_sends_the_prefix_before_a_stream_diagnostic() -> None:
     assert isinstance(source.receive(timeout=0), messages.NoteOn)
 
 
+def test_live_input_leaves_messages_after_the_routing_diagnostic(
+    live_input: tuple[midi.Input, Callable[[bytes, int], None]],
+) -> None:
+    source, inject = live_input
+    output = testing.Output()
+    router = routing.Router(routes=[route(source=source.stream)])
+    inject(bytes.fromhex("90 3c 5a 3d 5a f4 90 3e 5a"), 0)
+    inject(bytes.fromhex("3f 5a"), 1)
+
+    report = routing.run(router, source, {"out": output}, duration=1)
+
+    assert report.stopped and report.confirmed == report.received == 2
+    assert report.reason is not None and report.reason.startswith("input diagnostic:")
+    assert output.drain_packets() == [b"\x9f\x3c\x5a", b"\x9f\x3d\x5a"]
+    assert source.receive(timeout=0) == messages.NoteOn(62, 90, 1)
+    assert source.receive(timeout=0) == messages.NoteOn(63, 90, 1)
+    assert source.receive(timeout=0) is None
+
+
+def test_live_input_leaves_the_unread_tail_after_a_batch_send_failure(
+    live_input: tuple[midi.Input, Callable[[bytes, int], None]],
+) -> None:
+    source, inject = live_input
+    output = testing.Output(packet_limit=4)
+    router = routing.Router(
+        routes=[route(source=source.stream)], event_limit=4, byte_limit=9
+    )
+    inject(bytes.fromhex("90 3c 5a 3d 5a 3e 5a 3f 5a 40 5a 41 5a 42 5a"), 0)
+    inject(bytes.fromhex("43 5a"), 1)
+
+    with pytest.raises(events.PlaybackError) as failure:
+        routing.run(router, source, {"out": output}, duration=1)
+
+    assert failure.value.report.sent_events == 1
+    report = router.snapshot()
+    assert report.stopped and report.confirmed == 4 and report.uncertain_delivery == 4
+    assert report.received == 6 and report.pending == 2 and report.queued_bytes == 6
+    assert output.drain_packets() == [bytes([0x9F, n, 90]) for n in range(60, 64)]
+    assert source.receive(timeout=0) == messages.NoteOn(66, 90, 1)
+    assert source.receive(timeout=0) == messages.NoteOn(67, 90, 1)
+    assert source.receive(timeout=0) is None
+
+
 def test_routing_respects_the_destination_sequence_limits() -> None:
     source = testing.Input(stream="s")
     output = testing.Output(sequence_limit=2, sequence_byte_limit=6)
@@ -80,12 +171,13 @@ def test_routing_respects_the_destination_sequence_limits() -> None:
 
 def route(
     *,
+    source: str = "s",
     encoding: midi.Encoding = midi.Encoding.Midi1Bytes,
     include_nonchannel: bool = False,
 ) -> routing.Route:
     return routing.Route(
         name="r",
-        source="s",
+        source=source,
         destination="out",
         encoding=encoding,
         remap_channel=16,
