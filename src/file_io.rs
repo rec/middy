@@ -407,7 +407,7 @@ impl Writer {
         reason: &str,
     ) -> PyResult<()> {
         let writer = self.value.as_mut().ok_or_else(closed)?;
-        py.detach(|| writer.finish_with_status(complete, reason))
+        py.detach(|| writer.finish_with(complete, reason))
             .map_err(os_error)?;
         self.value = None;
         Ok(())

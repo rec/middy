@@ -64,4 +64,4 @@ UTF-8 characters as fit in the remaining bytes.
 - `encode` Serialize a record to archive bytes.
 - `payload_size` Determine the encoded record payload size in bytes.
 - `Recorder.new` Start a recorder with initial descriptors and bounded buffering.
-- `memory_with_limits` Retain a capture in memory within record and byte budgets.
+- `memory_with` Retain a capture in memory within record and byte budgets.

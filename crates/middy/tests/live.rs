@@ -602,14 +602,9 @@ fn memory_recording_retains_the_accepted_prefix_on_exhaustion() {
     ));
     let size = archive::payload_size(&stream).unwrap() + archive::payload_size(&message).unwrap();
     for (records, bytes) in [(2, usize::MAX), (8, size)] {
-        let recorder = recording::Recorder::memory_with_limits(
-            vec![stream.clone()],
-            1024,
-            records,
-            bytes,
-            true,
-        )
-        .unwrap();
+        let recorder =
+            recording::Recorder::memory_with(vec![stream.clone()], 1024, records, bytes, true)
+                .unwrap();
         assert!(recorder.record(message.clone()));
         assert!(!recorder.record(message.clone()));
         assert!(!recorder.record(message.clone()));
@@ -642,7 +637,7 @@ fn memory_recording_retains_failure_marker_only_when_its_full_payload_fits() {
         (marker_size - 1, total_size, false),
         (marker_size, total_size - 1, false),
     ] {
-        let recorder = recording::Recorder::memory_with_limits(
+        let recorder = recording::Recorder::memory_with(
             vec![stream.clone()],
             payload_limit,
             2,

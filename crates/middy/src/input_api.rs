@@ -285,7 +285,7 @@ impl Input<Payload> {
         let recorder = Arc::new(if let Some(path) = path {
             Recorder::create(path, descriptors, options)?
         } else {
-            Recorder::memory_with_limits(
+            Recorder::memory_with(
                 descriptors,
                 options.payload_limit,
                 options.record_limit,

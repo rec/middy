@@ -433,11 +433,7 @@ impl ControlChange {
         let number = integer(value, "value")?;
         let resolution = resolution.map(|v| integer(v, "resolution")).transpose()?;
         let mut value = match version {
-            1 => messages::ControlChange::new_with_resolution(
-                controller,
-                number,
-                resolution.unwrap_or(7),
-            ),
+            1 => messages::ControlChange::new_with(controller, number, resolution.unwrap_or(7)),
             2 => messages::ControlChange::new_midi2(controller, number)
                 .and_then(|v| v.with_resolution(resolution.unwrap_or(32))),
             _ => return Err(PyValueError::new_err("version must be 1 or 2")),

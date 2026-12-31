@@ -57,7 +57,7 @@ fn grouped_complete_sysex_commands_and_native_values_keep_archive_categories() {
     let packets = ump::packetize_sysex7(&sysex, None).unwrap();
     assert_eq!(packets.len(), 4);
     assert_eq!(ump::encode(&sysex).unwrap().len(), 8);
-    let command = ControlChange::new_with_resolution(7, 10000, 14)
+    let command = ControlChange::new_with(7, 10000, 14)
         .unwrap()
         .with_channel(2)
         .unwrap()
@@ -191,7 +191,7 @@ fn direct_ump_controller_encoding_preserves_native_resolution() {
     let cases = [
         (ControlChange::new(7, 90).unwrap(), vec![0x22b1075a]),
         (
-            ControlChange::new_with_resolution(7, 10000, 14).unwrap(),
+            ControlChange::new_with(7, 10000, 14).unwrap(),
             vec![0x22b1074e, 0x22b12710],
         ),
         (

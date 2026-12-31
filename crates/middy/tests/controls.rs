@@ -31,7 +31,7 @@ fn all_wheel_positions_round_trip() {
 #[test]
 fn controller_resolution_preserves_wire_values_and_rejects_incompatible_formats() {
     let coarse = ControlChange::new(1, 90).unwrap().with_channel(2).unwrap();
-    let fine = ControlChange::new_with_resolution(1, 90, 14)
+    let fine = ControlChange::new_with(1, 90, 14)
         .unwrap()
         .with_channel(2)
         .unwrap();
@@ -59,11 +59,11 @@ fn controller_resolution_preserves_wire_values_and_rejects_incompatible_formats(
     assert!(fine.clone().with_controller(32).is_err());
     assert!(fine.clone().with_value(16384).is_err());
     assert!(fine.with_value(128).unwrap().with_resolution(7).is_err());
-    assert!(ControlChange::new_with_resolution(1, 128, 14)
+    assert!(ControlChange::new_with(1, 128, 14)
         .unwrap()
         .expand()
         .is_err());
-    assert!(ControlChange::new_with_resolution(1, 0, 32).is_err());
+    assert!(ControlChange::new_with(1, 0, 32).is_err());
 }
 
 #[test]
@@ -102,7 +102,7 @@ fn commands_expand_to_independent_wire_vectors() {
             .collect();
         let command = match name {
             "ControlChange" => AnyCommand::ControlChange(
-                ControlChange::new_with_resolution(v[1], v[2], 14)
+                ControlChange::new_with(v[1], v[2], 14)
                     .and_then(|m| m.with_channel(v[0]))
                     .unwrap(),
             ),
@@ -177,13 +177,13 @@ fn commands_expand_to_independent_wire_vectors() {
         .and_then(|m| m.with_resolution(7))
         .and_then(|m| m.with_channel(1))
         .is_err());
-    assert!(ControlChange::new_with_resolution(0, 0, 14)
+    assert!(ControlChange::new_with(0, 0, 14)
         .and_then(|m| m.with_channel(0))
         .is_err());
-    assert!(ControlChange::new_with_resolution(32, 0, 14)
+    assert!(ControlChange::new_with(32, 0, 14)
         .and_then(|m| m.with_channel(1))
         .is_err());
-    assert!(ControlChange::new_with_resolution(0, 16384, 14)
+    assert!(ControlChange::new_with(0, 16384, 14)
         .and_then(|m| m.with_channel(1))
         .is_err());
 }

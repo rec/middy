@@ -55,7 +55,7 @@ impl Recorder {
     /// Capture with default total retention limits.
     pub fn memory(descriptors: Vec<Record>, collect_metrics: bool) -> io::Result<Self> {
         let options = crate::RecordingOptions::default();
-        Self::memory_with_limits(
+        Self::memory_with(
             descriptors,
             options.payload_limit,
             options.record_limit,
@@ -63,8 +63,8 @@ impl Recorder {
             collect_metrics,
         )
     }
-    #[doc = archive_doc!(memory_with_limits)]
-    pub fn memory_with_limits(
+    #[doc = archive_doc!(memory_with)]
+    pub fn memory_with(
         descriptors: Vec<Record>,
         payload_limit: usize,
         record_limit: usize,

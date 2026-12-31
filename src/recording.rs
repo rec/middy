@@ -223,7 +223,7 @@ impl Recorder {
         let value = py
             .detach(move || match destination {
                 Some(path) => model::Recorder::create(path, descriptors, &options),
-                None => model::Recorder::memory_with_limits(
+                None => model::Recorder::memory_with(
                     descriptors,
                     options.payload_limit,
                     options.record_limit,

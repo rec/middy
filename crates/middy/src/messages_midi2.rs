@@ -67,9 +67,9 @@ macro_rules! family_values {
         value_metadata!($name { family, $($field),* });
         impl $name {
             #[doc = messages_doc!(create)]
-            pub fn new($($field:argument!($field)),*) -> Result<Self,ValueError> { Self::new_with_family($($field,)* ControllerFamily::Registered) }
-            #[doc = messages_doc!(new_with_family)]
-            pub fn new_with_family($($field:argument!($field),)* family:ControllerFamily) -> Result<Self,ValueError> {
+            pub fn new($($field:argument!($field)),*) -> Result<Self,ValueError> { Self::new_with($($field,)* ControllerFamily::Registered) }
+            #[doc = messages_doc!(new_with)]
+            pub fn new_with($($field:argument!($field),)* family:ControllerFamily) -> Result<Self,ValueError> {
                 let value = Self { metadata:None, family, $($field:checked_field!($field,$ty,$field,$lo,$hi)),* };
                 crate::ump::validate_scalar(&value.encode_words()?)?; Ok(value)
             }
@@ -98,7 +98,7 @@ macro_rules! family_values {
                 $(let raw=(words[$word]>>$shift)&$mask;
                 let $field=if stringify!($ty)=="i32" && ($bias as i64)==0 {(raw as i32) as i64} else {i64::from(raw)-$bias};)*
                 let family=if key==$first {ControllerFamily::Registered} else {ControllerFamily::Assignable};
-                let value=$name::new_with_family($($field,)*family)?;
+                let value=$name::new_with($($field,)*family)?;
                 if value.encode_words()?!=words {return Err(ValueError("nonzero reserved scalar fields".into()));}
                 return Ok(Some(AnyMessage::$name(value)));
             })*

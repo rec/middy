@@ -246,8 +246,8 @@ assert md.NoteOn(127).transpose(2, overflow='fold').note == 117
 - `without_group` Remove the group when the protocol permits ungrouped transmission.
 - `create` Construct a message with checked payload values and no source metadata.
 - `new_midi2` Construct a MIDI 2 message in group 1.
-- `new_with_family` Choose the controller namespace explicitly.
-- `new_with_resolution` Set the value and its bit depth together.
+- `new_with` Choose the controller namespace explicitly.
+- `ControlChange.new_with` Set the value and its bit depth together.
 - `with_parameter` Select the parameter number within its family.
 - `with_value` Replace the value within the selected resolution.
 - `with_resolution` Choose the number of bits for the controller or parameter.

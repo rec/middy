@@ -19,7 +19,7 @@ fn shared_channel_values_keep_versions_defaults_and_encoding_boundaries() {
         registered
     );
     let per_note =
-        PerNoteController::new_with_family(1, 1, 60, 255, 1, ControllerFamily::Assignable).unwrap();
+        PerNoteController::new_with(1, 1, 60, 255, 1, ControllerFamily::Assignable).unwrap();
     assert!(per_note.with_family(ControllerFamily::Registered).is_err());
     let byte = NoteOn::new(60).unwrap().with_channel(1).unwrap();
     let wide = NoteOn::new_midi2(60).unwrap();

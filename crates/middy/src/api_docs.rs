@@ -241,7 +241,7 @@ applicable."### };
     (encode) => { r###"Serialize a record to archive bytes."### };
     (payload_size) => { r###"Determine the encoded record payload size in bytes."### };
     (Recorder.new) => { r###"Start a recorder with initial descriptors and bounded buffering."### };
-    (memory_with_limits) => { r###"Retain a capture in memory within record and byte budgets."### };
+    (memory_with) => { r###"Retain a capture in memory within record and byte budgets."### };
     (Writer.finish) => { api_text!(r###"Write the completion status and failure reason. Allow 15 bytes plus
 the UTF-8 length of the reason. An oversized trailer closes the writer
 with an error. After rejecting a record, an intact stream can still
@@ -1570,7 +1570,7 @@ seeking. Clip configuration is included only on request.
 out-of-range notes by default. Use transpose_with to choose another
 overflow policy."### };
     (create) => { r###"Open a destination for incremental writing."### };
-    (finish_with_status) => { r###"Finalize a recovered prefix with a completion flag and the reader's
+    (finish_with) => { r###"Finalize a recovered prefix with a completion flag and the reader's
 terminal error."### };
     (write_to) => { r###"Write a record to the supplied writer."### };
     (Reader.merged) => { api_text!(r###"Select stable tick and track order before reading. Merging needs a
@@ -2526,8 +2526,8 @@ wire value from 0 to 127."### };
     (create) => { r###"Construct a message with checked payload values and no source
 metadata."### };
     (new_midi2) => { r###"Construct a MIDI 2 message in group 1."### };
-    (new_with_family) => { r###"Choose the controller namespace explicitly."### };
-    (new_with_resolution) => { r###"Set the value and its bit depth together."### };
+    (new_with) => { r###"Choose the controller namespace explicitly."### };
+    (ControlChange.new_with) => { r###"Set the value and its bit depth together."### };
     (with_parameter) => { r###"Select the parameter number within its family."### };
     (with_value) => { r###"Replace the value within the selected resolution."### };
     (with_resolution) => { r###"Choose the number of bits for the controller or parameter."### };

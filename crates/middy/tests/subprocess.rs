@@ -447,7 +447,7 @@ fn broadcast_failure_reports_destinations_and_partial_command_progress() {
             .unwrap();
         let failure = if compound {
             output
-                .send(middy::ControlChange::new_with_resolution(1, 10000, 14).unwrap())
+                .send(middy::ControlChange::new_with(1, 10000, 14).unwrap())
                 .unwrap_err()
         } else {
             output.send(NoteOn::new(60).unwrap()).unwrap_err()

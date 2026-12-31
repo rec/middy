@@ -40,7 +40,7 @@ the retained prefix, write `capture.records` to an archive writer and finish it
 with `complete=False` and the reason from `capture.report.failure`. If the
 reason is too long for the archive trailer, supply a shorter description
 and keep the full report separately. In Rust,
-finish with `Writer::finish_with_status(false, reason)`.
+finish with `Writer::finish_with(false, reason)`.
 
 When recording directly to a file, Middy shortens the reason automatically
 and keeps the full text in the report. The trailer needs 15 bytes before
@@ -141,7 +141,7 @@ with md.archive.Reader('damaged.middy') as reader, md.Writer('salvage.middy') as
 
 In Rust, match each result from the archive reader. Write each `Ok(record)`.
 On the first `Err(error)`, log the error and call
-`writer.finish_with_status(false, "Source recording incomplete")?` on the
+`writer.finish_with(false, "Source recording incomplete")?` on the
 file writer. If the reader reaches a clean end, call `writer.finish()?`.
 
 Reading the recovered file yields the saved records, then reports the
