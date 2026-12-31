@@ -717,7 +717,7 @@ pub fn run(
     )
 }
 
-#[doc(hidden)]
+#[doc = inspection_doc!(run_with)]
 pub fn run_with(
     monitor: &mut Monitor,
     receiver: &mut impl crate::drivers::Receiver,

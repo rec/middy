@@ -90,6 +90,51 @@ assert router.snapshot().confirmed == 1
 - `examples` Sample outgoing deliveries in routing order.
 - `omitted_examples` Deliveries beyond the preview detail limit.
 
+## run_with
+
+Forward one delivery at a time through a callback. The supplied clock
+measures the duration. Use a clock that advances while waiting for input
+if you set a time limit.
+
+The callback handles destination lookup. If every destination must be
+available before forwarding starts, check `router.destinations()` first
+or use [run]. Return `Ok(())` only after accepting the delivery. The
+router confirms it automatically. An error ends the run.
+
+Collect the first routed message in memory.
+
+```rust
+use middy::{events, routing, testing, transport::Encoding, Packet};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let route = routing::Route::new(
+        "piano".into(), "keys".into(), "synth".into(), Encoding::Midi1Bytes,
+        None, None, None, None, false,
+    )?;
+    let mut router = routing::Router::new(vec![route], 8, 1024)?;
+    let mut input = testing::Input::new("keys")?;
+    let source = events::Clock::new("keys".into(), 1, 1_000_000_000, "manual".into(), None)?;
+    input.inject(Packet::Bytes(vec![0x90, 60, 100]), source, None)?;
+    let cancel = events::Cancellation::default();
+    let mut deliveries = Vec::new();
+    let report = routing::run_with(
+        &mut router,
+        &mut input,
+        |delivery| {
+            deliveries.push(delivery.clone());
+            cancel.cancel();
+            Ok(())
+        },
+        &mut testing::ManualClock::new(0),
+        None,
+        &cancel,
+    )?;
+    assert_eq!(report.confirmed, 1);
+    assert_eq!(deliveries[0].destination, "synth");
+    Ok(())
+}
+```
+
 ## Rust API
 
 - `Route.new` Validate the route addresses and destination encoding.

@@ -179,7 +179,7 @@ Connect the VL70-m in both directions.
 import middy as md
 
 with md.Input() as receiver, md.Output() as output:
-    result = md.sysex.dump_sysex(receiver, output)
+    result = md.sysex.dump(receiver, output)
     if result.complete:
         md.write(result.messages, 'vl70.syx')
     else:

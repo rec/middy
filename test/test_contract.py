@@ -123,7 +123,8 @@ def test_root_exports_public_modules_curated_classes_functions_and_bpm() -> None
     assert md.Reader is md.files.Reader
     assert md.Writer is md.files.Writer
     assert md.write is md.files.write
-    assert not hasattr(md, "dump") and not hasattr(md.sysex, "dump")
+    assert not hasattr(md, "dump")
+    assert callable(md.sysex.dump)
     assert not hasattr(md, "Route") and not hasattr(md, "Tuning")
     assert md.ParameterStep is md.messages.ParameterStep
     assert not hasattr(md, "decode") and not hasattr(md, "run")

@@ -110,6 +110,32 @@ See also
 Unmapped uFor keys also keep their tuning. Invalid frequencies and
 evaluation errors propagate.
 
+## query_with
+
+Run [query] with an explicit clock and cancellation token. Pass a fresh
+query. Check the receiver's stream yourself before calling. It must match
+the query stream or be a slash-delimited ancestor or descendant. The
+request can go out even if the streams are incompatible. The clock must
+advance while the receiver waits for a reply.
+
+An empty test input lets you check how a missing reply is reported.
+
+```rust
+use middy::{events, testing, tuning};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut input = testing::Input::new("synth")?;
+    let mut output = testing::Output::new();
+    let request = tuning::BulkDumpRequest::new(1, 2)?;
+    let mut query = tuning::Query::new(request.into(), input.stream().into(), 1_000_000)?;
+    let mut clock = events::MonotonicClock::default();
+    let cancel = events::Cancellation::default();
+    let report = tuning::query_with(&mut query, &mut input, &mut output, &mut clock, &cancel)?;
+    assert_eq!(report.status, "timed_out");
+    Ok(())
+}
+```
+
 ## Rust API
 
 - `Pitch.new` Check the semitone and fraction, rejecting the reserved NoChange encoding.

@@ -122,6 +122,43 @@ assert comparison.equal
 - `differences` Total mismatches, including those beyond the example limit.
 - `examples` Retained sample differences.
 
+## run_with
+
+Run a fresh monitor with an explicit clock and cancellation token.
+The clock measures elapsed time and delivery metrics. It must advance
+for a duration limit to take effect. Event timestamps keep their source
+clock. As in [run], a receiver that follows ports must have exactly one
+matching port at startup, including silent ports. The callback may cancel
+the run but must not reenter the monitor.
+
+Stop after the first entry without waiting for a timeout.
+
+```rust
+use middy::{events, inspection, testing, Packet};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let source = events::Clock::new("keys".into(), 1, 1_000_000_000, "manual".into(), None)?;
+    let mut input = testing::Input::new("keys")?;
+    input.inject(Packet::Bytes(vec![0x90, 60, 100]), source.clone(), None)?;
+    let mut monitor = inspection::Monitor::new("keys".into(), source, Default::default())?;
+    let cancel = events::Cancellation::default();
+    let report = inspection::run_with(
+        &mut monitor,
+        &mut input,
+        |_| {
+            cancel.cancel();
+            Ok(())
+        },
+        &mut testing::ManualClock::new(0),
+        None,
+        &cancel,
+        false,
+    )?;
+    assert_eq!(report.inspection.records(), 1);
+    Ok(())
+}
+```
+
 ## Rust API
 
 - `Format` Source format used for inspection and comparison.

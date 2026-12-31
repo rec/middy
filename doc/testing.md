@@ -112,7 +112,7 @@ on UMP output, use `silence([2, 4], group=3)`.
 
 In both languages, pass test inputs and outputs directly to
 `routing.run`, `inspection.run`, `tuning.query`, `ci.browse`,
-`universal.identify` and `sysex.dump_sysex`.
+`universal.identify` and `sysex.dump`.
 
 For a tuning query, inject a matching reply before calling `tuning.query`.
 A MIDI tuning dump has no transaction ID, so a matching queued reply

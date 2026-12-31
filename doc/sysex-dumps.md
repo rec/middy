@@ -7,7 +7,7 @@ example expects one Yamaha VL70-m. Put it in Voice mode.
 import middy as md
 
 with md.Input() as receiver, md.Output() as output:
-    result = md.sysex.dump_sysex(receiver, output)
+    result = md.sysex.dump(receiver, output)
     if result.complete:
         md.write(result.messages, 'backup.syx')
     else:
@@ -39,7 +39,7 @@ For example, choose SysEx Send on a Digitakt while this runs.
 import middy as md
 
 with md.Input() as receiver:
-    result = md.sysex.dump_sysex(receiver, model='elektron/digitakt')
+    result = md.sysex.dump(receiver, model='elektron/digitakt')
     print(result.status, result.reason)
 ```
 

@@ -12,6 +12,15 @@ use std::{
     time::Duration,
 };
 
+#[test]
+fn manual_dump_requires_a_model() {
+    let mut input = middy::testing::Input::new("synth").unwrap();
+    let error = sysex::dump(&mut input, None, None, &sysex::DumpOptions::default()).unwrap_err();
+    assert!(error
+        .to_string()
+        .contains("manual capture requires an explicit model"));
+}
+
 #[derive(Clone, Default)]
 struct Clock(Rc<Cell<u64>>);
 impl PlaybackClock for Clock {
