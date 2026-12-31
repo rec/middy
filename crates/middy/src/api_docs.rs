@@ -233,6 +233,9 @@ only if it fits the record, byte and payload limits."### };
     (stop) => { r###"Stop accepting input and return the final recording report."### };
     (MAGIC) => { r###"Byte signature identifying a middy archive."### };
     (DEFAULT_DESCRIPTOR_LIMIT) => { r###"Default bound on retained descriptors."### };
+    (Limits.trailer_reason_limit) => { r###"Return the maximum UTF-8 byte length of the reason passed to
+Writer::finish. The trailer needs 15 bytes in addition to the reason.
+Invalid limits or a payload limit below 15 return an error."### };
     (Record) => { r###"One archive entry including its stream or timing information where
 applicable."### };
     (Clock) => { r###"Declare the time base used by a recorded stream."### };
@@ -241,6 +244,11 @@ applicable."### };
     (encode) => { r###"Serialize a record to archive bytes."### };
     (payload_size) => { r###"Determine the encoded record payload size in bytes."### };
     (Recorder.new) => { r###"Start a recorder with initial descriptors and bounded buffering."### };
+    (Recorder.create) => { r###"Start recording to an archive file. Supply the initial clock and
+stream records. The recorder checks the descriptors and limits before
+opening the path. An existing file causes an error unless overwrite is
+enabled, in which case opening the file truncates it immediately. Call
+stop to finish the archive."### };
     (memory_with) => { r###"Retain a capture in memory within record and byte budgets."### };
     (Writer.finish) => { api_text!(r###"Write the completion status and failure reason. Allow 15 bytes plus
 the UTF-8 length of the reason. An oversized trailer closes the writer
@@ -1420,6 +1428,9 @@ the failure."### };
     (Rest) => { r###"A delay inserted between values or after the final value."### };
     (Clock.new) => { r###"Define the tick duration, clock identity, origin and optional
 resolution."### };
+    (Clock.validate_packet_time) => { r###"Check that a received packet can use this clock and optional
+timestamp. The clock must identify a native backend and count
+nanoseconds. Pass None when timestamps are disabled."### };
     (with_transport) => { r###"Associate this clock with a backend and timestamp policy."### };
     (validate) => { r###"Check consistency of the event data and its source information."### };
     (Payload) => { r###"A message, UMP packet value or compound command."### };
@@ -1436,6 +1447,10 @@ resolution."### };
     (Truncated) => { r###"A partial message remained at the end of input."### };
     (InputItem) => { r###"A musical payload or a stream diagnostic."### };
     (PacketDecoder.new) => { r###"Select the stream, packet encoding and SysEx limit."### };
+    (PacketDecoder.skip_lost_packets) => { r###"Report a loss, discard any partial message and advance the expected
+packet sequence by the number lost. Use this when the missing packets
+occupied sequence numbers. Calling loss alone leaves the expected
+sequence unchanged."### };
     (with_port) => { r###"Include the port description in decoded messages."### };
     (ClockMapping.new) => { r###"Relate two clocks with an exact rate and offset."### };
     (map) => { r###"Convert a timestamp to exact seconds on the destination clock."### };
@@ -1603,6 +1618,12 @@ seeking. Clip configuration is included only on request.
 out-of-range notes by default. Use transpose_with to choose another
 overflow policy."### };
     (create) => { r###"Open a destination for incremental writing."### };
+    (validate_writer) => { r###"Check the file extension and size limits without opening a file.
+Supply the extension without a leading dot. Accepted extensions are
+mid, midi, clip, midi2, syx and middy, in any ASCII case. Both limits
+must be positive. The payload must allow at least 6 bytes for a
+Standard MIDI File header or 15 bytes for an archive trailer. Returns
+the checked limits."### };
     (finish_with) => { r###"Finalize a recovered prefix with a completion flag and the reader's
 terminal error."### };
     (write_to) => { r###"Write a record to the supplied writer."### };
@@ -2620,6 +2641,21 @@ version."### };
     (ParameterSet.new) => { r###"Select a parameter number and its absolute value."### };
     (ParameterStep.new) => { r###"Select a registered parameter by number."### };
     (SysEx.new) => { r###"Build a System Exclusive message from its data bytes."### };
+    (SysEx.from_wire) => { api_text!(r###"Parse one complete MIDI 1 SysEx message. The first byte must be 0xF0,
+the last must be 0xF7 and every byte between them must be in 0..=127.
+The returned data excludes both framing bytes.
+
+```rust
+use middy::SysEx;
+
+fn main() {
+    let message = SysEx::from_wire(&[0xF0, 0x7D, 1, 0xF7]).unwrap();
+    assert_eq!(message.data(), &[0x7D, 1]);
+    assert!(SysEx::from_wire(&[0xF0, 0x7D, 1]).is_err());
+}
+```"###, r###"Parse one complete MIDI 1 SysEx message. The first byte must be 0xF0,
+the last must be 0xF7 and every byte between them must be in 0..=127.
+The returned data excludes both framing bytes."###) };
     (Beats) => { r###"Musical duration expressed as an exact nonnegative fraction of a
 quarter note."### };
     (Beats.new) => { r###"Construct a beat count with a nonzero denominator."### };
@@ -3322,6 +3358,23 @@ range."### };
     (completed_ports) => { r###"Ports reached before the failed broadcast send."### };
     (failed_port) => { r###"Port where the broadcast stopped."### };
     (total_ports) => { r###"Number of destinations selected for the broadcast."### };
+    (select_port_index) => { api_text!(r###"Return the zero-based index of the only name matching a case-sensitive
+substring or shell pattern. An empty pattern, no matches or multiple
+matches cause an error. Passing None selects the first name and fails
+if there are no names.
+
+```rust
+use middy::midi::select_port_index;
+
+fn main() {
+    let ports = ["Keys 1", "Keys 2", "Synth"];
+    assert_eq!(select_port_index(ports, Some("Keys 2")).unwrap(), 1);
+    assert!(select_port_index(ports, Some("Keys")).is_err());
+}
+```"###, r###"Return the zero-based index of the only name matching a case-sensitive
+substring or shell pattern. An empty pattern, no matches or multiple
+matches cause an error. Passing None selects the first name and fails
+if there are no names."###) };
     (Input.new) => { r###"Configure lazy input with default port selection and decoding."### };
     (with_transport) => { r###"Set native transport options before opening a connection."### };
     (check_health) => { r###"Check the connection for failures without receiving an item."### };
@@ -4111,7 +4164,7 @@ measures the duration. Use a clock that advances while waiting for input
 if you set a time limit.
 
 The callback handles destination lookup. If every destination must be
-available before forwarding starts, check `router.destinations()` first
+available before forwarding starts, check [Router::destinations] first
 or use [run]. Return `Ok(())` only after accepting the delivery. The
 router confirms it automatically. An error ends the run.
 
@@ -4126,6 +4179,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         None, None, None, None, false,
     )?;
     let mut router = routing::Router::new(vec![route], 8, 1024)?;
+    assert_eq!(router.destinations().collect::<Vec<_>>(), ["synth"]);
     let mut input = testing::Input::new("keys")?;
     let source = events::Clock::new("keys".into(), 1, 1_000_000_000, "manual".into(), None)?;
     input.inject(Packet::Bytes(vec![0x90, 60, 100]), source, None)?;
@@ -4152,13 +4206,16 @@ measures the duration. Use a clock that advances while waiting for input
 if you set a time limit.
 
 The callback handles destination lookup. If every destination must be
-available before forwarding starts, check `router.destinations()` first
+available before forwarding starts, check [Router::destinations] first
 or use [run]. Return `Ok(())` only after accepting the delivery. The
 router confirms it automatically. An error ends the run.
 
 Collect the first routed message in memory."###) };
     (Route.new) => { r###"Validate the route addresses and destination encoding."### };
     (Router.new) => { r###"Install the routes and bound pending deliveries by count and size."### };
+    (Router.destinations) => { r###"Iterate over the distinct destination names in the order they first
+appear in the routes. This includes destinations with no pending
+deliveries."### };
     (PreviewOptions) => { r###"Queue, payload and sample limits for a file preview."### };
     (event_limit) => { r###"Maximum queued deliveries."### };
     ($owner:ident.$field:ident) => { routing_doc!($field) };
@@ -5076,6 +5133,14 @@ packets."### };
     (Bytes) => { r###"Bytes received together, possibly only part of a MIDI message."### };
     (Clock) => { r###"Time source associated with a native input connection."### };
     (OutputConnection) => { r###"Connected sender that owns its client until closure."### };
+    (OutputConnection.send_byte_batch) => { r###"Send an ordered batch of MIDI 1 byte packets in one worker request.
+The connection must use Midi1Bytes. Supply at least one packet, each
+containing 1 to i32::MAX bytes.
+
+Success means the backend accepted every packet. A failure can occur
+after it accepted some packets. For a CompoundSend error, completed_messages
+gives the number of confirmed packets when known. None means progress
+is uncertain. Retrying the whole batch can send some packets twice."### };
     (Input) => { r###"A native input client for discovering and connecting raw packet
 sources."### };
     (Output) => { r###"A native output client for discovering and connecting packet
@@ -5360,10 +5425,9 @@ Keyword arguments
     bank
         Tuning bank number when using banked messages."###) };
     (query_with) => { api_text!(r###"Run [query] with an explicit clock and cancellation token. Pass a fresh
-query. Check the receiver's stream yourself before calling. It must match
-the query stream or be a slash-delimited ancestor or descendant. The
-request can go out even if the streams are incompatible. The clock must
-advance while the receiver waits for a reply.
+query. Use [Query::check_receiver_stream] before calling to avoid sending
+a request on an incompatible route. The clock must advance while the
+receiver waits for a reply.
 
 An empty test input lets you check how a missing reply is reported.
 
@@ -5374,7 +5438,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut input = testing::Input::new("synth")?;
     let mut output = testing::Output::new();
     let request = tuning::BulkDumpRequest::new(1, 2)?;
-    let mut query = tuning::Query::new(request.into(), input.stream().into(), 1_000_000)?;
+    let mut query = tuning::Query::new(request.into(), "synth".into(), 1_000_000)?;
+    query.check_receiver_stream(input.stream())?;
     let mut clock = events::MonotonicClock::default();
     let cancel = events::Cancellation::default();
     let report = tuning::query_with(&mut query, &mut input, &mut output, &mut clock, &cancel)?;
@@ -5382,10 +5447,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 ```"###, r###"Run [query] with an explicit clock and cancellation token. Pass a fresh
-query. Check the receiver's stream yourself before calling. It must match
-the query stream or be a slash-delimited ancestor or descendant. The
-request can go out even if the streams are incompatible. The clock must
-advance while the receiver waits for a reply.
+query. Use [Query::check_receiver_stream] before calling to avoid sending
+a request on an incompatible route. The clock must advance while the
+receiver waits for a reply.
 
 An empty test input lets you check how a missing reply is reported."###) };
     (Pitch.new) => { r###"Check the semitone and fraction, rejecting the reserved NoChange
@@ -5399,6 +5463,9 @@ encoding."### };
     (ScaleOctaveChange.new) => { r###"Apply twelve offsets to a selection of channels."### };
     (Decoder.new) => { r###"Select the group to observe for incoming tuning data."### };
     (Query.new) => { r###"Associate one request with a source stream and response timeout."### };
+    (Query.check_receiver_stream) => { r###"Check that the receiver stream matches the query stream or is a
+slash-delimited ancestor or descendant. An empty or incompatible name
+returns an error. This check leaves the query unchanged."### };
     (ReplyTracker.new) => { r###"Start the response window at the given time in nanoseconds."### };
     (TuningMessage) => { r###"A structured MTS request, dump or tuning change."### };
     (create) => { r###"Validate the device, tuning selection, ASCII name and offsets."### };

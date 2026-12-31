@@ -131,8 +131,7 @@ impl Recorder {
     pub(crate) fn is_memory(&self) -> bool {
         self.memory
     }
-    /// Validate the initial archive before opening a path.
-    #[doc(hidden)]
+    #[doc = archive_doc!(Recorder.create)]
     pub fn create(
         path: impl AsRef<std::path::Path>,
         descriptors: Vec<Record>,

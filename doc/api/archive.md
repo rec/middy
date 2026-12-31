@@ -57,6 +57,7 @@ UTF-8 characters as fit in the remaining bytes.
 
 - `MAGIC` Byte signature identifying a middy archive.
 - `DEFAULT_DESCRIPTOR_LIMIT` Default bound on retained descriptors.
+- `Limits.trailer_reason_limit` Return the maximum UTF-8 byte length of the reason passed to Writer::finish. The trailer needs 15 bytes in addition to the reason. Invalid limits or a payload limit below 15 return an error.
 - `Record` One archive entry including its stream or timing information where applicable.
 - `Clock` Declare the time base used by a recorded stream.
 - `Event` Musical payload with its recorded provenance.
@@ -64,4 +65,5 @@ UTF-8 characters as fit in the remaining bytes.
 - `encode` Serialize a record to archive bytes.
 - `payload_size` Determine the encoded record payload size in bytes.
 - `Recorder.new` Start a recorder with initial descriptors and bounded buffering.
+- `Recorder.create` Start recording to an archive file. Supply the initial clock and stream records. The recorder checks the descriptors and limits before opening the path. An existing file causes an error unless overwrite is enabled, in which case opening the file truncates it immediately. Call stop to finish the archive.
 - `memory_with` Retain a capture in memory within record and byte budgets.

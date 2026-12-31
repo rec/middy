@@ -107,6 +107,7 @@ with md.Reader('song.mid') as reader, md.testing.Output() as output:
 - `Clip` One entry from a MIDI Clip file.
 - `transpose` Shift note addresses in SMF and archive events. Return None for out-of-range notes by default. Use transpose_with to choose another overflow policy.
 - `create` Open a destination for incremental writing.
+- `validate_writer` Check the file extension and size limits without opening a file. Supply the extension without a leading dot. Accepted extensions are mid, midi, clip, midi2, syx and middy, in any ASCII case. Both limits must be positive. The payload must allow at least 6 bytes for a Standard MIDI File header or 15 bytes for an archive trailer. Returns the checked limits.
 - `finish_with` Finalize a recovered prefix with a completion flag and the reader's terminal error.
 - `write_to` Write a record to the supplied writer.
 

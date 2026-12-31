@@ -452,6 +452,8 @@ impl InputDiagnostics {
         self.receiver.panicked.load(Ordering::Acquire)
     }
 
+    // Python recording must account for losses after in-flight packets drain.
+    // The callback runs inside the recording boundary and can block ingress.
     #[doc(hidden)]
     pub fn recording_cutoff(&self, complete: impl FnOnce(u64) + Send + 'static) {
         self.receiver.ingress.cutoff(complete);
@@ -892,8 +894,7 @@ impl OutputConnection {
         self.send_prepared_batch(packets)
     }
 
-    /// Send an already expanded MIDI 1 command as one ordered worker request.
-    #[doc(hidden)]
+    #[doc = transport_doc!(OutputConnection.send_byte_batch)]
     pub fn send_byte_batch(&self, packets: &[Vec<u8>]) -> Result<()> {
         if self.encoding != Encoding::Midi1Bytes
             || packets.is_empty()
@@ -944,13 +945,15 @@ impl OutputConnection {
         self.worker.call(move |native| native.send(&owned))
     }
 
-    /// Binding hook. Release the interpreter before calling the driver directly.
+    // Python uses this to decide when to release the interpreter lock.
+    // Rust callers should be independent of the transport's send strategy.
     #[doc(hidden)]
     pub fn uses_direct_send(&self) -> bool {
         self.direct.is_some()
     }
 
-    /// Binding hook for releasing the interpreter during a slow short MIDI 1 send.
+    // Python releases the interpreter lock while waiting for a slow send.
+    // The worker reply protocol is internal to send.
     #[doc(hidden)]
     pub fn send_short_with_wait(
         &self,

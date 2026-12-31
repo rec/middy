@@ -29,6 +29,8 @@ type FollowItem<T> = fn(AllItem) -> transport::Result<Item<T>>;
 /// Port selectors accepted by Input::with_port and Output::with_port:
 /// one string or an iterable of strings.
 pub trait PortPatterns<Kind> {
+    // This trait lets with_port accept one name or many. The owned vector
+    // is internal storage, not a conversion callers need to perform.
     #[doc(hidden)]
     fn into_patterns(self) -> Vec<String>;
 }
@@ -146,6 +148,8 @@ impl Default for RecordingOptions {
     }
 }
 impl RecordingOptions {
+    // The Python binding checks for path-only settings before recording.
+    // This partial check alone cannot validate a memory recording.
     #[doc(hidden)]
     pub fn validate_memory(&self) -> io::Result<()> {
         for (setting, nondefault) in [

@@ -97,7 +97,7 @@ measures the duration. Use a clock that advances while waiting for input
 if you set a time limit.
 
 The callback handles destination lookup. If every destination must be
-available before forwarding starts, check `router.destinations()` first
+available before forwarding starts, check [Router::destinations] first
 or use [run]. Return `Ok(())` only after accepting the delivery. The
 router confirms it automatically. An error ends the run.
 
@@ -112,6 +112,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         None, None, None, None, false,
     )?;
     let mut router = routing::Router::new(vec![route], 8, 1024)?;
+    assert_eq!(router.destinations().collect::<Vec<_>>(), ["synth"]);
     let mut input = testing::Input::new("keys")?;
     let source = events::Clock::new("keys".into(), 1, 1_000_000_000, "manual".into(), None)?;
     input.inject(Packet::Bytes(vec![0x90, 60, 100]), source, None)?;
@@ -139,6 +140,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 - `Route.new` Validate the route addresses and destination encoding.
 - `Router.new` Install the routes and bound pending deliveries by count and size.
+- `Router.destinations` Iterate over the distinct destination names in the order they first appear in the routes. This includes destinations with no pending deliveries.
 - `PreviewOptions` Queue, payload and sample limits for a file preview.
 - `event_limit` Maximum queued deliveries.
 

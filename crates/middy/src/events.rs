@@ -182,7 +182,7 @@ impl Clock {
     pub fn mode(&self) -> Option<TimestampMode> {
         self.description.mode
     }
-    #[doc(hidden)]
+    #[doc = events_doc!(Clock.validate_packet_time)]
     pub fn validate_packet_time(&self, timestamp_ns: Option<i64>) -> io::Result<()> {
         if self.tick_numerator() != 1
             || self.tick_denominator() != 1_000_000_000

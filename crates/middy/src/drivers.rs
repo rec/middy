@@ -7,7 +7,8 @@ use std::time::Duration;
 
 /// Supplies decoded input items and reports the health of the input connection.
 pub trait Receiver {
-    /// Only built-in queues support immediate read-ahead during routing.
+    // Only built-in queues opt into routing read-ahead. Custom receivers
+    // can rely on one receive per call without knowing the batch policy.
     #[doc(hidden)]
     fn supports_routing_batches(&self) -> bool {
         false
@@ -17,8 +18,8 @@ pub trait Receiver {
     /// A zero timeout polls immediately. Return `Ok(None)` when no item is available.
     fn receive(&mut self, timeout: Duration) -> midi::Result<Option<InputItem>>;
 
-    /// Visit at most `limit` items, stopping immediately when the router
-    /// declines another item. Only the first receive may wait.
+    // The router controls read-ahead based on queue space and fan-out.
+    // Only the first receive may wait. Stop when the visitor declines more.
     #[doc(hidden)]
     fn receive_routed(
         &mut self,
@@ -101,13 +102,15 @@ impl Receiver for midi::Input {
 }
 /// Sends a workflow's outgoing MIDI messages or packets.
 pub trait Sender {
-    /// Maximum number of short channel messages for one routing call.
+    // The router uses this internal bound to keep short channel messages
+    // within the output's playback limits. Custom senders default to one.
     #[doc(hidden)]
     fn routing_limit(&self) -> usize {
         1
     }
 
-    /// On failure return the confirmed prefix and the original error.
+    // The router needs the confirmed prefix on failure to update its queue.
+    // Custom senders can implement send and inherit this accounting.
     #[doc(hidden)]
     fn send_routed(
         &mut self,

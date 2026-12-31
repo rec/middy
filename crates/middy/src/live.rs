@@ -109,7 +109,7 @@ impl Decoder {
         self.reset();
         self.diagnostic(DiagnosticKind::Loss, lost, reason, self.expected)
     }
-    #[doc(hidden)]
+    #[doc = events_doc!(PacketDecoder.skip_lost_packets)]
     pub fn skip_lost_packets(&mut self, lost: u64, reason: String) -> Item {
         let item = self.loss(lost, reason);
         self.expected = self.expected.saturating_add(lost);
@@ -126,7 +126,8 @@ impl Decoder {
         )
     }
 
-    /// Borrow the binding's packet storage without copying large SysEx payloads.
+    // The Python binding borrows already validated packet storage here.
+    // Rust callers use feed, which also checks the clock and timestamp.
     #[doc(hidden)]
     pub fn feed_parts(
         &mut self,

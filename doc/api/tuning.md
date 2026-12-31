@@ -113,10 +113,9 @@ evaluation errors propagate.
 ## query_with
 
 Run [query] with an explicit clock and cancellation token. Pass a fresh
-query. Check the receiver's stream yourself before calling. It must match
-the query stream or be a slash-delimited ancestor or descendant. The
-request can go out even if the streams are incompatible. The clock must
-advance while the receiver waits for a reply.
+query. Use [Query::check_receiver_stream] before calling to avoid sending
+a request on an incompatible route. The clock must advance while the
+receiver waits for a reply.
 
 An empty test input lets you check how a missing reply is reported.
 
@@ -127,7 +126,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut input = testing::Input::new("synth")?;
     let mut output = testing::Output::new();
     let request = tuning::BulkDumpRequest::new(1, 2)?;
-    let mut query = tuning::Query::new(request.into(), input.stream().into(), 1_000_000)?;
+    let mut query = tuning::Query::new(request.into(), "synth".into(), 1_000_000)?;
+    query.check_receiver_stream(input.stream())?;
     let mut clock = events::MonotonicClock::default();
     let cancel = events::Cancellation::default();
     let report = tuning::query_with(&mut query, &mut input, &mut output, &mut clock, &cancel)?;
@@ -148,6 +148,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 - `ScaleOctaveChange.new` Apply twelve offsets to a selection of channels.
 - `Decoder.new` Select the group to observe for incoming tuning data.
 - `Query.new` Associate one request with a source stream and response timeout.
+- `Query.check_receiver_stream` Check that the receiver stream matches the query stream or is a slash-delimited ancestor or descendant. An empty or incompatible name returns an error. This check leaves the query unchanged.
 - `ReplyTracker.new` Start the response window at the given time in nanoseconds.
 - `TuningMessage` A structured MTS request, dump or tuning change.
 - `create` Validate the device, tuning selection, ASCII name and offsets.

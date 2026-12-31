@@ -330,7 +330,7 @@ pub struct Router {
     report: Report,
 }
 impl Router {
-    #[doc(hidden)]
+    #[doc = routing_doc!(Router.destinations)]
     pub fn destinations(&self) -> impl Iterator<Item = &str> {
         let mut seen = BTreeSet::new();
         self.routes

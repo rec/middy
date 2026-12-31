@@ -46,7 +46,8 @@ fn checked_bpm(value: Rational) -> midi::Result<Rational> {
 
 #[doc = midi_doc!(PlaybackOutput)]
 pub trait PlaybackOutput {
-    // Custom playback implementations may observe every call to send.
+    // The router may combine calls for built-in outputs. Keep that optimization
+    // internal because custom outputs may observe every call to send.
     #[doc(hidden)]
     fn supports_routing_batches(&self) -> bool {
         false
@@ -233,6 +234,8 @@ type OutputSegment<'a> = (bool, Box<dyn Iterator<Item = OutputStep> + 'a>);
 /// Material accepted by Output::send: one value, an iterable of values/records,
 /// or a tuple containing values and iterables.
 pub trait OutputSource<Kind> {
+    // The trait accepts several forms of send arguments. Its segments and
+    // batch boundaries are private to the playback loop.
     #[doc(hidden)]
     fn into_output<'a>(self) -> impl Iterator<Item = OutputSegment<'a>>
     where
@@ -1416,6 +1419,8 @@ impl Connection {
         }
     }
 }
+// The binding supplies fallible Python iteration and error conversion.
+// Rust callers use silence_with, which handles packet construction.
 #[doc(hidden)]
 pub fn silence_packets<I, E>(
     encoding: Encoding,

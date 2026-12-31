@@ -184,6 +184,8 @@ impl AllDiagnostics {
         self.dropped.load(Ordering::Relaxed)
     }
 
+    // Python recording needs the loss count and pending state at the same
+    // boundary. The callback depends on the internal multi-port queue.
     #[doc(hidden)]
     pub fn recording_cutoff(&self, complete: impl FnOnce(u64, bool) + Send + 'static) {
         let pending = Arc::clone(&self.pending);
