@@ -24,6 +24,17 @@ impl OutputState {
     pub(crate) fn tracked(&self) -> MutexGuard<'_, middy::midi::OutputState> {
         self.value.lock().unwrap_or_else(|p| p.into_inner())
     }
+
+    fn begin(&self) -> Option<Sending<'_>> {
+        self.try_begin().then(|| Sending(self))
+    }
+}
+
+struct Sending<'a>(&'a OutputState);
+impl Drop for Sending<'_> {
+    fn drop(&mut self) {
+        self.0.release();
+    }
 }
 #[pymethods]
 impl OutputState {
@@ -211,6 +222,13 @@ enum SenderPort {
     Group(Box<middy::midi::OutputGroup>),
     Test(middy::testing::PacketOutput),
 }
+#[cfg(feature = "inline-forward")]
+pub(crate) enum InlineFailure {
+    Send(Arc<middy::midi::Error>, usize),
+    Track(std::io::Error, usize),
+    Panic(PyErr),
+}
+
 pub(crate) enum PreparedWire {
     Packet(transport::Packet),
     Batch(Vec<Vec<u8>>),
@@ -662,16 +680,7 @@ impl OutputConnection {
         state: &OutputState,
         packets: &RoutedBytes,
     ) -> Option<Result<(), (usize, PyErr)>> {
-        if !state.try_begin() {
-            return None;
-        }
-        struct Sending<'a>(&'a OutputState);
-        impl Drop for Sending<'_> {
-            fn drop(&mut self) {
-                self.0.release();
-            }
-        }
-        let _sending = Sending(state);
+        let _sending = state.begin()?;
         let mut tracker = state.tracked();
         if state.retired.load(Ordering::Acquire) || self.closed() || !packets.preflight(&tracker) {
             return None;
@@ -708,6 +717,59 @@ impl OutputConnection {
             }
         }
         Some(result.map_err(|error| (completed, error)))
+    }
+
+    #[cfg(feature = "inline-forward")]
+    pub(crate) fn supports_inline_relay(&self) -> bool {
+        self.encoding.native() == transport::Encoding::Midi1Bytes
+            && self.client.get().subprocess.is_none()
+            && self.resource.native.try_with_available(&self.resource.client, |native| {
+                matches!(&native.port, SenderPort::Single(port) if port.supports_inline_relay())
+            }) == Some(true)
+    }
+
+    #[cfg(feature = "inline-forward")]
+    pub(crate) fn route_inline(
+        &self,
+        state: &OutputState,
+        packets: &RoutedBytes,
+    ) -> Option<Result<(), InlineFailure>> {
+        let _sending = state.begin()?;
+        let mut tracker = state.value.try_lock().ok()?;
+        if state.retired.load(Ordering::Acquire) || !packets.preflight(&tracker) {
+            return None;
+        }
+        let bytes = packets.packets().next()?;
+        let result = self
+            .resource
+            .native
+            .try_with_available(&self.resource.client, |native| {
+                let SenderPort::Single(port) = &native.port else {
+                    return None;
+                };
+                // Reserve terminal-error storage before submitting.
+                let mut failure = self.failure.try_lock().ok()?;
+                let result = match native_call("send", || port.try_relay_send(bytes)) {
+                    Ok(result) => result?,
+                    Err(error) => {
+                        self.resource.native.fail(&self.resource.client);
+                        return Some(Err(InlineFailure::Panic(error)));
+                    }
+                }
+                .map_err(middy::midi::Error::Send);
+                let completed = packets.completed(&result);
+                let result = result.map_err(|error| {
+                    self.resource.native.fail(&self.resource.client);
+                    let error = Arc::new(error);
+                    *failure = Some(Arc::clone(&error));
+                    InlineFailure::Send(error, completed)
+                });
+                Some(match packets.confirm(&mut tracker, completed) {
+                    Ok(()) => result,
+                    Err(error) => Err(InlineFailure::Track(error, completed)),
+                })
+            })?;
+        result
     }
 
     fn open(

@@ -2441,7 +2441,7 @@ def _forward_to(
         remap_group=remap_group,
         include_nonchannel=include_nonchannel,
     )
-    return routing.run(
+    return _native._run_forward(
         routing.Router(routes=[route], reconnect_window=reconnect_window),
         source,
         {"output": output},

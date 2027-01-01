@@ -1,12 +1,21 @@
 """Private Python adapter to Rust transport and lifecycle controls."""
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from fractions import Fraction
 
-from . import events, messages, midi, testing
+from . import events, messages, midi, routing, testing
 
 DEFAULT_SEQUENCE_LIMIT: int
 DEFAULT_SEQUENCE_BYTE_LIMIT: int
+
+def _run_forward(
+    router: routing.Router,
+    receiver: midi.Input | testing.Input,
+    outputs: Mapping[str, midi.PlaybackOutput],
+    *,
+    duration: float | str | None = None,
+    cancel: events.Cancellation | None = None,
+) -> routing.Report: ...
 
 class RoutingInput:
     @staticmethod
@@ -22,6 +31,8 @@ class RoutingInput:
     def finish(self) -> tuple[list[events.InputItem], int, BaseException | None]: ...
     @property
     def failure(self) -> BaseException | None: ...
+    @property
+    def _inline_active(self) -> bool: ...
 
 class OutputState:
     def try_begin(self) -> bool: ...

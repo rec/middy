@@ -44,6 +44,47 @@ fn benchmark_clock_stages() {
     measure("clock-precise", "routing", 1440, 20_833_333);
 }
 
+#[cfg(feature = "inline-forward")]
+#[test]
+#[ignore = "requires disposable CoreMIDI endpoints"]
+fn benchmark_inline_forwarding_clock_pair() {
+    const MODE_ENV: &str = "MIDDY_BENCH_INLINE_FORWARD_PATH";
+    const DISABLE_ENV: &str = "MIDDY_DISABLE_INLINE_FORWARD";
+    const PULSES: usize = 288;
+    const INTERVAL_NS: u64 = 60_000_000_000 / (120 * 24);
+    if let Ok(mode) = std::env::var(MODE_ENV) {
+        assert!(matches!(mode.as_str(), "ordinary" | "inline"));
+        measure("clock-precise", &mode, PULSES, INTERVAL_NS);
+        return;
+    }
+
+    let executable = std::env::current_exe().unwrap();
+    for (round, modes) in [["ordinary", "inline"], ["inline", "ordinary"]]
+        .into_iter()
+        .enumerate()
+    {
+        for mode in modes {
+            println!("Round {}: {mode}", round + 1);
+            let mut command = Command::new(&executable);
+            command
+                .args([
+                    "--exact",
+                    "benchmark_inline_forwarding_clock_pair",
+                    "--ignored",
+                    "--nocapture",
+                ])
+                .env(MODE_ENV, mode)
+                .env_remove(DIRECT_ENV)
+                .env_remove(DISABLE_ENV);
+            if mode == "ordinary" {
+                command.env(DISABLE_ENV, "1");
+            }
+            let status = command.status().expect("start paired forwarding trial");
+            assert!(status.success(), "{mode} exited with {status}");
+        }
+    }
+}
+
 #[test]
 #[ignore = "requires the macOS MIDI server and creates disposable instrument endpoints"]
 fn benchmark_public_forwarding() {
@@ -170,7 +211,7 @@ fn measure(workload: &'static str, path: &str, count: usize, interval_ns: u64) {
     let mut output = output.connect(port).unwrap();
 
     #[cfg(feature = "routing-trace")]
-    if workload == "clock-precise" {
+    if workload == "clock-precise" && path == "routing" {
         assert!(middy::routing_trace::start(count));
     }
     let capture = thread::spawn(move || {
@@ -190,7 +231,7 @@ fn measure(workload: &'static str, path: &str, count: usize, interval_ns: u64) {
     });
 
     let mut batch_details = String::new();
-    if path == "routing" {
+    if matches!(path, "routing" | "ordinary" | "inline") {
         let report = source
             .forward_to(
                 &mut output,
@@ -205,6 +246,12 @@ fn measure(workload: &'static str, path: &str, count: usize, interval_ns: u64) {
         assert_eq!(report.confirmed, count as u64, "routing report: {report:?}");
         let (batches, max_batch, peak) = report.batch_stats;
         batch_details = format!("; {batches} batches, max batch {max_batch}, peak pending {peak}");
+        #[cfg(feature = "inline-forward")]
+        if matches!(path, "ordinary" | "inline") {
+            let expected = if path == "inline" { count as u64 } else { 0 };
+            assert_eq!(report.inline_count, expected, "routing report: {report:?}");
+            batch_details.push_str(&format!(", {} inline", report.inline_count));
+        }
         assert!(
             report.uncertain_delivery.is_none(),
             "routing report: {report:?}"
@@ -266,7 +313,7 @@ fn measure(workload: &'static str, path: &str, count: usize, interval_ns: u64) {
     }
     assert_eq!(instrument.reply(), "END");
     #[cfg(feature = "routing-trace")]
-    if workload == "clock-precise" {
+    if workload == "clock-precise" && path == "routing" {
         let columns = middy::routing_trace::finish().expect("complete routing trace");
         let arrivals: Vec<_> = times.iter().zip(&latencies).map(|(s, l)| s + l).collect();
         let stages = [
@@ -292,6 +339,15 @@ fn measure(workload: &'static str, path: &str, count: usize, interval_ns: u64) {
     source.close().unwrap();
     output.close().unwrap();
 
+    if matches!(path, "ordinary" | "inline") {
+        let mut jitter: Vec<_> = latencies.windows(2).map(|p| p[1].abs_diff(p[0])).collect();
+        jitter.sort_unstable();
+        println!(
+            "Added clock jitter p99 {:.1} µs, {} intervals over 1 ms",
+            jitter[(jitter.len() * 99).div_ceil(100) - 1] as f64 / 1000.0,
+            jitter.iter().filter(|&&ns| ns > 1_000_000).count()
+        );
+    }
     latencies.sort_unstable();
     let percentile = |p: usize| latencies[(count * p).div_ceil(100) - 1] as f64 / 1000.0;
     let median = (latencies[(count - 1) / 2] + latencies[count / 2]) as f64 / 2000.0;

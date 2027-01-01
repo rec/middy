@@ -280,6 +280,7 @@ fn populate_midi(module: &Bound<'_, PyModule>) -> PyResult<()> {
     native.add_class::<output::OutputConnection>()?;
     native.add_class::<output::OutputState>()?;
     native.add_class::<drivers::native_routing::RoutingInput>()?;
+    native.add_function(wrap_pyfunction!(drivers::_run_forward, &native)?)?;
     native.add_function(wrap_pyfunction!(output::silence_packets, &native)?)?;
     native.add(
         "DEFAULT_SEQUENCE_LIMIT",

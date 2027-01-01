@@ -87,6 +87,10 @@ fn record(stage: usize, count: usize) {
     }
 }
 
+pub(crate) fn tracing() -> bool {
+    active().is_some()
+}
+
 fn active() -> Option<&'static Trace> {
     TRACE.get().filter(|t| t.active.load(Ordering::Acquire))
 }

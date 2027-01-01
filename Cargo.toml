@@ -18,6 +18,7 @@ default-members = ["."]
 resolver = "2"
 
 [features]
+inline-forward = ["middy/inline-forward"]
 routing-trace = ["middy/routing-trace"]
 
 [dependencies]

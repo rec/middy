@@ -14,12 +14,12 @@ use super::{
 
 type Handler = Box<dyn FnMut(ReceivedPacket) + Send>;
 
-#[cfg(feature = "routing-trace")]
+#[cfg(any(feature = "routing-trace", feature = "inline-forward"))]
 thread_local! {
     static RELAY_SENDING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-#[cfg(feature = "routing-trace")]
+#[cfg(any(feature = "routing-trace", feature = "inline-forward"))]
 pub(super) fn relay_send<T>(send: impl FnOnce() -> T) -> T {
     struct Restore(bool);
 
@@ -53,7 +53,7 @@ pub(super) struct Receiver {
     admission: Mutex<Admission>,
     serving: AtomicU64,
     limits: super::ReceiveLimits,
-    #[cfg(feature = "routing-trace")]
+    #[cfg(any(feature = "routing-trace", feature = "inline-forward"))]
     benchmark_relay: AtomicBool,
     packets: AtomicUsize,
     used: AtomicUsize,
@@ -81,14 +81,19 @@ impl Receiver {
             admission: Mutex::default(),
             serving: AtomicU64::new(0),
             limits,
-            #[cfg(feature = "routing-trace")]
+            #[cfg(any(feature = "routing-trace", feature = "inline-forward"))]
             benchmark_relay: AtomicBool::new(false),
             packets: AtomicUsize::new(0),
             used: AtomicUsize::new(0),
         }
     }
 
-    #[cfg(feature = "routing-trace")]
+    #[cfg(feature = "inline-forward")]
+    pub(super) fn disable_inline_relay(&self) {
+        self.benchmark_relay.store(false, Ordering::Release);
+    }
+
+    #[cfg(any(feature = "routing-trace", feature = "inline-forward"))]
     pub(super) fn enable_benchmark_relay(&self) {
         self.benchmark_relay.store(true, Ordering::Release);
     }
@@ -112,7 +117,7 @@ impl Receiver {
         admission.sequence = next;
         // A driver can invoke native ingress inline during a benchmark send.
         // Reject it before copying or waiting on a cutoff, turn or handler.
-        #[cfg(feature = "routing-trace")]
+        #[cfg(any(feature = "routing-trace", feature = "inline-forward"))]
         if self.benchmark_relay.load(Ordering::Acquire) && RELAY_SENDING.get() {
             self.dropped.fetch_add(1, Ordering::Relaxed);
             self.ingress.lose(1);

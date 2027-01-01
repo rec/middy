@@ -136,6 +136,22 @@ impl<T> Connection<T> {
         self.closed.load(Ordering::Acquire)
     }
 
+    #[cfg(feature = "inline-forward")]
+    pub(crate) fn try_with_available<C, R>(
+        &self,
+        client: &Client<C>,
+        operation: impl FnOnce(&T) -> R,
+    ) -> Option<R> {
+        let native = self.native.try_lock().ok()?;
+        if self.closed()
+            || self.failed.load(Ordering::Acquire)
+            || client.failed.load(Ordering::Acquire)
+        {
+            return None;
+        }
+        native.as_ref().map(operation)
+    }
+
     #[cfg(test)]
     pub fn send<C: Send, P: Sync>(
         &self,

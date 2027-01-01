@@ -478,6 +478,30 @@ messages per trial. A driver failure ends forwarding without retrying
 the uncertain message. These experiments use dedicated endpoints and
 do not establish callback safety for arbitrary drivers or feedback loops.
 
+### Comparing the two implementations of `forward_to`
+
+The `inline-forward` Cargo feature is off by default. With the native
+instrument built, run these comparisons on macOS from the repository root.
+
+```sh
+.venv/bin/maturin build --locked --release --features inline-forward --interpreter benchmark/.venv/bin/python --out target/inline-wheel
+uv run --project benchmark --frozen --no-sync --with target/inline-wheel/middy-*.whl python -B benchmark/forwarding.py --workload inline --trials 2
+cargo test --release --locked --manifest-path benchmark/native/Cargo.toml --target-dir target/benchmark-native --features inline-forward --test public_forwarding benchmark_inline_forwarding_clock_pair -- --ignored --nocapture
+```
+
+Both comparisons call the public API with connected MIDI 1 ports. The
+ordinary child process sets `MIDDY_DISABLE_INLINE_FORWARD=1`. Each trial
+checks how many messages actually took the inline path. Python writes the
+same streams and clock workloads described above to
+`target/benchmark/inline.json`. Rust prints two pairs of idle clock trials
+in opposite orders.
+
+CoreMIDI and ALSA Sequencer can send short messages from the input callback.
+WinMM keeps the handoff to the routing thread. A SysEx message or a busy
+sender returns the rest of the session to ordinary routing. An attempted
+send that fails is never retried. Use isolated virtual ports without
+feedback loops for these experiments.
+
 ### Competing Python threads
 
 After building the native instrument, run either comparison on macOS.
