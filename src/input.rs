@@ -473,14 +473,14 @@ impl AllInputConnection {
             resource.connect(|native| {
                 let group_clock = format!("{stream}/clock");
                 let input = native
-                    .connect_all(
+                    .connect_all_ready(
                         stream,
                         sysex_limit,
                         raw,
                         subprocess,
                         patterns,
-                        move |item| {
-                            callback.deliver(move |py| match item {
+                        move |items| {
+                            callback.deliver_ready(items, |py, item| match item {
                                 transport::all::AllItem::Decoded(item) => {
                                     crate::live::item(py, item)
                                 }

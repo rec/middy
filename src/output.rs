@@ -365,8 +365,26 @@ impl OutputConnection {
 
     fn send_byte_batch(&self, py: Python<'_>, packets: Vec<Vec<u8>>) -> PyResult<()> {
         check_blocking_thread()?;
-        self.send_value(py, &packets, false, |native, packets, _| {
-            native.port.send_byte_batch(packets)
+        let bounded = self.encoding.native() == transport::Encoding::Midi1Bytes
+            && self.client.get().subprocess.is_none()
+            // Bound the command preparation as well as the wait.
+            && (1..=128).contains(&packets.len())
+            && packets
+                .iter()
+                .all(|packet| (1..=3).contains(&packet.len()) && packet[0] != 0xf0);
+        self.send_value(py, &packets, bounded, |native, packets, token| {
+            if let (SenderPort::Single(port), Some(py)) = (&native.port, token) {
+                if !port.uses_direct_send() {
+                    return port
+                        .send_byte_batch_with_wait(packets, |reply| wait_for_worker_send(py, reply))
+                        .map_err(middy::midi::Error::Send);
+                }
+            }
+            let mut send = || native.port.send_byte_batch(packets);
+            match token {
+                Some(py) => py.detach(send),
+                None => send(),
+            }
         })
     }
 
@@ -520,19 +538,12 @@ impl OutputConnection {
                     // A synchronous driver call has no bounded wait. Release
                     // the GIL before entering it, including for loopback.
                     return py
-                        .detach(|| {
-                            port.send_short_with_wait(bytes, transport::ShortSendReply::recv)
-                        })
+                        .detach(|| port.send_short_with_wait(bytes, transport::SendReply::recv))
                         .map_err(middy::midi::Error::Send);
                 }
                 return port
                     .send_short_with_wait(bytes, |reply| match token {
-                        Some(py) => wait_for_send(
-                            py,
-                            reply,
-                            transport::ShortSendReply::recv_timeout,
-                            transport::ShortSendReply::recv,
-                        ),
+                        Some(py) => wait_for_worker_send(py, reply),
                         None => reply.recv(),
                     })
                     .map_err(middy::midi::Error::Send);
@@ -623,6 +634,15 @@ impl OutputConnection {
         Ok(connection)
     }
 }
+fn wait_for_worker_send(py: Python<'_>, reply: transport::SendReply) -> transport::Result<()> {
+    wait_for_send(
+        py,
+        reply,
+        transport::SendReply::recv_timeout,
+        transport::SendReply::recv,
+    )
+}
+
 fn wait_for_send<R: Send>(
     py: Python<'_>,
     reply: R,

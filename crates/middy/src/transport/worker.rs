@@ -114,11 +114,7 @@ impl<T: 'static> Worker<T> {
         Ok(result)
     }
 
-    pub fn submit_short(
-        &self,
-        bytes: &[u8],
-        operation: ShortOperation<T>,
-    ) -> Result<ShortSendReply> {
+    pub fn submit_short(&self, bytes: &[u8], operation: ShortOperation<T>) -> Result<SendReply> {
         self.check_caller()?;
         let len = bytes.len();
         let mut inline = [0; 3];
@@ -145,7 +141,7 @@ impl<T: 'static> Worker<T> {
             operation,
             reply,
         })?;
-        Ok(ShortSendReply(receiver))
+        Ok(SendReply(receiver))
     }
 
     pub(super) fn check_caller(&self) -> Result<()> {
@@ -164,10 +160,14 @@ impl<T: 'static> Worker<T> {
     }
 }
 
-/// A pending short send on the native owner thread.
-pub struct ShortSendReply(ShortReplyReceiver);
+/// A pending send on the native owner thread.
+pub struct SendReply(ShortReplyReceiver);
 
-impl ShortSendReply {
+impl SendReply {
+    pub(super) fn channel(reply: mpsc::Receiver<Result<()>>) -> Self {
+        Self(ShortReplyReceiver::Channel(reply))
+    }
+
     /// Wait for backend acceptance or the driver error.
     pub fn recv(self) -> Result<()> {
         match self.0 {

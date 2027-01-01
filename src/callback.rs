@@ -13,6 +13,8 @@ use pyo3::{PyTraverseError, PyVisit};
 
 use crate::errors::{failed_error, CallbackThreadError};
 
+const MAX_READY_DELIVERIES: usize = 8;
+
 /// Reuses the native callback contract on a parent-process dispatch thread.
 #[pyclass(frozen, module = "middy._native")]
 pub struct CallbackBridge {
@@ -131,16 +133,44 @@ impl Callback {
     }
 
     pub fn deliver(&self, make_packet: impl FnOnce(Python<'_>) -> PyResult<Py<PyAny>>) {
-        let _delivery = {
-            let mut state = self.recover(self.state.lock());
-            if !state.accepting {
-                self.discarded.fetch_add(1, Ordering::Relaxed);
-                return;
-            }
-            state.active += 1;
-            Delivery { callback: self }
+        let Some(_delivery) = self.admit() else {
+            return;
         };
+        self.attach(|py| self.deliver_attached(py, make_packet));
+    }
 
+    pub fn deliver_ready<T>(
+        &self,
+        mut items: impl Iterator<Item = T>,
+        mut make_packet: impl FnMut(Python<'_>, T) -> PyResult<Py<PyAny>>,
+    ) {
+        while let Some(first) = items.next() {
+            // Keep the gate active through detachment, even if close starts mid-packet.
+            let Some(_first_delivery) = self.admit() else {
+                continue;
+            };
+            self.attach(|py| {
+                self.deliver_attached(py, |py| make_packet(py, first));
+                for item in items.by_ref().take(MAX_READY_DELIVERIES - 1) {
+                    if let Some(_delivery) = self.admit() {
+                        self.deliver_attached(py, |py| make_packet(py, item));
+                    }
+                }
+            });
+        }
+    }
+
+    fn admit(&self) -> Option<Delivery<'_>> {
+        let mut state = self.recover(self.state.lock());
+        if !state.accepting {
+            self.discarded.fetch_add(1, Ordering::Relaxed);
+            return None;
+        }
+        state.active += 1;
+        Some(Delivery { callback: self })
+    }
+
+    fn attach(&self, deliver: impl FnOnce(Python<'_>)) {
         #[cfg(test)]
         if let Some((admitted, resume)) = self.before_attach.lock().unwrap().take() {
             admitted.send(()).unwrap();
@@ -148,30 +178,39 @@ impl Callback {
         }
 
         // The shutdown registry disables and drains this gate before finalization.
-        Python::try_attach(|py| {
-            let _thread = CallbackThread::enter();
-            let (callable, result_types) = {
-                let state = self.recover(self.state.lock());
-                // Close may have started while this thread waited for the GIL.
-                if !state.accepting {
-                    self.discarded.fetch_add(1, Ordering::Relaxed);
-                    return;
-                }
-                (
-                    state
-                        .callable
-                        .as_ref()
-                        .expect("open callback missing")
-                        .clone_ref(py),
-                    state
-                        .result_types
-                        .as_ref()
-                        .expect("open callback result types missing")
-                        .clone_ref(py),
-                )
-            };
-            let callable = callable.bind(py);
-            let result = make_packet(py).and_then(|packet| callable.call1((packet,))).and_then(|value| {
+        Python::try_attach(deliver);
+    }
+
+    fn deliver_attached(
+        &self,
+        py: Python<'_>,
+        make_packet: impl FnOnce(Python<'_>) -> PyResult<Py<PyAny>>,
+    ) {
+        let _thread = CallbackThread::enter();
+        let (callable, result_types) = {
+            let state = self.recover(self.state.lock());
+            // Close may have started while this thread waited for the GIL.
+            if !state.accepting {
+                self.discarded.fetch_add(1, Ordering::Relaxed);
+                return;
+            }
+            (
+                state
+                    .callable
+                    .as_ref()
+                    .expect("open callback missing")
+                    .clone_ref(py),
+                state
+                    .result_types
+                    .as_ref()
+                    .expect("open callback result types missing")
+                    .clone_ref(py),
+            )
+        };
+        let callable = callable.bind(py);
+        let result = make_packet(py)
+            .and_then(|packet| callable.call1((packet,)))
+            .and_then(|value| {
                 if value.is_none() || !value.is_instance(result_types.bind(py))? {
                     return Ok(());
                 }
@@ -189,16 +228,15 @@ impl Callback {
                     "MIDI callback returned deferred work; use a synchronous callback that processes or schedules the message",
                 ))
             });
-            if let Err(error) = result {
-                self.recover(self.state.lock()).accepting = false;
-                // Normalizing an exception can execute Python and release the GIL.
-                // Do it before taking the gate lock; readers may hold the GIL.
-                let failure = error.clone_ref(py).into_value(py).into_any();
-                let previous = self.recover(self.state.lock()).failure.replace(failure);
-                drop(previous);
-                error.write_unraisable(py, Some(callable));
-            }
-        });
+        if let Err(error) = result {
+            self.recover(self.state.lock()).accepting = false;
+            // Normalizing an exception can execute Python and release the GIL.
+            // Do it before taking the gate lock; readers may hold the GIL.
+            let failure = error.clone_ref(py).into_value(py).into_any();
+            let previous = self.recover(self.state.lock()).failure.replace(failure);
+            drop(previous);
+            error.write_unraisable(py, Some(callable));
+        }
     }
 
     pub fn traverse(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {
@@ -1020,6 +1058,41 @@ mod tests {
                 assert!(error.is_instance_of::<PyRuntimeError>(py));
                 assert!(error.value(py).to_string().contains("controlling thread"));
             }
+        });
+    }
+
+    #[test]
+    fn ready_delivery_preserves_order_and_counts_items_after_failure() {
+        let _test = TEST_LOCK.lock().unwrap();
+        Python::initialize();
+        Python::attach(|py| {
+            let context = fixtures(py).call_method0("capture_errors").unwrap();
+            let errors = context.call_method0("__enter__").unwrap();
+            let seen = pyo3::types::PyList::empty(py);
+            let callback = Callback::new(py, seen.getattr("append").unwrap().unbind()).unwrap();
+            let failing_item = MAX_READY_DELIVERIES + 1;
+            let count = 3 * MAX_READY_DELIVERIES;
+
+            callback.deliver_ready(0..count, |py, item| {
+                if item == failing_item {
+                    return Err(PyRuntimeError::new_err("ready delivery failed"));
+                }
+                Ok(item.into_pyobject(py).unwrap().into_any().unbind())
+            });
+
+            assert_eq!(
+                seen.extract::<Vec<usize>>().unwrap(),
+                (0..failing_item).collect::<Vec<_>>(),
+            );
+            assert_eq!(callback.discarded(), (count - failing_item - 1) as u64);
+            let failure = callback.failure(py).unwrap();
+            assert!(failure.bind(py).is_instance_of::<PyRuntimeError>());
+            let reports: Vec<String> = errors.getattr("errors").unwrap().extract().unwrap();
+            assert_eq!(reports.len(), 1);
+            assert!(reports[0].contains("ready delivery failed"));
+            context
+                .call_method1("__exit__", (py.None(), py.None(), py.None()))
+                .unwrap();
         });
     }
 

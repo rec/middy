@@ -1,6 +1,6 @@
 //! Exercise the actual Python adapter and C++ backend with fake OS endpoints.
 use pyo3::prelude::*;
-use pyo3::types::{PyBytes, PyDict, PyList};
+use pyo3::types::{PyBytes, PyDict, PyList, PyTuple};
 
 use crate::packets::{Encoding, TimestampMode, UmpPacket};
 
@@ -123,13 +123,21 @@ fn python_adapter_preserves_native_bytes_ump_clocks_and_owner_reuse() {
 
 #[test]
 fn blocked_short_send_allows_python_to_run_and_close_safely() {
+    blocked_send_allows_python_to_run_and_close("blocked-short-send", false);
+}
+
+#[test]
+fn blocked_batch_releases_python_and_reports_the_accepted_prefix() {
+    blocked_send_allows_python_to_run_and_close("blocked-byte-batch", true);
+}
+
+fn blocked_send_allows_python_to_run_and_close(name: &str, fail_second_packet: bool) {
     use std::{sync::mpsc, thread, time::Duration};
     const TIMEOUT: Duration = Duration::from_secs(3);
     middy_coremidi_fixture::enable();
     Python::initialize();
     Python::attach(|py| {
         crate::lifecycle::initialize(py).unwrap();
-        let name = "blocked-short-send";
         let (entered, started) = mpsc::channel();
         let (resume, release) = mpsc::channel();
         let (progress, result) = mpsc::channel();
@@ -158,23 +166,51 @@ fn blocked_short_send_allows_python_to_run_and_close_safely() {
             .map(Result::unwrap)
             .find(|p| p.getattr("name").unwrap().eq(name).unwrap())
             .unwrap();
+        if fail_second_packet {
+            let endpoint = port.getattr("backend_id").unwrap().extract().unwrap();
+            middy_coremidi_fixture::fail_send_after(endpoint, 1);
+        }
         let connection = output.call_method1("connect", (port,)).unwrap();
         let closer = connection.clone().unbind();
         let other = thread::spawn(move || {
             let sender = started.recv_timeout(TIMEOUT).unwrap();
             Python::attach(|py| {
                 resume.send(()).unwrap();
-                closer.call_method0(py, "close").unwrap();
+                assert_eq!(
+                    closer.call_method0(py, "close").is_err(),
+                    fail_second_packet
+                );
             });
             sender
         });
         let packet = PyBytes::new(py, &[0x90, 60, 90]);
-        connection.call_method1("send", (&packet,)).unwrap();
+        if fail_second_packet {
+            let second = PyBytes::new(py, &[0x80, 60, 0]);
+            let batch = PyTuple::new(py, [&packet, &second]).unwrap();
+            let error = connection
+                .call_method1("send_byte_batch", (batch,))
+                .unwrap_err();
+            assert_eq!(error.get_type(py).name().unwrap(), "CompoundSendError");
+            for (field, count) in [("completed_messages", 1), ("total_messages", 2)] {
+                assert_eq!(
+                    error
+                        .value(py)
+                        .getattr(field)
+                        .unwrap()
+                        .extract::<usize>()
+                        .unwrap(),
+                    count
+                );
+            }
+        } else {
+            connection.call_method1("send", (&packet,)).unwrap();
+        }
         let sender = py.detach(move || other.join().unwrap());
         assert!(result.recv_timeout(TIMEOUT).unwrap());
         assert_eq!(
             sender == thread::current().id(),
-            std::env::var_os("MIDDY_EXPERIMENTAL_DIRECT_SEND").is_some_and(|s| s == "1")
+            !fail_second_packet
+                && std::env::var_os("MIDDY_EXPERIMENTAL_DIRECT_SEND").is_some_and(|s| s == "1")
         );
         assert!(connection.getattr("closed").unwrap().is_truthy().unwrap());
         assert!(connection.call_method1("send", (&packet,)).is_err());
