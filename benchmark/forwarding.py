@@ -11,7 +11,7 @@ from contextlib import ExitStack
 from importlib.metadata import version
 from itertools import islice
 from pathlib import Path
-from time import monotonic_ns
+from time import monotonic_ns, process_time_ns
 from typing import Literal
 
 import tyro
@@ -37,6 +37,7 @@ class Options(BaseModel, frozen=True):
         "routing",
         "clock",
         "clock-stages",
+        "clock-qos",
     ] = "all"
     output_directory: Path = ROOT / "target/benchmark"
 
@@ -51,9 +52,26 @@ class Trial(BaseModel, frozen=True):
     bpm: int | None = None
     precise: bool = False
     trace: bool = False
+    qos: Literal["control", "router", "output", "both"] | None = None
 
 
 def cases(workload: str) -> Iterator[Trial]:
+    if workload == "clock-qos":
+        for condition in ("idle", "python_cpu"):
+            for qos in ("control", "router", "output", "both"):
+                yield Trial(
+                    workload="clock",
+                    path="routing",
+                    count=720,
+                    interval_ns=20_833_333,
+                    condition=condition,
+                    switch_ms=5,
+                    bpm=120,
+                    precise=True,
+                    trace=True,
+                    qos=qos,
+                )
+        return
     if workload in {"clock", "clock-stages"}:
         trace = workload == "clock-stages"
         for bpm, precise in ((120, False), (60, True), (120, True), (240, True)):
@@ -123,10 +141,13 @@ def main(options: Options) -> None:
         "   p99 µs   Max µs  By source end  Drain ms"
     )
     selected = list(cases(options.workload))
-    if options.workload == "clock-stages" and START_TRACE is None:
+    if any(c.trace for c in selected) and START_TRACE is None:
         sys.exit(
-            "Build Middy with the routing-trace feature before running clock-stages"
+            "Build Middy with the routing-trace feature before running "
+            f"{options.workload}"
         )
+    if options.workload == "clock-qos" and not getattr(_core, "_clock_qos", False):
+        sys.exit("Rebuild the routing-trace wheel with QoS support")
     for trial in range(1, options.trials + 1):
         for case in selected if trial % 2 else reversed(selected):
             row = _trial(case)
@@ -149,6 +170,8 @@ def main(options: Options) -> None:
                 label += f"/{case.bpm}/{'precise' if case.precise else 'sleep'}"
             if case.switch_ms is not None:
                 label += f"/{case.condition}/{case.switch_ms}ms"
+            if case.qos is not None:
+                label += f"/{case.qos}"
             if error is not None:
                 print(f"{label} {case.path}: {error}", file=sys.stderr, flush=True)
             else:
@@ -158,7 +181,7 @@ def main(options: Options) -> None:
     filename = (
         f"{options.workload}.json"
         if options.workload
-        in {"contention", "packed", "routing", "clock", "clock-stages"}
+        in {"contention", "packed", "routing", "clock", "clock-stages", "clock-qos"}
         else "forwarding-python.json"
     )
     destination = options.output_directory / filename
@@ -171,8 +194,11 @@ def main(options: Options) -> None:
 def _trial(case: Trial) -> dict[str, object]:
     env = os.environ.copy()
     env.pop(DIRECT_ENV, None)
+    env.pop(QOS_ENV, None)
     if case.path in {"direct", "routing-direct"}:
         env[DIRECT_ENV] = "1"
+    if case.qos is not None and case.qos != "control":
+        env[QOS_ENV] = case.qos
     try:
         child = subprocess.run(
             [sys.executable, __file__, "--child", case.model_dump_json()],
@@ -219,7 +245,7 @@ def _measure(case: Trial) -> dict[str, object]:
         output = open_output(stack, "Middy", instrument.destination)
         assert isinstance(output, midi.Output)
         executor = stack.enter_context(ThreadPoolExecutor(max_workers=1))
-        stack.enter_context(_cpu_load(case.condition))
+        iterations = stack.enter_context(_cpu_load(case.condition))
         if case.trace and (START_TRACE is None or not START_TRACE(count)):
             raise RuntimeError("Could not start MIDI Clock trace")
         capture = executor.submit(
@@ -260,6 +286,8 @@ def _measure(case: Trial) -> dict[str, object]:
             details.update(summarize(sent, arrivals, columns))
         if source.dropped_packets:
             details["error"] = f"Input dropped {source.dropped_packets} packets"
+    if case.qos is not None and case.condition == "python_cpu":
+        details["python_cpu_iterations"] = iterations[0]
     expected = [payload(n, "mixed" if mode == "packed" else mode) for n in range(count)]
     row = timing_row(
         expected,
@@ -317,10 +345,16 @@ def _print_row(workload: str, path: str, row: dict[str, object]) -> None:
             f"   {row['slowest_stage_counts']}",
             flush=True,
         )
+    if isinstance(cpu_ns := row.get("cpu_ns"), int):
+        cpu = f"  Process CPU {cpu_ns / 1e6:,.1f} ms"
+        if isinstance(iterations := row.get("python_cpu_iterations"), int):
+            cpu += f"   competing Python loop iterations {iterations:,}"
+        print(cpu, flush=True)
 
 
 START_TRACE = getattr(_core, "_start_clock_trace", None)
 FINISH_TRACE = getattr(_core, "_finish_clock_trace", None)
+QOS_ENV = "MIDDY_EXPERIMENTAL_QOS"
 WORKLOADS = {"low": (256, 2_000_000), "sustained": (200_000, 10_000)}
 ROUTING_WORKLOADS = {**WORKLOADS, "packed": (8000, 125_000), "clock": (72, 20_833_333)}
 PATHS = (
@@ -340,6 +374,10 @@ if __name__ == "__main__":
         case = Trial.model_validate_json(sys.argv[2])
         if case.switch_ms is not None:
             sys.setswitchinterval(case.switch_ms / 1000)
-        print(json.dumps(_measure(case), allow_nan=False))
+        cpu = process_time_ns()
+        row = _measure(case)
+        if case.qos is not None:
+            row["cpu_ns"] = process_time_ns() - cpu
+        print(json.dumps(row, allow_nan=False))
     else:
         main(tyro.cli(Options))

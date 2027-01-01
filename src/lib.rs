@@ -95,6 +95,7 @@ fn _core(module: &Bound<'_, PyModule>) -> PyResult<()> {
     {
         module.add_function(wrap_pyfunction!(_start_clock_trace, module)?)?;
         module.add_function(wrap_pyfunction!(_finish_clock_trace, module)?)?;
+        module.add("_clock_qos", true)?;
     }
     module.add_function(wrap_pyfunction!(run_subprocess_worker, module)?)?;
     module.add_class::<drivers::DiscoveryPollState>()?;

@@ -360,6 +360,34 @@ To check the Rust API separately at 120 BPM, run
 cargo test --manifest-path benchmark/native/Cargo.toml --target-dir target/benchmark-native --release --locked --features routing-trace --test public_forwarding benchmark_clock_stages -- --ignored --nocapture
 ```
 
+### Routing thread priority on macOS
+
+Build a fresh `routing-trace` wheel as above. Run the scheduling comparison
+twice to reverse the trial order on the second run.
+
+```sh
+uv run --project benchmark --frozen --no-sync --with target/clock-wheel/middy-*.whl python -B benchmark/forwarding.py --workload clock-qos --trials 2
+```
+
+Each child forwards 720 ticks at 120 BPM with the precise source and the
+ordinary output worker. The control leaves scheduling alone. The three
+other trials request macOS user-interactive quality of service for the
+router, the output worker or both. Each runs with and without a busy Python
+thread at a 5 ms interpreter switch interval. Allow about four minutes.
+
+Compare `added_jitter_p99_us`, `slow_ticks` and the `inbox` and `output`
+stages in `target/benchmark/clock-qos.json`. Check the source jitter too.
+`cpu_ns` covers the child process including setup, teardown and any busy
+thread, excluding the separate instrument. Compare
+`python_cpu_iterations` across loaded runs to see how much work the
+competing thread completed.
+
+Only macOS trace builds read `MIDDY_EXPERIMENTAL_QOS`. The harness clears
+it for the control and sets it to `router`, `output` or `both` for the
+other cases. The override lasts for the routing call or the local output
+connection respectively. The operating system still chooses when each
+thread runs.
+
 ### Competing Python threads
 
 After building the native instrument, run either comparison on macOS.

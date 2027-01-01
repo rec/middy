@@ -2,6 +2,9 @@ use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::OnceLock;
 
+#[path = "routing_qos.rs"]
+pub(crate) mod qos;
+
 const STAGES: usize = 7;
 const MAX_SAMPLES: usize = 16_384;
 static TRACE: OnceLock<Trace> = OnceLock::new();

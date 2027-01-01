@@ -357,6 +357,8 @@ pub(super) struct Native {
     observer: *mut c_void,
     input: *mut c_void,
     output: *mut c_void,
+    #[cfg(all(feature = "routing-trace", target_os = "macos"))]
+    output_priority: Option<crate::routing_trace::qos::Override>,
     direct: Option<Arc<DirectSender>>,
     // The allocation behind Arc has a stable callback context address.
     receiver: Option<Arc<Receiver>>,
@@ -384,6 +386,8 @@ impl Native {
             observer: ptr::null_mut(),
             input: ptr::null_mut(),
             output: ptr::null_mut(),
+            #[cfg(all(feature = "routing-trace", target_os = "macos"))]
+            output_priority: None,
             direct: None,
             receiver: None,
             diagnostics: Arc::default(),
@@ -630,6 +634,10 @@ impl Native {
             );
         }
         let port = self.port(port)?;
+        #[cfg(all(feature = "routing-trace", target_os = "macos"))]
+        let priority = crate::routing_trace::qos::Role::Output
+            .enter()
+            .map_err(|error| Error::Worker(error.to_string()))?;
         // SAFETY: arguments are live for creation; diagnostics lives with self.
         let result = unsafe {
             ffi::md_output_new(
@@ -644,6 +652,10 @@ impl Native {
         let result = self.check(result);
         if result.is_err() && !self.output.is_null() {
             self.retained = true;
+        }
+        #[cfg(all(feature = "routing-trace", target_os = "macos"))]
+        if result.is_ok() {
+            self.output_priority = priority;
         }
         result
     }
@@ -700,6 +712,8 @@ impl Native {
     }
 
     pub fn close_output(&mut self) -> Result<()> {
+        #[cfg(all(feature = "routing-trace", target_os = "macos"))]
+        drop(self.output_priority.take());
         if let Some(direct) = self.direct.take() {
             direct
                 .handle
