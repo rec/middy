@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <span>
+#include <type_traits>
 
 NAMESPACE_LIBREMIDI
 {
@@ -68,20 +69,28 @@ segment_ump_stream(const uint32_t* ump_stream, int64_t count, auto write_func, a
     if (ump_bytes / 4 > count)
       break;
 
-    // FIXME std::expected, propagate the error back to caller?
-    switch (int err = static_cast<int>(write_func(ump_stream, ump_bytes)))
+    const auto result = write_func(ump_stream, ump_bytes);
+    if constexpr (std::is_same_v<decltype(realloc_func), std::nullptr_t>)
     {
-      case 0:
-        break;
-      case -ENOMEM:
-      case ENOMEM:
-        // Try again if we didn't have enough space in the OS queue
-        realloc_func();
-        if (auto err = write_func(ump_stream, ump_bytes); err != std::errc{})
-          return std::make_error_code(err);
-        break;
-      default:
-        return from_errc(err);
+      if (result != std::errc{})
+        return result;
+    }
+    else
+    {
+      switch (int err = static_cast<int>(result))
+      {
+        case 0:
+          break;
+        case -ENOMEM:
+        case ENOMEM:
+          // Try again if we didn't have enough space in the OS queue
+          realloc_func();
+          if (auto err = write_func(ump_stream, ump_bytes); err != std::errc{})
+            return std::make_error_code(err);
+          break;
+        default:
+          return from_errc(err);
+      }
     }
 
     const auto ump_uints = ump_bytes / 4;

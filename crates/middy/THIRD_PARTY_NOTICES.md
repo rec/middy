@@ -6,7 +6,7 @@ Build-only dependencies are included for completeness. middy's own MIT license
 is in LICENSE.
 
 Vendored libremidi sources are pinned to the rec/libremidi middy branch at
-fdb63cc32a16bb8ebfbd1f3847b3ae645166edfd. Their BSD 2-clause and inherited
+0d987c4e5b9f46061fab9cdadd2399cb15ab2d50. Their BSD 2-clause and inherited
 MIT/BSD license texts are retained in third_party/libremidi/LICENSE.md.
 See third_party/libremidi/SOURCE.md for provenance and fork patches. The Rust
 transport statically links these sources. The complete upstream license text is

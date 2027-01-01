@@ -1,4 +1,5 @@
 #pragma once
+#include <libremidi/backends/alsa_seq/direct_output.hpp>
 #include <libremidi/backends/alsa_seq/helpers.hpp>
 #include <libremidi/backends/alsa_seq_ump/config.hpp>
 #include <libremidi/backends/alsa_seq_ump/helpers.hpp>
@@ -124,21 +125,16 @@ public:
     snd_seq_ev_set_subs(&ev);
     snd_seq_ev_set_direct(&ev);
 
-    auto write_func = [this, &ev](const uint32_t* ump, int64_t bytes) -> std::errc {
-      std::memcpy(ev.ump, ump, bytes);
-      const int ret = snd.seq.ump.event_output_direct(this->seq, &ev);
-      if (ret < 0)
-      {
-        libremidi_handle_warning(this->configuration, "error sending MIDI message to port.");
-        return static_cast<std::errc>(-ret);
-      }
-      static_assert(std::errc{0} == std::errc{});
-      return std::errc{};
+    alsa_seq::direct_output output;
+    const auto report = [this](std::string_view message) {
+      libremidi_handle_error(this->configuration, message);
     };
-    segment_ump_stream(ump_stream, count, write_func, []() { });
-
-    snd.seq.drain_output(this->seq);
-    return stdx::error{};
+    const auto write_func = [&](const uint32_t* ump, int64_t bytes) {
+      std::memcpy(ev.ump, ump, bytes);
+      return output.write(
+          sizeof(ev), [&] { return snd.seq.ump.event_output_direct(this->seq, &ev); }, report);
+    };
+    return segment_ump_stream(ump_stream, count, write_func, nullptr);
   }
 };
 }

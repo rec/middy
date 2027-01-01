@@ -53,14 +53,14 @@ jobs:
             "${flags[@]}"
       - name: Build and run regression targets
         run: |
-          targets=(libremidi callback_lifetime_test)
+          targets=(libremidi callback_lifetime_test alsa_seq_output_test)
           case "$RUNNER_OS" in
             macOS) targets+=(coremidi_strings_test coremidi_properties_test coremidi_teardown_test coremidi_keeper_test) ;;
             Windows) targets+=(winmm_input_lifetime_test winmm_output_lifetime_test winmm_teardown_test winmm_output_test winmm_discovery_test winmm_discovery_ansi_test) ;;
           esac
           cmake --build target/native-tests --config Debug --target "${targets[@]}" --parallel 2
           ctest --test-dir target/native-tests -C Debug --output-on-failure \
-            -R '^(callback_lifetime|coremidi_strings|coremidi_properties|coremidi_teardown|coremidi_keeper|winmm_input_lifetime|winmm_output_lifetime|winmm_teardown|winmm_output|winmm_discovery|winmm_discovery_ansi)_test$'
+            -R '^(callback_lifetime|alsa_seq_output|coremidi_strings|coremidi_properties|coremidi_teardown|coremidi_keeper|winmm_input_lifetime|winmm_output_lifetime|winmm_teardown|winmm_output|winmm_discovery|winmm_discovery_ansi)_test$'
       - name: Preserve native diagnostics
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

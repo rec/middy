@@ -54,6 +54,10 @@ add_executable(callback_lifetime_test tests/unit/callback_lifetime.cpp)
 target_link_libraries(callback_lifetime_test PRIVATE libremidi Catch2::Catch2WithMain)
 add_test(NAME callback_lifetime_test COMMAND callback_lifetime_test)
 
+add_executable(alsa_seq_output_test tests/unit/alsa_seq_output.cpp)
+target_link_libraries(alsa_seq_output_test PRIVATE libremidi Catch2::Catch2WithMain)
+add_test(NAME alsa_seq_output_test COMMAND alsa_seq_output_test)
+
 message(STATUS "libremidi: compiling tests")
 if(LIBREMIDI_CI)
     target_compile_definitions(libremidi ${_public} LIBREMIDI_CI)

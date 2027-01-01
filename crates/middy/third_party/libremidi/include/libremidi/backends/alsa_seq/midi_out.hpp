@@ -1,5 +1,6 @@
 #pragma once
 #include <libremidi/backends/alsa_seq/config.hpp>
+#include <libremidi/backends/alsa_seq/direct_output.hpp>
 #include <libremidi/backends/alsa_seq/helpers.hpp>
 #include <libremidi/detail/midi_out.hpp>
 
@@ -120,19 +121,20 @@ public:
 
   stdx::error send_message(const unsigned char* message, std::size_t size) override
   {
-    int64_t result{};
+    direct_output output;
+    const auto report = [this](std::string_view message) {
+      // Discard any partial input retained by the MIDI encoder on failure.
+      snd.midi.event_init(this->coder);
+      libremidi_handle_error(this->configuration, message);
+    };
     if (size > this->m_bufferSize)
     {
-      this->m_bufferSize = size;
-      result = snd.midi.event_resize_buffer(this->coder, size);
-      if (result != 0)
+      if (const auto result = snd.midi.event_resize_buffer(this->coder, size); result != 0)
       {
-        libremidi_handle_error(
-            this->configuration,
-            "ALSA error resizing MIDI event "
-            "buffer.");
+        output.preparation_failed("MIDI encoder buffer resize failed", result, report);
         return std::errc::no_buffer_space;
       }
+      this->m_bufferSize = size;
     }
 
     std::size_t offset = 0;
@@ -142,33 +144,35 @@ public:
       snd_seq_ev_clear(&ev);
       snd_seq_ev_set_source(&ev, this->vport);
       snd_seq_ev_set_subs(&ev);
-      // FIXME direct is set but snd_seq_event_output_direct is not used...
       snd_seq_ev_set_direct(&ev);
 
-      const int64_t n_bytes = size; // signed to avoir potential overflow with size - offset below
-      result = snd.midi.event_encode(this->coder, message + offset, (long)(n_bytes - offset), &ev);
-      if (result < 0)
+      const auto consumed
+          = snd.midi.event_encode(this->coder, message + offset, (long)(size - offset), &ev);
+      if (consumed < 0)
       {
-        libremidi_handle_warning(this->configuration, "event parsing error!");
+        output.preparation_failed("MIDI event encoding failed", consumed, report);
         return std::errc::bad_message;
       }
 
-      if (ev.type == SND_SEQ_EVENT_NONE)
+      if (ev.type == SND_SEQ_EVENT_NONE || consumed == 0)
       {
-        libremidi_handle_warning(this->configuration, "incomplete message!");
+        output.preparation_failed("incomplete MIDI event", consumed, report);
         return std::errc::message_size;
       }
 
-      offset += result;
-
-      result = snd.seq.event_output(this->seq, &ev);
-      if (result < 0)
+      const auto expected = snd.seq.event_length(&ev);
+      if (expected < 0)
       {
-        libremidi_handle_warning(this->configuration, "error sending MIDI message to port.");
-        return std::errc::io_error;
+        output.preparation_failed("invalid sequencer event length", expected, report);
+        return from_errc(expected);
       }
+
+      if (const auto error = output.write(
+              expected, [&] { return snd.seq.event_output_direct(this->seq, &ev); }, report);
+          error != std::errc{})
+        return error;
+      offset += consumed;
     }
-    snd.seq.drain_output(this->seq);
     return stdx::error{};
   }
 
