@@ -159,3 +159,16 @@ TEST_CASE("WinMM reports bad packets without reading outside its pool", "[winmm]
   REQUIRE(messages == 0);
   REQUIRE(input.close_port() == stdx::error{});
 }
+
+TEST_CASE("WinMM widens milliseconds before converting to nanoseconds", "[winmm]")
+{
+  close_status = add_status = MMSYSERR_NOERROR;
+  libremidi::timestamp received{};
+  libremidi::input_configuration config{};
+  config.on_message = [&](const libremidi::message& msg) { received = msg.timestamp; };
+  libremidi::midi_in_winmm input{std::move(config), {}};
+  REQUIRE(input.do_open(0) == stdx::error{});
+  registered_callback(nullptr, MIM_DATA, registered_instance, 0x00643C90, 12'345);
+  REQUIRE(received == 12'345'000'000LL);
+  REQUIRE(input.close_port() == stdx::error{});
+}

@@ -98,8 +98,8 @@ TEST_CASE("CoreMIDI keeps one serviced notification client across failure, concu
   std::atomic_int errors{};
   const auto error_hook = [&](std::string_view, const libremidi::source_location&) { ++errors; };
   {
-    libremidi::midi_out_core failed{{.on_error = error_hook}, {}};
-    REQUIRE(failed.is_client_open() != stdx::error{});
+    libremidi::observer_core failed{{.on_error = error_hook}, {}};
+    failed.finish_init();
   }
   REQUIRE(errors == 1);
   REQUIRE(invalid_disposals == 0);

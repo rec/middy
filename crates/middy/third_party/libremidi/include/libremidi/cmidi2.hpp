@@ -2697,8 +2697,39 @@ LIBREMIDI_STATIC uint32_t cmidi2_internal_swap_endian(uint32_t v)
          + ((v >> 24) & 0xFF);
 }
 
+/** MIDI 2 min-center-max upscaling of a 14-bit value to 32 bits (UMP
+ * specification, Appendix D.3.2): 0, the center and the maximum land on 0, the
+ * center and the maximum of 32 bits, so that a centered MIDI 1 pitch bend
+ * (8192) stays centered (0x80000000).
+ */
+LIBREMIDI_STATIC uint32_t cmidi2_upscale_14_to_32(uint32_t value)
+{
+  const int src_bits = 14;
+  const int scale_bits = 32 - src_bits;
+  const int repeat_bits = src_bits - 1;
+  const uint32_t max = (1u << src_bits) - 1;
+  const uint32_t v = value < max ? value : max;
+  uint32_t shifted = v << scale_bits;
+  if (v <= (1u << repeat_bits))
+    return shifted;
+  uint32_t repeat = v & ((1u << repeat_bits) - 1);
+  repeat <<= scale_bits - repeat_bits;
+  while (repeat != 0)
+  {
+    shifted |= repeat;
+    repeat >>= repeat_bits;
+  }
+  return shifted;
+}
+
 /** converts MIDI1 bytestream which can contain deltaTime in SMF, to MIDI2 UMP stream.
  * The resulting stream is native endianness.
+ *
+ * The bytestream is a whole one: an RPN / NRPN / DTE sequence that its end
+ * leaves unfinished is CMIDI2_CONVERSION_RESULT_INVALID_DTE_SEQUENCE, and that
+ * state is one for all channels. A stream that comes a message at a time goes
+ * through libremidi::midi1_to_midi2 (detail/conversion.hpp), which keeps this
+ * function for system exclusive messages only.
  */
 static enum cmidi2_midi_conversion_result
 cmidi2_convert_midi1_to_ump(cmidi2_midi_conversion_context* context)
@@ -2706,8 +2737,8 @@ cmidi2_convert_midi1_to_ump(cmidi2_midi_conversion_context* context)
   uint8_t* dst = (uint8_t*)context->ump;
   size_t sLen = context->midi1_num_bytes;
   size_t dLen = context->ump_num_bytes;
-  uint8_t* sIdx = (uint8_t*)&context->midi1_proceeded_bytes;
-  uint8_t* dIdx = (uint8_t*)&context->ump_proceeded_bytes;
+  size_t* sIdx = &context->midi1_proceeded_bytes;
+  size_t* dIdx = &context->ump_proceeded_bytes;
 
   while (*sIdx < sLen)
   {
@@ -2726,11 +2757,13 @@ cmidi2_convert_midi1_to_ump(cmidi2_midi_conversion_context* context)
       size_t sysexSize = f7 - context->midi1 - *sIdx - 1; // excluding 0xF7
       size_t numPackets = context->use_sysex8 ? cmidi2_ump_sysex8_get_num_packets(sysexSize)
                                               : cmidi2_ump_sysex7_get_num_packets(sysexSize);
-      if (dLen - *dIdx < numPackets)
+      // *dIdx counts bytes, dst_offset counts the 32-bit words of context->ump.
+      const size_t packetBytes = context->use_sysex8 ? 16 : 8;
+      if (dLen - *dIdx < numPackets * packetBytes)
         return CMIDI2_CONVERSION_RESULT_OUT_OF_SPACE;
       cmidi2_convert_sysex_context sysExCtx;
       sysExCtx.conversion_context = context;
-      sysExCtx.dst_offset = *dIdx;
+      sysExCtx.dst_offset = *dIdx / sizeof(cmidi2_ump);
       if (context->use_sysex8)
       {
         // ignoring the return code as it never returns non-NULL... (size is already verified)
@@ -2741,8 +2774,8 @@ cmidi2_convert_midi1_to_ump(cmidi2_midi_conversion_context* context)
       else
       {
         // ignoring the return code as it never returns non-NULL... (size is already verified)
-        cmidi2_ump_sysex7_process(
-            context->group, context->midi1 + *sIdx,
+        cmidi2_ump_sysex7_process_n(
+            context->group, context->midi1 + *sIdx + 1, sysexSize,
             cmidi2_internal_convert_add_midi1_sysex7_ump_to_list, &sysExCtx);
       }
       *sIdx += sysexSize + 2; // +1 for 0xF0 and 0xF7
@@ -2795,8 +2828,14 @@ cmidi2_convert_midi1_to_ump(cmidi2_midi_conversion_context* context)
             outputUmpLen = 2;
             break;
           case CMIDI2_STATUS_NOTE_ON:
-            m2 = cmidi2_ump_midi2_note_on(
-                context->group, channel, byte2, NO_ATTRIBUTE_TYPE, byte3 << 9, NO_ATTRIBUTE_DATA);
+            // Velocity 0 is a note off in MIDI 1 only: 0x8000 per the UMP specification, D.3.1
+            if (byte3 == 0)
+              m2 = cmidi2_ump_midi2_note_off(
+                  context->group, channel, byte2, NO_ATTRIBUTE_TYPE, 0x8000, NO_ATTRIBUTE_DATA);
+            else
+              m2 = cmidi2_ump_midi2_note_on(
+                  context->group, channel, byte2, NO_ATTRIBUTE_TYPE, byte3 << 9,
+                  NO_ATTRIBUTE_DATA);
             outputUmpLen = 2;
             break;
           case CMIDI2_STATUS_PAF:
@@ -2879,7 +2918,7 @@ cmidi2_convert_midi1_to_ump(cmidi2_midi_conversion_context* context)
           case CMIDI2_STATUS_PITCH_BEND:
             // Note: Pitch Bend values in the MIDI 1.0 Protocol are presented as Little Endian.
             m2 = cmidi2_ump_midi2_pitch_bend_direct(
-                context->group, channel, ((byte3 << 7) + byte2) << 18);
+                context->group, channel, cmidi2_upscale_14_to_32((byte3 << 7) + byte2));
             outputUmpLen = 2;
             break;
           default:
@@ -3090,6 +3129,9 @@ LIBREMIDI_STATIC size_t cmidi2_convert_single_ump_to_timed_midi1(
             return 0;
           dst[1] = cmidi2_ump_get_midi2_note_note(ump);
           dst[2] = cmidi2_ump_get_midi2_note_velocity(ump) / 0x200;
+          // MIDI 1 reads velocity 0 as a note off: a MIDI 2 note on keeps at least 1
+          if (statusCode == CMIDI2_STATUS_NOTE_ON && dst[2] == 0)
+            dst[2] = 1;
           break;
         case CMIDI2_STATUS_PAF:
           CMIDI2_INTERNAL_ADD_DELTA_TIME
@@ -3165,15 +3207,23 @@ LIBREMIDI_STATIC size_t cmidi2_convert_single_ump_to_timed_midi1(
       }
       else
       {
-        // minimal implementation for single-byte sysex7
-        CMIDI2_INTERNAL_ADD_DELTA_TIME
-        midiEventSize = 1 + cmidi2_ump_get_sysex7_num_bytes(ump);
+        // Without a buffer only a message held in one packet can be written:
+        // a start, continue or end packet is a piece of one and gives nothing.
+        if (statusCode != CMIDI2_SYSEX_IN_ONE_UMP)
+          return 0;
+        sysex7NumBytesInUmp = cmidi2_ump_get_sysex7_num_bytes(ump);
+        if (sysex7NumBytesInUmp > 6)
+          return 0;
+        midiEventSize = 2 + sysex7NumBytesInUmp;
         if (maxBytes < midiEventSize)
           return 0;
+        dst += cmidi2_internal_add_midi1_delta_time(dst, context, deltaTime);
 
         sysex7U64 = cmidi2_ump_read_uint64_bytes(ump);
-        for (size_t i = 0; i < midiEventSize - 1; i++)
-          dst[i] = cmidi2_ump_get_byte_from_uint64(sysex7U64, 2 + i);
+        dst[0] = 0xF0;
+        for (size_t i = 0; i < sysex7NumBytesInUmp; i++)
+          dst[1 + i] = cmidi2_ump_get_byte_from_uint64(sysex7U64, 2 + i);
+        dst[1 + sysex7NumBytesInUmp] = 0xF7;
       }
       break;
     case CMIDI2_MESSAGE_TYPE_SYSEX8_MDS:
@@ -3229,17 +3279,24 @@ cmidi2_convert_ump_to_midi1(cmidi2_midi_conversion_context* context)
     int32_t deltaTime
         = cmidi2_internal_convert_jr_timestamp_to_timecode(deltaTimeInJRTimestamp, context);
 
+    const bool isSysex7 = cmidi2_ump_get_message_type(ump) == CMIDI2_MESSAGE_TYPE_SYSEX7;
+    if (isSysex7 && sysex7_buffer_index + 6 > sizeof(sysex7_buffer))
+      return CMIDI2_CONVERSION_RESULT_OUT_OF_SPACE;
+
     int32_t len = cmidi2_convert_single_ump_to_timed_midi1(
         dst + *dIdx, dLen - *dIdx, ump, deltaTime, context, sysex7_buffer, &sysex7_buffer_index);
     *dIdx += len;
     *sIdx += cmidi2_ump_get_num_bytes(*ump);
 
-    if (cmidi2_ump_get_message_type(ump) == CMIDI2_MESSAGE_TYPE_SYSEX7)
+    if (isSysex7)
     {
       switch (cmidi2_ump_get_status_code(ump))
       {
         case CMIDI2_SYSEX_END:
         case CMIDI2_SYSEX_IN_ONE_UMP:
+          // F0, the bytes, F7, and the longest delta time (4 bytes) if one is written.
+          if (dLen - *dIdx < sysex7_buffer_index + 2 + (context->skip_delta_time ? 0 : 4))
+            return CMIDI2_CONVERSION_RESULT_OUT_OF_SPACE;
           if (!context->skip_delta_time)
             cmidi2_internal_add_midi1_delta_time(dst + *dIdx, context, deltaTime);
           dst[*dIdx] = 0xF0;

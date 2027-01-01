@@ -29,8 +29,8 @@ if(PIPEWIRE_INCLUDEDIR AND SPA_INCLUDEDIR)
 
   target_compile_options(libremidi
     ${_public}
-      $<$<BOOL:${LIBREMIDI_CXX_HAS_WNO_GNU_STATEMENT}>:-Wno-gnu-statement-expression-from-macro-expansion>
-      $<$<BOOL:${LIBREMIDI_CXX_HAS_WNO_C99_EXTENSIONS}>:-Wno-c99-extensions>
+      $<$<AND:$<COMPILE_LANG_AND_ID:CXX,${CMAKE_CXX_COMPILER_ID}>,$<BOOL:${LIBREMIDI_CXX_HAS_WGNU_STATEMENT}>>:-Wno-gnu-statement-expression-from-macro-expansion>
+      $<$<AND:$<COMPILE_LANG_AND_ID:CXX,${CMAKE_CXX_COMPILER_ID}>,$<BOOL:${LIBREMIDI_CXX_HAS_WC99_EXTENSIONS}>>:-Wno-c99-extensions>
   )
   target_compile_definitions(libremidi
     ${_public}

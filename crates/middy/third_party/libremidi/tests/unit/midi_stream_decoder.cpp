@@ -1,7 +1,10 @@
 #include "../include_catch.hpp"
 
 #include <libremidi/detail/midi_stream_decoder.hpp>
+#include <libremidi/detail/ump_stream.hpp>
 
+#include <cstring>
+#include <memory>
 #include <vector>
 
 // Helper to collect decoded MIDI 1 messages
@@ -236,6 +239,160 @@ TEST_CASE("midi1: SysEx filtering", "[midi1][state_machine]")
   {
     sm.on_bytes({std::vector<uint8_t>{0xF0, 0x01}}, 0);
     sm.on_bytes({std::vector<uint8_t>{0x02, 0xF7}}, 0);
+    REQUIRE(c.messages.empty());
+  }
+}
+
+// Decodes the buffers, one call each, and returns the bytes of every message.
+static std::vector<std::vector<uint8_t>> decode_midi1(
+    bool ignore_sysex, bool ignore_timing, bool multi,
+    std::initializer_list<std::vector<uint8_t>> buffers)
+{
+  midi1_collector c;
+  c.configuration.ignore_sysex = ignore_sysex;
+  c.configuration.ignore_timing = ignore_timing;
+  auto sm = c.make_state_machine();
+  for (const auto& buffer : buffers)
+  {
+    if (multi)
+      sm.on_bytes_multi(buffer, 0);
+    else
+      sm.on_bytes(buffer, 0);
+  }
+
+  std::vector<std::vector<uint8_t>> res;
+  for (const auto& m : c.messages)
+    res.emplace_back(m.begin(), m.end());
+  return res;
+}
+
+TEST_CASE("midi1: status and real-time bytes in SysEx", "[midi1][state_machine]")
+{
+  using messages = std::vector<std::vector<uint8_t>>;
+
+  // Bit 0: ignore_sysex, bit 1: on_bytes_multi instead of on_bytes
+  const int mode = GENERATE(0, 1, 2, 3);
+  const bool ignore_sysex = mode & 1;
+  const bool multi = mode & 2;
+
+  // The listed messages, without the SysEx ones when SysEx is ignored
+  auto expected = [&](messages all) {
+    if (ignore_sysex)
+      std::erase_if(all, [](const auto& m) { return m.front() == 0xF0; });
+    return all;
+  };
+  auto decode = [&](std::initializer_list<std::vector<uint8_t>> buffers, bool ignore_timing = false) {
+    return decode_midi1(ignore_sysex, ignore_timing, multi, buffers);
+  };
+
+  SECTION("a channel message ends an unterminated SysEx")
+  {
+    REQUIRE(
+        decode({{0xF0, 0x7E, 0x01}, {0x90, 0x3C, 0x7F}, {0x80, 0x3C, 0x40}})
+        == expected({{0x90, 0x3C, 0x7F}, {0x80, 0x3C, 0x40}}));
+  }
+
+  SECTION("F0 inside a SysEx starts a new one")
+  {
+    REQUIRE(
+        decode({{0xF0, 0x7E, 0x01}, {0xF0, 0x7E, 0x7F, 0x09, 0x01, 0xF7}, {0x90, 0x3C, 0x7F}})
+        == expected({{0xF0, 0x7E, 0x7F, 0x09, 0x01, 0xF7}, {0x90, 0x3C, 0x7F}}));
+  }
+
+  SECTION("F7 ends a SysEx")
+  {
+    REQUIRE(
+        decode({{0xF0, 0x7E, 0x01}, {0xF7}, {0x90, 0x3C, 0x7F}})
+        == expected({{0xF0, 0x7E, 0x01, 0xF7}, {0x90, 0x3C, 0x7F}}));
+  }
+
+  SECTION("data bytes continue a SysEx")
+  {
+    REQUIRE(
+        decode({{0xF0, 0x7E, 0x01}, {0x09, 0x01}, {0x02, 0xF7}})
+        == expected({{0xF0, 0x7E, 0x01, 0x09, 0x01, 0x02, 0xF7}}));
+  }
+
+  SECTION("a real-time message inside a SysEx is delivered on its own")
+  {
+    REQUIRE(
+        decode({{0xF0, 0x7E, 0x01}, {0xF8}, {0x09, 0x01, 0xF7}, {0x90, 0x3C, 0x7F}})
+        == expected({{0xF8}, {0xF0, 0x7E, 0x01, 0x09, 0x01, 0xF7}, {0x90, 0x3C, 0x7F}}));
+    REQUIRE(
+        decode({{0xF0, 0x7E, 0x01}, {0xF8}, {0x09, 0x01, 0xF7}, {0x90, 0x3C, 0x7F}}, true)
+        == expected({{0xF0, 0x7E, 0x01, 0x09, 0x01, 0xF7}, {0x90, 0x3C, 0x7F}}));
+  }
+
+  SECTION("real-time bytes within SysEx data are delivered on their own")
+  {
+    REQUIRE(
+        decode({{0xF0, 0x7E, 0x01}, {0x09, 0xF8, 0x01, 0xFE, 0xF7}})
+        == expected({{0xF8}, {0xFE}, {0xF0, 0x7E, 0x01, 0x09, 0x01, 0xF7}}));
+    REQUIRE(
+        decode({{0xF0, 0x7E, 0xF8, 0x01, 0xF7}}) == expected({{0xF8}, {0xF0, 0x7E, 0x01, 0xF7}}));
+    REQUIRE(decode({{0xF0, 0x7E, 0xF8, 0x01, 0xF7}}, true) == expected({{0xF0, 0x7E, 0x01, 0xF7}}));
+  }
+
+  SECTION("bytes after F7 are decoded")
+  {
+    REQUIRE(
+        decode({{0xF0, 0x7E, 0x01}, {0x01, 0xF7, 0xF8}})
+        == expected({{0xF0, 0x7E, 0x01, 0x01, 0xF7}, {0xF8}}));
+    REQUIRE(
+        decode({{0xF0, 0x7E, 0x01}, {0x09, 0xF7, 0x90, 0x3C, 0x7F}})
+        == expected({{0xF0, 0x7E, 0x01, 0x09, 0xF7}, {0x90, 0x3C, 0x7F}}));
+    REQUIRE(
+        decode({{0xF0, 0x7E, 0x01, 0xF7, 0x90, 0x3C, 0x7F}})
+        == expected({{0xF0, 0x7E, 0x01, 0xF7}, {0x90, 0x3C, 0x7F}}));
+  }
+
+  SECTION("a data byte after F7 is not a message")
+  {
+    REQUIRE(decode({{0xF0, 0x01, 0xF7, 0x05}}) == expected({{0xF0, 0x01, 0xF7}}));
+    REQUIRE(decode({{0xF0, 0x7E}, {0x01, 0xF7, 0x05}}) == expected({{0xF0, 0x7E, 0x01, 0xF7}}));
+  }
+
+  SECTION("many SysEx starts in one buffer")
+  {
+    std::vector<uint8_t> starts(10000, 0xF0);
+    starts.insert(starts.end(), {0x90, 0x3C, 0x7F});
+    REQUIRE(decode({starts}) == expected({{0x90, 0x3C, 0x7F}}));
+
+    std::vector<uint8_t> sysexes;
+    messages all;
+    for (int i = 0; i < 10000; i++)
+    {
+      sysexes.insert(sysexes.end(), {0xF0, 0xF7});
+      all.push_back({0xF0, 0xF7});
+    }
+    sysexes.insert(sysexes.end(), {0x90, 0x3C, 0x7F});
+    all.push_back({0x90, 0x3C, 0x7F});
+    REQUIRE(decode({sysexes}) == expected(all));
+  }
+}
+
+TEST_CASE("midi1: SysEx after other messages in one buffer", "[midi1][state_machine]")
+{
+  midi1_collector c;
+  auto sm = c.make_state_machine();
+
+  SECTION("an unterminated SysEx keeps only its own bytes")
+  {
+    const uint8_t part1[] = {0x90, 0x3C, 0x7F, 0xF0, 0x7E, 0x01};
+    const uint8_t part2[] = {0x09, 0x01, 0xF7};
+    sm.on_bytes_multi(part1, 0);
+    sm.on_bytes_multi(part2, 0);
+
+    REQUIRE(c.messages.size() == 2);
+    REQUIRE(c.messages[0].get_message_type() == libremidi::message_type::NOTE_ON);
+    const std::vector<uint8_t> sysex(c.messages[1].begin(), c.messages[1].end());
+    REQUIRE(sysex == std::vector<uint8_t>{0xF0, 0x7E, 0x01, 0x09, 0x01, 0xF7});
+  }
+
+  SECTION("an empty buffer is ignored")
+  {
+    sm.on_bytes_multi(std::span<const uint8_t>{}, 0);
+    sm.on_bytes(std::span<const uint8_t>{}, 0);
     REQUIRE(c.messages.empty());
   }
 }
@@ -664,6 +821,182 @@ TEST_CASE("midi2: byte-level input via on_bytes_multi(unsigned char)", "[midi2][
 
   sm.on_bytes_multi({byte_ptr, 4}, 0);
   REQUIRE(c.messages.size() == 1);
+}
+
+TEST_CASE("midi2: byte input at any alignment", "[midi2][state_machine]")
+{
+  midi2_collector c;
+  auto sm = c.make_state_machine();
+
+  const uint32_t words[]
+      = {make_ump_system(0xFA), make_ump_midi2_note_on(60, 0xFFFF), 0xFFFF0000,
+         make_ump_system(0xFC)};
+  // One byte off the alignment of a word
+  std::vector<unsigned char> storage(sizeof(words) + 1);
+  std::memcpy(storage.data() + 1, words, sizeof(words));
+
+  sm.on_bytes_multi(std::span<const unsigned char>{storage.data() + 1, sizeof(words)}, 0);
+
+  REQUIRE(c.messages.size() == 3);
+  REQUIRE(c.messages[0].data[0] == words[0]);
+  REQUIRE(c.messages[1].data[0] == words[1]);
+  REQUIRE(c.messages[1].data[1] == words[2]);
+  REQUIRE(c.messages[2].data[0] == words[3]);
+}
+
+TEST_CASE("midi2: byte input cut anywhere is reassembled", "[midi2][state_machine]")
+{
+  const uint32_t words[]
+      = {make_ump_system(0xFA), make_ump_midi2_note_on(60, 0xFFFF), 0xFFFF0000,
+         make_ump_system(0xFC)};
+  const auto* bytes = reinterpret_cast<const unsigned char*>(words);
+
+  for (std::size_t a = 0; a <= sizeof(words); a++)
+  {
+    for (std::size_t b = a; b <= sizeof(words); b++)
+    {
+      CAPTURE(a, b);
+      midi2_collector c;
+      auto sm = c.make_state_machine();
+      sm.on_bytes_multi(std::span<const unsigned char>{bytes, a}, 0);
+      sm.on_bytes_multi(std::span<const unsigned char>{bytes + a, b - a}, 0);
+      sm.on_bytes_multi(std::span<const unsigned char>{bytes + b, sizeof(words) - b}, 0);
+
+      REQUIRE(c.messages.size() == 3);
+      REQUIRE(c.messages[0].data[0] == words[0]);
+      REQUIRE(c.messages[1].data[0] == words[1]);
+      REQUIRE(c.messages[1].data[1] == words[2]);
+      REQUIRE(c.messages[2].data[0] == words[3]);
+    }
+  }
+}
+
+TEST_CASE("midi2: long byte input with packets across internal chunks", "[midi2][state_machine]")
+{
+  midi2_collector c;
+  auto sm = c.make_state_machine();
+
+  // A one-word message first so that the two-word packets straddle every 64-word boundary
+  std::vector<uint32_t> words{make_ump_system(0xFA)};
+  for (int i = 0; i < 200; i++)
+  {
+    words.push_back(make_ump_midi2_note_on(i % 128, 0x1000 + i));
+    words.push_back(0xFFFF0000 | i);
+  }
+  std::vector<unsigned char> storage(words.size() * 4 + 3);
+  std::memcpy(storage.data() + 3, words.data(), words.size() * 4);
+
+  sm.on_bytes_multi(std::span<const unsigned char>{storage.data() + 3, words.size() * 4}, 0);
+
+  REQUIRE(c.messages.size() == 201);
+  for (int i = 0; i < 200; i++)
+  {
+    REQUIRE(c.messages[1 + i].data[0] == words[1 + 2 * i]);
+    REQUIRE(c.messages[1 + i].data[1] == words[2 + 2 * i]);
+  }
+}
+
+TEST_CASE("midi2: reset drops an incomplete packet of byte input", "[midi2][state_machine]")
+{
+  midi2_collector c;
+  auto sm = c.make_state_machine();
+
+  const uint32_t note[] = {make_ump_midi2_note_on(60, 0xFFFF), 0xFFFF0000};
+  const uint32_t start = make_ump_system(0xFA);
+  sm.on_bytes_multi(
+      std::span<const unsigned char>{reinterpret_cast<const unsigned char*>(note), 6}, 0);
+  sm.reset();
+  sm.on_bytes_multi(
+      std::span<const unsigned char>{reinterpret_cast<const unsigned char*>(&start), 4}, 0);
+
+  REQUIRE(c.messages.size() == 1);
+  REQUIRE(c.messages[0].data[0] == start);
+}
+
+TEST_CASE("midi2: on_bytes with no words", "[midi2][state_machine]")
+{
+  midi2_collector c;
+  auto sm = c.make_state_machine();
+
+  sm.on_bytes(std::span<const uint32_t>{}, 0);
+  std::unique_ptr<uint32_t[]> empty{new uint32_t[0]};
+  sm.on_bytes(std::span<const uint32_t>{empty.get(), 0}, 0);
+  sm.on_bytes_multi(std::span<const uint32_t>{empty.get(), 0}, 0);
+  sm.on_bytes_multi(std::span<const unsigned char>{}, 0);
+
+  REQUIRE(c.messages.empty());
+}
+
+TEST_CASE("midi2: on_bytes delivers every packet it is given", "[midi2][state_machine]")
+{
+  midi2_collector c;
+  auto sm = c.make_state_machine();
+
+  SECTION("several packets")
+  {
+    const uint32_t words[]
+        = {make_ump_system(0xFA), make_ump_midi2_note_on(60, 0xFFFF), 0xFFFF0000,
+           make_ump_midi1_note_on(1, 61, 100), make_ump_system(0xFC)};
+    sm.on_bytes(words, 0);
+
+    REQUIRE(c.messages.size() == 4);
+    REQUIRE(c.messages[0].data[0] == words[0]);
+    REQUIRE(c.messages[1].data[0] == words[1]);
+    REQUIRE(c.messages[1].data[1] == words[2]);
+    REQUIRE(c.messages[2].data[0] == words[3]);
+    REQUIRE(c.messages[3].data[0] == words[4]);
+  }
+
+  SECTION("a 128-bit packet")
+  {
+    const uint32_t words[] = {0x50000000, 1, 2, 3};
+    sm.on_bytes(words, 0);
+
+    REQUIRE(c.messages.size() == 1);
+    REQUIRE(c.messages[0].data[0] == words[0]);
+    REQUIRE(c.messages[0].data[3] == words[3]);
+  }
+
+  SECTION("a packet cut short is dropped")
+  {
+    const uint32_t words[] = {make_ump_system(0xFA), make_ump_midi2_note_on(60, 0xFFFF)};
+    sm.on_bytes(words, 0);
+
+    REQUIRE(c.messages.size() == 1);
+    REQUIRE(c.messages[0].data[0] == words[0]);
+  }
+}
+
+TEST_CASE("midi2: select complete group runs from a batched input event", "[midi2][state_machine]")
+{
+  const uint32_t batch[]{
+      0x41903C00, 0x30160001, // Group 1; its payload looks like a group 0 header
+      0x30160102, 0x03040506, // Group 0 SysEx7 Start
+      0x30260708, 0x090A0B0C, // Continue
+      0x11F80000,             // Group 1 clock
+      0x30310D00, 0x00000000, // Group 0 SysEx7 End
+      0x50000000, 0x00000000, // Truncated 128-bit packet
+  };
+  std::span<const uint32_t> remaining{batch};
+
+  SECTION("a filtered port receives only its contiguous runs")
+  {
+    auto run = libremidi::next_ump_group_run(remaining, 0);
+    REQUIRE(run.data() == batch + 2);
+    REQUIRE(run.size() == 4);
+    run = libremidi::next_ump_group_run(remaining, 0);
+    REQUIRE(run.data() == batch + 7);
+    REQUIRE(run.size() == 2);
+    REQUIRE(libremidi::next_ump_group_run(remaining, 0).empty());
+  }
+
+  SECTION("an unfiltered port receives all complete packets together")
+  {
+    const auto run = libremidi::next_ump_group_run(remaining, -1);
+    REQUIRE(run.data() == batch);
+    REQUIRE(run.size() == 9);
+    REQUIRE(remaining.empty());
+  }
 }
 
 TEST_CASE("midi2: raw_data callback", "[midi2][state_machine]")

@@ -1,10 +1,11 @@
 #pragma once
-#include <algorithm>
-#include <atomic>
-#include <cerrno>
 #include <libremidi/backends/alsa_seq/config.hpp>
 #include <libremidi/backends/alsa_seq/helpers.hpp>
 #include <libremidi/backends/linux/helpers.hpp>
+
+#include <algorithm>
+#include <atomic>
+#include <cerrno>
 #include <libremidi/detail/midi_in.hpp>
 #include <libremidi/detail/midi_stream_decoder.hpp>
 
@@ -395,12 +396,9 @@ private:
 
   stdx::error close_port() override
   {
-    // FIXME shouldn't we always close the thread
-    auto err = midi_in_impl<ConfigurationBase, ConfigurationImpl>::close_port();
-
     stop_thread();
 
-    return err;
+    return midi_in_impl<ConfigurationBase, ConfigurationImpl>::close_port();
   }
 
   [[nodiscard]] stdx::error start_thread()
@@ -439,7 +437,8 @@ private:
     const int count = alsa_data::snd.seq.poll_descriptors_count(this->seq, POLLIN);
     if (count <= 0)
     {
-      error_handler{}.libremidi_handle_error(this->configuration, "ALSA input has no poll descriptors");
+      error_handler{}.libremidi_handle_error(
+          this->configuration, "ALSA input has no poll descriptors");
       return;
     }
     std::vector<pollfd> poll_fds(static_cast<std::size_t>(count) + 1);
@@ -472,7 +471,8 @@ private:
               return fd.revents & (POLLERR | POLLHUP | POLLNVAL);
             }))
         {
-          error_handler{}.libremidi_handle_error(this->configuration, "ALSA sequencer input poll failed");
+          error_handler{}.libremidi_handle_error(
+              this->configuration, "ALSA sequencer input poll failed");
           return;
         }
         if (m_termination_event.ready(poll_fds[0]))
@@ -514,6 +514,11 @@ public:
   {
     assert(this->configuration.manual_poll);
     assert(this->configuration.stop_poll);
+
+    if (!this->seq)
+      return;
+
+    this->client_open_ = stdx::error{};
   }
 
   [[nodiscard]] int init_callback()
@@ -531,7 +536,11 @@ public:
     return 0;
   }
 
-  ~midi_in_alsa_manual() { midi_in_alsa_manual::close_port(); }
+  ~midi_in_alsa_manual()
+  {
+    midi_in_alsa_manual::close_port();
+    this->client_open_ = std::errc::not_connected;
+  }
 
   stdx::error open_port(const input_port& pt, std::string_view local_port_name) override
   {

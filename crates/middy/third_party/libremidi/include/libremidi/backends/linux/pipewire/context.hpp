@@ -260,33 +260,44 @@ public:
     if (is_in_loop_thread())
       return false;
 
-    // Held across the rebuild so a holder arriving mid-reconnect waits and
-    // then observes the new handles rather than the ones being freed.
-    std::lock_guard holders_lk{m_holders_mtx};
-
-    // tear_down() frees the loop, core and context this connection is built
-    // on. Other shared_context() holders may own pw_streams and proxies bound
-    // to them, and the rebuild cannot migrate those, so a context that is
-    // shared is never torn down on one holder's behalf.
-    if (m_shared_holders > 1)
-      return false;
-
-    dispatch_invalidated();
-
-    tear_down(/*final=*/false);
-    m_state.store(connection_state::connecting, std::memory_order_release);
-    if (!build_connection())
     {
-      m_state.store(connection_state::broken, std::memory_order_release);
-      return false;
+      // Held across the rebuild so a holder arriving mid-reconnect waits and
+      // then observes the new handles rather than the ones being freed.
+      std::lock_guard holders_lk{m_holders_mtx};
+
+      // tear_down() frees the loop, core and context this connection is built
+      // on. Other shared_context() holders may own pw_streams and proxies bound
+      // to them, and the rebuild cannot migrate those, so a context that is
+      // shared is never torn down on one holder's behalf.
+      if (m_shared_holders > 1)
+        return false;
+
+      dispatch_invalidated();
+
+      tear_down(/*final=*/false);
+      m_state.store(connection_state::connecting, std::memory_order_release);
+      m_rebuilt = true;
+      if (!build_connection())
+      {
+        m_state.store(connection_state::broken, std::memory_order_release);
+        return false;
+      }
+      // Publishes `connected`, from on_core_done()
+      if (!synchronize())
+        return false;
     }
-    if (!synchronize())
-      return false;
-    m_state.store(connection_state::connected, std::memory_order_release);
-    m_generation.fetch_add(1, std::memory_order_release);
-    dispatch_state(connection_state::connected);
-    return true;
+
+    // Let the subscribers handle `connected` before returning. Bounded, and
+    // without the lock above, as they may need what this thread holds.
+    {
+      std::unique_lock lk{m_sync_mtx};
+      m_sync_cv.wait_for(lk, m_cfg.sync_deadline, [this] { return !m_dispatching_connected; });
+    }
+
+    // The new connection can be lost already
+    return ok();
   }
+
   bool is_in_loop_thread() const noexcept
   {
     if (m_cfg.kind != loop_kind::thread || !m_thread_loop)
@@ -443,6 +454,11 @@ public:
     return out;
   }
 
+  // Called on the loop thread: `connected` once reconnect() succeeded, `broken`
+  // when the connection to the daemon is lost, after every port and node was
+  // reported as removed. The connection does not come
+  // back by itself unless auto_reconnect is set: make the objects which used
+  // it again, from another thread. shared_context() then gives a new one.
   [[nodiscard]] subscription on_state_changed(std::function<void(connection_state)> fn)
   {
     return add_subscriber(m_subs_state, std::move(fn));
@@ -451,7 +467,8 @@ public:
   // Fires from reconnect(), on the calling thread, immediately before the
   // loop, context and core are destroyed — they are still valid inside the
   // callback, which is where a holder must destroy the pw_streams and proxies
-  // it built on them. The loop lock is not held; take it as usual.
+  // it built on them. The loop lock is not held; take it as usual. Do not end
+  // this subscription from a callback on the loop: see unsubscribe().
   [[nodiscard]] subscription on_invalidated(std::function<void()> fn)
   {
     return add_subscriber(m_subs_invalidated, std::move(fn));
@@ -479,18 +496,21 @@ public:
     return add_subscriber(m_subs_port_removed, std::move(fn));
   }
 
+  // Once this returns, the callback does not run any more and is never called
+  // again: what it uses can be destroyed. When it is running on another thread,
+  // this waits until it returns, so do not hold a lock that the callback takes,
+  // nor the loop lock if the callback calls synchronize().
+  // A callback can also remove itself, or any other one, with one exception: a
+  // callback on the loop must not remove an on_invalidated() one. That one runs
+  // on the thread of reconnect(): if it takes the loop lock, or removes the
+  // callback on the loop, each would wait for the other forever.
   void unsubscribe(std::uint64_t id) noexcept
   {
-    // Synchronous so a caller dropping its subscription can safely
-    // destroy state captured by the subscriber lambda.
-    invoke_sync([this, id] {
-      remove_subscriber(m_subs_state, id);
-      remove_subscriber(m_subs_invalidated, id);
-      remove_subscriber(m_subs_node_added, id);
-      remove_subscriber(m_subs_node_removed, id);
-      remove_subscriber(m_subs_port_added, id);
-      remove_subscriber(m_subs_port_removed, id);
-    });
+    (void)(remove_subscriber(m_subs_state, id) || remove_subscriber(m_subs_invalidated, id)
+           || remove_subscriber(m_subs_node_added, id)
+           || remove_subscriber(m_subs_node_removed, id)
+           || remove_subscriber(m_subs_port_added, id)
+           || remove_subscriber(m_subs_port_removed, id));
   }
 
   pw_thread_loop* thread_loop_handle() noexcept { return m_thread_loop; }
@@ -613,6 +633,16 @@ private:
   std::atomic<connection_state> m_state{connection_state::connecting};
   std::atomic<std::uint32_t> m_generation{0};
 
+  // The loss of the current connection was dispatched. Loop thread only, or
+  // while the loop does not run.
+  bool m_loss_reported{false};
+
+  // reconnect() made a new connection, which did not answer yet. Same threads.
+  bool m_rebuilt{false};
+
+  // The subscribers are being told `connected`. Guarded by m_sync_mtx.
+  bool m_dispatching_connected{false};
+
   std::thread m_supervisor;
   std::mutex m_supervisor_mtx;
   std::condition_variable m_supervisor_cv;
@@ -623,13 +653,23 @@ private:
   {
     std::uint64_t id{};
     Fn fn;
+
+    // Held during the call: removing the subscriber from another thread waits.
+    // Recursive as the callback can remove its own subscription.
+    std::recursive_mutex mtx{};
+    int running{};
+    bool active{true};
   };
+
+  // Sorted by id. The slots are shared with the dispatch in progress, if any.
   template <typename Fn>
   struct subscriber_list
   {
-    std::vector<subscriber_slot<Fn>> list;
+    std::vector<std::shared_ptr<subscriber_slot<Fn>>> list;
   };
 
+  // Guards the lists, not the calls
+  std::mutex m_subs_mtx;
   subscriber_list<std::function<void(connection_state)>> m_subs_state;
   subscriber_list<std::function<void()>> m_subs_invalidated;
   subscriber_list<std::function<void(const node_info&)>> m_subs_node_added;
@@ -637,72 +677,130 @@ private:
   subscriber_list<std::function<void(const port_info&)>> m_subs_port_added;
   subscriber_list<std::function<void(std::uint32_t)>> m_subs_port_removed;
 
-  std::atomic<std::uint64_t> m_next_sub_id{1};
+  std::uint64_t m_next_sub_id{1}; // Guarded by m_subs_mtx
 
   template <typename Fn>
   subscription add_subscriber(subscriber_list<Fn>& list, Fn fn)
   {
-    std::uint64_t id = m_next_sub_id.fetch_add(1, std::memory_order_relaxed);
+    auto slot = std::make_shared<subscriber_slot<Fn>>();
+    slot->fn = std::move(fn);
+    std::uint64_t id{};
     // Under loop lock to serialize with dispatch.
-    with_lock([&] { list.list.push_back({id, std::move(fn)}); });
+    with_lock([&] {
+      std::lock_guard lk{m_subs_mtx};
+      id = slot->id = m_next_sub_id++;
+      list.list.push_back(std::move(slot));
+    });
     return subscription{weak_from_this(), id};
   }
 
   template <typename Fn>
-  void remove_subscriber(subscriber_list<Fn>& list, std::uint64_t id) noexcept
+  bool remove_subscriber(subscriber_list<Fn>& list, std::uint64_t id) noexcept
   {
-    auto it = std::find_if(
-        list.list.begin(), list.list.end(), [id](const auto& s) { return s.id == id; });
-    if (it != list.list.end())
+    std::shared_ptr<subscriber_slot<Fn>> slot;
+    {
+      std::lock_guard lk{m_subs_mtx};
+      auto it = std::find_if(
+          list.list.begin(), list.list.end(), [id](const auto& s) { return s->id == id; });
+      if (it == list.list.end())
+        return false;
+      slot = std::move(*it);
       list.list.erase(it);
+    }
+
+    Fn unused; // Destroyed without the lock
+    std::lock_guard lk{slot->mtx};
+    slot->active = false;
+    // Running means that we are in this very call: the function has to outlive
+    // it, and goes away with the slot.
+    if (slot->running == 0)
+      std::swap(unused, slot->fn);
+    return true;
+  }
+
+  // Calls every subscriber which is there when the dispatch starts, unless it is
+  // removed before its turn. `call` returns false to stop.
+  template <typename Fn, typename F>
+  void dispatch(subscriber_list<Fn>& list, F call)
+  {
+    std::uint64_t last = 0, end = 0;
+    for (;;)
+    {
+      std::shared_ptr<subscriber_slot<Fn>> slot;
+      {
+        std::lock_guard lk{m_subs_mtx};
+        if (end == 0)
+          end = m_next_sub_id;
+        auto it = std::find_if(
+            list.list.begin(), list.list.end(), [last](const auto& s) { return s->id > last; });
+        if (it == list.list.end() || (*it)->id >= end)
+          return;
+        slot = *it;
+      }
+      last = slot->id;
+
+      std::lock_guard lk{slot->mtx};
+      if (!slot->active || !slot->fn)
+        continue;
+
+      struct running_guard
+      {
+        int& running;
+        explicit running_guard(int& r)
+            : running{r}
+        {
+          ++running;
+        }
+        ~running_guard() { --running; }
+      } guard{slot->running};
+      if (!call(slot->fn))
+        return;
+    }
   }
 
   void dispatch_invalidated()
   {
-    for (const auto& sub : m_subs_invalidated.list)
-      if (sub.fn)
+    dispatch(m_subs_invalidated, [](const auto& fn) {
+      try
       {
-        try
-        {
-          sub.fn();
-        }
-        catch (...)
-        {
-        }
+        fn();
       }
+      catch (...)
+      {
+      }
+      return true;
+    });
   }
 
+  // On the loop thread only, so that the states come in order
   void dispatch_state(connection_state s)
   {
-    for (const auto& sub : m_subs_state.list)
-      if (sub.fn)
-        sub.fn(s);
+    dispatch(m_subs_state, [this, s](const auto& fn) {
+      // A subscriber can iterate the loop, and the connection be lost meanwhile:
+      // the others were told, do not tell them that it is connected after that.
+      if (state() != s)
+        return false;
+      fn(s);
+      return true;
+    });
 
     notify_supervisor();
   }
   void dispatch_node_added(const node_info& n)
   {
-    for (const auto& sub : m_subs_node_added.list)
-      if (sub.fn)
-        sub.fn(n);
+    dispatch(m_subs_node_added, [&](const auto& fn) { return fn(n), true; });
   }
   void dispatch_node_removed(std::uint32_t id)
   {
-    for (const auto& sub : m_subs_node_removed.list)
-      if (sub.fn)
-        sub.fn(id);
+    dispatch(m_subs_node_removed, [&](const auto& fn) { return fn(id), true; });
   }
   void dispatch_port_added(const port_info& p)
   {
-    for (const auto& sub : m_subs_port_added.list)
-      if (sub.fn)
-        sub.fn(p);
+    dispatch(m_subs_port_added, [&](const auto& fn) { return fn(p), true; });
   }
   void dispatch_port_removed(std::uint32_t id)
   {
-    for (const auto& sub : m_subs_port_removed.list)
-      if (sub.fn)
-        sub.fn(id);
+    dispatch(m_subs_port_removed, [&](const auto& fn) { return fn(id), true; });
   }
 
   bool build_connection()
@@ -793,6 +891,9 @@ private:
       return false;
 
     install_registry_listener();
+    m_loss_reported = false;
+    // Not after the start: the loop can report a loss at once.
+    m_state.store(connection_state::connecting, std::memory_order_release);
 
     // Start *after* listeners are installed or we race the event burst.
     if (m_cfg.kind == loop_kind::thread && m_owns_loop)
@@ -801,7 +902,6 @@ private:
         return false;
     }
 
-    m_state.store(connection_state::connecting, std::memory_order_release);
     return true;
   }
 
@@ -899,12 +999,15 @@ private:
           pw.proxy_destroy(b.proxy);
       }
       m_bound_ports.clear();
-      std::lock_guard lock{m_graph_mtx};
-      m_nodes.clear();
+      clear_graph();
     }
 
+    // Cleared, as they are not installed again when the daemon cannot be reached:
+    // the next tear_down() would remove them from the core which is freed below.
     spa_hook_remove(&m_core_listener);
+    spa_zero(m_core_listener);
     spa_hook_remove(&m_registry_listener);
+    spa_zero(m_registry_listener);
     if (m_default_metadata_proxy)
     {
       spa_hook_remove(&m_default_metadata_listener);
@@ -952,10 +1055,35 @@ private:
   static void on_core_done(void* data, std::uint32_t id, int seq) noexcept
   {
     auto* self = static_cast<context*>(data);
-    if (id == PW_ID_CORE && seq == self->m_sync_seq.load(std::memory_order_acquire))
+    if (id != PW_ID_CORE || seq != self->m_sync_seq.load(std::memory_order_acquire))
+      return;
+
+    // The first answer of a connection: it works. Published from here and not
+    // by the thread which waits for the answer, as losses come on this one too:
+    // `connected` cannot replace a later `broken`.
+    auto expected = connection_state::connecting;
+    const bool connected = self->m_state.compare_exchange_strong(
+        expected, connection_state::connected, std::memory_order_acq_rel);
+    if (connected)
     {
-      self->m_sync_done.store(1, std::memory_order_release);
-      self->wake_sync_waiter();
+      if (std::exchange(self->m_rebuilt, false))
+        self->m_generation.fetch_add(1, std::memory_order_release);
+      std::lock_guard lk{self->m_sync_mtx};
+      self->m_dispatching_connected = true;
+    }
+
+    // Before the subscribers, whose time does not count in the deadline
+    self->m_sync_done.store(1, std::memory_order_release);
+    self->wake_sync_waiter();
+
+    if (connected)
+    {
+      self->dispatch_state(connection_state::connected);
+      {
+        std::lock_guard lk{self->m_sync_mtx};
+        self->m_dispatching_connected = false;
+      }
+      self->m_sync_cv.notify_all();
     }
   }
 
@@ -975,6 +1103,41 @@ private:
     self->m_sync_error.store(res, std::memory_order_release);
     self->m_state.store(connection_state::broken, std::memory_order_release);
     self->wake_sync_waiter();
+    self->on_connection_lost();
+  }
+
+  // What is known of a daemon does not hold for the next one
+  void clear_graph() noexcept
+  {
+    std::lock_guard lock{m_graph_mtx};
+    m_nodes.clear();
+    m_default_sink_name.clear();
+    m_default_source_name.clear();
+  }
+
+  // The daemon will never send a global_remove over a dead connection: drop its
+  // graph, say that every port and node is removed, then that the connection is
+  // broken. Runs on the loop thread like the registry events. The proxies stay
+  // in m_bound_* for tear_down() to destroy.
+  void on_connection_lost() noexcept
+  {
+    // Not deduced from m_state: a sync which timed out made it `broken` without
+    // telling anyone.
+    if (std::exchange(m_loss_reported, true))
+      return;
+
+    std::vector<std::uint32_t> ports, nodes;
+    for (const auto& [id, b] : m_bound_ports)
+      ports.push_back(id);
+    for (const auto& [id, b] : m_bound_nodes)
+      nodes.push_back(id);
+    clear_graph();
+
+    for (auto id : ports)
+      dispatch_port_removed(id);
+    for (auto id : nodes)
+      dispatch_node_removed(id);
+    dispatch_state(connection_state::broken);
   }
 
   // Wakes do_sync_thread(), which waits on m_sync_cv. Runs from the worker
@@ -1076,19 +1239,11 @@ private:
     return finalize_sync();
   }
 
-  bool finalize_sync() noexcept
+  bool finalize_sync() const noexcept
   {
     // Only on_core_error() decides whether an error is fatal to the
     // connection; a failed round-trip on its own is not.
-    if (m_sync_error.load(std::memory_order_acquire) != 0)
-      return false;
-
-    if (m_state.load(std::memory_order_acquire) == connection_state::connecting)
-    {
-      m_state.store(connection_state::connected, std::memory_order_release);
-      dispatch_state(connection_state::connected);
-    }
-    return true;
+    return m_sync_error.load(std::memory_order_acquire) == 0;
   }
 
   static void on_registry_global(

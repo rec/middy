@@ -10,8 +10,6 @@
 #include <CoreServices/CoreServices.h>
 
 #include <cmath>
-#include <mutex>
-#include <optional>
 
 #include <bit>
 
@@ -30,36 +28,35 @@ using CFData_handle = unique_handle<const __CFData, CFRelease>;
 using CFString_handle = unique_handle<const __CFString, CFRelease>;
 using CFStringMutable_handle = unique_handle<__CFString, CFRelease>;
 
-LIBREMIDI_STATIC std::string get_string_property(MIDIObjectRef object, CFStringRef property) noexcept
+LIBREMIDI_STATIC std::string fromCFString(CFStringRef str) noexcept
 {
-  std::string result;
-  CFStringRef res;
-  if (!MIDIObjectGetStringProperty(object, property, &res) && res) {
-    const CFString_handle string{res};
-    const auto r = CFStringCreateExternalRepresentation(nullptr, string.get(), kCFStringEncodingUTF8, 0);
-    if (const CFData_handle utf8{r}) {
-      if (const std::size_t size = CFDataGetLength(utf8.get())) {
-        const auto ptr = reinterpret_cast<const char*>(CFDataGetBytePtr(utf8.get()));
-        result.assign(ptr, size);
-      }
+  if (const CFData_handle utf8{
+          CFStringCreateExternalRepresentation(nullptr, str, kCFStringEncodingUTF8, 0)})
+  {
+    if (const auto size = CFDataGetLength(utf8.get()))
+    {
+      const auto begin = CFDataGetBytePtr(utf8.get());
+      return std::string(begin, begin + size);
     }
   }
-  return result;
+  return {};
 }
 
-LIBREMIDI_STATIC std::optional<int32_t>
-get_int_property(MIDIObjectRef object, CFStringRef property, OSStatus& status) noexcept
+LIBREMIDI_STATIC std::string get_string_property(MIDIObjectRef object, CFStringRef property) noexcept
 {
-  SInt32 res{};
-  status = MIDIObjectGetIntegerProperty(object, property, &res);
-  if (status != noErr)
-    return std::nullopt;
-  return res;
+  CFStringRef res;
+  if (MIDIObjectGetStringProperty(object, property, &res) || !res)
+    return {};
+
+  const CFString_handle name{res};
+  return fromCFString(name.get());
 }
 
 LIBREMIDI_STATIC CFString_handle toCFString(std::string_view str) noexcept
 {
-  return CFString_handle{CFStringCreateWithCString(nullptr, str.data(), kCFStringEncodingUTF8)};
+  return CFString_handle{CFStringCreateWithBytes(
+      nullptr, reinterpret_cast<const UInt8*>(str.data()), static_cast<CFIndex>(str.size()),
+      kCFStringEncodingUTF8, false)};
 }
 
 #if TARGET_OS_IPHONE

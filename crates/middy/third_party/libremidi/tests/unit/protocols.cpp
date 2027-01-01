@@ -3,6 +3,7 @@
 #include <libremidi/protocols/mmc.hpp>
 #include <libremidi/protocols/msc.hpp>
 #include <libremidi/protocols/mvc.hpp>
+#include <libremidi/protocols/remote_control.hpp>
 
 // MMC Tests
 
@@ -683,5 +684,164 @@ TEST_CASE("MVC processor output", "[mvc]")
     proc.set_playback_speed(1, 8192);
     REQUIRE(sent.size() == 1);
     REQUIRE(sent[0].get_message_type() == libremidi::message_type::PITCH_BEND);
+  }
+}
+
+TEST_CASE("MCU client validates frames and owns its version", "[mcu]")
+{
+  std::vector<libremidi::message> sent;
+  int versions{}, errors{};
+  libremidi::rcp_configuration config;
+  config.midi_out = [&](auto&& msg) { sent.push_back(std::move(msg)); };
+  config.on_version = [&](auto, auto) { ++versions; };
+  config.on_error = [&](auto&&...) { ++errors; };
+  libremidi::remote_control_client_processor client{std::move(config)};
+  {
+    libremidi::message reply{0xf0, 0, 0, 0x66, 0x14, 0x14, 1, 2, 3, 4, 5, 0xf7};
+    client.on_midi(reply);
+    reply.bytes[6] = 0;
+  }
+  const std::array<uint8_t, 5> version{1, 2, 3, 4, 5};
+  CHECK(std::ranges::equal(client.get_version(), version));
+  client.on_midi({0xf0, 0, 0, 0x66, 0x14, 0x14, 6, 7, 0xf7});
+  client.on_midi({0xf0, 0, 0, 0x66, 0x14, 0x14, 1, 2, 3, 4, 5, 6, 0xf7});
+  client.on_midi({0xf0, 0, 0, 0x66, 0x14, 0x14, 1, 2, 3, 4, 5, 0});
+  client.on_midi({0xf0, 0, 0, 0x66, 0x7f, 0x14, 1, 2, 3, 4, 5, 0xf7});
+  client.on_midi({0xf0, 0, 0, 0x66, 0x14, 0xf7});
+  CHECK(errors >= 2);
+  CHECK(versions == 1);
+  CHECK(std::ranges::equal(client.get_version(), version));
+  client.on_midi({0xf0, 0, 0, 0x66, 0x10, 1, 1, 2, 3, 4, 5, 6, 7, 0, 0, 0, 0, 0xf7});
+  REQUIRE(sent.size() == 1);
+  REQUIRE(sent.front().size() > 5);
+  CHECK(sent.front()[4] == 0x10);
+  CHECK(sent.front()[5] == 2);
+  sent.clear();
+  client.update_lcd_ch_line("last", 7, 1);
+  client.update_lcd_ch_line("bad row", 7, 2);
+  client.update_lcd_ch_line("bad col", 8, 0);
+  REQUIRE(sent.size() == 1);
+  REQUIRE(sent[0].size() > 6);
+  CHECK(sent[0][6] == 105);
+}
+
+TEST_CASE("MCU channel events and 14-bit fader round trip", "[mcu]")
+{
+  libremidi::message wire;
+  int controls{}, faders{};
+  std::vector<bool> commands;
+  int channel{}, position{};
+  libremidi::rcp_configuration config;
+  config.midi_out = [&](auto&& msg) { wire = std::move(msg); };
+  config.on_command = [&](auto, bool pressed) { commands.push_back(pressed); };
+  config.on_control = [&](auto, int) { ++controls; };
+  config.on_fader = [&](uint8_t index, uint16_t value) {
+    ++faders;
+    channel = index;
+    position = value;
+  };
+  libremidi::remote_control_client_processor client{std::move(config)};
+  client.on_midi({});
+  client.on_midi({0x90, 0x68});
+  client.on_midi({0xb0, 0x10});
+  client.on_midi({0xe0, 0x7f});
+  CHECK(commands.empty());
+  CHECK(controls == 0);
+  CHECK(faders == 0);
+  client.on_midi({0x90, 0x68, 127});
+  client.on_midi({0x80, 0x68, 0});
+  client.on_midi({0x90, 0x68, 0});
+  CHECK(commands == std::vector<bool>{true, false});
+  for(int index : {0, 7, 8})
+  {
+    for(int value : {0, 1, 127, 128, 8192, 16383})
+    {
+      client.fader(index, value);
+      REQUIRE(wire.size() == 3);
+      CHECK(wire[0] == 0xe0 + index);
+      client.on_midi(wire);
+      CHECK(channel == index);
+      CHECK(position == value);
+    }
+  }
+  CHECK(faders == 18);
+}
+
+TEST_CASE("MCU protocol object has a valid device type by default", "[mcu]")
+{
+  // The storage is filled first, so that an uninitialized field is seen
+  using rcp = libremidi::remote_control_protocol;
+  alignas(rcp) unsigned char storage[sizeof(rcp)];
+  std::memset(storage, 0xAB, sizeof(storage));
+  auto* protocol = new (storage) rcp;
+  const auto query = protocol->device_query();
+  REQUIRE(query.size() == 7);
+  CHECK(query[4] == 0x14);
+  protocol->~rcp();
+}
+
+TEST_CASE("MCU relative values survive a round trip", "[mcu]")
+{
+  using rcp = libremidi::remote_control_protocol;
+  for (int value = -63; value <= 63; value++)
+  {
+    const int midi = rcp::relative_value_to_midi(value);
+    CHECK(midi >= 0);
+    CHECK(midi <= 127);
+    CHECK(rcp::relative_midi_to_value(midi) == value);
+  }
+}
+
+TEST_CASE("MCU led rings only get valid values", "[mcu]")
+{
+  using rcp = libremidi::remote_control_protocol;
+  std::vector<libremidi::message> sent;
+  libremidi::rcp_configuration config;
+  config.midi_out = [&](auto&& msg) { sent.push_back(std::move(msg)); };
+  libremidi::remote_control_client_processor client{std::move(config)};
+
+  client.vpot(7, true, rcp::led_ring_mode::mode_2, 5);
+  REQUIRE(sent.size() == 1);
+  CHECK(sent[0][0] == 0xb0);
+  CHECK(sent[0][1] == 0x37);
+  CHECK(sent[0][2] == 0b01100101);
+  sent.clear();
+
+  // A value which is too large lights the last led, and does not change the mode
+  for (int value : {12, 16, 200, 255})
+  {
+    client.vpot(0, false, rcp::led_ring_mode::mode_0, value);
+    client.vpot(0, false, rcp::led_ring_mode::mode_3, value);
+    REQUIRE(sent.size() == 2);
+    CHECK(sent[0][2] == 11);
+    CHECK(sent[1][2] == (0b00110000 | 6));
+    sent.clear();
+  }
+
+  // There is no ninth ring and no fifth mode
+  client.vpot(8, false, rcp::led_ring_mode::mode_0, 1);
+  client.vpot(0, false, static_cast<rcp::led_ring_mode>(4), 1);
+  CHECK(sent.empty());
+}
+
+TEST_CASE("MCU LCD cells are always written in full", "[mcu]")
+{
+  using namespace std::literals;
+  std::vector<libremidi::message> sent;
+  libremidi::rcp_configuration config;
+  config.midi_out = [&](auto&& msg) { sent.push_back(std::move(msg)); };
+  libremidi::remote_control_client_processor client{std::move(config)};
+
+  client.update_lcd_ch_line({}, 1, 0);
+  client.update_lcd_ch_line("ab\0cd"sv, 1, 0);
+  client.update_lcd_ch_line("longer than a cell", 1, 0);
+  REQUIRE(sent.size() == 3);
+  const std::string_view expected[]{"       "sv, "ab\0cd  "sv, "longer "sv};
+  for (int i = 0; i < 3; i++)
+  {
+    // Header, position, 7 characters, end
+    REQUIRE(sent[i].size() == 15);
+    CHECK(sent[i][6] == 7);
+    CHECK(std::equal(expected[i].begin(), expected[i].end(), sent[i].bytes.begin() + 7));
   }
 }

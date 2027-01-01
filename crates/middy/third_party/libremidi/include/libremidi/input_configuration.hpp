@@ -2,6 +2,7 @@
 #include <libremidi/config.hpp>
 #include <libremidi/error.hpp>
 #include <libremidi/message.hpp>
+#include <libremidi/types.hpp>
 #include <libremidi/ump.hpp>
 
 #include <functional>
@@ -81,6 +82,11 @@ struct input_configuration
 
   //! Timestamp mode. See @libremidi::timestamp_mode
   uint32_t timestamps : 3 = timestamp_mode::Absolute;
+
+  //! Maximum size in bytes of an incoming system-exclusive message, F0 and F7 included.
+  //! A longer message is dropped and reported through on_warning. 0 means no limit other
+  //! than the capacity of a message, which LIBREMIDI_SLIM_MESSAGE sets.
+  uint32_t sysex_max_size = 1024 * 1024;
 };
 
 using ump_callback = std::function<void(ump&&)>;
@@ -128,5 +134,10 @@ struct ump_input_configuration
   //! Note that this only has an effect on Windows with MIDI Services
   //! as other platforms already do this by default.
   uint32_t midi1_channel_events_to_midi2 : 1 = true;
+
+  //! How the controllers of a MIDI 1 stream are translated when libremidi
+  //! does the translation, that is when this configuration is used with a
+  //! MIDI 1 backend.
+  controller_translation midi1_controllers = controller_translation::raw;
 };
 }
