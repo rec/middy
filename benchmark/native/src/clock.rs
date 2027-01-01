@@ -54,6 +54,21 @@ impl Clock {
         }
         Ok(())
     }
+
+    pub fn wait_until_precise(self, deadline_ns: u64) -> Result<(), String> {
+        const SPIN_WINDOW_NS: u64 = 6_000_000;
+
+        self.wait_until(deadline_ns.saturating_sub(SPIN_WINDOW_NS))?;
+        let mut now = self.now_ns();
+        if deadline_ns.saturating_sub(now) > SPIN_WINDOW_NS {
+            return self.wait_until(deadline_ns);
+        }
+        while now < deadline_ns {
+            std::hint::spin_loop();
+            now = self.now_ns();
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]

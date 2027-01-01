@@ -27,9 +27,9 @@ from live_workloads import _cpu_load
 
 class Options(BaseModel, frozen=True):
     trials: int = Field(default=1, gt=0)
-    workload: Literal["all", "low", "sustained", "contention", "packed", "routing"] = (
-        "all"
-    )
+    workload: Literal[
+        "all", "low", "sustained", "contention", "packed", "routing", "clock"
+    ] = "all"
     output_directory: Path = ROOT / "target/benchmark"
 
 
@@ -40,9 +40,23 @@ class Trial(BaseModel, frozen=True):
     interval_ns: int
     condition: str = "idle"
     switch_ms: int | None = None
+    bpm: int | None = None
+    precise: bool = False
 
 
 def cases(workload: str) -> Iterator[Trial]:
+    if workload == "clock":
+        for bpm, precise in ((120, False), (60, True), (120, True), (240, True)):
+            for path in ("coremidi", "routing"):
+                yield Trial(
+                    workload="clock",
+                    path=path,
+                    count=60 * 24,
+                    interval_ns=round(60e9 / (bpm * 24)),
+                    bpm=bpm,
+                    precise=precise,
+                )
+        return
     if workload == "routing":
         for name, (count, interval) in ROUTING_WORKLOADS.items():
             yield Trial(
@@ -114,6 +128,8 @@ def main(options: Options) -> None:
                 }
             )
             label = case.workload
+            if case.bpm:
+                label += f"/{case.bpm}/{'precise' if case.precise else 'sleep'}"
             if case.switch_ms is not None:
                 label += f"/{case.condition}/{case.switch_ms}ms"
             if error is not None:
@@ -124,7 +140,7 @@ def main(options: Options) -> None:
     options.output_directory.mkdir(parents=True, exist_ok=True)
     filename = (
         f"{options.workload}.json"
-        if options.workload in {"contention", "packed", "routing"}
+        if options.workload in {"contention", "packed", "routing", "clock"}
         else "forwarding-python.json"
     )
     destination = options.output_directory / filename
@@ -146,7 +162,7 @@ def _trial(case: Trial) -> dict[str, object]:
             env=env,
             capture_output=True,
             text=True,
-            timeout=20,
+            timeout=20 + case.count * case.interval_ns / 1e9,
             check=True,
         )
         return json.loads(child.stdout)
@@ -159,6 +175,19 @@ def _trial(case: Trial) -> dict[str, object]:
 def _measure(case: Trial) -> dict[str, object]:
     path, count, interval_ns = case.path, case.count, case.interval_ns
     mode = case.workload if case.workload in {"packed", "clock"} else "mixed"
+    if path == "coremidi":
+        with Instrument() as instrument:
+            instrument.baseline()
+            sent, arrivals = _capture(
+                instrument, count, interval_ns, mode, case.precise
+            )
+        return timing_row(
+            [payload(n, mode) for n in range(count)],
+            arrivals,
+            sent,
+            throughput=True,
+            interval_ns=interval_ns,
+        )
     with ExitStack() as stack:
         instrument = stack.enter_context(Instrument())
         source = midi.Input(
@@ -173,7 +202,9 @@ def _measure(case: Trial) -> dict[str, object]:
         assert isinstance(output, midi.Output)
         executor = stack.enter_context(ThreadPoolExecutor(max_workers=1))
         stack.enter_context(_cpu_load(case.condition))
-        capture = executor.submit(_capture, instrument, count, interval_ns, mode)
+        capture = executor.submit(
+            _capture, instrument, count, interval_ns, mode, case.precise
+        )
 
         details: dict[str, object] = {}
         if path == "routing":
@@ -220,12 +251,13 @@ def _capture(
     count: int,
     interval_ns: int,
     mode: str,
+    precise: bool,
 ) -> tuple[list[Transmission], list[Arrival]]:
     instrument.schedule(
         count,
         interval_ns,
         monotonic_ns() + 25_000_000,
-        mode,
+        "clock-precise" if precise else mode,
         defer_trace=True,
     )
     instrument.wait(count, timeout=8)
@@ -247,6 +279,13 @@ def _print_row(workload: str, path: str, row: dict[str, object]) -> None:
         f" {metric('delivered_by_source_end', 14)} {metric('drain_ms', 9, 2)}",
         flush=True,
     )
+    if "added_jitter_p99_us" in row:
+        print(
+            f"  p99 interval error (µs)   source {metric('source_jitter_p99_us', 8, 1)}"
+            f"   destination {metric('p99', 8, 1)}"
+            f"   change in spacing {metric('added_jitter_p99_us', 8, 1)}",
+            flush=True,
+        )
 
 
 WORKLOADS = {"low": (256, 2_000_000), "sustained": (200_000, 10_000)}

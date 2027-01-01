@@ -8,6 +8,17 @@ import pytest
 import forwarding
 
 
+def test_clock_pairs_each_tempo_and_source_with_the_minimal_relay() -> None:
+    trials = list(forwarding.cases("clock"))
+    assert len(trials) == 8
+    for bpm, precise in ((120, False), (60, True), (120, True), (240, True)):
+        pair = [t for t in trials if t.bpm == bpm and t.precise == precise]
+        assert [t.path for t in pair] == ["coremidi", "routing"]
+        assert all(
+            t.count == 1440 and t.interval_ns == round(60e9 / (24 * bpm)) for t in pair
+        )
+
+
 def test_routing_comparison_uses_the_same_four_streams_as_rust() -> None:
     trials = list(forwarding.cases("routing"))
     assert all(t.path == "routing" and t.condition == "idle" for t in trials)
@@ -32,6 +43,7 @@ def test_contention_trials_isolate_switch_intervals_and_validate_clock_counts(
         return subprocess.CompletedProcess(command, 0, stdout=json.dumps(row))
 
     monkeypatch.setattr(forwarding.sys, "platform", "darwin")
+    monkeypatch.setattr(forwarding.platform, "platform", lambda: "test")
     monkeypatch.setattr(forwarding, "INSTRUMENT", Path(__file__))
     monkeypatch.setattr(forwarding.subprocess, "run", run)
     forwarding.main(

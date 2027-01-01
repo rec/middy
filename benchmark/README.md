@@ -292,6 +292,30 @@ submission (`max_batch`) and the most deliveries queued immediately before
 a submission (`peak_pending`). These counts exclude the input and driver
 queues. Use the drain time to check how far delivery fell behind the source.
 
+### MIDI Clock jitter
+
+Build the native instrument, then run
+
+```sh
+uv run --project benchmark --locked --no-editable benchmark/forwarding.py --workload clock
+```
+
+Each trial compares the minimal CoreMIDI relay and Middy's `forward_to` on
+separate streams of 1,440 ticks (60 beats). Allow about five minutes. The
+120 BPM control uses the ordinary system wait. At 60, 120 and 240 BPM the
+precise source wakes up 6 ms early and spins until the deadline. This costs
+CPU in the source process and can affect scheduling. Check the measured
+source jitter in each trial.
+
+In `target/benchmark/clock.json`, `source_jitter_p99_us` and `p99` measure
+absolute interval error against the ideal spacing at the sender and
+destination respectively. `added_jitter_p99_us` compares the two intervals
+for each successive pair of ticks before taking the percentile. A constant
+delay adds no jitter. `latency_p99_us` measures delay from actual transmission
+to arrival. All four values are in microseconds. The clock rows also count
+changes in spacing over 1 ms. Identical ticks allow count and content
+checks only.
+
 ### Competing Python threads
 
 After building the native instrument, run either comparison on macOS.
