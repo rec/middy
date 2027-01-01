@@ -67,11 +67,13 @@ def run_trial(case: Case, path: str) -> dict[str, object]:
         return {"error": str(error)}
 
 
-def sequence_error(row: dict[str, object], count: int) -> str | None:
+def sequence_error(
+    row: dict[str, object], count: int, *, repeated: bool = False
+) -> str | None:
     if "error" in row:
         return str(row["error"])
     if (
-        row.get("sequence_verified") is True
+        row.get("sequence_verified") is (not repeated)
         and row.get("expected") == count
         and row.get("received") == count
         and all(row.get(key) == 0 for key in SEQUENCE_ERRORS)

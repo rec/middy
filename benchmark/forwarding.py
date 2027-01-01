@@ -5,6 +5,7 @@ import os
 import platform
 import subprocess
 import sys
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from importlib.metadata import version
@@ -21,12 +22,52 @@ from compare_send import DIRECT_ENV, sequence_error
 from live_instrument import INSTRUMENT, ROOT, Arrival, Instrument, Transmission
 from live_metrics import payload, timing_row
 from live_ports import open_output
+from live_workloads import _cpu_load
 
 
 class Options(BaseModel, frozen=True):
     trials: int = Field(default=1, gt=0)
-    workload: Literal["all", "low", "sustained"] = "all"
+    workload: Literal["all", "low", "sustained", "contention", "packed"] = "all"
     output_directory: Path = ROOT / "target/benchmark"
+
+
+class Trial(BaseModel, frozen=True):
+    workload: str
+    path: str
+    count: int
+    interval_ns: int
+    condition: str = "idle"
+    switch_ms: int | None = None
+
+
+def cases(workload: str) -> Iterator[Trial]:
+    if workload in {"contention", "packed"}:
+        if workload == "packed":
+            streams = [("packed", 8000, 125_000)]
+            paths = ["routing"]
+        else:
+            streams = [("mixed", 512, 2_000_000), ("clock", 72, 20_833_333)]
+            paths = ["individual", "batch-128", "routing"]
+        for name, count, interval in streams:
+            for condition, switch_ms in (
+                ("idle", 5),
+                ("python_cpu", 5),
+                ("python_cpu", 1),
+            ):
+                for path in paths:
+                    yield Trial(
+                        workload=name,
+                        path=path,
+                        count=count,
+                        interval_ns=interval,
+                        condition=condition,
+                        switch_ms=switch_ms,
+                    )
+        return
+    for index, (name, (count, interval)) in enumerate(WORKLOADS.items()):
+        if workload in ("all", name):
+            for path in PATHS if index == 0 else PATHS[::-1]:
+                yield Trial(workload=name, path=path, count=count, interval_ns=interval)
 
 
 def main(options: Options) -> None:
@@ -43,49 +84,56 @@ def main(options: Options) -> None:
     rows = []
     failures = 0
     print(
-        "Workload     Path          Offered/s Delivered/s   p50 µs   p95 µs"
+        "Workload              Path          Offered/s Delivered/s   p50 µs   p95 µs"
         "   p99 µs   Max µs  By source end  Drain ms"
     )
+    selected = list(cases(options.workload))
     for trial in range(1, options.trials + 1):
-        for index, (workload, (count, interval_ns)) in enumerate(WORKLOADS.items()):
-            if options.workload not in ("all", workload):
-                continue
-            paths = PATHS if (trial + index) % 2 else PATHS[::-1]
-            for path in paths:
-                row = _trial(path, count, interval_ns)
-                error = sequence_error(row, count)
-                failures += error is not None
-                rows.append(
-                    {
-                        **metadata,
-                        **row,
-                        "trial": trial,
-                        "workload": workload,
-                        "path": path,
-                        "sequence_valid": error is None,
-                    }
-                )
-                if error is not None:
-                    print(f"{workload} {path}: {error}", file=sys.stderr, flush=True)
-                else:
-                    _print_row(workload, path, row)
+        for case in selected if trial % 2 else reversed(selected):
+            row = _trial(case)
+            error = sequence_error(row, case.count, repeated=case.workload == "clock")
+            failures += error is not None
+            rows.append(
+                {
+                    **metadata,
+                    **case.model_dump(),
+                    **row,
+                    "trial": trial,
+                    "sequence_valid": None
+                    if case.workload == "clock"
+                    else error is None,
+                    "delivery_valid": error is None,
+                }
+            )
+            label = case.workload
+            if case.switch_ms is not None:
+                label += f"/{case.condition}/{case.switch_ms}ms"
+            if error is not None:
+                print(f"{label} {case.path}: {error}", file=sys.stderr, flush=True)
+            else:
+                _print_row(label, case.path, row)
 
     options.output_directory.mkdir(parents=True, exist_ok=True)
-    destination = options.output_directory / "forwarding-python.json"
+    filename = (
+        f"{options.workload}.json"
+        if options.workload in {"contention", "packed"}
+        else "forwarding-python.json"
+    )
+    destination = options.output_directory / filename
     destination.write_text(json.dumps(rows, indent=2, allow_nan=False) + "\n")
     print(destination)
     if failures:
         sys.exit(f"{failures} forwarding trials failed")
 
 
-def _trial(path: str, count: int, interval_ns: int) -> dict[str, object]:
+def _trial(case: Trial) -> dict[str, object]:
     env = os.environ.copy()
     env.pop(DIRECT_ENV, None)
-    if path == "direct":
+    if case.path == "direct":
         env[DIRECT_ENV] = "1"
     try:
         child = subprocess.run(
-            [sys.executable, __file__, "--child", path, str(count), str(interval_ns)],
+            [sys.executable, __file__, "--child", case.model_dump_json()],
             cwd=ROOT,
             env=env,
             capture_output=True,
@@ -100,18 +148,24 @@ def _trial(path: str, count: int, interval_ns: int) -> dict[str, object]:
         return {"error": str(error)}
 
 
-def _measure(path: str, count: int, interval_ns: int) -> dict[str, object]:
+def _measure(case: Trial) -> dict[str, object]:
+    path, count, interval_ns = case.path, case.count, case.interval_ns
+    mode = case.workload if case.workload in {"packed", "clock"} else "mixed"
     with ExitStack() as stack:
         instrument = stack.enter_context(Instrument())
         source = midi.Input(
-            backend=midi.Backend.CoreMidi, packet_limit=262_144, event_limit=262_144
+            port=instrument.source if mode == "packed" else None,
+            backend=midi.Backend.CoreMidi,
+            packet_limit=262_144,
+            event_limit=262_144,
         )
         [port] = [p for p in source.ports() if p.name == instrument.source]
-        stack.enter_context(source.connect(port))
+        stack.enter_context(source if mode == "packed" else source.connect(port))
         output = open_output(stack, "Middy", instrument.destination)
         assert isinstance(output, midi.Output)
         executor = stack.enter_context(ThreadPoolExecutor(max_workers=1))
-        capture = executor.submit(_capture, instrument, count, interval_ns)
+        stack.enter_context(_cpu_load(case.condition))
+        capture = executor.submit(_capture, instrument, count, interval_ns, mode)
 
         details: dict[str, object] = {}
         if path == "routing":
@@ -120,12 +174,15 @@ def _measure(path: str, count: int, interval_ns: int) -> dict[str, object]:
                 source=source.stream,
                 destination="sink",
                 encoding=midi.Encoding.Midi1Bytes,
+                include_nonchannel=mode == "clock",
             )
             report = routing.run(
                 routing.Router(routes=[route]),
                 source,
                 {"sink": output},
-                duration=1 if interval_ns == 2_000_000 else 6,
+                duration=(count * interval_ns / 1e9 + 0.5)
+                if case.switch_ms
+                else (1 if interval_ns == 2_000_000 else 6),
             )
             if report.confirmed != count or report.uncertain_delivery is not None:
                 details["error"] = (
@@ -148,20 +205,28 @@ def _measure(path: str, count: int, interval_ns: int) -> dict[str, object]:
         sent, arrivals = capture.result()
         if source.dropped_packets:
             details["error"] = f"Input dropped {source.dropped_packets} packets"
-    expected = [payload(n, "mixed") for n in range(count)]
-    return {**timing_row(expected, arrivals, sent, throughput=True), **details}
+    expected = [payload(n, "mixed" if mode == "packed" else mode) for n in range(count)]
+    row = timing_row(
+        expected,
+        arrivals,
+        sent,
+        throughput=True,
+        interval_ns=interval_ns if mode == "clock" else None,
+    )
+    return {**row, **details}
 
 
 def _capture(
     instrument: Instrument,
     count: int,
     interval_ns: int,
+    mode: str,
 ) -> tuple[list[Transmission], list[Arrival]]:
     instrument.schedule(
         count,
         interval_ns,
         monotonic_ns() + 25_000_000,
-        "mixed",
+        mode,
         defer_trace=True,
     )
     instrument.wait(count, timeout=8)
@@ -176,9 +241,10 @@ def _print_row(workload: str, path: str, row: dict[str, object]) -> None:
         return "-".rjust(width)
 
     print(
-        f"{workload:12} {path:12} {metric('offered_events_s', 10)}"
-        f" {metric('delivered_events_s', 11)} {metric('p50', 8, 1)}"
-        f" {metric('p95', 8, 1)} {metric('p99', 8, 1)} {metric('max', 8, 1)}"
+        f"{workload:21} {path:12} {metric('offered_events_s', 10)}"
+        f" {metric('delivered_events_s', 11)} {metric('latency_p50_us', 8, 1)}"
+        f" {metric('latency_p95_us', 8, 1)} {metric('latency_p99_us', 8, 1)}"
+        f" {metric('latency_max_us', 8, 1)}"
         f" {metric('delivered_by_source_end', 14)} {metric('drain_ms', 9, 2)}",
         flush=True,
     )
@@ -199,7 +265,9 @@ PATHS = (
 
 if __name__ == "__main__":
     if sys.argv[1:2] == ["--child"]:
-        _, _, path, count, interval = sys.argv
-        print(json.dumps(_measure(path, int(count), int(interval)), allow_nan=False))
+        case = Trial.model_validate_json(sys.argv[2])
+        if case.switch_ms is not None:
+            sys.setswitchinterval(case.switch_ms / 1000)
+        print(json.dumps(_measure(case), allow_nan=False))
     else:
         main(tyro.cli(Options))

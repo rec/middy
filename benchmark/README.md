@@ -268,6 +268,31 @@ prints those fields alongside the timing results. Pass `--trials 3` in
 Python or set `MIDDY_BENCH_FORWARD_TRIALS=3` for Rust to repeat the suite.
 The trial order reverses on successive repetitions.
 
+### Competing Python threads
+
+After building the native instrument, run either comparison on macOS.
+
+```sh
+uv run --project benchmark --locked --no-editable benchmark/forwarding.py --workload contention --trials 3
+uv run --project benchmark --locked --no-editable benchmark/forwarding.py --workload packed --trials 3
+```
+
+`contention` compares iteration, batches of up to 128 and automatic routing
+on a single connected port. Each path forwards 512 mixed messages at 500/s,
+then in a separate trial 72 MIDI Clock ticks at 120 BPM. `packed` follows
+the virtual source by name and routes 500 packets of 16 messages each,
+one packet every 2 ms. All messages in a packet share a send timestamp.
+
+Each comparison runs idle at a 5 ms interpreter switch interval and with
+one busy Python thread at 5 ms and 1 ms. Only the trial process changes
+the interval. The table shows latency from native send to destination.
+In `contention.json` and `packed.json`, use `latency_p99_us` for that
+measurement and `send_deadline_p99_us` for source scheduling error.
+For clock trials `p99` measures absolute deviation from the ideal tick
+interval, including source jitter. Since ticks are identical, the harness
+checks their count and contents but cannot detect a missing tick replaced
+by a duplicate. With 72 ticks, p99 is the worst sample in a trial.
+
 ## How to read the measurements
 
 ### CPU, files and memory

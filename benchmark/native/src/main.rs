@@ -77,6 +77,7 @@ enum Mode {
     Note,
     Clock,
     Mixed,
+    Packed,
 }
 
 #[cfg(any(target_os = "macos", test))]
@@ -86,7 +87,7 @@ impl Mode {
             Self::Note => 128 * 127,
             Self::Control => 16 * 128 * 128,
             Self::Clock => 128 * 128,
-            Self::Mixed => mixed::MAX_COUNT as u64,
+            Self::Mixed | Self::Packed => mixed::MAX_COUNT as u64,
         }
     }
 
@@ -97,7 +98,7 @@ impl Mode {
             Self::Control => ([0xb0 | (sequence >> 14) as u8, low, high], 3),
             Self::Note => ([0x90, low, high + 1], 3),
             Self::Clock => ([0xf8, 0, 0], 1),
-            Self::Mixed => (mixed::message(sequence as usize), 3),
+            Self::Mixed | Self::Packed => (mixed::message(sequence as usize), 3),
         }
     }
 }
@@ -130,16 +131,26 @@ impl Run {
             .and_then(|span| start.checked_add(span))
             .ok_or("send schedule exceeds the nanosecond clock range")?;
         clock.check_deadline(span)?;
-        for sequence in 0..self.count {
+        let width = if self.mode == Mode::Packed { 16 } else { 1 };
+        for sequence in (0..self.count).step_by(width) {
             let scheduled = start + sequence * self.interval_ns;
-            let (bytes, len) = self.mode.message(sequence);
-            packet.set_message(bytes, len);
+            let end = (sequence + width as u64).min(self.count);
+            if self.mode == Mode::Packed {
+                let mut data = [0; 48];
+                for (chunk, n) in data.chunks_exact_mut(3).zip(sequence..end) {
+                    chunk.copy_from_slice(&mixed::message(n as usize));
+                }
+                packet.set_data(&data[..3 * (end - sequence) as usize]);
+            } else {
+                let (bytes, len) = self.mode.message(sequence);
+                packet.set_data(&bytes[..usize::from(len)]);
+            }
             if self.interval_ns != 0 || (sequence == 0 && self.start_ns != 0) {
                 clock.wait_until(scheduled)?;
             }
             let sent = clock.now_ns();
             midi.send(&packet)?;
-            times.push((scheduled, sent));
+            times.resize(end as usize, (scheduled, sent));
         }
         Ok(times)
     }
@@ -172,7 +183,8 @@ impl std::str::FromStr for Command {
                     ["note"] => Mode::Note,
                     ["clock"] => Mode::Clock,
                     ["mixed"] => Mode::Mixed,
-                    _ => return Err("send mode must be cc, note, clock or mixed".into()),
+                    ["packed"] => Mode::Packed,
+                    _ => return Err("send mode must be cc, note, clock, mixed or packed".into()),
                 };
                 let count = parse_number(count, "count")?;
                 if !(1..=mode.max_count()).contains(&count) {
@@ -278,6 +290,15 @@ mod tests {
             }))
         );
         assert_eq!("sent".parse(), Ok(Command::Sent));
+        assert_eq!(
+            "schedule 17 125000 0 packed".parse(),
+            Ok(Command::Schedule(Run {
+                count: 17,
+                interval_ns: 125_000,
+                start_ns: 0,
+                mode: Mode::Packed,
+            }))
+        );
         assert!("schedule 262145 10000 0 mixed".parse::<Command>().is_err());
     }
 }

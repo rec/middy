@@ -38,9 +38,9 @@ impl PacketList {
         }
     }
 
-    pub fn set_message(&mut self, data: [u8; 3], length: u16) {
-        self.packet.length = length;
-        self.packet.data[..3].copy_from_slice(&data);
+    pub fn set_data(&mut self, data: &[u8]) {
+        self.packet.data[..data.len()].copy_from_slice(data);
+        self.packet.length = data.len() as u16;
     }
 }
 
@@ -409,7 +409,7 @@ mod tests {
         .unwrap();
         instrument.baseline(true).unwrap();
         let mut packets = PacketList::single();
-        packets.set_message([0x90, 60, 100], 3);
+        packets.set_data(&[0x90, 60, 100]);
         let start = clock.now_ns();
         instrument.send(&packets).unwrap();
         assert_eq!(instrument.wait(1, 1_000_000_000).unwrap(), 1);
