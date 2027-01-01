@@ -275,6 +275,8 @@ class Report:
     @property
     def _batch_stats(self) -> tuple[int, int, int]: ...
     @property
+    def _inline_count(self) -> int: ...
+    @property
     def queued_bytes(self) -> int:
         """Wire size of the pending deliveries in bytes."""
     @property

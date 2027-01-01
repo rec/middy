@@ -607,11 +607,36 @@ pub(crate) fn run_ci(
 #[pyo3(signature=(router, receiver, outputs, *, duration=None, cancel=None))]
 pub(crate) fn run_routing(
     py: Python<'_>,
+    router: PyRefMut<'_, crate::routing::Router>,
+    receiver: Bound<'_, PyAny>,
+    outputs: Bound<'_, PyAny>,
+    duration: Option<&Bound<'_, PyAny>>,
+    cancel: Option<PyRef<'_, crate::playback::Cancellation>>,
+) -> PyResult<crate::routing::Report> {
+    run_routes(py, router, receiver, outputs, duration, cancel, false)
+}
+
+#[pyfunction]
+#[pyo3(signature=(router, receiver, outputs, *, duration=None, cancel=None))]
+pub(crate) fn _run_forward(
+    py: Python<'_>,
+    router: PyRefMut<'_, crate::routing::Router>,
+    receiver: Bound<'_, PyAny>,
+    outputs: Bound<'_, PyAny>,
+    duration: Option<&Bound<'_, PyAny>>,
+    cancel: Option<PyRef<'_, crate::playback::Cancellation>>,
+) -> PyResult<crate::routing::Report> {
+    run_routes(py, router, receiver, outputs, duration, cancel, true)
+}
+
+fn run_routes(
+    py: Python<'_>,
     mut router: PyRefMut<'_, crate::routing::Router>,
     receiver: Bound<'_, PyAny>,
     outputs: Bound<'_, PyAny>,
     duration: Option<&Bound<'_, PyAny>>,
     cancel: Option<PyRef<'_, crate::playback::Cancellation>>,
+    _inline: bool,
 ) -> PyResult<crate::routing::Report> {
     let duration = duration
         .map(crate::units::duration)
@@ -642,6 +667,8 @@ pub(crate) fn run_routing(
         &bindings,
         duration,
         cancel.as_ref().map(|c| &c.value),
+        #[cfg(feature = "inline-forward")]
+        _inline,
     )? {
         return Ok(crate::routing::Report { value: report });
     }

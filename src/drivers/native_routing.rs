@@ -3,6 +3,8 @@
 //! and close hand the unread tail back to the ordinary Python queue.
 use super::{Calls, Input, Output};
 use crate::input::{AllInputConnection, InputConnection};
+#[cfg(feature = "inline-forward")]
+use crate::output::InlineFailure;
 use crate::output::{OutputConnection, OutputState};
 use middy::drivers::{Receiver, RoutedBytes, RoutingInbox, RoutingRead, Sender, RECEIVE_OVERFLOW};
 use middy::events::{self, InputItem, Payload};
@@ -85,6 +87,12 @@ impl RoutingInput {
         self.inbox.queue.map_failure(|error| error.clone_ref(py))
     }
 
+    #[cfg(feature = "inline-forward")]
+    #[getter]
+    fn _inline_active(&self) -> bool {
+        self.inbox.queue.inline().active()
+    }
+
     fn finish(&self, py: Python<'_>) -> PyResult<(Vec<Py<PyAny>>, u64, Option<PyErr>)> {
         self.source.callback().end_routing();
         let (pending, lost, failure) = self.inbox.queue.finish();
@@ -157,11 +165,45 @@ impl Inbox {
 // Keep the original Python exception for propagation after the Rust driver
 // has accounted for any confirmed prefix and uncertain delivery.
 #[derive(Clone, Default)]
-struct Failure(Arc<Mutex<Option<PyErr>>>);
+struct Failure(Arc<Mutex<Option<RoutingError>>>);
+
+enum RoutingError {
+    Python(PyErr),
+    #[cfg(feature = "inline-forward")]
+    Inline(InlineFailure),
+}
+
+impl RoutingError {
+    fn into_python(self, _py: Python<'_>) -> PyErr {
+        match self {
+            Self::Python(error) => error,
+            #[cfg(feature = "inline-forward")]
+            Self::Inline(failure) => {
+                let (error, completed) = match failure {
+                    InlineFailure::Send(error, completed) => {
+                        (crate::errors::midi_error(&error), completed)
+                    }
+                    InlineFailure::Track(error, completed) => {
+                        (crate::files::os_error(error), completed)
+                    }
+                    InlineFailure::Panic(error) => (error, 0),
+                };
+                let report = events::PlaybackReport {
+                    sent_events: completed as u64,
+                    ..Default::default()
+                };
+                crate::playback::playback_result(_py, Err(error), report)
+                    .err()
+                    .expect("failed send")
+            }
+        }
+    }
+}
+
 impl Failure {
     fn remember(&self, calls: &Calls<'_>) {
         if let Some(error) = calls.failure.take() {
-            self.0.lock().unwrap().replace(error);
+            self.0.lock().unwrap().replace(RoutingError::Python(error));
         }
     }
 }
@@ -171,6 +213,8 @@ struct LiveInput {
     object: Py<PyAny>,
     failure: Failure,
     signals: mpsc::Receiver<midi::Error>,
+    #[cfg(feature = "inline-forward")]
+    inline: bool,
 }
 impl LiveInput {
     fn attached<T>(
@@ -190,6 +234,26 @@ impl LiveInput {
 }
 
 impl Receiver for LiveInput {
+    #[cfg(feature = "inline-forward")]
+    fn inline_inbox(&self) -> Option<&middy::drivers::InlineInbox> {
+        if !self.inline {
+            return None;
+        }
+        let session = self.session.get();
+        let Source::Single(connection) = &session.source else {
+            return None;
+        };
+        let inbox = session.inbox.queue.inline();
+        let resource = &connection.get().resource;
+        resource
+            .native
+            .try_with_available(&resource.client, |connection| {
+                connection.enable_inline_relay(inbox)
+            })
+            .filter(|enabled| *enabled)
+            .map(|_| inbox)
+    }
+
     fn follows_ports(&self) -> bool {
         matches!(&self.session.get().source, Source::Following(_))
     }
@@ -259,6 +323,8 @@ struct LiveOutput {
     limit: usize,
     bytes: usize,
     channel: Option<u8>,
+    #[cfg(feature = "inline-forward")]
+    inline: Option<middy::routing::InlineSend>,
 }
 impl LiveOutput {
     fn connected(
@@ -272,8 +338,45 @@ impl LiveOutput {
         }
         Ok(Some((native.extract()?, tracker.extract()?)))
     }
+
+    #[cfg(feature = "inline-forward")]
+    fn prepare_inline(&mut self, py: Python<'_>) {
+        let Some((connection, state)) = &self.connection else {
+            return;
+        };
+        if !connection.get().supports_inline_relay() {
+            return;
+        }
+        let (connection, state) = (connection.clone_ref(py), state.clone_ref(py));
+        let (channel, limit, bytes) = (self.channel, self.limit, self.bytes);
+        let failure = self.failure.clone();
+        self.inline = Some(Box::new(move |delivery| {
+            let packets =
+                RoutedBytes::prepare(std::slice::from_ref(delivery), channel, limit, bytes)?;
+            let mut slot = failure.0.try_lock().ok()?;
+            Some(
+                connection
+                    .get()
+                    .route_inline(state.get(), &packets)?
+                    .map_err(|error| {
+                        let message = match &error {
+                            InlineFailure::Send(error, _) => error.to_string(),
+                            InlineFailure::Track(error, _) => error.to_string(),
+                            InlineFailure::Panic(_) => "native MIDI send panicked".into(),
+                        };
+                        slot.replace(RoutingError::Inline(error));
+                        std::io::Error::other(message).into()
+                    }),
+            )
+        }));
+    }
 }
 impl Sender for LiveOutput {
+    #[cfg(feature = "inline-forward")]
+    fn inline_send(&mut self) -> Option<middy::routing::InlineSend> {
+        self.inline.take()
+    }
+
     fn routing_limit(&self) -> usize {
         self.limit
     }
@@ -351,6 +454,7 @@ pub(super) fn run(
     outputs: &BTreeMap<String, Output<'_, '_>>,
     duration: Option<Duration>,
     cancel: Option<&events::Cancellation>,
+    #[cfg(feature = "inline-forward")] inline: bool,
 ) -> PyResult<Option<Report>> {
     if duration == Some(Duration::ZERO)
         || cancel.is_some_and(|c| c.cancelled())
@@ -375,20 +479,28 @@ pub(super) fn run(
         {
             return Ok(None);
         }
-        bindings.insert(
-            name.clone(),
-            LiveOutput {
-                connection: LiveOutput::connected(object)?,
-                object: object.clone().unbind(),
-                limit: output.routing_limit(),
-                bytes: object
-                    .getattr("sequence_byte_limit")?
-                    .extract()
-                    .unwrap_or(usize::MAX),
-                channel: object.getattr("channel")?.extract()?,
-                failure: failure.clone(),
-            },
-        );
+        let output = LiveOutput {
+            connection: LiveOutput::connected(object)?,
+            object: object.clone().unbind(),
+            limit: output.routing_limit(),
+            bytes: object
+                .getattr("sequence_byte_limit")?
+                .extract()
+                .unwrap_or(usize::MAX),
+            channel: object.getattr("channel")?.extract()?,
+            failure: failure.clone(),
+            #[cfg(feature = "inline-forward")]
+            inline: None,
+        };
+        #[cfg(feature = "inline-forward")]
+        let output = {
+            let mut output = output;
+            if inline {
+                output.prepare_inline(py);
+            }
+            output
+        };
+        bindings.insert(name.clone(), output);
     }
     crate::callback::check_blocking_thread()?;
     let Some(session) = receiver
@@ -404,6 +516,8 @@ pub(super) fn run(
         object: receiver.object.clone().unbind(),
         failure: failure.clone(),
         signals,
+        #[cfg(feature = "inline-forward")]
+        inline,
     };
     // Keep signal handling on the calling thread. Waiting to reacquire the
     // GIL here must not stall MIDI dispatch when another Python thread is busy.
@@ -439,8 +553,9 @@ pub(super) fn run(
     receiver
         .object
         .call_method1("_end_routing", (&input.session,))?;
-    if let Some(error) = failure.0.lock().unwrap().take() {
-        return Err(error);
+    let error = failure.0.lock().unwrap().take();
+    if let Some(error) = error {
+        return Err(error.into_python(py));
     }
     result?
         .map(Some)

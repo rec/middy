@@ -62,6 +62,16 @@ pub trait PlaybackOutput {
         None
     }
 
+    #[cfg(feature = "inline-forward")]
+    #[doc(hidden)]
+    fn inline_send(&mut self) -> Option<crate::routing::InlineSend> {
+        None
+    }
+
+    #[cfg(feature = "inline-forward")]
+    #[doc(hidden)]
+    fn finish_inline(&mut self) {}
+
     /// Packet encoding used by the output.
     fn encoding(&self) -> Encoding;
 
@@ -123,7 +133,7 @@ pub trait PlaybackOutput {
 }
 
 macro_rules! impl_playback_output {
-    ($output:ty $(, $route:ident)?) => {
+    ($output:ty $(, $route:ident $(, $inline:ident, $finish:ident)?)?) => {
         impl PlaybackOutput for $output {
             fn supports_routing_batches(&self) -> bool {
                 self.encoding() == Encoding::Midi1Bytes
@@ -136,6 +146,18 @@ macro_rules! impl_playback_output {
                 ) -> Option<Result<(), (usize, midi::Error)>> {
                     self.$route(deliveries)
                 }
+
+                $(
+                    #[cfg(feature = "inline-forward")]
+                    fn inline_send(&mut self) -> Option<crate::routing::InlineSend> {
+                        self.$inline()
+                    }
+
+                    #[cfg(feature = "inline-forward")]
+                    fn finish_inline(&mut self) {
+                        self.$finish();
+                    }
+                )?
             )?
 
             fn encoding(&self) -> Encoding {
@@ -200,7 +222,7 @@ macro_rules! impl_playback_output {
     };
 }
 
-impl_playback_output!(Output, try_route);
+impl_playback_output!(Output, try_route, inline_send, finish_inline);
 impl_playback_output!(crate::testing::Output);
 
 #[doc = midi_doc!(Output)]
@@ -218,6 +240,8 @@ pub struct Output {
     clock: Box<dyn PlaybackClock>,
     realtime_clock: MonotonicClock,
     state: OutputState,
+    #[cfg(feature = "inline-forward")]
+    inline_state: Option<Arc<Mutex<Option<OutputState>>>>,
     mpe: Option<crate::mpe::PlaybackState>,
     worker_failure: Option<Arc<crate::midi::Error>>,
     closed: bool,
@@ -467,6 +491,8 @@ impl Output {
             clock: Box::new(realtime_clock.clone()),
             realtime_clock,
             state: OutputState::default(),
+            #[cfg(feature = "inline-forward")]
+            inline_state: None,
             mpe: None,
             worker_failure: None,
             closed: false,
@@ -655,16 +681,9 @@ impl Output {
         &mut self,
         deliveries: &[crate::routing::Delivery],
     ) -> Option<Result<(), (usize, midi::Error)>> {
-        if self.closed
-            || self.run_in_subprocess
-            || self.mpe.is_some()
-            || self.encoding() != Encoding::Midi1Bytes
-        {
-            return None;
-        }
-        let Some(Connection::Native(port)) = &self.connection else {
-            return None;
-        };
+        #[cfg(feature = "inline-forward")]
+        self.finish_inline();
+        let port = self.routed_port()?;
         let packets = RoutedBytes::prepare(
             deliveries,
             self.channel,
@@ -684,6 +703,65 @@ impl Output {
         )
     }
 
+    fn routed_port(&self) -> Option<&transport::OutputConnection> {
+        if self.closed
+            || self.run_in_subprocess
+            || self.mpe.is_some()
+            || self.encoding() != Encoding::Midi1Bytes
+        {
+            return None;
+        }
+        let Some(Connection::Native(port)) = &self.connection else {
+            return None;
+        };
+        Some(port)
+    }
+
+    #[cfg(feature = "inline-forward")]
+    fn inline_send(&mut self) -> Option<crate::routing::InlineSend> {
+        transport::ensure_control_thread().ok()?;
+        let sender = self.routed_port()?.inline_sender()?;
+        Some(self.start_inline(move |bytes| sender.try_send(bytes)))
+    }
+
+    #[cfg(feature = "inline-forward")]
+    fn start_inline(
+        &mut self,
+        mut send: impl FnMut(&[u8]) -> Option<transport::Result<()>> + Send + 'static,
+    ) -> crate::routing::InlineSend {
+        self.finish_inline();
+        let tracker = Arc::new(Mutex::new(Some(std::mem::take(&mut self.state))));
+        self.inline_state = Some(Arc::clone(&tracker));
+        let channel = self.channel;
+        let byte_limit = self.sequence_byte_limit;
+        Box::new(move |delivery| {
+            let bytes = RoutedBytes::prepare_packet(delivery, channel, byte_limit)?;
+            let mut tracker = tracker.lock().unwrap_or_else(|p| p.into_inner());
+            let tracker = tracker.as_mut()?;
+            tracker
+                .check_packets(std::iter::once(bytes.as_slice()))
+                .ok()?;
+            let result = send(&bytes)?.map_err(midi::Error::Send);
+            if byte_batch_completed(1, &result) == 1 {
+                if let Err(error) = tracker.feed(&bytes) {
+                    return Some(Err(error.into()));
+                }
+            }
+            Some(result.map_err(byte_batch_cause))
+        })
+    }
+
+    #[cfg(feature = "inline-forward")]
+    fn finish_inline(&mut self) {
+        if let Some(tracker) = self.inline_state.take() {
+            self.state = tracker
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .take()
+                .expect("inline state belongs to this output");
+        }
+    }
+
     fn play<K>(
         &mut self,
         source: impl OutputSource<K>,
@@ -691,6 +769,8 @@ impl Output {
         batch: bool,
     ) -> Result<PlaybackReport, PlaybackError<midi::Error>> {
         use crate::playback::{Cause, Failure, Planner, Report};
+        #[cfg(feature = "inline-forward")]
+        self.finish_inline();
         let bpm = self.bpm();
         let mut histogram = options.metrics.then(crate::metrics::Histogram::default);
         let mut report = Report {
@@ -875,6 +955,8 @@ impl Output {
         group: i64,
     ) -> crate::midi::Result<()> {
         transport::ensure_control_thread().map_err(crate::midi::Error::Transport)?;
+        #[cfg(feature = "inline-forward")]
+        self.finish_inline();
         if self.closed {
             return Err(crate::midi::Error::Closed);
         }
@@ -917,6 +999,8 @@ impl Output {
     #[doc = fields_doc!(Output.close)]
     pub fn close(&mut self) -> crate::midi::Result<()> {
         transport::ensure_control_thread().map_err(crate::midi::Error::Transport)?;
+        #[cfg(feature = "inline-forward")]
+        self.finish_inline();
         if self.closed {
             return Ok(());
         }
@@ -1460,30 +1544,38 @@ impl RoutedBytes {
         let mut packets = Vec::with_capacity(deliveries.len());
         let mut remaining = byte_limit;
         for delivery in deliveries {
-            let Payload::Message(message) = &delivery.event else {
-                return None;
-            };
-            if delivery.wire_bytes > 3
-                || message.group().is_some()
-                || matches!(message, AnyMessage::SysEx(v) if v.data().len() > 1)
-            {
-                return None;
-            }
-            let PreparedOutput::Message(bytes) = midi1::prepare_output(
-                Cow::Borrowed(&delivery.event),
-                OutputChannel::Resolve(channel),
-            )
-            .ok()?
-            else {
-                return None;
-            };
-            if !(1..=3).contains(&bytes.len()) {
-                return None;
-            }
-            remaining = remaining.checked_sub(bytes.len())?;
+            let bytes = Self::prepare_packet(delivery, channel, remaining)?;
+            remaining -= bytes.len();
             packets.push(bytes);
         }
         Some(Self(packets))
+    }
+
+    fn prepare_packet(
+        delivery: &crate::routing::Delivery,
+        channel: Option<u8>,
+        byte_limit: usize,
+    ) -> Option<Vec<u8>> {
+        let Payload::Message(message) = &delivery.event else {
+            return None;
+        };
+        if delivery.wire_bytes > 3
+            || message.group().is_some()
+            || matches!(message, AnyMessage::SysEx(v) if v.data().len() > 1)
+        {
+            return None;
+        }
+        let PreparedOutput::Message(bytes) = midi1::prepare_output(
+            Cow::Borrowed(&delivery.event),
+            OutputChannel::Resolve(channel),
+        )
+        .ok()?
+        else {
+            return None;
+        };
+        (1..=byte_limit.min(3))
+            .contains(&bytes.len())
+            .then_some(bytes)
     }
 
     pub fn preflight(&self, tracker: &OutputState) -> bool {
@@ -2050,6 +2142,84 @@ mod tests {
         assert!(RoutedBytes::prepare(std::slice::from_ref(&delivery), None, 1, 8).is_none());
         assert!(fixture.output.send(delivery.event).is_err());
         assert!(fixture.packets().is_empty());
+    }
+
+    #[cfg(feature = "inline-forward")]
+    #[test]
+    fn inline_output_matches_ordinary_failure_and_confirmed_note_cleanup() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let run = |inline: bool| {
+            let mut fixture = Fixture::new();
+            *fixture.sink.lock().unwrap() =
+                crate::testing::PacketOutput::new(Encoding::Midi1Bytes, 2, 6).unwrap();
+            fixture.output = fixture.output.with_channel(3).unwrap();
+            fixture
+                .output
+                .send(messages::NoteOn::new(59).unwrap())
+                .unwrap();
+            assert_eq!(fixture.packets(), bytes(&[&[0x92, 59, 90]]));
+            let submissions = Arc::new(AtomicUsize::new(0));
+            let mut sender = inline.then(|| {
+                let submissions = Arc::clone(&submissions);
+                let sink = Arc::clone(&fixture.sink);
+                fixture.output.start_inline(move |bytes| {
+                    submissions.fetch_add(1, Ordering::Relaxed);
+                    Some(sink.lock().unwrap().send(Packet::Bytes(bytes.to_vec())))
+                })
+            });
+            let mut confirmed = 0;
+            let failure = (60_u8..=62)
+                .find_map(|note| {
+                    let event = Payload::from(messages::NoteOn::new(note).unwrap());
+                    let result = if let Some(send) = &mut sender {
+                        send(&crate::routing::Delivery {
+                            id: u64::from(note),
+                            route: "forward".into(),
+                            destination: "output".into(),
+                            event,
+                            wire_bytes: 3,
+                        })
+                        .expect("inline path must make a submission")
+                    } else {
+                        fixture.output.send(event).map(|_| ()).map_err(|error| {
+                            let crate::playback::Cause::Send(cause) = error.cause else {
+                                panic!("expected send error");
+                            };
+                            assert_eq!(error.report.sent_events, 0);
+                            cause
+                        })
+                    };
+                    match result {
+                        Ok(()) => {
+                            confirmed += 1;
+                            None
+                        }
+                        Err(error) => Some(error.to_string()),
+                    }
+                })
+                .expect("third packet must exceed capacity");
+            assert_eq!(
+                submissions.load(Ordering::Relaxed),
+                if inline { 3 } else { 0 }
+            );
+            fixture.output.finish_inline();
+            let packets = fixture.packets();
+            // A regular send must see the notes confirmed before the failure.
+            fixture
+                .output
+                .send(messages::NoteOff::new(59).unwrap())
+                .unwrap();
+            let release = fixture.packets();
+            fixture.output.close().unwrap();
+            (confirmed, failure, packets, release, fixture.packets())
+        };
+        let ordinary = run(false);
+        assert_eq!(run(true), ordinary);
+        assert_eq!(ordinary.0, 2);
+        assert_eq!(ordinary.2, bytes(&[&[0x92, 60, 90], &[0x92, 61, 90]]));
+        assert_eq!(ordinary.3, bytes(&[&[0x82, 59, 0]]));
+        assert_eq!(ordinary.4, bytes(&[&[0x82, 60, 0], &[0x82, 61, 0]]));
     }
 
     #[test]

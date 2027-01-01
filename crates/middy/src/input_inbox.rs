@@ -9,6 +9,8 @@ pub const RECEIVE_OVERFLOW: &str =
     "input receive queue overflowed; recording has independent admission";
 
 pub struct RoutingInbox<E> {
+    #[cfg(feature = "inline-forward")]
+    inline: crate::drivers::InlineInbox,
     event_limit: usize,
     byte_limit: usize,
     state: Mutex<State<E>>,
@@ -24,8 +26,15 @@ pub enum RoutingRead {
 }
 
 impl<E> RoutingInbox<E> {
+    #[cfg(feature = "inline-forward")]
+    pub fn inline(&self) -> &crate::drivers::InlineInbox {
+        &self.inline
+    }
+
     pub fn new(event_limit: usize, byte_limit: usize) -> Self {
         Self {
+            #[cfg(feature = "inline-forward")]
+            inline: Default::default(),
             event_limit,
             byte_limit,
             state: Mutex::new(State {
@@ -63,10 +72,27 @@ impl<E> RoutingInbox<E> {
         }
         #[cfg(all(feature = "routing-trace", target_os = "macos"))]
         crate::routing_trace::queued(queued);
+        #[cfg(feature = "inline-forward")]
+        {
+            if state.error.is_some() {
+                self.inline.stop();
+            } else {
+                while let Some((item, bytes)) = state.items.front() {
+                    if !self.inline.offer(item) {
+                        break;
+                    }
+                    let size = *bytes;
+                    state.items.pop_front();
+                    state.bytes -= size;
+                }
+            }
+        }
         self.ready.notify_one();
     }
 
     pub fn fail(&self, error: E) {
+        #[cfg(feature = "inline-forward")]
+        self.inline.stop();
         let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
         if !state.finished {
             state.error.get_or_insert(error);
@@ -131,6 +157,8 @@ impl<E> RoutingInbox<E> {
     }
 
     pub fn finish(&self) -> (VecDeque<InputItem>, u64, Option<E>) {
+        #[cfg(feature = "inline-forward")]
+        self.inline.stop();
         let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
         state.finished = true;
         self.unavailable.store(true, Ordering::Release);

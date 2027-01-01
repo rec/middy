@@ -292,6 +292,8 @@ mod tests {
         let report = routing::drive(
             &mut router,
             &mut receiver,
+            #[cfg(feature = "inline-forward")]
+            None,
             |items| {
                 let now_ms = playback_clock.now_ns() / 1_000_000;
                 if items[0].destination == "remote" && now_ms < 525 {
@@ -366,6 +368,8 @@ mod tests {
         let report = routing::drive(
             &mut router,
             &mut receiver,
+            #[cfg(feature = "inline-forward")]
+            None,
             |items| {
                 if items[0].id == 0 {
                     assert_eq!(items.len(), 3);
@@ -429,6 +433,8 @@ mod tests {
             let report = routing::drive(
                 &mut router,
                 &mut receiver,
+                #[cfg(feature = "inline-forward")]
+                None,
                 |items| {
                     if playback_clock.now_ns() < 50_000_000 {
                         return Err((0, unavailable()));

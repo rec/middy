@@ -3,6 +3,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from statistics import median, quantiles
+from sys import platform
 from threading import Event
 from time import perf_counter_ns, process_time_ns, sleep
 from typing import cast
@@ -35,12 +36,14 @@ def _router(source: midi.Input) -> routing.Router:
     )
 
 
-def _wait_for_routing(source: midi.Input) -> None:
+def _wait_for_routing(source: midi.Input, *, inline: bool = False) -> None:
     # Synchronize injection with the native handoff, even on a busy test host.
     deadline = perf_counter_ns() + 2_000_000_000
     connection = cast(_clients.Input, source)._input.connection
     assert connection is not None
-    while connection._routing is None:
+    while (session := connection._routing) is None or (
+        inline and not session._inline_active
+    ):
         assert perf_counter_ns() < deadline
         sleep(0.001)
 
@@ -220,6 +223,63 @@ def test_routing_preserves_clock_and_sysex_between_channel_messages(
             sysex,
             messages.NoteOff(60, channel=channel or 4),
         ]
+
+
+@pytest.mark.parametrize("inline", [False, True])
+def test_forward_to_matches_ordinary_delivery_and_cleanup(
+    inline: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if platform != "darwin" or not hasattr(routing.Report, "_inline_count"):
+        pytest.skip("requires a CoreMIDI build with inline forwarding")
+    monkeypatch.delenv("MIDDY_EXPERIMENTAL_DIRECT_SEND", raising=False)
+    if inline:
+        monkeypatch.delenv("MIDDY_DISABLE_INLINE_FORWARD", raising=False)
+    else:
+        monkeypatch.setenv("MIDDY_DISABLE_INLINE_FORWARD", "1")
+
+    origin, destination = (f"middy-forward-{uuid4().hex}" for _ in range(2))
+    origin_input = midi.Input(subprocess=False)
+    with (
+        midi.Output(subprocess=False).create_virtual(origin) as sender,
+        midi.Input(subprocess=False).create_virtual(destination) as sink,
+        origin_input.connect(
+            next(p for p in origin_input.ports() if p.name == origin)
+        ) as source,
+        _connect(destination, channel=5) as output,
+        ThreadPoolExecutor(max_workers=1) as pool,
+    ):
+        cancel = events.Cancellation()
+        run = pool.submit(
+            source.forward_to, output, remap_channel=4, duration=5, cancel=cancel
+        )
+        _wait_for_routing(source, inline=inline)
+        first = messages.NoteOn(60, channel=2)
+        dump = messages.SysEx(bytes.fromhex("7d 01 02"))
+        last = messages.NoteOn(61, channel=2)
+        for sent, expected in (
+            (first, messages.NoteOn(60, channel=5)),
+            (dump, dump),
+            (last, messages.NoteOn(61, channel=5)),
+        ):
+            sender.send(sent)
+            assert sink.receive(timeout=1) == expected
+
+        cancel.cancel()
+        report = run.result(timeout=2)
+        assert report._inline_count == int(inline)
+        assert report.received == report.admitted == report.confirmed == 3
+        assert report.reason == "cancelled by caller"
+        assert report.pending == report.dropped == 0
+        assert report.uncertain_delivery is None
+
+        output.close()
+        for note in (60, 61):
+            release = sink.receive(timeout=1)
+            assert isinstance(release, messages.NoteOff)
+            assert release.note == note and release.channel == 5
+        assert sink.receive(timeout=0) is None
+        sender.send(messages.NoteOff(61, channel=2))
+        assert source.receive(timeout=1) == messages.NoteOff(61, channel=2)
 
 
 def test_routing_leaves_the_unread_tail_when_output_is_closed() -> None:

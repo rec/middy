@@ -241,6 +241,11 @@ impl Report {
     fn _batch_stats(&self) -> (u64, usize, usize) {
         self.value.batch_stats
     }
+    #[cfg(feature = "inline-forward")]
+    #[getter]
+    fn _inline_count(&self) -> u64 {
+        self.value.inline_count
+    }
     #[getter]
     #[doc = routing_doc!(Report.received)]
     fn received(&self) -> u64 {

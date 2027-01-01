@@ -7,6 +7,11 @@ use std::time::Duration;
 #[path = "routing_recovery.rs"]
 mod recovery;
 use recovery::OfflineOutputs;
+#[cfg(feature = "inline-forward")]
+pub(crate) mod inline;
+#[cfg(feature = "inline-forward")]
+#[doc(hidden)]
+pub type InlineSend = Box<dyn FnMut(&Delivery) -> Option<crate::midi::Result<()>> + Send>;
 
 const RECONNECT_WINDOW: Duration = Duration::from_millis(500);
 const ROUTING_POLL: Duration = Duration::from_millis(50);
@@ -60,9 +65,15 @@ pub(crate) fn forward_to(
         .with_reconnect_window(options.reconnect_window.unwrap_or(RECONNECT_WINDOW));
     let limit = batch_limit(&router, input, options.cancel).min(output.routing_limit().max(1));
     let recover_input = input.follows_ports();
-    drive(
+    #[cfg(feature = "inline-forward")]
+    let inline = inline::enabled()
+        .then(|| crate::midi::PlaybackOutput::inline_send(output))
+        .flatten();
+    let result = drive(
         &mut router,
         input,
+        #[cfg(feature = "inline-forward")]
+        inline,
         |items| output.send_routed(items),
         &mut events::MonotonicClock::default(),
         DriveOptions {
@@ -72,7 +83,10 @@ pub(crate) fn forward_to(
             recover_input,
             recover_output: true,
         },
-    )
+    );
+    #[cfg(feature = "inline-forward")]
+    output.finish_inline();
+    result
 }
 
 fn batch_limit(
@@ -111,9 +125,20 @@ pub fn run(
         limit = limit.min(output.routing_limit().max(1));
     }
     let recover_input = receiver.follows_ports();
+    #[cfg(feature = "inline-forward")]
+    let inline = if outputs.len() == 1 && inline::enabled() {
+        outputs
+            .values_mut()
+            .next()
+            .and_then(crate::drivers::Sender::inline_send)
+    } else {
+        None
+    };
     drive(
         router,
         receiver,
+        #[cfg(feature = "inline-forward")]
+        inline,
         |deliveries| {
             outputs
                 .get_mut(&deliveries[0].destination)
@@ -143,6 +168,8 @@ pub fn run_with(
     drive(
         router,
         receiver,
+        #[cfg(feature = "inline-forward")]
+        None,
         |items| send(&items[0]).map_err(|e| (0, e)),
         clock,
         DriveOptions {
@@ -176,6 +203,7 @@ impl<R: crate::drivers::Receiver> Drop for RoutingSession<'_, R> {
 fn drive(
     router: &mut Router,
     receiver: &mut impl crate::drivers::Receiver,
+    #[cfg(feature = "inline-forward")] inline: Option<InlineSend>,
     mut send: impl FnMut(&[Delivery]) -> Result<(), (usize, crate::midi::Error)>,
     clock: &mut impl events::PlaybackClock,
     options: DriveOptions<'_>,
@@ -205,6 +233,26 @@ fn drive(
     receiver.begin_routing();
     let session = RoutingSession(receiver);
     let receiver = &mut *session.0;
+    #[cfg(feature = "inline-forward")]
+    let (mut submitted, mut worker) = if cfg!(target_os = "windows") {
+        // WinMM forbids multimedia calls on the input callback. The existing
+        // routing thread already provides the necessary handoff.
+        (
+            None,
+            inline.filter(|_| !receiver.follows_ports() && receiver.inline_inbox().is_some()),
+        )
+    } else {
+        (
+            inline::prefix(
+                router,
+                receiver,
+                inline,
+                duration.map(|d| d.saturating_sub(elapsed())),
+                cancel,
+            )?,
+            None,
+        )
+    };
     let result = (|| -> crate::midi::Result<()> {
         let mut diagnostic: Option<events::InputItem> = None;
         while !router.report.stopped {
@@ -214,7 +262,11 @@ fn drive(
                 break;
             }
             while router.peek().is_some() {
-                if !routing_ready(router, receiver, cancel)? {
+                #[cfg(feature = "inline-forward")]
+                let already_sent = submitted.is_some();
+                #[cfg(not(feature = "inline-forward"))]
+                let already_sent = false;
+                if !already_sent && !routing_ready(router, receiver, cancel)? {
                     return Ok(());
                 }
                 if offline.defer_if_waiting(router, &mut elapsed) {
@@ -234,6 +286,21 @@ fn drive(
                 stats.2 = stats.2.max(pending.len());
                 #[cfg(all(feature = "routing-trace", target_os = "macos"))]
                 crate::routing_trace::dispatch(count);
+                #[cfg(feature = "inline-forward")]
+                let result = if let Some(error) = submitted.take() {
+                    Err((0, error))
+                } else if let Some(attempt) = worker.as_mut() {
+                    match (count == 1).then(|| attempt(&pending[0])).flatten() {
+                        Some(result) => result.map_err(|e| (0, e)),
+                        None => {
+                            worker = None;
+                            send(&pending[..count])
+                        }
+                    }
+                } else {
+                    send(&pending[..count])
+                };
+                #[cfg(not(feature = "inline-forward"))]
                 let result = send(&pending[..count]);
                 let completed = result
                     .as_ref()
@@ -464,6 +531,9 @@ pub struct RouteReport {
 #[derive(Clone, Debug, Default)]
 #[doc = routing_doc!(Report)]
 pub struct Report {
+    #[cfg(feature = "inline-forward")]
+    #[doc(hidden)]
+    pub inline_count: u64,
     /// Benchmark counters for attempted sends, largest send and peak pending at send time.
     #[doc(hidden)]
     pub batch_stats: (u64, usize, usize),
@@ -502,6 +572,7 @@ pub struct Report {
 }
 
 #[doc = routing_doc!(Router)]
+#[cfg_attr(feature = "inline-forward", derive(Clone))]
 pub struct Router {
     routes: Vec<Route>,
     queue: VecDeque<Delivery>,

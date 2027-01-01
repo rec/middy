@@ -8,6 +8,7 @@ publish = false
 [workspace]
 
 [features]
+inline-forward = ["middy/inline-forward"]
 routing-trace = ["middy/routing-trace"]
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]

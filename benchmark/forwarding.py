@@ -41,6 +41,7 @@ class Options(BaseModel, frozen=True):
         "clock-audio",
         "callback",
         "relay",
+        "inline",
     ] = "all"
     output_directory: Path = ROOT / "target/benchmark"
 
@@ -61,8 +62,12 @@ class Trial(BaseModel, frozen=True):
 
 
 def cases(workload: str) -> Iterator[Trial]:
-    if workload == "relay":
-        paths = ("coremidi", "routing", "relay-worker", "callback")
+    if workload in {"relay", "inline"}:
+        paths = (
+            ("coremidi", "routing", "relay-worker", "callback")
+            if workload == "relay"
+            else ("coremidi", "ordinary", "inline")
+        )
         for path in paths:
             for name in ("low", "packed"):
                 count, interval = ROUTING_WORKLOADS[name]
@@ -70,7 +75,9 @@ def cases(workload: str) -> Iterator[Trial]:
                     workload=name, path=path, count=count, interval_ns=interval
                 )
                 yield trial
-                if path in {"callback", "relay-worker"}:
+                if path in {"callback", "relay-worker", "inline"} or (
+                    workload == "inline" and path == "ordinary"
+                ):
                     yield trial.model_copy(update={"channel": 1})
                     yield trial.model_copy(update={"channel": 1, "target": 16})
         for i, condition in enumerate(
@@ -265,6 +272,10 @@ def _trial(case: Trial) -> dict[str, object]:
     env = os.environ.copy()
     env.pop(DIRECT_ENV, None)
     env.pop(QOS_ENV, None)
+    if case.path == "inline":
+        env.pop("MIDDY_DISABLE_INLINE_FORWARD", None)
+    else:
+        env["MIDDY_DISABLE_INLINE_FORWARD"] = "1"
     if case.path in {"direct", "routing-direct"}:
         env[DIRECT_ENV] = "1"
     if case.qos is not None and case.qos != "control":
@@ -323,14 +334,15 @@ def _measure(case: Trial) -> dict[str, object]:
         return _relay_trial(case, mode)
     with ExitStack() as stack:
         instrument = stack.enter_context(Instrument())
+        follow = mode == "packed" and path not in {"ordinary", "inline"}
         source = midi.Input(
-            port=instrument.source if mode == "packed" else None,
+            port=instrument.source if follow else None,
             backend=midi.Backend.CoreMidi,
             packet_limit=262_144,
             event_limit=262_144,
         )
         [port] = [p for p in source.ports() if p.name == instrument.source]
-        stack.enter_context(source if mode == "packed" else source.connect(port))
+        stack.enter_context(source if follow else source.connect(port))
         output = open_output(stack, "Middy", instrument.destination)
         assert isinstance(output, midi.Output)
         executor = stack.enter_context(ThreadPoolExecutor(max_workers=1))
@@ -346,11 +358,19 @@ def _measure(case: Trial) -> dict[str, object]:
             _capture, instrument, count, interval_ns, mode, case.precise
         )
 
-        if path in {"routing", "routing-direct"}:
+        if path in {"routing", "routing-direct", "ordinary", "inline"}:
             report = source.forward_to(
                 output,
+                channel=case.channel,
+                remap_channel=case.target,
                 duration=count * interval_ns / 1e9 + 0.5,
             )
+            inline = getattr(report, "_inline_count", 0)
+            details["inline_count"] = inline
+            if inline != (count if path == "inline" else 0):
+                raise RuntimeError(
+                    f"Unexpected inline count for {path}: {inline}/{count}"
+                )
             batches, largest, peak = report._batch_stats
             details.update(batch_count=batches, max_batch=largest, peak_pending=peak)
             if report.confirmed != count or report.uncertain_delivery is not None:
@@ -383,7 +403,7 @@ def _measure(case: Trial) -> dict[str, object]:
         case.qos is not None and case.condition == "python_cpu"
     ):
         details["python_cpu_iterations"] = iterations[0]
-    expected = [payload(n, "mixed" if mode == "packed" else mode) for n in range(count)]
+    expected = _expected(case, mode)
     row = timing_row(
         expected,
         arrivals,
@@ -436,21 +456,25 @@ def _relay_trial(case: Trial, mode: str) -> dict[str, object]:
             details["filtered"] = filtered
     if case.condition == "python_light":
         details["python_cpu_iterations"] = iterations[0]
-    expected_mode = "mixed" if mode == "packed" else mode
-    expected = [payload(n, expected_mode) for n in range(case.count)]
-    if case.target is not None:
-        expected = [
-            bytes([(p[0] & 0xF0) | (case.target - 1)]) + p[1:] if p[0] < 0xF0 else p
-            for p in expected
-        ]
     row = timing_row(
-        expected,
+        _expected(case, mode),
         arrivals,
         sent,
         throughput=True,
         interval_ns=case.interval_ns if mode == "clock" else None,
     )
     return {**row, **details}
+
+
+def _expected(case: Trial, mode: str) -> list[bytes]:
+    expected_mode = "mixed" if mode == "packed" else mode
+    expected = [payload(n, expected_mode) for n in range(case.count)]
+    if case.target is None:
+        return expected
+    return [
+        bytes([(p[0] & 0xF0) | (case.target - 1)]) + p[1:] if p[0] < 0xF0 else p
+        for p in expected
+    ]
 
 
 def _capture(

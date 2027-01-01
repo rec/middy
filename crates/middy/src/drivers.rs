@@ -8,9 +8,17 @@ use std::time::Duration;
 // Shared with the Python binding's built-in input adapter.
 #[doc(hidden)]
 pub use crate::input::inbox::{RoutingInbox, RoutingRead, RECEIVE_OVERFLOW};
+#[cfg(feature = "inline-forward")]
+#[doc(hidden)]
+pub use crate::routing::inline::InlineInbox;
 
 /// Supplies decoded input items and reports the health of the input connection.
 pub trait Receiver {
+    #[cfg(feature = "inline-forward")]
+    #[doc(hidden)]
+    fn inline_inbox(&self) -> Option<&InlineInbox> {
+        None
+    }
     #[doc(hidden)]
     fn begin_routing(&mut self) {}
 
@@ -100,6 +108,10 @@ impl StreamReceiver for midi::Input {
     }
 }
 impl Receiver for midi::Input {
+    #[cfg(feature = "inline-forward")]
+    fn inline_inbox(&self) -> Option<&InlineInbox> {
+        self.inline_queue()
+    }
     fn begin_routing(&mut self) {
         midi::Input::begin_routing(self);
     }
@@ -131,6 +143,11 @@ impl Receiver for midi::Input {
 }
 /// Sends a workflow's outgoing MIDI messages or packets.
 pub trait Sender {
+    #[cfg(feature = "inline-forward")]
+    #[doc(hidden)]
+    fn inline_send(&mut self) -> Option<crate::routing::InlineSend> {
+        None
+    }
     // The router uses this internal bound to keep short channel messages
     // within the output's playback limits. Custom senders default to one.
     #[doc(hidden)]

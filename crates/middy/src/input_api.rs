@@ -182,6 +182,15 @@ impl Default for Input<Payload> {
     }
 }
 impl Input<Payload> {
+    #[cfg(feature = "inline-forward")]
+    pub(crate) fn inline_queue(&self) -> Option<&crate::drivers::InlineInbox> {
+        let inbox = self.routing.as_ref()?.inline();
+        let core = self.core.lock().unwrap_or_else(|p| p.into_inner());
+        core.connection
+            .as_ref()?
+            .enable_inline_relay(inbox)
+            .then_some(inbox)
+    }
     #[doc = midi_doc!(Input.forward_to)]
     pub fn forward_to(
         &mut self,

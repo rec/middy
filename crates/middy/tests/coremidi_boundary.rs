@@ -946,6 +946,195 @@ fn refreshed_and_foreign_discovery_snapshots_cannot_open_a_connection() {
     drop(input.close().unwrap());
 }
 
+#[cfg(feature = "inline-forward")]
+#[test]
+fn inline_forward_matches_ordinary_before_and_after_fallback() {
+    use middy::{
+        events::{InputItem, Payload},
+        midi, routing,
+    };
+    use std::collections::BTreeMap;
+
+    const DISABLE: &str = "MIDDY_DISABLE_INLINE_FORWARD";
+    const CHILD: &str = "MIDDY_TEST_INLINE_FORWARD_CHILD";
+    const SOURCE: &str = "forward-equivalence-source";
+    const DESTINATION: &str = "forward-equivalence-destination";
+    let Some(mode) = std::env::var_os(CHILD) else {
+        for mode in ["ordinary", "inline"] {
+            let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+            child
+                .env(CHILD, mode)
+                .env_remove("MIDDY_EXPERIMENTAL_DIRECT_SEND")
+                .env_remove(DISABLE)
+                .args([
+                    "--exact",
+                    "inline_forward_matches_ordinary_before_and_after_fallback",
+                ]);
+            if mode == "ordinary" {
+                child.env(DISABLE, "1");
+            }
+            assert!(child.status().unwrap().success(), "{mode}");
+        }
+        return;
+    };
+    let inline = mode == "inline";
+    let _fixture = enable_fixture();
+    for fail in [false, true] {
+        let source = Output::new(OutputOptions::default())
+            .unwrap()
+            .create_virtual(SOURCE)
+            .unwrap();
+        let (source_threads, source_thread) = mpsc::channel();
+        let observer = Input::new(InputOptions::default()).unwrap();
+        let port = observer
+            .ports()
+            .unwrap()
+            .into_iter()
+            .find(|port| port.name() == SOURCE)
+            .unwrap();
+        let observer = observer
+            .connect(&port, move |_| {
+                source_threads.send(std::thread::current().id()).unwrap();
+            })
+            .unwrap();
+
+        let mut input = midi::Input::new().with_subprocess(false).unwrap();
+        let port = input
+            .ports()
+            .unwrap()
+            .into_iter()
+            .find(|port| port.name() == SOURCE)
+            .unwrap();
+        let mut input = input.connect(&port).unwrap();
+        let (sender, received) = mpsc::channel();
+        let destination = Input::new(InputOptions::default())
+            .unwrap()
+            .create_virtual(DESTINATION, move |packet| {
+                sender
+                    .send((packet.packet, std::thread::current().id()))
+                    .unwrap();
+            })
+            .unwrap();
+        let mut output = midi::Output::new().with_subprocess(false).unwrap();
+        let port = output
+            .ports()
+            .unwrap()
+            .into_iter()
+            .find(|port| port.name() == DESTINATION)
+            .unwrap();
+        let endpoint = port.backend_id().try_into().unwrap();
+        let mut output = output.connect(&port).unwrap();
+        if fail {
+            fail_send_after(endpoint, 1);
+        }
+        let (start, started) = mpsc::channel();
+        let result = std::thread::scope(|scope| {
+            let source = &source;
+            scope.spawn(move || {
+                started.recv().unwrap();
+                // Let forwarding enter its receive wait before delivering the first packet.
+                std::thread::sleep(Duration::from_millis(50));
+                let packets: &[&[u8]] = if fail {
+                    &[&[0x90, 60, 90], &[0x90, 61, 91]]
+                } else {
+                    &[
+                        &[0x90, 60, 90],
+                        &[0x91, 61, 91],
+                        &[0xf0, 0x7d, 1, 0xf7],
+                        &[0xf8],
+                    ]
+                };
+                for bytes in packets {
+                    source.send(&Packet::Bytes(bytes.to_vec())).unwrap();
+                }
+            });
+            start.send(()).unwrap();
+            input.forward_to(
+                &mut output,
+                routing::ForwardOptions {
+                    channel: Some(1),
+                    remap_channel: Some(16),
+                    include_nonchannel: Some(true),
+                    duration: Some(Duration::from_secs(1)),
+                    ..routing::ForwardOptions::default()
+                },
+            )
+        });
+
+        let observed: Vec<_> = received.try_iter().collect();
+        let source_thread_id = source_thread.try_recv().unwrap();
+        let (_, delivery_thread) = observed.first().expect("expected accepted first note");
+        assert_eq!(*delivery_thread == source_thread_id, inline);
+        let packets: Vec<_> = observed.iter().map(|(packet, _)| packet.clone()).collect();
+        let first = Packet::Bytes(vec![0x9f, 60, 90]);
+        if fail {
+            let error = result.unwrap_err();
+            assert!(
+                matches!(error, midi::Error::Send(Error::Native(_))),
+                "{error:?}"
+            );
+            assert_eq!(packets, [first]);
+        } else {
+            let mut report = result.unwrap();
+            assert_eq!(report.inline_count, u64::from(inline));
+            report.inline_count = 0;
+            report.batch_stats = (0, 0, 0);
+            let expected = routing::Report {
+                received: 4,
+                filtered: 1,
+                admitted: 3,
+                confirmed: 3,
+                routes: BTreeMap::from([(
+                    "forward".into(),
+                    routing::RouteReport {
+                        admitted: 3,
+                        confirmed: 3,
+                        ..routing::RouteReport::default()
+                    },
+                )]),
+                ..routing::Report::default()
+            };
+            assert_eq!(format!("{report:?}"), format!("{expected:?}"));
+            assert_eq!(
+                packets,
+                [
+                    first,
+                    Packet::Bytes(vec![0xf0, 0x7d, 1, 0xf7]),
+                    Packet::Bytes(vec![0xf8]),
+                ]
+            );
+            assert_ne!(observed[1].1, source_thread_id);
+            assert_ne!(observed[2].1, source_thread_id);
+        }
+        assert_eq!(output.close().is_err(), fail);
+        if !fail {
+            assert_eq!(
+                received.try_recv().unwrap().0,
+                Packet::Bytes(vec![0x8f, 60, 0])
+            );
+        }
+
+        let probe = Packet::Bytes(vec![0x90, 62, 92]);
+        source.send(&probe).unwrap();
+        let item = input
+            .receive(Some(Duration::from_secs(1)), None)
+            .unwrap()
+            .unwrap();
+        let InputItem::Message(payload) = item else {
+            panic!("expected input after forwarding");
+        };
+        let Payload::Message(message) = *payload else {
+            panic!("expected input message after forwarding");
+        };
+        assert_eq!(middy::midi1::encode(&message).unwrap(), [0x90, 62, 92]);
+        assert!(received.try_recv().is_err());
+        input.close().unwrap();
+        drop(observer.close().unwrap());
+        drop(destination.close().unwrap());
+        drop(source.close().unwrap());
+    }
+}
+
 #[cfg(feature = "routing-trace")]
 mod benchmark_callback_relay {
     use super::*;

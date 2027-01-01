@@ -12,6 +12,7 @@ readme = "../../README.md"
 path = "src/lib.rs"
 
 [features]
+inline-forward = []
 routing-trace = []
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]

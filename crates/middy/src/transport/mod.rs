@@ -402,6 +402,8 @@ pub struct InputConnection {
 }
 #[doc = transport_doc!(OutputConnection)]
 pub struct OutputConnection {
+    #[cfg(feature = "inline-forward")]
+    relay: Option<InlineSender>,
     direct: Option<Arc<native::DirectSender>>,
     failure: Arc<FailureState>,
     worker: Worker<Native>,
@@ -767,8 +769,17 @@ impl Output {
     }
     fn open(self, port: Option<Port>, name: &str, experimental: bool) -> Result<OutputConnection> {
         let name = native::port_name(name)?;
+        #[cfg(feature = "inline-forward")]
+        let relay = port.is_some()
+            && self.encoding == Encoding::Midi1Bytes
+            && matches!(
+                self.backend,
+                Backend::CoreMidi | Backend::AlsaSeq | Backend::WinMm
+            );
         let direct = self.worker.call(move |native| {
             native.open_output(port.as_ref(), &name)?;
+            #[cfg(feature = "inline-forward")]
+            let experimental = experimental || relay;
             Ok(if experimental {
                 native.enable_direct()
             } else {
@@ -776,7 +787,9 @@ impl Output {
             })
         })?;
         Ok(OutputConnection {
-            direct,
+            #[cfg(feature = "inline-forward")]
+            relay: direct.clone().filter(|_| relay).map(InlineSender),
+            direct: direct.filter(|_| experimental),
             failure: self.failure,
             worker: self.worker,
             encoding: self.encoding,
@@ -787,6 +800,55 @@ impl Output {
 
 fn direct_requested() -> bool {
     std::env::var_os("MIDDY_EXPERIMENTAL_DIRECT_SEND").as_deref() == Some(std::ffi::OsStr::new("1"))
+}
+
+#[cfg(feature = "inline-forward")]
+#[doc(hidden)]
+pub struct InlineSender(Arc<native::DirectSender>);
+
+#[cfg(feature = "inline-forward")]
+impl InlineSender {
+    pub fn try_send(&self, bytes: &[u8]) -> Option<Result<()>> {
+        if !(1..=3).contains(&bytes.len()) || bytes[0] == 0xf0 {
+            return None;
+        }
+        native::relay_send(|| self.0.try_send(bytes))
+    }
+}
+
+#[cfg(feature = "inline-forward")]
+impl OutputConnection {
+    #[doc(hidden)]
+    pub fn inline_sender(&self) -> Option<InlineSender> {
+        self.relay.as_ref().map(|s| InlineSender(s.0.clone()))
+    }
+    #[doc(hidden)]
+    pub fn supports_inline_relay(&self) -> bool {
+        self.relay.is_some()
+    }
+    #[doc(hidden)]
+    pub fn try_relay_send(&self, bytes: &[u8]) -> Option<Result<()>> {
+        self.relay.as_ref()?.try_send(bytes)
+    }
+}
+
+#[cfg(feature = "inline-forward")]
+impl InputConnection {
+    #[doc(hidden)]
+    pub fn enable_inline_relay(&self, inbox: &crate::drivers::InlineInbox) -> bool {
+        if self.clock.backend == Backend::WinMm {
+            return self.health.is_some();
+        }
+        if self.health.is_none()
+            || !matches!(self.clock.backend, Backend::CoreMidi | Backend::AlsaSeq)
+        {
+            return false;
+        }
+        self.receiver.enable_benchmark_relay();
+        let receiver = self.receiver.clone();
+        inbox.on_exit(move || receiver.disable_inline_relay());
+        true
+    }
 }
 
 impl InputConnection {

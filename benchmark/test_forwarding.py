@@ -89,6 +89,17 @@ def test_relay_compares_the_same_filters_and_mapping_on_both_executors() -> None
         assert all(t.precise and t.bpm == 120 and t.count == 288 for t in group)
 
 
+def test_inline_uses_identical_public_forwarding_trials_for_both_modes() -> None:
+    trials = list(forwarding.cases("inline"))
+    ordinary = [t for t in trials if t.path == "ordinary"]
+    inline = [
+        t.model_copy(update={"path": "ordinary"}) for t in trials if t.path == "inline"
+    ]
+    assert len(ordinary) == 10
+    assert ordinary == inline
+    assert len([t for t in trials if t.path == "coremidi"]) == 6
+
+
 def test_callback_comparison_pairs_each_stream_and_load_across_four_paths() -> None:
     trials = list(forwarding.cases("callback"))
     paths = {"coremidi", "routing", "routing-direct", "callback"}
