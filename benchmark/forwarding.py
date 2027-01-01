@@ -5,9 +5,9 @@ import os
 import platform
 import subprocess
 import sys
-from collections.abc import Iterator
+from collections.abc import Generator, Iterator
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from importlib.metadata import version
 from itertools import islice
 from pathlib import Path
@@ -38,6 +38,7 @@ class Options(BaseModel, frozen=True):
         "clock",
         "clock-stages",
         "clock-qos",
+        "clock-audio",
     ] = "all"
     output_directory: Path = ROOT / "target/benchmark"
 
@@ -56,6 +57,20 @@ class Trial(BaseModel, frozen=True):
 
 
 def cases(workload: str) -> Iterator[Trial]:
+    if workload == "clock-audio":
+        for condition in ("idle", "python_light", *AUDIO_LOADS):
+            yield Trial(
+                workload="clock",
+                path="routing",
+                count=720,
+                interval_ns=20_833_333,
+                condition=condition,
+                switch_ms=5,
+                bpm=120,
+                precise=True,
+                trace=True,
+            )
+        return
     if workload == "clock-qos":
         for condition in ("idle", "python_cpu"):
             for qos in ("control", "router", "output", "both"):
@@ -180,8 +195,7 @@ def main(options: Options) -> None:
     options.output_directory.mkdir(parents=True, exist_ok=True)
     filename = (
         f"{options.workload}.json"
-        if options.workload
-        in {"contention", "packed", "routing", "clock", "clock-stages", "clock-qos"}
+        if options.workload not in {"all", "low", "sustained"}
         else "forwarding-python.json"
     )
     destination = options.output_directory / filename
@@ -216,6 +230,36 @@ def _trial(case: Trial) -> dict[str, object]:
         return {"error": str(error)}
 
 
+@contextmanager
+def _audio_load(frames: int, realtime: bool) -> Generator[dict[str, object]]:
+    command = [str(INSTRUMENT), "audio", str(frames)]
+    if realtime:
+        command.append("realtime")
+    stats: dict[str, object] = {}
+    with subprocess.Popen(
+        command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
+    ) as process:
+        assert process.stdout is not None
+        try:
+            if process.stdout.readline().strip() != "READY":
+                raise RuntimeError("Audio simulator did not start")
+            yield stats
+            result, _ = process.communicate(input="stop\n", timeout=3)
+            if process.returncode:
+                raise RuntimeError("Audio simulator failed")
+            report = json.loads(result)
+            if (
+                report["block_frames"] != frames
+                or report["realtime"] is not realtime
+                or report["blocks"] <= 0
+            ):
+                raise RuntimeError("Audio simulator reported an invalid workload")
+            stats.update(report)
+        finally:
+            if process.poll() is None:
+                process.kill()
+
+
 def _measure(case: Trial) -> dict[str, object]:
     path, count, interval_ns = case.path, case.count, case.interval_ns
     mode = case.workload if case.workload in {"packed", "clock"} else "mixed"
@@ -245,6 +289,11 @@ def _measure(case: Trial) -> dict[str, object]:
         output = open_output(stack, "Middy", instrument.destination)
         assert isinstance(output, midi.Output)
         executor = stack.enter_context(ThreadPoolExecutor(max_workers=1))
+        details: dict[str, object] = {}
+        if case.condition in AUDIO_LOADS:
+            details["audio"] = stack.enter_context(
+                _audio_load(*AUDIO_LOADS[case.condition])
+            )
         iterations = stack.enter_context(_cpu_load(case.condition))
         if case.trace and (START_TRACE is None or not START_TRACE(count)):
             raise RuntimeError("Could not start MIDI Clock trace")
@@ -252,7 +301,6 @@ def _measure(case: Trial) -> dict[str, object]:
             _capture, instrument, count, interval_ns, mode, case.precise
         )
 
-        details: dict[str, object] = {}
         if path in {"routing", "routing-direct"}:
             report = source.forward_to(
                 output,
@@ -286,7 +334,9 @@ def _measure(case: Trial) -> dict[str, object]:
             details.update(summarize(sent, arrivals, columns))
         if source.dropped_packets:
             details["error"] = f"Input dropped {source.dropped_packets} packets"
-    if case.qos is not None and case.condition == "python_cpu":
+    if case.condition == "python_light" or (
+        case.qos is not None and case.condition == "python_cpu"
+    ):
         details["python_cpu_iterations"] = iterations[0]
     expected = [payload(n, "mixed" if mode == "packed" else mode) for n in range(count)]
     row = timing_row(
@@ -345,6 +395,12 @@ def _print_row(workload: str, path: str, row: dict[str, object]) -> None:
             f"   {row['slowest_stage_counts']}",
             flush=True,
         )
+    if isinstance(audio := row.get("audio"), dict):
+        print(
+            f"  DSP {audio['blocks_per_second']:.1f} blocks/s"
+            f"   missed deadlines {audio['missed_deadlines']}",
+            flush=True,
+        )
     if isinstance(cpu_ns := row.get("cpu_ns"), int):
         cpu = f"  Process CPU {cpu_ns / 1e6:,.1f} ms"
         if isinstance(iterations := row.get("python_cpu_iterations"), int):
@@ -355,6 +411,15 @@ def _print_row(workload: str, path: str, row: dict[str, object]) -> None:
 START_TRACE = getattr(_core, "_start_clock_trace", None)
 FINISH_TRACE = getattr(_core, "_finish_clock_trace", None)
 QOS_ENV = "MIDDY_EXPERIMENTAL_QOS"
+AUDIO_LOADS = {
+    "audio_64": (64, False),
+    "realtime_64": (64, True),
+    "audio_128": (128, False),
+    "realtime_128": (128, True),
+    "audio_256": (256, False),
+    "realtime_256": (256, True),
+    "continuous": (0, False),
+}
 WORKLOADS = {"low": (256, 2_000_000), "sustained": (200_000, 10_000)}
 ROUTING_WORKLOADS = {**WORKLOADS, "packed": (8000, 125_000), "clock": (72, 20_833_333)}
 PATHS = (
@@ -376,7 +441,7 @@ if __name__ == "__main__":
             sys.setswitchinterval(case.switch_ms / 1000)
         cpu = process_time_ns()
         row = _measure(case)
-        if case.qos is not None:
+        if case.bpm is not None:
             row["cpu_ns"] = process_time_ns() - cpu
         print(json.dumps(row, allow_nan=False))
     else:

@@ -388,6 +388,35 @@ other cases. The override lasts for the routing call or the local output
 connection respectively. The operating system still chooses when each
 thread runs.
 
+### MIDI Clock during simulated audio rendering
+
+Build the native instrument and the `routing-trace` wheel as above. Allow
+about five minutes for two runs in opposite orders.
+
+```sh
+uv run --project benchmark --frozen --no-sync --with target/clock-wheel/middy-*.whl python -B benchmark/forwarding.py --workload clock-audio --trials 2
+```
+
+Each trial forwards 720 ticks at 120 BPM with the precise source and
+ordinary Middy workers. The first two controls run with no extra work
+and with a Python thread that does 4,096 arithmetic iterations then
+waits 20 ms. The last control runs a stereo filter continuously.
+
+The six periodic trials simulate 48 kHz stereo rendering in a separate
+process without opening an audio device. For each buffer size (64, 128
+and 256 frames), the simulator runs once with ordinary scheduling and
+once with a Mach real-time constraint on the rendering thread. A rejected
+request fails the trial. Each trial calibrates the number of filter passes
+to target 15% of a buffer period, then holds that count fixed.
+
+In `target/benchmark/clock-audio.json`, compare `added_jitter_p99_us` and
+`slow_ticks` alongside `source_jitter_p99_us`. Check the actual workload
+under `audio`. The ratio of `work_ns` to `elapsed_ns` includes time spent
+preempted during filtering. `missed_deadlines` counts skipped buffers and
+buffers finished late. The continuous control has no deadlines. `cpu_ns`
+excludes both the instrument and the simulator. A DAW may also share an
+audio device's render deadline across threads, which this test doesn't model.
+
 ### Competing Python threads
 
 After building the native instrument, run either comparison on macOS.

@@ -31,7 +31,7 @@ impl Clock {
         (u128::from(ticks) * u128::from(self.numerator) / u128::from(self.denominator)) as u64
     }
 
-    fn deadline_ticks(self, deadline_ns: u64) -> Result<u64, String> {
+    pub(crate) fn deadline_ticks(self, deadline_ns: u64) -> Result<u64, String> {
         // Round up so we do not wake before the requested nanosecond.
         (u128::from(deadline_ns) * u128::from(self.denominator))
             .div_ceil(u128::from(self.numerator))
