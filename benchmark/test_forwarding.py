@@ -67,6 +67,28 @@ def test_audio_trials_keep_the_midi_workers_and_clock_source_fixed() -> None:
     )
 
 
+def test_relay_compares_the_same_filters_and_mapping_on_both_executors() -> None:
+    trials = list(forwarding.cases("relay"))
+    for path in ("callback", "relay-worker"):
+        for workload in ("low", "packed"):
+            group = [t for t in trials if t.path == path and t.workload == workload]
+            assert [(t.channel, t.target) for t in group] == [
+                (None, None),
+                (1, None),
+                (1, 16),
+            ]
+            assert len({(t.count, t.interval_ns) for t in group}) == 1
+    for load in ("idle", "python_light", "realtime_128", "continuous"):
+        group = [t for t in trials if t.workload == "clock" and t.condition == load]
+        assert {t.path for t in group} == {
+            "coremidi",
+            "routing",
+            "relay-worker",
+            "callback",
+        }
+        assert all(t.precise and t.bpm == 120 and t.count == 288 for t in group)
+
+
 def test_callback_comparison_pairs_each_stream_and_load_across_four_paths() -> None:
     trials = list(forwarding.cases("callback"))
     paths = {"coremidi", "routing", "routing-direct", "callback"}

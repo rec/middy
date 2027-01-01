@@ -1,8 +1,8 @@
 #[doc = transport_doc!(all)]
 pub mod all;
-#[cfg(all(feature = "routing-trace", target_os = "macos"))]
+#[cfg(feature = "routing-trace")]
 mod benchmark;
-#[cfg(all(feature = "routing-trace", target_os = "macos"))]
+#[cfg(feature = "routing-trace")]
 #[doc(hidden)]
 pub use benchmark::callback_relay;
 mod ffi;

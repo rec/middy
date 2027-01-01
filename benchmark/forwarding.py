@@ -40,6 +40,7 @@ class Options(BaseModel, frozen=True):
         "clock-qos",
         "clock-audio",
         "callback",
+        "relay",
     ] = "all"
     output_directory: Path = ROOT / "target/benchmark"
 
@@ -55,9 +56,38 @@ class Trial(BaseModel, frozen=True):
     precise: bool = False
     trace: bool = False
     qos: Literal["control", "router", "output", "both"] | None = None
+    channel: int | None = None
+    target: int | None = None
 
 
 def cases(workload: str) -> Iterator[Trial]:
+    if workload == "relay":
+        paths = ("coremidi", "routing", "relay-worker", "callback")
+        for path in paths:
+            for name in ("low", "packed"):
+                count, interval = ROUTING_WORKLOADS[name]
+                trial = Trial(
+                    workload=name, path=path, count=count, interval_ns=interval
+                )
+                yield trial
+                if path in {"callback", "relay-worker"}:
+                    yield trial.model_copy(update={"channel": 1})
+                    yield trial.model_copy(update={"channel": 1, "target": 16})
+        for i, condition in enumerate(
+            ("idle", "python_light", "realtime_128", "continuous")
+        ):
+            for path in paths if i % 2 == 0 else reversed(paths):
+                yield Trial(
+                    workload="clock",
+                    path=path,
+                    count=288,
+                    interval_ns=20_833_333,
+                    condition=condition,
+                    switch_ms=5,
+                    bpm=120,
+                    precise=True,
+                )
+        return
     if workload == "callback":
         paths = ("coremidi", "routing", "routing-direct", "callback")
         for path in paths:
@@ -176,7 +206,7 @@ def main(options: Options) -> None:
         "   p99 µs   Max µs  By source end  Drain ms"
     )
     selected = list(cases(options.workload))
-    if options.workload == "callback" and CALLBACK_RELAY is None:
+    if options.workload in {"callback", "relay"} and CALLBACK_RELAY is None:
         sys.exit("Rebuild the routing-trace wheel with the callback benchmark")
     if any(c.trace for c in selected) and START_TRACE is None:
         sys.exit(
@@ -203,6 +233,10 @@ def main(options: Options) -> None:
                 }
             )
             label = case.workload
+            if case.channel:
+                label += f"/ch{case.channel}"
+            if case.target:
+                label += f"->{case.target}"
             if case.bpm:
                 label += f"/{case.bpm}/{'precise' if case.precise else 'sleep'}"
             if case.switch_ms is not None:
@@ -285,7 +319,7 @@ def _audio_load(frames: int, realtime: bool) -> Generator[dict[str, object]]:
 def _measure(case: Trial) -> dict[str, object]:
     path, count, interval_ns = case.path, case.count, case.interval_ns
     mode = case.workload if case.workload in {"packed", "clock"} else "mixed"
-    if path in {"coremidi", "callback"}:
+    if path in {"coremidi", "callback", "relay-worker"}:
         return _relay_trial(case, mode)
     with ExitStack() as stack:
         instrument = stack.enter_context(Instrument())
@@ -384,17 +418,33 @@ def _relay_trial(case: Trial, mode: str) -> dict[str, object]:
         else:
             if CALLBACK_RELAY is None:
                 raise RuntimeError("Missing callback benchmark")
-            accepted = CALLBACK_RELAY(
-                instrument.source, instrument.destination, capture
+            received, filtered, accepted = CALLBACK_RELAY(
+                instrument.source,
+                instrument.destination,
+                capture,
+                case.count,
+                case.path == "relay-worker",
+                case.channel,
+                case.target,
             )
-            if accepted != case.count:
-                raise RuntimeError(f"Callback accepted {accepted}/{case.count}")
+            if (received, filtered, accepted) != (case.count, 0, case.count):
+                raise RuntimeError(
+                    f"Relay received {received}, filtered {filtered}, "
+                    f"accepted {accepted}/{case.count}"
+                )
             details["accepted"] = accepted
+            details["filtered"] = filtered
     if case.condition == "python_light":
         details["python_cpu_iterations"] = iterations[0]
     expected_mode = "mixed" if mode == "packed" else mode
+    expected = [payload(n, expected_mode) for n in range(case.count)]
+    if case.target is not None:
+        expected = [
+            bytes([(p[0] & 0xF0) | (case.target - 1)]) + p[1:] if p[0] < 0xF0 else p
+            for p in expected
+        ]
     row = timing_row(
-        [payload(n, expected_mode) for n in range(case.count)],
+        expected,
         arrivals,
         sent,
         throughput=True,

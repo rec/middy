@@ -447,6 +447,37 @@ paths use the precise source with stage tracing disabled. Compare
 and maximum latency. The minimal relay runs inside the instrument, so
 its CPU time is excluded from the trial process's `cpu_ns`.
 
+### Comparing inline routing with one worker
+
+Use the same native instrument and a fresh `routing-trace` wheel on macOS.
+Allow about five minutes for two runs.
+
+```sh
+uv run --project benchmark --frozen --no-sync --with target/clock-wheel/middy-*.whl python -B benchmark/forwarding.py --workload relay --trials 2
+```
+
+In `target/benchmark/relay.json`, `callback` runs the route on the input
+thread. `relay-worker` hands each decoded message to one worker through a
+bounded queue. Both use the same channel selection, remapping and direct
+sender. The experimental Rust code uses the worker for WinMM and allows
+inline execution for CoreMIDI and ALSA Sequencer. Forcing the worker on
+macOS measures one handoff on CoreMIDI. Windows and Linux timing requires
+separate measurements on those systems.
+
+The mixed and packed streams contain only channel 1 messages. Compare
+unchanged forwarding, selecting channel 1, and selecting channel 1 then
+remapping it to 16. The receiver checks the resulting bytes and order.
+The clock trials repeat the idle, light Python, real-time 128-frame and
+continuous workloads, with the minimal relay and ordinary `forward_to` as
+controls. Each sends 288 ticks at 120 BPM.
+
+Stopping the relay seals input at the same boundary used for recording
+and drains accepted work before closing the output. The benchmark rejects
+nested input during a send on the same thread and limits the number of
+messages per trial. A driver failure ends forwarding without retrying
+the uncertain message. These experiments use dedicated endpoints and
+do not establish callback safety for arbitrary drivers or feedback loops.
+
 ### Competing Python threads
 
 After building the native instrument, run either comparison on macOS.
