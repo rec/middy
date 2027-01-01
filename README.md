@@ -13,9 +13,9 @@ The API is designed to make simple things easy, and harder things straight-forwa
 
 ## Install for Python
 
-Use GIL-enabled CPython 3.13 or later. The 0.5.0 release workflow builds
-one Stable ABI wheel per platform for Linux x86-64, macOS on Intel and
-Apple Silicon, and Windows x86-64. We test each wheel on Python 3.13 and 3.14.
+Use GIL-enabled CPython 3.13 or later. We build and test separate wheels
+for CPython 3.13, 3.14 and 3.15 on Linux x86-64, macOS on Intel and
+Apple Silicon, and Windows x86-64.
 To install from wheels, run
 
 ```sh
@@ -58,29 +58,30 @@ connections also need access to `/dev/snd/seq`.
 ```python
 import middy as md
 
-def play_c4(duration: float | string) -> None:
+def play_c4(duration: float | str) -> None:
     md.Output().send(md.NoteOnOff(duration, 'C4'))
 
 play_c4(0.5)
 play_c4('500 ms')
-play_c4('1 / 2')
+play_c4('1 / 2 second')
 
 
-def transpose_up_one_octave() => None:
-    with md.Output() as o:
-        for msg in md.Input():
+def transpose_up_one_octave() -> None:
+    with md.Output() as o, md.Input() as source:
+        for msg in source:
             o.send(msg.transpose('1 octave'))  # 12 also works
 
 def split_on_c4() -> None:
-    with md.Output() as o:
-        o.send(md.ProgramChange(34, channel=2), o.send(md.ProgramChange(81, channel=3)))
+    with md.Output() as o, md.Input(channel=1) as source:
+        o.send(md.ProgramChange(34, channel=2), md.ProgramChange(81, channel=3))
 
-        for msg in md.Input(channel=1):
-            if (note := getattr(msg, 'note', None) is None:
-                o.send(m.replace(channel=2). m.replace(channel=3))
+        for msg in source:
+            if (note := getattr(msg, 'note', None)) is not None:
+                o.send(msg.replace(channel=2 if note < md.notes.C4 else 3))
+            elif getattr(msg, 'channel', None) is not None:
+                o.send(msg.replace(channel=2), msg.replace(channel=3))
             else:
-                channel = 2 if m.note < md.notes.C4 else 3
-                o.send(m.replace(channel=channel))
+                o.send(msg)
 ```
 
 ```rust,no_run

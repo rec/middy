@@ -190,11 +190,41 @@ def test_note_names() -> None:
     exec(example, {})
 
 
-def test_readme(output: md.testing.Output) -> None:
+def test_readme(output: md.testing.Output, monkeypatch: pytest.MonkeyPatch) -> None:
     (play,) = python_blocks(ROOT / "README.md")
-    exec(play, {})
+    examples = {}
+    exec(play, examples)
     assert output.clock.now_ns == 1_500_000_000
     assert output.drain_packets() == [b"\x90\x3c\x5a", b"\x80\x3c\x00"] * 3
+
+    keyboard = [md.NoteOn(60), md.NoteOff(60), md.NoteOn(120)]
+    monkeypatch.setattr(md, "Input", lambda: nullcontext(keyboard))
+    examples["transpose_up_one_octave"]()
+    assert output.drain_packets() == [b"\x90\x48\x5a", b"\x80\x48\x00"]
+
+    synth = md.testing.Output()
+    monkeypatch.setattr(md, "Output", lambda: synth)
+    messages = [
+        md.NoteOn(59, channel=1),
+        md.NoteOn(60, channel=1),
+        md.NoteOff(59, channel=1),
+        md.NoteOff(60, channel=1),
+        md.ControlChange(7, 24, channel=1),
+        md.SysEx(b"\x7d"),
+    ]
+    monkeypatch.setattr(md, "Input", lambda channel: nullcontext(messages))
+    examples["split_on_c4"]()
+    assert synth.drain_packets() == [
+        b"\xc1\x21",
+        b"\xc2\x50",
+        b"\x91\x3b\x5a",
+        b"\x92\x3c\x5a",
+        b"\x81\x3b\x00",
+        b"\x82\x3c\x00",
+        b"\xb1\x07\x18",
+        b"\xb2\x07\x18",
+        b"\xf0\x7d\xf7",
+    ]
 
 
 def test_restore_guide(
