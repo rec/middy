@@ -99,6 +99,7 @@ class Input:
         group: int | None = None,
         remap_group: int | None = None,
         include_nonchannel: bool | None = None,
+        reconnect_window: float | str = 0.5,
         duration: float | str | None = None,
         cancel: events.Cancellation | None = None,
     ) -> routing.Report:
@@ -121,6 +122,9 @@ class Input:
             include_nonchannel
                 Include messages without a channel. By default they pass unless
                 you select a channel.
+            reconnect_window
+                How long to keep unsent channel messages for a followed output.
+                Defaults to 0.5 seconds. Use zero to drop them immediately.
             duration
                 How long to run, in seconds or as a time expression. Omit to run
                 until stopped.

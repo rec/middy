@@ -22,7 +22,17 @@ from unittest.mock import patch
 
 import pytest
 
-from middy import _clients, _native, controls, events, messages, midi, mpe
+from middy import (
+    _clients,
+    _native,
+    controls,
+    events,
+    messages,
+    midi,
+    mpe,
+    routing,
+    testing,
+)
 from middy._native import CallbackBridge
 from middy._transport import ReceiveQueue
 from middy.events import Clock, ReceivedPacket
@@ -1048,6 +1058,27 @@ def test_shared_scan_failure_reaches_each_output_subscriber(
             o.close()
 
 
+def test_routing_resumes_after_a_followed_input_worker_hangs(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    topology = tmp_path / "input-ports"
+    fault = tmp_path / "worker-fault"
+    write_ports(topology, "Keys\n")
+    write_ports(fault, "")
+    monkeypatch.setenv("MIDDY_TEST_MODE", "recover_input_fragment")
+    monkeypatch.setenv("MIDDY_TEST_PORTS", str(topology))
+    monkeypatch.setenv("MIDDY_TEST_WORKER_FAULT", str(fault))
+    output = testing.Output()
+    with midi.Input(port="Keys", subprocess=True, timeout=0.5) as source:
+        write_ports(fault, "hang-once")
+        report = source.forward_to(output, duration=4)
+        assert report.confirmed == 2
+        assert report.disconnections == 1
+        assert source.worker_failure is None
+        assert not source.closed
+    assert output.drain_packets() == [b"\x90\x3c\x7f", b"\x90\x3c\x7f"]
+
+
 def test_output_keeps_open_destinations_after_a_transient_catalog_error(
     output_topology: tuple[Path, Path],
 ) -> None:
@@ -1149,8 +1180,8 @@ def test_partial_mpe_setup_cleans_only_destinations_that_were_attempted(
     packets = output_packets(log)
     assert ("Good", "b:b00600") in packets
     assert all(name != "Later" for name, _ in packets)
-    with pytest.raises(midi.MidiError):
-        output.close()
+    assert not output.closed and output.worker_failure is None
+    output.close()
 
 
 def test_default_output_still_selects_the_first_device(
@@ -1159,6 +1190,28 @@ def test_default_output_still_selects_the_first_device(
     _, log = output_topology
     with midi.Output(subprocess=True) as output:
         output.send(messages.TimingClock())
+    assert output_packets(log) == [("Synth A", "b:f8")]
+
+
+def test_followed_output_survives_dormant_client_failure(
+    output_topology: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    topology, log = output_topology
+    fault = topology.with_suffix(".dormant")
+    monkeypatch.setenv("MIDDY_TEST_DORMANT_OUTPUT_FAULT", str(fault))
+    output = midi.Output(port="Synth A", subprocess=True)
+    assert output.ports()
+    dormant = output._native_client
+    assert dormant is not None
+    with output:
+        fault.write_text("crash")
+        deadline = monotonic() + 3
+        while dormant.worker_failure is None:
+            assert monotonic() < deadline, "dormant worker did not report failure"
+            sleep(0.005)
+        assert not output.closed and output.worker_failure is None
+        assert output.send(messages.TimingClock()).sent_events == 1
+    assert output.closed and output.worker_failure is None
     assert output_packets(log) == [("Synth A", "b:f8")]
 
 
@@ -1189,12 +1242,16 @@ def test_selected_ump_outputs_release_held_notes_in_ump(
 
 
 @pytest.mark.parametrize("compound", [False, True])
-def test_broadcast_failure_preserves_device_and_command_progress_and_cleans_other_ports(
-    output_topology: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, compound: bool
+def test_broadcast_recovers_after_reporting_device_and_command_progress(
+    output_topology: tuple[Path, Path],
+    monkeypatch: pytest.MonkeyPatch,
+    compound: bool,
 ) -> None:
     topology, log = output_topology
     topology.write_text("Good\nFail\nLater\n")
     monkeypatch.setenv("MIDDY_TEST_FAIL_AFTER", "1" if compound else "0")
+    fault = topology.with_suffix(".fault")
+    monkeypatch.setenv("MIDDY_TEST_OUTPUT_FAULT_STATE", str(fault))
     output = midi.Output(port="*", subprocess=True)
     with pytest.raises(events.PlaybackError) as caught:
         output.send(
@@ -1206,17 +1263,27 @@ def test_broadcast_failure_preserves_device_and_command_progress_and_cleans_othe
     assert [p.name for p in error.completed_ports] == ["Good"]
     assert error.failed_port.name == "Fail" and error.total_ports == 3
     assert not hasattr(error, "completed_events")
-    assert isinstance(output.worker_failure, midi.BroadcastSendError)
+    assert not output.closed and output.worker_failure is None
     if compound:
         assert isinstance(error.__cause__, midi.CompoundSendError)
         assert error.__cause__.completed_messages == 1
-    with pytest.raises((midi.MidiError, midi.StateError, midi.WorkerError)):
-        output.close()
+    assert all(n != "Later" for n, _ in output_packets(log))
+    failed_port_packets = [v for n, v in output_packets(log) if n == "Fail"]
+    with pytest.raises(events.PlaybackError) as retry:
+        output.send(messages.TimingClock())
+    progress = playback_cause(retry.value, midi.BroadcastSendError)
+    assert [p.name for p in progress.completed_ports] == ["Good", "Later"]
+    assert [v for n, v in output_packets(log) if n == "Later"] == ["b:f8"]
+    assert [v for n, v in output_packets(log) if n == "Fail"] == failed_port_packets
+
+    fault.write_text("ready")
+    sleep(0.22)
+    assert output.send(messages.TimingClock()).sent_events == 1
+    output.close()
     packets = output_packets(log)
     assert ("Good", "b:b00100" if compound else "b:803c00") in packets
-    assert all(n != "Later" for n, _ in packets)
-    assert output.closed
-    assert isinstance(output.worker_failure, midi.BroadcastSendError)
+    assert [v for n, v in packets if n == "Later"] == ["b:f8", "b:f8"]
+    assert [v for n, v in packets if n == "Fail"] == [*failed_port_packets, "b:f8"]
 
 
 def test_output_selection_rejects_duplicates_and_rejects_sending_to_no_ports(
@@ -1233,6 +1300,95 @@ def test_output_selection_rejects_duplicates_and_rejects_sending_to_no_ports(
         empty.send(messages.TimingClock())
     playback_cause(error.value, ValueError)
     empty.close()
+
+
+@pytest.mark.parametrize("encoding", [midi.Encoding.Midi1Bytes, midi.Encoding.Ump])
+def test_routing_replays_only_channel_messages_when_an_output_returns(
+    output_topology: tuple[Path, Path],
+    encoding: midi.Encoding,
+) -> None:
+    topology, log = output_topology
+    source = testing.Input(stream="keys", encoding=encoding)
+    clock = Clock(identity="keys")
+    if encoding == midi.Encoding.Ump:
+        for words in (
+            [0x40903C00, 0xFFFF0000],
+            [0x10F80000],
+            [0x30027D01, 0],
+            [0x40803C00, 0],
+        ):
+            source.inject(midi.UmpPacket(words=words), clock=clock)
+        expected = ["u:40903c00ffff0000", "u:40803c0000000000"]
+    else:
+        source.inject(bytes.fromhex("90 3c 5a f8 f0 7d 01 f7 80 3c 00"), clock=clock)
+        expected = ["b:903c5a", "b:803c00"]
+    router = routing.Router(
+        routes=[
+            routing.Route(name=n, source="keys", destination=n, encoding=encoding)
+            for n in ("Missing", "Other")
+        ],
+        reconnect_window="2 s",
+    )
+    cancel = events.Cancellation()
+
+    def reconnect() -> None:
+        deadline = monotonic() + 3
+        while monotonic() < deadline:
+            if expected[-1] in log.read_text():
+                write_ports(topology, "Other\nMissing\n")
+                break
+            sleep(0.005)
+        while monotonic() < deadline:
+            if log.read_text().count(expected[-1]) >= 2:
+                cancel.cancel()
+                break
+            sleep(0.005)
+
+    with (
+        midi.Output(port="Missing", encoding=encoding, subprocess=True) as missing,
+        midi.Output(port="Other", encoding=encoding, subprocess=True) as other,
+    ):
+        thread = Thread(target=reconnect)
+        thread.start()
+        try:
+            report = routing.run(
+                router,
+                source,
+                {"Missing": missing, "Other": other},
+                duration=4,
+                cancel=cancel,
+            )
+        finally:
+            thread.join()
+    assert report.confirmed == 6 and report.replayed == 2 and report.dropped == 2
+    assert report.routes["Other"].confirmed == 4
+    assert report.routes["Missing"].replayed == report.routes["Missing"].confirmed == 2
+    assert report.routes["Missing"].dropped == 2
+    assert [v for n, v in output_packets(log) if n == "Missing"] == expected
+
+
+def test_forward_to_does_not_repeat_a_partial_broadcast(
+    output_topology: tuple[Path, Path],
+) -> None:
+    topology, log = output_topology
+    write_ports(topology, "Good\nFail\n")
+    source = testing.Input(stream="keys")
+    source.inject(bytes.fromhex("b0 07 55"), clock=Clock(identity="keys"))
+    with midi.Output(port="*", subprocess=True) as output:
+        report = source.forward_to(output, duration=0.25)
+    assert report.dropped == 1 and not report.stopped
+    assert report.uncertain_delivery is not None
+    assert report.replayed == report.confirmed == 0
+    assert output_packets(log) == [("Good", "b:b00755")]
+
+
+def test_forward_to_can_disable_replay(output_topology: tuple[Path, Path]) -> None:
+    source = testing.Input(stream="keys")
+    source.inject(bytes.fromhex("90 3c 5a 80 3c 00"), clock=Clock(identity="keys"))
+    with midi.Output(port="Missing", subprocess=True) as output:
+        report = source.forward_to(output, duration=0.1, reconnect_window=0)
+    assert report.dropped == 2 and report.pending == 0 and not report.stopped
+    assert report.confirmed == report.replayed == 0
 
 
 def test_output_recovers_from_no_matches_and_reports_partial_attachment(

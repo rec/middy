@@ -803,6 +803,12 @@ impl InputConnection {
             .ok_or(Error::Closed)?
             .call(|native| native.check_health())
     }
+    pub(super) fn probe_health(&self) -> Result<std::sync::mpsc::Receiver<Result<()>>> {
+        self.worker
+            .as_ref()
+            .ok_or(Error::Closed)?
+            .submit(|native| native.ping())
+    }
     #[doc = transport_doc!(diagnostics)]
     pub fn diagnostics(&self) -> InputDiagnostics {
         InputDiagnostics {

@@ -16,8 +16,20 @@ def run(
     duration: float | str | None = None,
     cancel: events.Cancellation | None = None,
 ) -> Report:
-    """Forward input in arrival order. Loss, overload or a failed send stops
-    all routes. The caller retains the connections and handles cleanup.
+    """Forward input in arrival order per destination. The caller retains the
+    connections and handles cleanup.
+
+    If a followed input disconnects, keep listening for its return. When a
+    followed output has no available ports, other routes continue. Buffer
+    unsent channel messages for up to 500 ms by default. Each destination
+    has its own queue with the router's event and byte limits. Discard the
+    oldest messages first. On reconnection, send the remaining messages in
+    order without waiting between them. Ending the run discards the backlog.
+
+    Never replay SysEx, system messages or a send that might have reached
+    an instrument. A destination that matches several ports is one broadcast.
+    If some ports receive a message, the others do not get a later copy.
+    Known input loss, admission overload and unrecoverable errors stop routing.
 
     Before sending anything or reading input, run looks up every configured
     destination, including those with no pending messages. If a name is missing,
@@ -29,7 +41,7 @@ def run(
     It sends consecutive deliveries to the same destination together, within
     the router and output limits. It checks for input loss before each send.
     If a send fails, the router confirms the successful prefix. Check the
-    report for the first uncertain delivery and any further pending deliveries.
+    report for uncertain deliveries, drops and successful replays.
 
     Messages longer than three bytes travel individually, in order.
     Supplying a cancellation token keeps per-delivery checks. Custom endpoints
@@ -158,6 +170,9 @@ class Router:
             Maximum queued deliveries.
         byte_limit
             Byte budget for the operation.
+        reconnect_window
+            How long to keep unsent channel messages for a followed output.
+            Defaults to 0.5 seconds. Use zero to drop them immediately.
     """
     def __init__(
         self,
@@ -165,6 +180,7 @@ class Router:
         routes: list[Route],
         event_limit: int = 128,
         byte_limit: int | str = 8_388_608,
+        reconnect_window: float | str = 0.5,
     ) -> None: ...
     def feed(self, item: events.InputItem) -> None:
         """Queue all matching deliveries for one input together. If they cannot
@@ -212,6 +228,14 @@ class RouteReport:
     def confirmed(self) -> int:
         """Deliveries acknowledged by the sender."""
     @property
+    def dropped(self) -> int:
+        """Deliveries discarded during recovery, including uncertain sends."""
+    @property
+    def replayed(self) -> int:
+        """Buffered deliveries confirmed after reconnecting. Included in
+        confirmed.
+        """
+    @property
     def capacity_rejections(self) -> int:
         """Rejections caused by the event or byte limit."""
 
@@ -231,6 +255,17 @@ class Report:
     @property
     def confirmed(self) -> int:
         """Deliveries acknowledged by the sender."""
+    @property
+    def dropped(self) -> int:
+        """Deliveries discarded during recovery, including uncertain sends."""
+    @property
+    def replayed(self) -> int:
+        """Buffered deliveries confirmed after reconnecting. Included in
+        confirmed.
+        """
+    @property
+    def disconnections(self) -> int:
+        """Disconnections of followed input ports observed while routing."""
     @property
     def capacity_rejections(self) -> int:
         """Rejections caused by the event or byte limit."""

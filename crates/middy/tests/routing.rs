@@ -176,6 +176,89 @@ fn routing_stops_on_known_loss_before_sending() {
     assert_eq!(outputs["out"].snapshot().attempts, 0);
 }
 
+#[test]
+fn live_routing_resumes_after_followed_input_disconnect() {
+    use middy::{drivers::Receiver, midi};
+    use std::{collections::VecDeque, time::Duration};
+
+    struct FollowingInput(VecDeque<events::InputItem>);
+    impl Receiver for FollowingInput {
+        fn receive(&mut self, _: Duration) -> midi::Result<Option<events::InputItem>> {
+            Ok(Some(self.0.pop_front().expect("route should have stopped")))
+        }
+
+        fn check_monitor(&self) -> midi::Result<()> {
+            Ok(())
+        }
+
+        fn follows_ports(&self) -> bool {
+            true
+        }
+    }
+
+    let diagnostic = |kind, reason: &str| {
+        events::InputItem::Diagnostic(events::StreamDiagnostic {
+            stream: "s/keys".into(),
+            packet: 0,
+            kind,
+            lost: 0,
+            reason: reason.into(),
+        })
+    };
+    let disconnected = diagnostic(
+        events::StreamDiagnosticKind::ClockChange,
+        "MIDI input port disconnected",
+    );
+    let mut input = FollowingInput(VecDeque::from([
+        events::InputItem::Message(Box::new(event("s/keys", 60))),
+        diagnostic(
+            events::StreamDiagnosticKind::Truncated,
+            "MIDI input port disconnected: TruncatedSysEx",
+        ),
+        disconnected.clone(),
+        events::InputItem::Message(Box::new(event("s/keys", 61))),
+        diagnostic(
+            events::StreamDiagnosticKind::ClockChange,
+            "clock descriptor/generation changed",
+        ),
+    ]));
+    let mut outputs =
+        std::collections::BTreeMap::from([("out".into(), middy::testing::Output::new())]);
+    let mut router = routing::Router::new(vec![route("out", "s")], 8, 1024).unwrap();
+    let report = routing::run(&mut router, &mut input, &mut outputs, None, None).unwrap();
+    assert_eq!(report.confirmed, 2);
+    assert_eq!(
+        outputs.get_mut("out").unwrap().drain_packets(),
+        [
+            middy::transport::Packet::Bytes(vec![0x90, 60, 100]),
+            middy::transport::Packet::Bytes(vec![0x90, 61, 100]),
+        ]
+    );
+    assert!(report.stopped);
+    assert_eq!(report.disconnections, 1);
+    assert_eq!(
+        report.reason.as_deref(),
+        Some("input diagnostic: clock descriptor/generation changed")
+    );
+
+    let mut router = routing::Router::new(vec![route("out", "s")], 8, 1024).unwrap();
+    let mut input = FollowingInput(VecDeque::from([disconnected]));
+    let report = routing::run_with(
+        &mut router,
+        &mut input,
+        |_| panic!("the receiver has no messages"),
+        &mut events::MonotonicClock::default(),
+        None,
+        &events::Cancellation::default(),
+    )
+    .unwrap();
+    assert!(report.stopped);
+    assert_eq!(
+        report.reason.as_deref(),
+        Some("input diagnostic: MIDI input port disconnected")
+    );
+}
+
 fn event(source: &str, note: i64) -> events::Payload {
     (events::Payload::Message(messages::AnyMessage::NoteOn(
         messages::NoteOn::new(note)

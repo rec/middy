@@ -69,6 +69,12 @@ impl Server {
                 }
                 Ok(Value::Null)
             }
+            "ping" => {
+                if let Some(connection) = &self.input_connection {
+                    connection.check_health()?;
+                }
+                Ok(Value::Null)
+            }
             "ports" => {
                 self.ports = if let Some(input) = &self.input {
                     input.ports()?

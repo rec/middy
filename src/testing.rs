@@ -75,7 +75,7 @@ impl Input {
     }
 
     #[doc = testing_doc!(Input.forward_to)]
-    #[pyo3(signature=(output, **kwargs), text_signature="($self, output, *, channel=None, remap_channel=None, group=None, remap_group=None, include_nonchannel=None, duration=None, cancel=None)")]
+    #[pyo3(signature=(output, **kwargs), text_signature="($self, output, *, channel=None, remap_channel=None, group=None, remap_group=None, include_nonchannel=None, reconnect_window=0.5, duration=None, cancel=None)")]
     fn forward_to(
         slf: Py<Self>,
         py: Python<'_>,

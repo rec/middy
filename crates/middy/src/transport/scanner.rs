@@ -1,5 +1,8 @@
 //! One independent polling worker per active backend/direction/worker configuration.
-use super::{subprocess::SubprocessOptions, *};
+use super::{
+    subprocess::{restartable, RestartBackoff, SubprocessOptions},
+    *,
+};
 use std::sync::{atomic::AtomicBool, Condvar, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -260,18 +263,37 @@ impl Subscription {
 }
 
 fn poll(key: &Key, shared: &Shared) -> Result<()> {
-    let client = Client::new(key)?;
-    poll_ports(
-        shared,
-        || client.ports(),
-        |error| matches!(error, Error::Native(_) | Error::Busy) && !client.worker_failed(),
-    )
+    let mut client = Some(Client::new(key)?);
+    poll_ports(shared, || {
+        let current = match client.as_ref() {
+            Some(current) => current,
+            None => client.insert(Client::new(key).map_err(ScanError::Restart)?),
+        };
+        match current.ports() {
+            Ok(ports) => Ok(ports),
+            Err(error) if key.subprocess.is_some() && restartable(&error) => {
+                client = None;
+                Err(ScanError::Restart(error))
+            }
+            Err(error)
+                if matches!(error, Error::Native(_) | Error::Busy) && !current.worker_failed() =>
+            {
+                Err(ScanError::Transient(error))
+            }
+            Err(error) => Err(ScanError::Fatal(error)),
+        }
+    })
+}
+
+enum ScanError {
+    Restart(Error),
+    Transient(Error),
+    Fatal(Error),
 }
 
 fn poll_ports(
     shared: &Shared,
-    mut ports: impl FnMut() -> Result<Vec<PortKey>>,
-    can_retry: impl Fn(&Error) -> bool,
+    mut ports: impl FnMut() -> std::result::Result<Vec<PortKey>, ScanError>,
 ) -> Result<()> {
     let mut deadline = shared
         .schedule
@@ -280,6 +302,7 @@ fn poll_ports(
         .next;
     let mut initialized = false;
     let mut scan_failed = false;
+    let mut restart = RestartBackoff::default();
     loop {
         if let Some(ports) = match ports() {
             Ok(ports) => {
@@ -287,9 +310,22 @@ fn poll_ports(
                     (Some(Instant::now()), None);
                 initialized = true;
                 scan_failed = false;
+                restart = RestartBackoff::default();
                 Some(ports)
             }
-            Err(error) if initialized && can_retry(&error) => {
+            Err(error) => {
+                let error = match error {
+                    ScanError::Restart(error) if initialized => {
+                        restart.failed();
+                        error
+                    }
+                    ScanError::Transient(error) if initialized => error,
+                    ScanError::Restart(error)
+                    | ScanError::Transient(error)
+                    | ScanError::Fatal(error) => {
+                        return Err(error);
+                    }
+                };
                 shared.health.lock().unwrap_or_else(|p| p.into_inner()).1 = Some(error.clone());
                 if !scan_failed {
                     eprintln!("middy: MIDI device scan failed; keeping the last catalog: {error}");
@@ -297,7 +333,6 @@ fn poll_ports(
                 scan_failed = true;
                 None
             }
-            Err(error) => return Err(error),
         } {
             let mut state = shared.state.lock().unwrap_or_else(|p| p.into_inner());
             let revision = match state.as_ref() {
@@ -330,7 +365,10 @@ fn poll_ports(
                 .ok_or_else(|| Error::Invalid("scan interval is out of range".into()))?;
         }
         while !schedule.stopped {
-            let remaining = schedule.next.saturating_duration_since(Instant::now());
+            let next = restart
+                .retry_at
+                .map_or(schedule.next, |retry| retry.max(schedule.next));
+            let remaining = next.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
                 break;
             }
@@ -417,28 +455,26 @@ mod tests {
             name: "second".into(),
         };
         let mut scans = 0;
-        let result = poll_ports(
-            &shared,
-            || {
-                scans += 1;
-                match scans {
-                    1 => Ok(vec![first.clone()]),
-                    2 => Err(Error::Native("temporary enumeration failure".into())),
-                    3 => {
-                        let health = shared.health.lock().unwrap();
-                        assert!(health.0.is_some() && health.1.is_some());
-                        let state = shared.state.lock().unwrap();
-                        assert_eq!(
-                            state.as_ref().unwrap().as_ref().unwrap().ports.as_slice(),
-                            std::slice::from_ref(&first)
-                        );
-                        Ok(vec![second.clone()])
-                    }
-                    _ => Err(Error::Closed),
+        let result = poll_ports(&shared, || {
+            scans += 1;
+            match scans {
+                1 => Ok(vec![first.clone()]),
+                2 => Err(ScanError::Transient(Error::Native(
+                    "temporary enumeration failure".into(),
+                ))),
+                3 => {
+                    let health = shared.health.lock().unwrap();
+                    assert!(health.0.is_some() && health.1.is_some());
+                    let state = shared.state.lock().unwrap();
+                    assert_eq!(
+                        state.as_ref().unwrap().as_ref().unwrap().ports.as_slice(),
+                        std::slice::from_ref(&first)
+                    );
+                    Ok(vec![second.clone()])
                 }
-            },
-            |error| matches!(error, Error::Native(_)),
-        );
+                _ => Err(ScanError::Fatal(Error::Closed)),
+            }
+        });
         assert_eq!(result, Err(Error::Closed));
         let snapshot = shared.state.into_inner().unwrap().unwrap().unwrap();
         assert_eq!(*snapshot.ports, [second]);

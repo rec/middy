@@ -3,7 +3,19 @@
 Match incoming messages to named destinations. A queued delivery stays
 pending until the caller confirms it or reports failure.
 
-- `run` Forward input in arrival order. Loss, overload or a failed send stops all routes. The caller retains the connections and handles cleanup.
+- `run` Forward input in arrival order per destination. The caller retains the connections and handles cleanup.
+
+If a followed input disconnects, keep listening for its return. When a
+followed output has no available ports, other routes continue. Buffer
+unsent channel messages for up to 500 ms by default. Each destination
+has its own queue with the router's event and byte limits. Discard the
+oldest messages first. On reconnection, send the remaining messages in
+order without waiting between them. Ending the run discards the backlog.
+
+Never replay SysEx, system messages or a send that might have reached
+an instrument. A destination that matches several ports is one broadcast.
+If some ports receive a message, the others do not get a later copy.
+Known input loss, admission overload and unrecoverable errors stop routing.
 
 Before sending anything or reading input, run looks up every configured
 destination, including those with no pending messages. If a name is missing,
@@ -15,7 +27,7 @@ takes up to 128 ready items at a time. It never waits to fill a batch.
 It sends consecutive deliveries to the same destination together, within
 the router and output limits. It checks for input loss before each send.
 If a send fails, the router confirms the successful prefix. Check the
-report for the first uncertain delivery and any further pending deliveries.
+report for uncertain deliveries, drops and successful replays.
 
 Messages longer than three bytes travel individually, in order.
 Supplying a cancellation token keeps per-delivery checks. Custom endpoints
@@ -76,6 +88,9 @@ assert router.snapshot().confirmed == 1
 - `message` Outgoing message after address remapping.
 - `admitted` Deliveries accepted into the queue.
 - `confirmed` Deliveries acknowledged by the sender.
+- `dropped` Deliveries discarded during recovery, including uncertain sends.
+- `replayed` Buffered deliveries confirmed after reconnecting. Included in confirmed.
+- `disconnections` Disconnections of followed input ports observed while routing.
 - `capacity_rejections` Rejections caused by the event or byte limit.
 - `filtered` Input excluded by route filters.
 - `received` Number of input items received.

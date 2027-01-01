@@ -229,6 +229,10 @@ impl LiveInput {
 }
 
 impl Receiver for LiveInput {
+    fn follows_ports(&self) -> bool {
+        matches!(&self.session.get().source, Source::Following(_))
+    }
+
     fn supports_routing_batches(&self) -> bool {
         true
     }
@@ -336,6 +340,9 @@ impl Sender for LiveOutput {
             {
                 return result.map_err(|(completed, error)| {
                     Python::attach(|py| {
+                        if let Some(cause) = super::routing_failure(py, &error) {
+                            return (completed, cause);
+                        }
                         let calls = Calls::new(py);
                         // Simultaneous playback exposes the driver cause after
                         // applying the accepted prefix of a compound send.

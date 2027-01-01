@@ -43,6 +43,24 @@ use wire::Value;
 
 type Failure = Arc<super::FailureState>;
 
+#[derive(Default)]
+pub(crate) struct RestartBackoff {
+    failures: u32,
+    pub retry_at: Option<Instant>,
+}
+
+impl RestartBackoff {
+    pub fn failed(&mut self) {
+        let delay = Duration::from_millis(100 << self.failures.min(5));
+        self.failures = self.failures.saturating_add(1);
+        self.retry_at = Some(Instant::now() + delay.min(Duration::from_secs(2)));
+    }
+}
+
+pub(crate) fn restartable(error: &Error) -> bool {
+    matches!(error, Error::Worker(_) | Error::Timeout(_))
+}
+
 fn worker_error(error: impl std::fmt::Display) -> Error {
     Error::Worker(error.to_string())
 }
@@ -460,6 +478,13 @@ impl Session {
     }
     pub(super) fn check(&self) -> Result<()> {
         self.process.error().map_or(Ok(()), Err)
+    }
+    pub(super) fn ping(&self) -> Result<()> {
+        match self.request("ping", vec![]) {
+            // Earlier workers reject this request and remain responsive.
+            Err(Error::Invalid(_)) => self.check(),
+            result => result.map(drop),
+        }
     }
 }
 impl Drop for Session {

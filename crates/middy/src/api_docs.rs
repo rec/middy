@@ -3154,7 +3154,11 @@ By default, forward everything. Selecting a channel excludes messages
 without a channel, such as MIDI Clock and SysEx. Set include_nonchannel
 explicitly to override this rule. Group selection still applies.
 Remapping happens after selection. Supply a duration or cancellation
-token to stop forwarding. For multiple destinations, use routing.run."###, r###"Forward decoded messages to one output with the same encoding and
+token to stop forwarding. For multiple destinations, use routing.run.
+
+Following inputs resume when ports return. For followed outputs, keep
+unsent channel messages for up to 500 ms by default. The report counts
+replayed and dropped deliveries. Direct sends do not use this buffer."###, r###"Forward decoded messages to one output with the same encoding and
 return a routing report. Both connections remain yours to close.
 
 By default, forward everything. Selecting a channel excludes messages
@@ -3162,6 +3166,10 @@ without a channel, such as MIDI Clock and SysEx. Set include_nonchannel
 explicitly to override this rule. Group selection still applies.
 Remapping happens after selection. Supply a duration or cancellation
 token to stop forwarding. For multiple destinations, use routing.run.
+
+Following inputs resume when ports return. For followed outputs, keep
+unsent channel messages for up to 500 ms by default. The report counts
+replayed and dropped deliveries. Direct sends do not use this buffer.
 
 Keyword arguments
 
@@ -3178,6 +3186,9 @@ Keyword arguments
     include_nonchannel
         Include messages without a channel. By default they pass unless
         you select a channel.
+    reconnect_window
+        How long to keep unsent channel messages for a followed output.
+        Defaults to 0.5 seconds. Use zero to drop them immediately.
     duration
         How long to run, in seconds or as a time expression. Omit to run
         until stopped.
@@ -4036,8 +4047,20 @@ this trait."### };
 macro_rules! routing_doc {
     (routing) => { r###"Match incoming messages to named destinations. A queued delivery stays
 pending until the caller confirms it or reports failure."### };
-    (run) => { api_text!(r###"Forward input in arrival order. Loss, overload or a failed send stops
-all routes. The caller retains the connections and handles cleanup.
+    (run) => { api_text!(r###"Forward input in arrival order per destination. The caller retains the
+connections and handles cleanup.
+
+If a followed input disconnects, keep listening for its return. When a
+followed output has no available ports, other routes continue. Buffer
+unsent channel messages for up to 500 ms by default. Each destination
+has its own queue with the router's event and byte limits. Discard the
+oldest messages first. On reconnection, send the remaining messages in
+order without waiting between them. Ending the run discards the backlog.
+
+Never replay SysEx, system messages or a send that might have reached
+an instrument. A destination that matches several ports is one broadcast.
+If some ports receive a message, the others do not get a later copy.
+Known input loss, admission overload and unrecoverable errors stop routing.
 
 Before sending anything or reading input, run looks up every configured
 destination, including those with no pending messages. If a name is missing,
@@ -4049,12 +4072,24 @@ takes up to 128 ready items at a time. It never waits to fill a batch.
 It sends consecutive deliveries to the same destination together, within
 the router and output limits. It checks for input loss before each send.
 If a send fails, the router confirms the successful prefix. Check the
-report for the first uncertain delivery and any further pending deliveries.
+report for uncertain deliveries, drops and successful replays.
 
 Messages longer than three bytes travel individually, in order.
 Supplying a cancellation token keeps per-delivery checks. Custom endpoints
-and UMP routes also keep individual sends."###, r###"Forward input in arrival order. Loss, overload or a failed send stops
-all routes. The caller retains the connections and handles cleanup.
+and UMP routes also keep individual sends."###, r###"Forward input in arrival order per destination. The caller retains the
+connections and handles cleanup.
+
+If a followed input disconnects, keep listening for its return. When a
+followed output has no available ports, other routes continue. Buffer
+unsent channel messages for up to 500 ms by default. Each destination
+has its own queue with the router's event and byte limits. Discard the
+oldest messages first. On reconnection, send the remaining messages in
+order without waiting between them. Ending the run discards the backlog.
+
+Never replay SysEx, system messages or a send that might have reached
+an instrument. A destination that matches several ports is one broadcast.
+If some ports receive a message, the others do not get a later copy.
+Known input loss, admission overload and unrecoverable errors stop routing.
 
 Before sending anything or reading input, run looks up every configured
 destination, including those with no pending messages. If a name is missing,
@@ -4066,7 +4101,7 @@ takes up to 128 ready items at a time. It never waits to fill a batch.
 It sends consecutive deliveries to the same destination together, within
 the router and output limits. It checks for input loss before each send.
 If a send fails, the router confirms the successful prefix. Check the
-report for the first uncertain delivery and any further pending deliveries.
+report for uncertain deliveries, drops and successful replays.
 
 Messages longer than three bytes travel individually, in order.
 Supplying a cancellation token keeps per-delivery checks. Custom endpoints
@@ -4147,7 +4182,10 @@ Keyword arguments
     event_limit
         Maximum queued deliveries.
     byte_limit
-        Byte budget for the operation."###) };
+        Byte budget for the operation.
+    reconnect_window
+        How long to keep unsent channel messages for a followed output.
+        Defaults to 0.5 seconds. Use zero to drop them immediately."###) };
     (Delivery) => { r###"One outgoing message with the route, destination and identifier needed
 for confirmation."### };
     (RouteReport) => { r###"Admission and confirmed delivery counts for one route."### };
@@ -4193,6 +4231,10 @@ cleanup messages."### };
     (message) => { r###"Outgoing message after address remapping."### };
     (admitted) => { r###"Deliveries accepted into the queue."### };
     (confirmed) => { r###"Deliveries acknowledged by the sender."### };
+    (dropped) => { r###"Deliveries discarded during recovery, including uncertain sends."### };
+    (replayed) => { r###"Buffered deliveries confirmed after reconnecting. Included in
+confirmed."### };
+    (disconnections) => { r###"Disconnections of followed input ports observed while routing."### };
     (capacity_rejections) => { r###"Rejections caused by the event or byte limit."### };
     (filtered) => { r###"Input excluded by route filters."### };
     (received) => { r###"Number of input items received."### };
@@ -4799,6 +4841,9 @@ Keyword arguments
     include_nonchannel
         Include messages without a channel. By default they pass unless
         you select a channel.
+    reconnect_window
+        How long to keep unsent channel messages for a followed output.
+        Defaults to 0.5 seconds. Use zero to drop them immediately.
     duration
         How long to run, in seconds or as a time expression. Omit to run
         until stopped.

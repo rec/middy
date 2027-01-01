@@ -45,9 +45,8 @@ fn main() -> Result<(), middy::messages::ValueError> {
 
 Replace `Keyboard` and `Synth` with the names of your input and output.
 Keep the synth's returning MIDI traffic out of the input to avoid feedback.
-The program forwards for ten seconds, then closes both connections. If a
-receive or send fails, `?` reports the error and dropping the connections
-performs cleanup.
+The program forwards for ten seconds, then closes both connections.
+Followed ports can [reconnect during routing](input.md#when-a-device-goes-offline).
 
 ```rust,no_run
 use middy::{routing::ForwardOptions, Input, Output};
@@ -60,7 +59,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         duration: Some(Duration::from_secs(10)),
         ..Default::default()
     })?;
-    println!("Forwarded {} messages", report.confirmed);
+    println!("Forwarded {}, replayed {}, dropped {}", report.confirmed, report.replayed, report.dropped);
     let input_cleanup = source.close();
     destination.close()?;
     input_cleanup?;

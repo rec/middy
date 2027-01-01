@@ -50,6 +50,43 @@ fn hang() -> ! {
         std::thread::park();
     }
 }
+fn recovery_fault() {
+    let path = std::env::args()
+        .nth(3)
+        .or_else(|| std::env::var("MIDDY_TEST_WORKER_FAULT").ok())
+        .unwrap();
+    let action = std::fs::read_to_string(&path).unwrap();
+    let action = if let Some(action) = action.strip_suffix("-once") {
+        std::fs::write(path, "").unwrap();
+        action
+    } else {
+        &action
+    };
+    match action {
+        "crash" => std::process::exit(19),
+        "hang" => hang(),
+        _ => (),
+    }
+}
+fn watch_dormant_output() {
+    let Ok(path) = std::env::var("MIDDY_TEST_DORMANT_OUTPUT_FAULT") else {
+        return;
+    };
+    if std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)
+        .is_err()
+    {
+        return;
+    }
+    std::thread::spawn(move || {
+        while std::fs::read_to_string(&path).ok().as_deref() != Some("crash") {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        std::process::exit(19);
+    });
+}
 fn output_log(port: &str, index: i128, value: &str) {
     let path = std::env::args()
         .nth(3)
@@ -102,6 +139,7 @@ fn main() {
     let mut opened_index = 0;
     let mut accepted = 0usize;
     let mut source = io::stdin();
+    let recover_input = matches!(mode.as_str(), "recover_input" | "recover_input_fragment");
     let mut magic = [0; 8];
     source.read_exact(&mut magic).unwrap();
     assert_eq!(&magic, wire::MAGIC);
@@ -122,17 +160,28 @@ fn main() {
                 input = args[0] == Value::Bool(true);
                 ump = n(&args[1]) >= 0x1000;
                 timestamps = args[2] == Value::Bool(true);
+                if mode == "broadcast" && !input {
+                    watch_dormant_output();
+                }
                 ok("ok", Value::Null, 0);
             }
             "ports" => {
                 snapshot += 1;
-                if matches!(mode.as_str(), "hotplug" | "broadcast" | "retire_fault") {
+                if recover_input
+                    || matches!(
+                        mode.as_str(),
+                        "hotplug" | "broadcast" | "retire_fault" | "recover_scan"
+                    )
+                {
                     let path = std::env::args()
                         .nth(2)
                         .or_else(|| std::env::var("MIDDY_TEST_PORTS").ok())
                         .unwrap();
                     let ports = std::fs::read_to_string(path).unwrap();
                     scan_log(input, &ports);
+                    if mode == "recover_scan" && snapshot > 1 {
+                        recovery_fault();
+                    }
                     if input && ports == "!wait!\n" {
                         let path = std::env::args().nth(2).unwrap();
                         while std::fs::read_to_string(&path).unwrap() == ports {
@@ -181,6 +230,12 @@ fn main() {
                     dropped,
                 );
             }
+            "ping" => {
+                if recover_input {
+                    recovery_fault();
+                }
+                ok("ok", Value::Null, dropped);
+            }
             "open" => {
                 if mode == "broadcast" || mode == "retire_fault" {
                     opened_index = n(&args[0]);
@@ -210,28 +265,32 @@ fn main() {
                     }
                     dropped = 7;
                 }
-                if matches!(
-                    mode.as_str(),
-                    "early"
-                        | "early_negative"
-                        | "early_absent"
-                        | "twice"
-                        | "combined"
-                        | "burst"
-                        | "hotplug"
-                        | "retire_fault"
-                        | "fragment"
-                ) {
-                    let data = if mode == "fragment" || (mode == "retire_fault" && opened_index == 1) {
-                        // The real-time clock signals that decoding reached the open SysEx.
-                        Value::Bytes(vec![0xf0, 0x7d, 1, 0xf8])
-                    } else if mode == "combined" {
-                        Value::Bytes(vec![0x90, 60, 127, 61, 127, 62, 127])
-                    } else if ump {
-                        Value::Words(vec![0x40903c00, 0xc0000000])
-                    } else {
-                        Value::Bytes(vec![0x90, 60, 127])
-                    };
+                if recover_input
+                    || matches!(
+                        mode.as_str(),
+                        "early"
+                            | "early_negative"
+                            | "early_absent"
+                            | "twice"
+                            | "combined"
+                            | "burst"
+                            | "hotplug"
+                            | "retire_fault"
+                            | "recover_scan"
+                            | "fragment"
+                    )
+                {
+                    let data =
+                        if mode == "fragment" || (mode == "retire_fault" && opened_index == 1) {
+                            // The real-time clock signals that decoding reached the open SysEx.
+                            Value::Bytes(vec![0xf0, 0x7d, 1, 0xf8])
+                        } else if mode == "combined" {
+                            Value::Bytes(vec![0x90, 60, 127, 61, 127, 62, 127])
+                        } else if ump {
+                            Value::Words(vec![0x40903c00, 0xc0000000])
+                        } else {
+                            Value::Bytes(vec![0x90, 60, 127])
+                        };
                     send(
                         "message",
                         Value::Tuple(vec![
@@ -245,6 +304,18 @@ fn main() {
                                 i(17)
                             },
                             data,
+                            i(0),
+                        ]),
+                    );
+                }
+                if mode == "recover_input_fragment" {
+                    send(
+                        "message",
+                        Value::Tuple(vec![
+                            i(generation),
+                            i(1),
+                            i(18),
+                            Value::Bytes(vec![0xf0, 0x7d, 1]),
                             i(0),
                         ]),
                     );
@@ -306,7 +377,9 @@ fn main() {
                 }
                 let packets = tuple(args[0].clone());
                 if mode == "broadcast" {
-                    if opened_port == "ReleaseFail" && matches!(packets.first(), Some(Value::Bytes(bytes)) if bytes.first() == Some(&0x80)) {
+                    if opened_port == "ReleaseFail"
+                        && matches!(packets.first(), Some(Value::Bytes(bytes)) if bytes.first() == Some(&0x80))
+                    {
                         error("native", "release failed", false, dropped);
                         continue;
                     }
@@ -315,8 +388,29 @@ fn main() {
                         .or_else(|| std::env::var("MIDDY_TEST_FAIL_AFTER").ok())
                         .and_then(|s| s.parse::<usize>().ok())
                         .unwrap_or(0);
+                    let fault_path = std::env::args()
+                        .nth(6)
+                        .or_else(|| std::env::var("MIDDY_TEST_OUTPUT_FAULT_STATE").ok());
+                    let fault = fault_path
+                        .as_ref()
+                        .and_then(|path| std::fs::read_to_string(path).ok());
+                    if opened_port == "Fail" {
+                        if let Some(action @ ("crash-once" | "hang-once")) = fault.as_deref() {
+                            std::fs::write(fault_path.as_ref().unwrap(), "ready").unwrap();
+                            if action == "crash-once" {
+                                std::process::exit(19);
+                            }
+                            hang();
+                        }
+                    }
                     for (index, packet) in packets.iter().enumerate() {
-                        if opened_port == "Fail" && accepted >= fail_after {
+                        if opened_port == "Fail"
+                            && fault.as_deref() != Some("ready")
+                            && (accepted >= fail_after || fault.as_deref() == Some("blocked"))
+                        {
+                            if let Some(path) = &fault_path {
+                                std::fs::write(path, "blocked").unwrap();
+                            }
                             if operation == "send_command" {
                                 send(
                                     "error",
