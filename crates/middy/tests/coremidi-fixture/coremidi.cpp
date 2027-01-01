@@ -6,6 +6,7 @@
 #include <atomic>
 #include <memory>
 #include <mutex>
+#include <shared_mutex>
 #include <unordered_map>
 #include <vector>
 
@@ -35,7 +36,7 @@ struct endpoint {
   bool retired{};
   int sends_remaining{-1};
   MIDIEndpointRef connected_source{};
-  std::mutex delivery;
+  std::shared_mutex delivery;
   ~endpoint() {
     if (name)
       CFRelease(name);
@@ -358,7 +359,16 @@ extern "C" int md_fixture_emit(UInt32 id, const UInt8 *bytes, size_t size) {
   auto *packet = MIDIPacketListInit(list);
   if (!MIDIPacketListAdd(list, storage.size(), packet, 1, size, bytes))
     return kMIDIUnknownError;
-  return MIDISend(0, id, list);
+  // Injected driver callbacks can overlap. Disposal still takes the exclusive
+  // lock so the callback context outlives every invocation.
+  auto endpoint = find(id);
+  if (!endpoint)
+    return kMIDIUnknownEndpoint;
+  std::shared_lock guard{endpoint->delivery};
+  if (endpoint->retired || !endpoint->read)
+    return kMIDIUnknownEndpoint;
+  endpoint->read(list, endpoint->context, nullptr);
+  return noErr;
 }
 
 extern "C" OSStatus MIDIReceived(MIDIEndpointRef source,

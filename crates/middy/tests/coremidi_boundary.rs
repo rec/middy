@@ -979,6 +979,8 @@ fn inline_forward_matches_ordinary_before_and_after_fallback() {
     };
     let inline = mode == "inline";
     let _fixture = enable_fixture();
+    concurrent_feedback_during_send(inline, false);
+    concurrent_feedback_during_send(inline, true);
     for fail in [false, true] {
         let source = Output::new(OutputOptions::default())
             .unwrap()
@@ -1133,6 +1135,104 @@ fn inline_forward_matches_ordinary_before_and_after_fallback() {
         drop(destination.close().unwrap());
         drop(source.close().unwrap());
     }
+}
+
+#[cfg(feature = "inline-forward")]
+fn concurrent_feedback_during_send(inline: bool, record: bool) {
+    use middy::{archive::Record, midi, routing};
+    let mut input = midi::Input::new()
+        .with_subprocess(false)
+        .unwrap()
+        .create_virtual("feedback-input")
+        .unwrap();
+    let recording = record.then(|| {
+        input
+            .start_recording(None, &midi::RecordingOptions::default())
+            .unwrap()
+    });
+    let mut output = midi::Output::new().with_subprocess(false).unwrap();
+    let endpoint = output
+        .ports()
+        .unwrap()
+        .into_iter()
+        .find(|port| port.name() == "feedback-input")
+        .unwrap()
+        .backend_id()
+        .try_into()
+        .unwrap();
+    let (observed, packets) = mpsc::channel();
+    let (status, completed) = mpsc::channel();
+    let sink = Input::new(InputOptions::default())
+        .unwrap()
+        .create_virtual("feedback-output", move |packet| {
+            let first = packet.packet == Packet::Bytes(vec![0xf8]);
+            observed.send(packet.packet).unwrap();
+            if first {
+                // Simulate a driver waiting for a callback on a second thread.
+                // Break the cycle on timeout so regressions fail without hanging.
+                let (done, returned) = mpsc::channel();
+                std::thread::spawn(move || {
+                    let result = emit(endpoint, &[0xfa]);
+                    let _ = done.send(result);
+                });
+                status
+                    .send(returned.recv_timeout(Duration::from_secs(1)))
+                    .unwrap();
+            }
+        })
+        .unwrap();
+    let port = output
+        .ports()
+        .unwrap()
+        .into_iter()
+        .find(|port| port.name() == "feedback-output")
+        .unwrap();
+    let mut output = output.connect(&port).unwrap();
+    let initial = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(50));
+        emit(endpoint, &[0xf8])
+    });
+    let report = input
+        .forward_to(
+            &mut output,
+            routing::ForwardOptions {
+                duration: Some(Duration::from_millis(500)),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(initial.join().unwrap(), 0);
+    assert_eq!(completed.try_recv().unwrap(), Ok(0));
+    // Recording owns the decoder and keeps the ordinary routing path.
+    assert_eq!(report.inline_count, if inline && !record { 2 } else { 0 });
+    assert_eq!(
+        (report.received, report.confirmed, report.dropped),
+        (2, 2, 0)
+    );
+    assert_eq!(
+        packets.try_iter().collect::<Vec<_>>(),
+        [Packet::Bytes(vec![0xf8]), Packet::Bytes(vec![0xfa])]
+    );
+    if let Some(recording) = recording {
+        assert!(
+            input
+                .stop_recording(Duration::from_secs(1))
+                .unwrap()
+                .complete
+        );
+        assert_eq!(
+            recording
+                .records()
+                .unwrap()
+                .iter()
+                .filter(|r| matches!(r, Record::Event(_)))
+                .count(),
+            2
+        );
+    }
+    input.close().unwrap();
+    output.close().unwrap();
+    sink.close().unwrap();
 }
 
 #[cfg(feature = "routing-trace")]
