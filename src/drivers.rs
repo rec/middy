@@ -1,4 +1,5 @@
 //! Python connection, clock and exception adapters for shared Rust workflow loops.
+pub(crate) mod native_routing;
 use middy::{
     drivers::{Receiver, Sender},
     events::{Cancellation, InputItem, Payload, PlaybackClock},
@@ -590,6 +591,16 @@ pub(crate) fn run_routing(
         calls: &calls,
         object: receiver,
     };
+    if let Some(report) = native_routing::run(
+        py,
+        &mut router.value,
+        &receiver,
+        &bindings,
+        duration,
+        cancel.as_ref().map(|c| &c.value),
+    )? {
+        return Ok(crate::routing::Report { value: report });
+    }
     let result = middy::routing::run(
         &mut router.value,
         &mut receiver,

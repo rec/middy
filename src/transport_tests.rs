@@ -219,6 +219,42 @@ fn blocked_send_allows_python_to_run_and_close(name: &str, fail_second_packet: b
 }
 
 #[test]
+fn detached_routing_tracks_only_the_accepted_prefix() {
+    with_failing_destination("routed-prefix", |py, outgoing, received, endpoint| {
+        let state = py
+            .get_type::<crate::output::OutputState>()
+            .call0()
+            .unwrap()
+            .extract::<Py<crate::output::OutputState>>()
+            .unwrap();
+        let output = outgoing
+            .extract::<Py<crate::output::OutputConnection>>()
+            .unwrap();
+        middy_coremidi_fixture::fail_send_after(endpoint, 1);
+        let (completed, error) = py
+            .detach(|| {
+                output
+                    .get()
+                    .route(state.get(), &[vec![0x91, 60, 90], vec![0x81, 60, 0]])
+            })
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(completed, 1);
+        assert_eq!(error.get_type(py).name().unwrap(), "CompoundSendError");
+        assert_eq!(received.len(), 1);
+        let cleanup = state.call_method0(py, "cleanup").unwrap();
+        assert_eq!(cleanup.bind(py).len().unwrap(), 1);
+        let release = cleanup
+            .bind(py)
+            .get_item(0)
+            .unwrap()
+            .extract::<Vec<u8>>()
+            .unwrap();
+        assert_eq!(release[..2], [0x81, 60]);
+    });
+}
+
+#[test]
 fn immediate_sends_track_only_confirmed_packets() {
     with_failing_destination("immediate", |py, outgoing, received, endpoint| {
         let state = py.get_type::<crate::output::OutputState>().call0().unwrap();

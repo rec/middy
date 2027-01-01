@@ -9,14 +9,21 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyTuple};
 use pyo3::{PyTraverseError, PyVisit};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 /// Binding to the same confirmed-output tracker used by Rust's Output.
-#[pyclass(module = "middy._native")]
+#[pyclass(frozen, module = "middy._native")]
 pub(crate) struct OutputState {
-    pub(crate) value: middy::midi::OutputState,
+    value: Mutex<middy::midi::OutputState>,
+    sending: AtomicBool,
+    retired: AtomicBool,
+}
+impl OutputState {
+    pub(crate) fn tracked(&self) -> MutexGuard<'_, middy::midi::OutputState> {
+        self.value.lock().unwrap_or_else(|p| p.into_inner())
+    }
 }
 #[pymethods]
 impl OutputState {
@@ -24,28 +31,43 @@ impl OutputState {
     fn new() -> Self {
         Self {
             value: Default::default(),
+            sending: AtomicBool::new(false),
+            retired: AtomicBool::new(false),
         }
     }
-    fn feed(&mut self, packet: &[u8]) -> PyResult<()> {
-        self.value.feed(packet).map_err(crate::files::os_error)
+    fn try_begin(&self) -> bool {
+        !self.sending.swap(true, Ordering::Acquire)
+    }
+    fn release(&self) {
+        self.sending.store(false, Ordering::Release);
+    }
+    fn retire(&self, py: Python<'_>) {
+        self.retired.store(true, Ordering::Release);
+        // A detached send updates the tracker before close computes cleanup.
+        if self.value.try_lock().is_err() {
+            py.detach(|| drop(self.tracked()));
+        }
+    }
+    fn feed(&self, packet: &[u8]) -> PyResult<()> {
+        self.tracked().feed(packet).map_err(crate::files::os_error)
     }
     fn check_packets(&self, packets: Vec<Bound<'_, pyo3::types::PyBytes>>) -> PyResult<()> {
-        self.value
+        self.tracked()
             .check_packets(packets.iter().map(|p| p.as_bytes()))
             .map_err(crate::files::os_error)
     }
     fn check_ump(&self, packet: PyRef<'_, crate::packets::UmpPacket>) -> PyResult<()> {
-        self.value
+        self.tracked()
             .check_ump(&packet.words)
             .map_err(crate::files::os_error)
     }
-    fn feed_ump(&mut self, packet: PyRef<'_, crate::packets::UmpPacket>) -> PyResult<()> {
-        self.value
+    fn feed_ump(&self, packet: PyRef<'_, crate::packets::UmpPacket>) -> PyResult<()> {
+        self.tracked()
             .feed_ump(&packet.words)
             .map_err(crate::files::os_error)
     }
-    fn cleanup(&mut self, py: Python<'_>) -> PyResult<Vec<Py<PyAny>>> {
-        std::mem::take(&mut self.value)
+    fn cleanup(&self, py: Python<'_>) -> PyResult<Vec<Py<PyAny>>> {
+        std::mem::take(&mut *self.tracked())
             .cleanup()
             .map(|packet| crate::testing::packet_object(py, packet))
             .collect()
@@ -372,7 +394,7 @@ impl OutputConnection {
             && packets
                 .iter()
                 .all(|packet| (1..=3).contains(&packet.len()) && packet[0] != 0xf0);
-        self.send_value(py, &packets, bounded, |native, packets, token| {
+        self.send_value(Some(py), &packets, bounded, |native, packets, token| {
             if let (SenderPort::Single(port), Some(py)) = (&native.port, token) {
                 if !port.uses_direct_send() {
                     return port
@@ -396,7 +418,7 @@ impl OutputConnection {
         message: &Bound<'_, PyAny>,
         channel: Option<u8>,
         byte_limit: &Bound<'_, pyo3::types::PyInt>,
-        mut state: PyRefMut<'_, OutputState>,
+        state: &OutputState,
     ) -> PyResult<Option<crate::playback::PlaybackReport>> {
         check_blocking_thread()?;
         if self.encoding.native() != transport::Encoding::Midi1Bytes
@@ -421,7 +443,7 @@ impl OutputConnection {
         let deadline = std::time::Instant::now();
         let lateness = deadline.elapsed().as_nanos() as u64;
         state
-            .value
+            .tracked()
             .check_packets(std::iter::once(bytes.as_ref()))
             .map_err(crate::files::os_error)?;
         self.send_short(py, &bytes)?;
@@ -451,7 +473,9 @@ impl OutputConnection {
                 }
             }
         }
-        self.send_value(py, &packet, false, |native, packet, _| native.send(packet))
+        self.send_value(Some(py), &packet, false, |native, packet, _| {
+            native.send(packet)
+        })
     }
     fn send_mpe(
         &self,
@@ -469,23 +493,18 @@ impl OutputConnection {
             PreparedWire::Packet(extract_packet(prepared)?)
         };
         let encoding = self.encoding.native();
-        self.send_value(py, &wire, false, move |native, wire, _| {
+        self.send_value(Some(py), &wire, false, move |native, wire, _| {
             native.send_mpe(&payload, wire, start, end, encoding)
         })
     }
 
     #[pyo3(signature=(state))]
-    fn finish_mpe(
-        &self,
-        py: Python<'_>,
-        mut state: Option<PyRefMut<'_, OutputState>>,
-    ) -> PyResult<()> {
-        let tracked = state.as_deref_mut().map(|state| &mut state.value);
+    fn finish_mpe(&self, py: Python<'_>, state: Option<&OutputState>) -> PyResult<()> {
         let mut outcome = Ok(());
         self.resource
             .native
             .cleanup(&self.resource.client, py, |native| {
-                outcome = native.finish_mpe(tracked);
+                outcome = native.finish_mpe(state.map(OutputState::tracked).as_deref_mut());
             })?;
         outcome.map_err(|error| midi_error(&error))
     }
@@ -532,7 +551,7 @@ impl OutputConnection {
 }
 impl OutputConnection {
     fn send_short(&self, py: Python<'_>, bytes: &[u8]) -> PyResult<()> {
-        self.send_value(py, &bytes, true, |native, bytes, token| {
+        self.send_value(Some(py), &bytes, true, |native, bytes, token| {
             if let SenderPort::Single(port) = &native.port {
                 if let Some(py) = token.filter(|_| port.uses_direct_send()) {
                     // A synchronous driver call has no bounded wait. Release
@@ -558,7 +577,7 @@ impl OutputConnection {
 
     fn send_value<P: Sync>(
         &self,
-        py: Python<'_>,
+        py: Option<Python<'_>>,
         value: &P,
         bounded: bool,
         send: impl FnOnce(&mut Sender, &P, Option<Python<'_>>) -> middy::midi::Result<()> + Send,
@@ -592,6 +611,68 @@ impl OutputConnection {
             }
             None => result,
         }
+    }
+
+    // None means no packet was submitted. The normal playback path handles
+    // contention, cleanup limits and unsupported packets with its usual errors.
+    pub(crate) fn route(
+        &self,
+        state: &OutputState,
+        packets: &[Vec<u8>],
+    ) -> Option<Result<(), (usize, PyErr)>> {
+        if !state.try_begin() {
+            return None;
+        }
+        struct Sending<'a>(&'a OutputState);
+        impl Drop for Sending<'_> {
+            fn drop(&mut self) {
+                self.0.release();
+            }
+        }
+        let _sending = Sending(state);
+        let mut tracker = state.tracked();
+        if state.retired.load(Ordering::Acquire)
+            || self.closed()
+            || tracker
+                .check_packets(packets.iter().map(Vec::as_slice))
+                .is_err()
+        {
+            return None;
+        }
+        let mut completed = 0;
+        let mut group = false;
+        let result = self.send_value(None, &packets, false, |native, packets, _| {
+            if matches!(native.port, SenderPort::Group(_)) {
+                // Broadcast destinations own their individual cleanup trackers.
+                // Keep one broadcast per event, including membership refresh.
+                group = true;
+                for packet in *packets {
+                    native.send(&transport::Packet::Bytes(packet.clone()))?;
+                    completed += 1;
+                }
+                return Ok(());
+            }
+            let result = if let [one] = *packets {
+                native.send(&transport::Packet::Bytes(one.clone()))
+            } else {
+                native.port.send_byte_batch(packets)
+            };
+            completed = match &result {
+                Ok(()) => packets.len(),
+                Err(middy::midi::Error::Send(transport::Error::CompoundSend {
+                    completed_messages,
+                    ..
+                })) => completed_messages.unwrap_or(0),
+                Err(_) => 0,
+            };
+            result
+        });
+        for packet in packets.iter().take(if group { 0 } else { completed }) {
+            if let Err(e) = tracker.feed(packet) {
+                return Some(Err((completed, crate::files::os_error(e))));
+            }
+        }
+        Some(result.map_err(|error| (completed, error)))
     }
 
     fn open(

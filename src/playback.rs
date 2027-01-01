@@ -328,7 +328,7 @@ pub(crate) fn output_immediate_report(
     playback_result(py, result, report)
 }
 
-fn playback_result(
+pub(crate) fn playback_result(
     py: Python<'_>,
     result: PyResult<()>,
     report: model::PlaybackReport,

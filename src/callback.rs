@@ -11,6 +11,7 @@ use pyo3::prelude::*;
 use pyo3::types::PyTuple;
 use pyo3::{PyTraverseError, PyVisit};
 
+use crate::drivers::native_routing::Inbox;
 use crate::errors::{failed_error, CallbackThreadError};
 
 const MAX_READY_DELIVERIES: usize = 8;
@@ -109,6 +110,7 @@ impl Callback {
                 result_types: Some(result_types.unbind()),
                 accepting: true,
                 active: 0,
+                routing: None,
                 #[cfg(test)]
                 cutoff: None,
                 failure: None,
@@ -139,22 +141,46 @@ impl Callback {
         self.attach(|py| self.deliver_attached(py, make_packet));
     }
 
+    pub(crate) fn start_routing(&self, queue: std::sync::Arc<Inbox>) -> bool {
+        let mut state = self.recover(self.state.lock());
+        if !state.accepting || state.active != 0 || state.routing.is_some() {
+            return false;
+        }
+        state.routing = Some(queue);
+        true
+    }
+
+    pub(crate) fn end_routing(&self) {
+        self.recover(self.state.lock()).routing = None;
+    }
+
     pub fn deliver_ready<T>(
         &self,
         mut items: impl Iterator<Item = T>,
+        route: impl FnOnce(&Inbox, &mut dyn Iterator<Item = T>),
         mut make_packet: impl FnMut(Python<'_>, T) -> PyResult<Py<PyAny>>,
     ) {
+        // Select a single destination for this packet. Switching back to
+        // Python waits for native admission, never for a Python attachment.
+        let mut state = self.recover(self.state.lock());
+        if !state.accepting {
+            self.discarded
+                .fetch_add(items.count() as u64, Ordering::Relaxed);
+            return;
+        }
+        if let Some(queue) = &state.routing {
+            route(queue, &mut items);
+            return;
+        }
+        state.active += 1;
+        let _packet = Delivery { callback: self };
+        drop(state);
         while let Some(first) = items.next() {
-            // Keep the gate active through detachment, even if close starts mid-packet.
-            let Some(_first_delivery) = self.admit() else {
-                continue;
-            };
+            // deliver_attached checks for close or failure before each item.
             self.attach(|py| {
                 self.deliver_attached(py, |py| make_packet(py, first));
                 for item in items.by_ref().take(MAX_READY_DELIVERIES - 1) {
-                    if let Some(_delivery) = self.admit() {
-                        self.deliver_attached(py, |py| make_packet(py, item));
-                    }
+                    self.deliver_attached(py, |py| make_packet(py, item));
                 }
             });
         }
@@ -303,6 +329,7 @@ pub fn check_blocking_thread() -> PyResult<()> {
 }
 
 struct DispatchState {
+    routing: Option<std::sync::Arc<Inbox>>,
     callable: Option<Py<PyAny>>,
     result_types: Option<Py<PyTuple>>,
     accepting: bool,
@@ -1073,12 +1100,16 @@ mod tests {
             let failing_item = MAX_READY_DELIVERIES + 1;
             let count = 3 * MAX_READY_DELIVERIES;
 
-            callback.deliver_ready(0..count, |py, item| {
-                if item == failing_item {
-                    return Err(PyRuntimeError::new_err("ready delivery failed"));
-                }
-                Ok(item.into_pyobject(py).unwrap().into_any().unbind())
-            });
+            callback.deliver_ready(
+                0..count,
+                |_, _| unreachable!(),
+                |py, item| {
+                    if item == failing_item {
+                        return Err(PyRuntimeError::new_err("ready delivery failed"));
+                    }
+                    Ok(item.into_pyobject(py).unwrap().into_any().unbind())
+                },
+            );
 
             assert_eq!(
                 seen.extract::<Vec<usize>>().unwrap(),

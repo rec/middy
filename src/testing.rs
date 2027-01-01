@@ -282,12 +282,13 @@ impl PacketOutput {
             .map_err(|e| crate::errors::midi_error(&e))
     }
     #[pyo3(signature=(state))]
-    fn finish_mpe(
-        &mut self,
-        mut state: Option<PyRefMut<'_, crate::output::OutputState>>,
-    ) -> PyResult<()> {
+    fn finish_mpe(&mut self, state: Option<&crate::output::OutputState>) -> PyResult<()> {
         self.sender
-            .finish_mpe(state.as_deref_mut().map(|state| &mut state.value))
+            .finish_mpe(
+                state
+                    .map(crate::output::OutputState::tracked)
+                    .as_deref_mut(),
+            )
             .map_err(|e| crate::errors::midi_error(&e))
     }
     #[pyo3(signature=(*,accepted=false,reason="simulated send failure"))]
