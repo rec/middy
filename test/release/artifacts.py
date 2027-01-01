@@ -1,5 +1,6 @@
 """Opt-in checks for the wheel and source distribution."""
 
+import sys
 import tarfile
 import tomllib
 from email.parser import BytesParser
@@ -14,16 +15,18 @@ def test_wheels_include_typed_api_and_matching_version_metadata(
 ) -> None:
     project = Path(__file__).resolve().parents[2]
     version = tomllib.loads((project / "Cargo.toml").read_text())["package"]["version"]
+    python_tag = f"cp{sys.version_info.major}{sys.version_info.minor}"
+    prefix = f"{python_tag}-{python_tag}-"
     wheels = list(distribution.glob(f"middy-{version}-*.whl"))
     assert wheels, f"No middy {version} wheel in {distribution}"
     for w in wheels:
-        assert w.name.startswith(f"middy-{version}-cp313-abi3-"), w.name
+        assert w.name.startswith(f"middy-{version}-{prefix}"), w.name
         with ZipFile(w) as archive:
             wheel = BytesParser().parsebytes(
                 archive.read(f"middy-{version}.dist-info/WHEEL")
             )
             tags = wheel.get_all("Tag", [])
-            assert tags and all(t.startswith("cp313-abi3-") for t in tags)
+            assert tags and all(t.startswith(prefix) for t in tags)
             names = archive.namelist()
             assert "middy/midi.pyi" in names
             assert {
@@ -105,6 +108,11 @@ def test_wheels_include_typed_api_and_matching_version_metadata(
             assert metadata["Name"] == "middy"
             assert metadata["Version"] == version
             assert metadata["Requires-Python"] == ">=3.13"
+            for minor in (13, 14, 15):
+                assert (
+                    f"Programming Language :: Python :: 3.{minor}"
+                    in metadata.get_all("Classifier", [])
+                )
             requirements = [
                 Requirement(r) for r in metadata.get_all("Requires-Dist", [])
             ]

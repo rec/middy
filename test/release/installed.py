@@ -1,4 +1,4 @@
-"""Install the same release wheel in clean environments outside the checkout."""
+"""Install the matching release wheel in clean environments outside the checkout."""
 
 import subprocess
 import sys
@@ -38,10 +38,10 @@ def requirements(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, Path]:
     return base, extras
 
 
-@pytest.fixture(params=["3.13", "3.14"])
-def python(request: pytest.FixtureRequest, tmp_path: Path) -> Path:
+@pytest.fixture
+def python(tmp_path: Path) -> Path:
     env = tmp_path / "venv"
-    run("uv", "venv", env, "--python", request.param, cwd=tmp_path)
+    run("uv", "venv", env, "--python", sys.executable, cwd=tmp_path)
     return env / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
 
 

@@ -57,8 +57,8 @@ overload, and compare the results with those limits.
 1. Decide which archive versions to support before promising compatibility.
 2. Run `just check-release` on the target host with the
    [build requirements](../README.md#build-requirements) and uv installed.
-   It builds a wheel from a fresh source distribution, checks both artifacts
-   and tests the same wheel outside the checkout on CPython 3.13 and 3.14.
+   It builds a wheel for each of CPython 3.13, 3.14 and 3.15, checks the
+   artifacts and tests each wheel outside the checkout on its matching interpreter.
    It checks locked dependencies and fresh installs with published dependency
    wheels. It leaves `dist/` untouched and publishes nothing.
    Check linked libraries, notices and provenance.
