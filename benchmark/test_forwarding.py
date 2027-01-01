@@ -1,0 +1,46 @@
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+import forwarding
+
+
+def test_contention_trials_isolate_switch_intervals_and_validate_clock_counts(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    interval = sys.getswitchinterval()
+
+    def run(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        case = forwarding.Trial.model_validate_json(command[-1])
+        row = dict.fromkeys(("lost", "duplicates", "out_of_order", "unexpected"), 0)
+        row.update(expected=case.count, received=case.count)
+        row["sequence_verified"] = case.workload != "clock"
+        return subprocess.CompletedProcess(command, 0, stdout=json.dumps(row))
+
+    monkeypatch.setattr(forwarding.sys, "platform", "darwin")
+    monkeypatch.setattr(forwarding, "INSTRUMENT", Path(__file__))
+    monkeypatch.setattr(forwarding.subprocess, "run", run)
+    forwarding.main(
+        forwarding.Options(workload="contention", output_directory=tmp_path)
+    )
+    rows = json.loads((tmp_path / "contention.json").read_text())
+    assert len(rows) == 18
+    for path in ("individual", "batch-128", "routing"):
+        for workload in ("mixed", "clock"):
+            trials = [
+                r for r in rows if r["path"] == path and r["workload"] == workload
+            ]
+            assert {(r["condition"], r["switch_ms"]) for r in trials} == {
+                ("idle", 5),
+                ("python_cpu", 5),
+                ("python_cpu", 1),
+            }
+            assert all(r["delivery_valid"] for r in trials)
+            assert all(
+                r["sequence_valid"] is (None if workload == "clock" else True)
+                for r in trials
+            )
+    assert sys.getswitchinterval() == interval

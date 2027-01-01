@@ -44,6 +44,15 @@ def test_sequence_errors_invalidate_delivery_even_with_matching_counts(
     assert f"{damage}=1" in (compare_send.sequence_error(row, 6) or "")
 
 
+def test_repeated_ticks_require_matching_delivery_without_claiming_order() -> None:
+    row = _delivery(72)
+    row["sequence_verified"] = False
+    assert compare_send.sequence_error(row, 72) is not None
+    assert compare_send.sequence_error(row, 72, repeated=True) is None
+    row["received"] = 71
+    assert compare_send.sequence_error(row, 72, repeated=True) is not None
+
+
 def test_comparison_alternates_pairs_and_preserves_a_failed_trial(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
