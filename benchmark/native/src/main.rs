@@ -76,6 +76,7 @@ enum Mode {
     Control,
     Note,
     Clock,
+    ClockPrecise,
     Mixed,
     Packed,
 }
@@ -86,7 +87,7 @@ impl Mode {
         match self {
             Self::Note => 128 * 127,
             Self::Control => 16 * 128 * 128,
-            Self::Clock => 128 * 128,
+            Self::Clock | Self::ClockPrecise => 128 * 128,
             Self::Mixed | Self::Packed => mixed::MAX_COUNT as u64,
         }
     }
@@ -97,7 +98,7 @@ impl Mode {
         match self {
             Self::Control => ([0xb0 | (sequence >> 14) as u8, low, high], 3),
             Self::Note => ([0x90, low, high + 1], 3),
-            Self::Clock => ([0xf8, 0, 0], 1),
+            Self::Clock | Self::ClockPrecise => ([0xf8, 0, 0], 1),
             Self::Mixed | Self::Packed => (mixed::message(sequence as usize), 3),
         }
     }
@@ -146,7 +147,11 @@ impl Run {
                 packet.set_data(&bytes[..usize::from(len)]);
             }
             if self.interval_ns != 0 || (sequence == 0 && self.start_ns != 0) {
-                clock.wait_until(scheduled)?;
+                if self.mode == Mode::ClockPrecise {
+                    clock.wait_until_precise(scheduled)?;
+                } else {
+                    clock.wait_until(scheduled)?;
+                }
             }
             let sent = clock.now_ns();
             midi.send(&packet)?;
@@ -182,9 +187,15 @@ impl std::str::FromStr for Command {
                     [] | ["cc"] => Mode::Control,
                     ["note"] => Mode::Note,
                     ["clock"] => Mode::Clock,
+                    ["clock-precise"] => Mode::ClockPrecise,
                     ["mixed"] => Mode::Mixed,
                     ["packed"] => Mode::Packed,
-                    _ => return Err("send mode must be cc, note, clock, mixed or packed".into()),
+                    _ => {
+                        return Err(
+                            "send mode must be cc, note, clock, clock-precise, mixed or packed"
+                                .into(),
+                        )
+                    }
                 };
                 let count = parse_number(count, "count")?;
                 if !(1..=mode.max_count()).contains(&count) {
@@ -242,6 +253,32 @@ mod tests {
         assert_eq!(Mode::Note.message(128), ([0x90, 0, 2], 3));
         assert_eq!(Mode::Note.message(16255), ([0x90, 127, 127], 3));
         assert_eq!(Mode::Clock.message(100), ([0xf8, 0, 0], 1));
+    }
+
+    #[test]
+    fn precise_clock_is_opt_in_for_send_and_schedule() {
+        let run = |mode| Run {
+            count: 16_384,
+            interval_ns: 20_833_333,
+            start_ns: 300,
+            mode,
+        };
+        assert_eq!(
+            "send 16384 20833333 300 clock".parse(),
+            Ok(Command::Send(run(Mode::Clock)))
+        );
+        assert_eq!(
+            "send 16384 20833333 300 clock-precise".parse(),
+            Ok(Command::Send(run(Mode::ClockPrecise)))
+        );
+        assert_eq!(
+            "schedule 16384 20833333 300 clock-precise".parse(),
+            Ok(Command::Schedule(run(Mode::ClockPrecise)))
+        );
+        assert!("schedule 16385 20833333 300 clock-precise"
+            .parse::<Command>()
+            .is_err());
+        assert_eq!(Mode::ClockPrecise.message(16_383), ([0xf8, 0, 0], 1));
     }
 
     #[test]

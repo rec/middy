@@ -1,6 +1,7 @@
 """Validate wire events before calculating timing statistics."""
 
 from collections import Counter
+from itertools import pairwise
 from math import ceil
 from statistics import median
 
@@ -49,7 +50,13 @@ def compare(
         known = [timestamp for timestamp, packet in arrivals if packet in positions]
         matched = min(len(known), len(expected))
         # Clock tick payloads cannot identify which tick was dropped or duplicated.
-        stamps = dict(enumerate(known)) if len(known) == len(expected) else {}
+        stamps = (
+            dict(enumerate(known))
+            if len(known) == len(expected) == len(arrivals)
+            else {}
+        )
+        if stamps and any(a > b for a, b in pairwise(known)):
+            raise ValueError("Clock arrival timestamps are out of sequence")
         return (
             dict(
                 expected=len(expected),
@@ -132,12 +139,27 @@ def timing_row(
         )
     fields["sequence_verified"] = len(set(expected)) == len(expected)
     if interval_ns is not None:
-        intervals = [
-            abs(matched[n + 1] - stamp - interval_ns)
-            for n, stamp in matched.items()
-            if n + 1 in matched and matched[n + 1] >= stamp
-        ]
-        summary = distribution(intervals)
+        source_intervals = [sent[n + 1][2] - sent[n][2] for n in range(len(sent) - 1)]
+        destination_jitter = []
+        added_jitter = []
+        for n, stamp in matched.items():
+            if n + 1 in matched and matched[n + 1] >= stamp:
+                destination_interval = matched[n + 1] - stamp
+                destination_jitter.append(abs(destination_interval - interval_ns))
+                added_jitter.append(abs(destination_interval - source_intervals[n]))
+        for name, samples in (
+            ("source_jitter", [abs(i - interval_ns) for i in source_intervals]),
+            ("added_jitter", added_jitter),
+        ):
+            fields.update(
+                {
+                    f"{name}_{k}_us": v
+                    for k, v in distribution(samples).items()
+                    if k != "samples"
+                }
+            )
+        fields["added_jitter_over_1ms"] = sum(j > 1_000_000 for j in added_jitter)
+        summary = distribution(destination_jitter)
     else:
         summary = latency
     if interval_ns is not None or throughput:

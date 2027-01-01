@@ -90,3 +90,58 @@ def test_missing_clock_tick_does_not_produce_positional_jitter() -> None:
     assert row["sequence_verified"] is False
     assert row["samples"] == 0
     assert row["value"] is None
+    assert row["added_jitter_p99_us"] is None
+
+
+def test_unexpected_clock_payload_invalidates_positional_jitter() -> None:
+    tick = payload(0, "clock")
+    sent = [(0, 0, 0), (1, 1_000_000, 1_000_000)]
+    row = timing_row(
+        [tick] * 2,
+        [(10_000, tick), (500_000, payload(0, "cc")), (1_010_000, tick)],
+        sent,
+        interval_ns=1_000_000,
+    )
+    assert row["unexpected"] == 1
+    assert row["p99"] is None
+    assert row["added_jitter_p99_us"] is None
+    assert row["source_jitter_p99_us"] == 0
+
+
+def test_clock_trace_rejects_reversed_arrival_timestamps() -> None:
+    tick = payload(0, "clock")
+    with pytest.raises(ValueError, match="out of sequence"):
+        compare([tick, tick], [(200, tick), (100, tick)])
+
+
+def test_interval_jitter_separates_source_timing_from_delivery() -> None:
+    first, second, third = (payload(n, "cc") for n in range(3))
+    sent = [(0, 0, 0), (1, 2_000_000, 2_200_000), (2, 4_000_000, 4_200_000)]
+    row = timing_row(
+        [first, second, third],
+        [(500_000, first), (3_700_000, second), (7_200_000, third)],
+        sent,
+        interval_ns=2_000_000,
+    )
+    assert row["samples"] == 2
+    assert row["p99"] == 1500
+    assert row["source_jitter_p50_us"] == 100
+    assert row["source_jitter_p99_us"] == 200
+    assert row["added_jitter_p50_us"] == 1250
+    assert row["added_jitter_p99_us"] == 1500
+    assert row["added_jitter_over_1ms"] == 1
+
+
+def test_interval_jitter_does_not_bridge_a_missing_event() -> None:
+    first, second, dropped, fourth = (payload(n, "cc") for n in range(4))
+    sent = [(n, n * 2_000_000, n * 2_000_000) for n in range(4)]
+    row = timing_row(
+        [first, second, dropped, fourth],
+        [(10_000, first), (2_020_000, second), (8_000_000, fourth)],
+        sent,
+        interval_ns=2_000_000,
+    )
+    assert row["lost"] == 1
+    assert row["samples"] == 1
+    assert row["added_jitter_max_us"] == 10
+    assert row["added_jitter_over_1ms"] == 0
