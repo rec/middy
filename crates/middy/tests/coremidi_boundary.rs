@@ -945,3 +945,203 @@ fn refreshed_and_foreign_discovery_snapshots_cannot_open_a_connection() {
     assert!(other.connect(&port).is_err());
     drop(input.close().unwrap());
 }
+
+#[cfg(feature = "routing-trace")]
+mod benchmark_callback_relay {
+    use super::*;
+    use middy::transport::{callback_relay, InputConnection, OutputConnection};
+
+    const SOURCE: &str = "middy-bench-15-123-source";
+    const DESTINATION: &str = "middy-bench-15-123-destination";
+
+    fn endpoints(
+        expect_worker: bool,
+    ) -> (
+        OutputConnection,
+        InputConnection,
+        u32,
+        mpsc::Receiver<Packet>,
+    ) {
+        let (sender, receiver) = mpsc::channel();
+        let mut first = true;
+        let destination = Input::new(InputOptions::default())
+            .unwrap()
+            .create_virtual(DESTINATION, move |packet| {
+                if first {
+                    // The fixture delivers synchronously on the sending thread.
+                    assert_eq!(
+                        std::thread::current().name() == Some("middy benchmark routing"),
+                        expect_worker
+                    );
+                    first = false;
+                }
+                sender.send(packet.packet).unwrap();
+            })
+            .unwrap();
+        let output = Output::new(OutputOptions::default()).unwrap();
+        let port = output
+            .ports()
+            .unwrap()
+            .into_iter()
+            .find(|port| port.name() == DESTINATION)
+            .unwrap();
+        let source = output.create_virtual(SOURCE).unwrap();
+        (
+            source,
+            destination,
+            port.backend_id().try_into().unwrap(),
+            receiver,
+        )
+    }
+
+    const MESSAGES: [&[u8]; 3] = [&[0x91, 61, 90], &[0x90, 61, 90], &[0xf8]];
+
+    fn ordinary(fail: bool) -> (middy::routing::Report, Vec<Packet>) {
+        use middy::{drivers::Sender, events, routing, testing};
+        let (source, destination, endpoint, received) = endpoints(false);
+        let mut input = testing::Input::new(SOURCE).unwrap();
+        let clock = events::Clock::new("c".into(), 1, 1_000_000_000, "test".into(), None).unwrap();
+        for bytes in MESSAGES {
+            input
+                .inject(Packet::Bytes(bytes.to_vec()), clock.clone(), None)
+                .unwrap();
+        }
+        let mut output = middy::Output::new();
+        let port = output
+            .ports()
+            .unwrap()
+            .into_iter()
+            .find(|p| p.name() == DESTINATION)
+            .unwrap();
+        let mut output = output.connect(&port).unwrap();
+        if fail {
+            fail_send_after(endpoint, 1);
+        }
+        let route = routing::Route::new(
+            "relay".into(),
+            SOURCE.into(),
+            DESTINATION.into(),
+            middy::transport::Encoding::Midi1Bytes,
+            Some(1),
+            None,
+            Some(16),
+            None,
+            Some(true),
+        )
+        .unwrap();
+        let mut router = routing::Router::new(vec![route], 8, 1024).unwrap();
+        let mut calls = 0;
+        let result = routing::run_with(
+            &mut router,
+            &mut input,
+            |delivery| {
+                calls += 1;
+                Sender::send(&mut output, delivery.event.clone())
+            },
+            &mut events::MonotonicClock::default(),
+            Some(Duration::from_millis(100)),
+            &events::Cancellation::default(),
+        );
+        assert_eq!(calls, 2);
+        assert_eq!(result.is_err(), fail);
+        assert_eq!(output.close().is_err(), fail);
+        drop(destination.close().unwrap());
+        drop(source.close().unwrap());
+        (router.snapshot(), received.try_iter().collect())
+    }
+
+    #[test]
+    fn both_executors_match_ordinary_routing_and_cleanup_even_after_partial_failure() {
+        let _fixture = enable_fixture();
+        for fail in [false, true] {
+            let (expected, packets) = ordinary(fail);
+            assert_eq!(expected.filtered, 1);
+            assert_eq!(expected.confirmed, if fail { 1 } else { 2 });
+            assert_eq!(expected.uncertain_delivery, fail.then_some(1));
+            if !fail {
+                assert!(
+                    matches!(packets.last(), Some(Packet::Bytes(b)) if b.starts_with(&[0x8f, 61]))
+                );
+            }
+            for force_worker in [false, true] {
+                let (source, destination, endpoint, received) = endpoints(force_worker);
+                let finish = callback_relay(
+                    SOURCE,
+                    DESTINATION,
+                    8,
+                    force_worker,
+                    Some(1),
+                    Some(16),
+                    true,
+                )
+                .unwrap();
+                if fail {
+                    fail_send_after(endpoint, 1);
+                }
+                for bytes in MESSAGES {
+                    source.send(&Packet::Bytes(bytes.to_vec())).unwrap();
+                }
+                let report = finish().unwrap();
+                drop(destination.close().unwrap());
+                drop(source.close().unwrap());
+                assert_eq!(report.batch_stats.0, 2);
+                assert_eq!(report.filtered, expected.filtered);
+                assert_eq!(report.confirmed, expected.confirmed);
+                assert_eq!(report.uncertain_delivery, expected.uncertain_delivery);
+                assert_eq!(report.reason.is_some(), expected.reason.is_some());
+                if fail {
+                    assert!(report.reason.unwrap().contains("native MIDI"));
+                    assert!(expected.reason.as_ref().unwrap().contains("native MIDI"));
+                }
+                assert_eq!(received.try_iter().collect::<Vec<_>>(), packets);
+            }
+        }
+    }
+
+    #[test]
+    fn input_budget_stops_feedback_and_preserves_the_accepted_prefix() {
+        let _fixture = enable_fixture();
+        for force_worker in [false, true] {
+            let (source, destination, _, received) = endpoints(force_worker);
+            let finish =
+                callback_relay(SOURCE, DESTINATION, 2, force_worker, None, None, true).unwrap();
+            for _ in 0..4 {
+                source.send(&Packet::Bytes(vec![0xf8])).unwrap();
+            }
+            let report = finish().unwrap();
+            assert!(report.reason.unwrap().contains("limit"));
+            assert_eq!(report.confirmed, 2);
+            assert_eq!(report.dropped, 1);
+            assert_eq!(report.uncertain_delivery, None);
+            assert_eq!(received.try_iter().count(), 2);
+            drop(destination.close().unwrap());
+            drop(source.close().unwrap());
+        }
+    }
+
+    // Closing a destination is distinct from a synchronous driver send failure.
+
+    #[test]
+    fn destination_removal_stops_the_relay() {
+        let _fixture = enable_fixture();
+        for force_worker in [false, true] {
+            let (source, destination, endpoint, received) = endpoints(force_worker);
+            let finish =
+                callback_relay(SOURCE, DESTINATION, 8, force_worker, None, None, true).unwrap();
+            let first = Packet::Bytes(vec![0x90, 60, 90]);
+            source.send(&first).unwrap();
+            assert_eq!(
+                received.recv_timeout(Duration::from_secs(2)).unwrap(),
+                first
+            );
+            drop(destination.close().unwrap());
+            assert!(!endpoint_exists(endpoint));
+            source.send(&Packet::Bytes(vec![0x90, 61, 90])).unwrap();
+            let report = finish().unwrap();
+            assert!(report.reason.is_some());
+            assert_eq!(report.confirmed, 1);
+            assert!(received.try_recv().is_err());
+            drop(source.close().unwrap());
+        }
+    }
+}

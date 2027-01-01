@@ -14,6 +14,25 @@ use super::{
 
 type Handler = Box<dyn FnMut(ReceivedPacket) + Send>;
 
+#[cfg(feature = "routing-trace")]
+thread_local! {
+    static RELAY_SENDING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(feature = "routing-trace")]
+pub(super) fn relay_send<T>(send: impl FnOnce() -> T) -> T {
+    struct Restore(bool);
+
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            RELAY_SENDING.set(self.0);
+        }
+    }
+
+    let _restore = Restore(RELAY_SENDING.replace(true));
+    send()
+}
+
 #[derive(Default)]
 struct Admission {
     sequence: u64,
@@ -34,6 +53,8 @@ pub(super) struct Receiver {
     admission: Mutex<Admission>,
     serving: AtomicU64,
     limits: super::ReceiveLimits,
+    #[cfg(feature = "routing-trace")]
+    benchmark_relay: AtomicBool,
     packets: AtomicUsize,
     used: AtomicUsize,
 }
@@ -60,9 +81,16 @@ impl Receiver {
             admission: Mutex::default(),
             serving: AtomicU64::new(0),
             limits,
+            #[cfg(feature = "routing-trace")]
+            benchmark_relay: AtomicBool::new(false),
             packets: AtomicUsize::new(0),
             used: AtomicUsize::new(0),
         }
+    }
+
+    #[cfg(feature = "routing-trace")]
+    pub(super) fn enable_benchmark_relay(&self) {
+        self.benchmark_relay.store(true, Ordering::Release);
     }
 
     // Only admitted packets take a turn. A rejection still consumes a sequence
@@ -82,6 +110,14 @@ impl Receiver {
             return;
         };
         admission.sequence = next;
+        // A driver can invoke native ingress inline during a benchmark send.
+        // Reject it before copying or waiting on a cutoff, turn or handler.
+        #[cfg(feature = "routing-trace")]
+        if self.benchmark_relay.load(Ordering::Acquire) && RELAY_SENDING.get() {
+            self.dropped.fetch_add(1, Ordering::Relaxed);
+            self.ingress.lose(1);
+            return;
+        }
         let Some(_reservation) = self.admit(size) else {
             self.dropped.fetch_add(1, Ordering::Relaxed);
             self.ingress.lose(1);
@@ -1113,6 +1149,107 @@ mod tests {
             Arc::default(),
             handler,
         ))
+    }
+
+    #[cfg(feature = "routing-trace")]
+    #[test]
+    fn relay_reentry_is_rejected_before_waiting_on_the_callback_cutoff() {
+        let (cutoff, losses) = mpsc::channel();
+        let (context, input) = mpsc::channel::<std::sync::Weak<Receiver>>();
+        let receiver = receiver(TimestampMode::Off, 32, move |p| {
+            if p.sequence == 0 {
+                let receiver = input.recv().unwrap().upgrade().unwrap();
+                let cutoff = cutoff.clone();
+                receiver
+                    .ingress
+                    .cutoff(move |lost| cutoff.send(lost).unwrap());
+                relay_send(|| receiver.receive(1, 1, || panic!("nested packet copied")));
+            }
+        });
+        receiver.enable_benchmark_relay();
+        context.send(Arc::downgrade(&receiver)).unwrap();
+        let send = Arc::clone(&receiver);
+        let delivery = std::thread::spawn(move || {
+            send.receive(0, 1, || Some(Packet::Bytes(vec![1])));
+        });
+        assert_eq!(
+            losses.recv_timeout(std::time::Duration::from_secs(5)),
+            Ok(0)
+        );
+        delivery.join().unwrap();
+        assert_eq!(receiver.dropped.load(Ordering::Relaxed), 1);
+        let (cutoff, losses) = mpsc::channel();
+        receiver
+            .ingress
+            .cutoff(move |lost| cutoff.send(lost).unwrap());
+        assert_eq!(losses.try_recv(), Ok(1));
+    }
+
+    #[cfg(feature = "routing-trace")]
+    #[test]
+    fn relay_send_scope_rejects_only_benchmark_input_and_restores_after_unwind() {
+        let (send, received) = mpsc::channel();
+        let benchmark_input = receiver(TimestampMode::Off, 32, move |p| {
+            send.send(p.sequence).unwrap();
+        });
+        benchmark_input.enable_benchmark_relay();
+        let (send, unrelated_received) = mpsc::channel();
+        let unrelated_input = receiver(TimestampMode::Off, 32, move |p| {
+            send.send(p.sequence).unwrap();
+        });
+        let unwind = catch_unwind(AssertUnwindSafe(|| {
+            relay_send(|| {
+                unrelated_input.receive(0, 1, || Some(Packet::Bytes(vec![1])));
+                benchmark_input.receive(0, 1, || panic!("nested packet copied"));
+                panic!("send failed");
+            });
+        }));
+        assert!(unwind.is_err());
+        assert_eq!(unrelated_received.try_recv(), Ok(0));
+        assert_eq!(benchmark_input.dropped.load(Ordering::Relaxed), 1);
+        benchmark_input.receive(1, 1, || Some(Packet::Bytes(vec![2])));
+        assert_eq!(received.try_recv(), Ok(1));
+    }
+
+    #[cfg(feature = "routing-trace")]
+    #[test]
+    fn relay_receiver_drains_an_active_send_during_retirement() {
+        let (inside_send, sending) = mpsc::channel();
+        let (retired, retiring) = mpsc::channel();
+        let (context, input) = mpsc::channel::<std::sync::Weak<Receiver>>();
+        let receiver = receiver(TimestampMode::Off, 32, move |_| {
+            let receiver = input.recv().unwrap().upgrade().unwrap();
+            relay_send(|| {
+                receiver.receive(1, 1, || panic!("nested packet copied"));
+                inside_send.send(()).unwrap();
+                retiring.recv().unwrap();
+                receiver.receive(2, 1, || panic!("retired packet copied"));
+            });
+        });
+        receiver.enable_benchmark_relay();
+        context.send(Arc::downgrade(&receiver)).unwrap();
+        let send = Arc::clone(&receiver);
+        let delivery = std::thread::spawn(move || {
+            send.receive(0, 1, || Some(Packet::Bytes(vec![1])));
+        });
+        sending
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap();
+        let (drained, closed) = mpsc::channel();
+        let close = Arc::clone(&receiver);
+        let closing = std::thread::spawn(move || {
+            close.retired.store(true, Ordering::SeqCst);
+            retired.send(()).unwrap();
+            close.drain();
+            drained.send(()).unwrap();
+        });
+        closed
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap();
+        closing.join().unwrap();
+        delivery.join().unwrap();
+        assert!(!receiver.panicked.load(Ordering::Relaxed));
+        assert_eq!(receiver.dropped.load(Ordering::Relaxed), 1);
     }
 
     #[test]

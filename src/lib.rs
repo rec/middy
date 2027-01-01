@@ -81,14 +81,27 @@ fn _benchmark_callback_relay(
     source: &str,
     destination: &str,
     capture: &Bound<'_, PyAny>,
-) -> PyResult<usize> {
+    count: usize,
+    worker: bool,
+    channel: Option<u8>,
+    target: Option<u8>,
+) -> PyResult<(u64, u64, u64)> {
     let error =
         |e: middy::transport::Error| pyo3::exceptions::PyRuntimeError::new_err(e.to_string());
-    let finish = middy::transport::callback_relay(source, destination).map_err(error)?;
+    let finish =
+        middy::transport::callback_relay(source, destination, count, worker, channel, target, true)
+            .map_err(error)?;
     let result = capture.call0();
-    let count = finish();
+    let report = finish();
     result?;
-    count.map_err(error)
+    let report = report.map_err(error)?;
+    if let Some(reason) = report.reason {
+        return Err(pyo3::exceptions::PyRuntimeError::new_err(format!(
+            "{reason} (confirmed {}, dropped {}, uncertain {:?})",
+            report.confirmed, report.dropped, report.uncertain_delivery
+        )));
+    }
+    Ok((report.received, report.filtered, report.confirmed))
 }
 
 #[cfg(all(feature = "routing-trace", target_os = "macos"))]
