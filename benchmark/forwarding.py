@@ -39,6 +39,7 @@ class Options(BaseModel, frozen=True):
         "clock-stages",
         "clock-qos",
         "clock-audio",
+        "callback",
     ] = "all"
     output_directory: Path = ROOT / "target/benchmark"
 
@@ -57,6 +58,25 @@ class Trial(BaseModel, frozen=True):
 
 
 def cases(workload: str) -> Iterator[Trial]:
+    if workload == "callback":
+        paths = ("coremidi", "routing", "routing-direct", "callback")
+        for path in paths:
+            for name in ("low", "packed"):
+                count, interval = ROUTING_WORKLOADS[name]
+                yield Trial(workload=name, path=path, count=count, interval_ns=interval)
+        for i, condition in enumerate(("idle", "python_light", *AUDIO_LOADS)):
+            for path in paths if i % 2 == 0 else reversed(paths):
+                yield Trial(
+                    workload="clock",
+                    path=path,
+                    count=288,
+                    interval_ns=20_833_333,
+                    condition=condition,
+                    switch_ms=5,
+                    bpm=120,
+                    precise=True,
+                )
+        return
     if workload == "clock-audio":
         for condition in ("idle", "python_light", *AUDIO_LOADS):
             yield Trial(
@@ -156,6 +176,8 @@ def main(options: Options) -> None:
         "   p99 µs   Max µs  By source end  Drain ms"
     )
     selected = list(cases(options.workload))
+    if options.workload == "callback" and CALLBACK_RELAY is None:
+        sys.exit("Rebuild the routing-trace wheel with the callback benchmark")
     if any(c.trace for c in selected) and START_TRACE is None:
         sys.exit(
             "Build Middy with the routing-trace feature before running "
@@ -263,19 +285,8 @@ def _audio_load(frames: int, realtime: bool) -> Generator[dict[str, object]]:
 def _measure(case: Trial) -> dict[str, object]:
     path, count, interval_ns = case.path, case.count, case.interval_ns
     mode = case.workload if case.workload in {"packed", "clock"} else "mixed"
-    if path == "coremidi":
-        with Instrument() as instrument:
-            instrument.baseline()
-            sent, arrivals = _capture(
-                instrument, count, interval_ns, mode, case.precise
-            )
-        return timing_row(
-            [payload(n, mode) for n in range(count)],
-            arrivals,
-            sent,
-            throughput=True,
-            interval_ns=interval_ns,
-        )
+    if path in {"coremidi", "callback"}:
+        return _relay_trial(case, mode)
     with ExitStack() as stack:
         instrument = stack.enter_context(Instrument())
         source = midi.Input(
@@ -349,6 +360,49 @@ def _measure(case: Trial) -> dict[str, object]:
     return {**row, **details}
 
 
+def _relay_trial(case: Trial, mode: str) -> dict[str, object]:
+    details: dict[str, object] = {}
+    with ExitStack() as stack:
+        instrument = stack.enter_context(Instrument())
+        if case.condition in AUDIO_LOADS:
+            details["audio"] = stack.enter_context(
+                _audio_load(*AUDIO_LOADS[case.condition])
+            )
+        iterations = stack.enter_context(_cpu_load(case.condition))
+        sent: list[Transmission] = []
+        arrivals: list[Arrival] = []
+
+        def capture() -> None:
+            nonlocal sent, arrivals
+            sent, arrivals = _capture(
+                instrument, case.count, case.interval_ns, mode, case.precise
+            )
+
+        if case.path == "coremidi":
+            instrument.baseline()
+            capture()
+        else:
+            if CALLBACK_RELAY is None:
+                raise RuntimeError("Missing callback benchmark")
+            accepted = CALLBACK_RELAY(
+                instrument.source, instrument.destination, capture
+            )
+            if accepted != case.count:
+                raise RuntimeError(f"Callback accepted {accepted}/{case.count}")
+            details["accepted"] = accepted
+    if case.condition == "python_light":
+        details["python_cpu_iterations"] = iterations[0]
+    expected_mode = "mixed" if mode == "packed" else mode
+    row = timing_row(
+        [payload(n, expected_mode) for n in range(case.count)],
+        arrivals,
+        sent,
+        throughput=True,
+        interval_ns=case.interval_ns if mode == "clock" else None,
+    )
+    return {**row, **details}
+
+
 def _capture(
     instrument: Instrument,
     count: int,
@@ -409,6 +463,7 @@ def _print_row(workload: str, path: str, row: dict[str, object]) -> None:
 
 
 START_TRACE = getattr(_core, "_start_clock_trace", None)
+CALLBACK_RELAY = getattr(_core, "_benchmark_callback_relay", None)
 FINISH_TRACE = getattr(_core, "_finish_clock_trace", None)
 QOS_ENV = "MIDDY_EXPERIMENTAL_QOS"
 AUDIO_LOADS = {

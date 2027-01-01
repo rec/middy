@@ -1,5 +1,10 @@
 #[doc = transport_doc!(all)]
 pub mod all;
+#[cfg(all(feature = "routing-trace", target_os = "macos"))]
+mod benchmark;
+#[cfg(all(feature = "routing-trace", target_os = "macos"))]
+#[doc(hidden)]
+pub use benchmark::callback_relay;
 mod ffi;
 mod ingress;
 mod native;

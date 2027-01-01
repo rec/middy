@@ -417,6 +417,36 @@ buffers finished late. The continuous control has no deadlines. `cpu_ns`
 excludes both the instrument and the simulator. A DAW may also share an
 audio device's render deadline across threads, which this test doesn't model.
 
+### Forwarding directly from the input callback
+
+On macOS, build the native instrument and a fresh `routing-trace` wheel
+as above. Allow about nine minutes for two runs in opposite orders.
+
+```sh
+uv run --project benchmark --frozen --no-sync --with target/clock-wheel/middy-*.whl python -B benchmark/forwarding.py --workload callback --trials 2
+```
+
+In `target/benchmark/callback.json`, compare four paths.
+
+| Path | How the message reaches the destination |
+|---|---|
+| `coremidi` | The instrument relays the original packet list with `MIDISend`. |
+| `routing` | Middy's `forward_to` uses the router and output worker. |
+| `routing-direct` | The router can send short messages itself. |
+| `callback` | Middy's native input callback decodes each message, encodes it again and sends it directly. |
+
+The callback prototype runs only in the benchmark build with a matching
+pair of instrument endpoints. It handles short MIDI 1 messages without
+filtering, remapping or reconnecting. If the direct sender is busy or
+fails, the trial fails. The callback never waits for the output worker.
+
+The mixed and packed streams check content and order. Each clock trial
+sends 288 ticks at 120 BPM under one of the nine loads above. All four
+paths use the precise source with stage tracing disabled. Compare
+`added_jitter_p99_us` and `added_jitter_over_1ms` alongside source jitter
+and maximum latency. The minimal relay runs inside the instrument, so
+its CPU time is excluded from the trial process's `cpu_ns`.
+
 ### Competing Python threads
 
 After building the native instrument, run either comparison on macOS.
