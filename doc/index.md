@@ -19,7 +19,6 @@ Connect a hardware or software synthesizer to hear the notes. You can also
 - [Back up and restore an instrument](sysex-dumps.md)
 - [Tune individual keys](tuning.md)
 - [Test a MIDI application without devices](testing.md)
-- [Compare Python performance with Mido and python-rtmidi](performance.md)
 
 ## Messages, packets and recordings
 
