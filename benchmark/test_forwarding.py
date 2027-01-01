@@ -43,6 +43,30 @@ def test_routing_comparison_uses_the_same_four_streams_as_rust() -> None:
     ]
 
 
+def test_audio_trials_keep_the_midi_workers_and_clock_source_fixed() -> None:
+    trials = list(forwarding.cases("clock-audio"))
+    assert [t.condition for t in trials[:2]] == ["idle", "python_light"]
+    assert [forwarding.AUDIO_LOADS[t.condition] for t in trials[2:]] == [
+        (64, False),
+        (64, True),
+        (128, False),
+        (128, True),
+        (256, False),
+        (256, True),
+        (0, False),
+    ]
+    assert all(
+        t.path == "routing"
+        and t.qos is None
+        and t.trace
+        and t.precise
+        and t.bpm == 120
+        and t.count == 720
+        and t.interval_ns == round(60e9 / (24 * t.bpm))
+        for t in trials
+    )
+
+
 def test_clock_qos_compares_worker_threads_in_forward_and_reverse_order(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

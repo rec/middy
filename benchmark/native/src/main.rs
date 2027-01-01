@@ -1,3 +1,7 @@
+#[cfg(any(target_os = "macos", test))]
+mod audio;
+#[cfg(target_os = "macos")]
+mod audio_policy;
 #[cfg(target_os = "macos")]
 mod clock;
 #[cfg(target_os = "macos")]
@@ -10,6 +14,10 @@ use std::io::{self, BufRead, Write};
 
 #[cfg(target_os = "macos")]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|command| command == "audio") {
+        return audio::run(&args[1..]);
+    }
     let clock = clock::Clock::new()?;
     let prefix = format!("middy-bench-{}-{}", std::process::id(), clock.now_ns());
     let source = format!("{prefix}-source");

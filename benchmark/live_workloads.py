@@ -361,7 +361,7 @@ def _consumer(
 @contextmanager
 def _cpu_load(condition: str | None) -> Generator[list[int]]:
     iterations = [0]
-    if condition not in {"python_cpu", "allocation", "native_cpu"}:
+    if condition not in {"python_cpu", "python_light", "allocation", "native_cpu"}:
         yield iterations
         return
     ready = Event()
@@ -380,6 +380,8 @@ def _cpu_load(condition: str | None) -> Generator[list[int]]:
                 for _ in range(4096):
                     value = (value * 17 + 3) & 0xFFFF_FFFF
                 completed += 4096
+                if condition == "python_light":
+                    done.wait(0.02)
         iterations[0] = completed
 
     thread = Thread(target=load, name="benchmark-load")
