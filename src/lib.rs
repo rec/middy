@@ -77,6 +77,22 @@ mod transport_tests;
 
 #[cfg(all(feature = "routing-trace", target_os = "macos"))]
 #[pyfunction]
+fn _benchmark_callback_relay(
+    source: &str,
+    destination: &str,
+    capture: &Bound<'_, PyAny>,
+) -> PyResult<usize> {
+    let error =
+        |e: middy::transport::Error| pyo3::exceptions::PyRuntimeError::new_err(e.to_string());
+    let finish = middy::transport::callback_relay(source, destination).map_err(error)?;
+    let result = capture.call0();
+    let count = finish();
+    result?;
+    count.map_err(error)
+}
+
+#[cfg(all(feature = "routing-trace", target_os = "macos"))]
+#[pyfunction]
 fn _start_clock_trace(count: usize) -> bool {
     middy::routing_trace::start(count)
 }
@@ -94,6 +110,7 @@ fn _core(module: &Bound<'_, PyModule>) -> PyResult<()> {
     #[cfg(all(feature = "routing-trace", target_os = "macos"))]
     {
         module.add_function(wrap_pyfunction!(_start_clock_trace, module)?)?;
+        module.add_function(wrap_pyfunction!(_benchmark_callback_relay, module)?)?;
         module.add_function(wrap_pyfunction!(_finish_clock_trace, module)?)?;
         module.add("_clock_qos", true)?;
     }

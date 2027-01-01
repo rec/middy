@@ -67,6 +67,38 @@ def test_audio_trials_keep_the_midi_workers_and_clock_source_fixed() -> None:
     )
 
 
+def test_callback_comparison_pairs_each_stream_and_load_across_four_paths() -> None:
+    trials = list(forwarding.cases("callback"))
+    paths = {"coremidi", "routing", "routing-direct", "callback"}
+    assert len(trials) == 44
+    for workload in ("low", "packed"):
+        assert {t.path for t in trials if t.workload == workload} == paths
+    for load in forwarding.cases("clock-audio"):
+        group = [
+            t for t in trials if t.workload == "clock" and t.condition == load.condition
+        ]
+        assert {t.path for t in group} == paths
+        assert all(
+            t.precise
+            and not t.trace
+            and t.count == 288
+            and t.interval_ns == load.interval_ns
+            and t.switch_ms == load.switch_ms
+            for t in group
+        )
+
+
+def test_callback_comparison_requires_the_benchmark_wheel(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(forwarding.sys, "platform", "darwin")
+    monkeypatch.setattr(forwarding.platform, "platform", lambda: "test")
+    monkeypatch.setattr(forwarding, "INSTRUMENT", Path(__file__))
+    monkeypatch.setattr(forwarding, "CALLBACK_RELAY", None)
+    with pytest.raises(SystemExit, match="routing-trace"):
+        forwarding.main(forwarding.Options(workload="callback"))
+
+
 def test_clock_qos_compares_worker_threads_in_forward_and_reverse_order(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
