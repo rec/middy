@@ -17,10 +17,9 @@ use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use native::{Native, Receiver};
-// Python waits for short sends with the interpreter lock released.
-// Only the internal send_short_with_wait callback needs this reply handle.
+// Python may release the interpreter lock while waiting for the worker reply.
 #[doc(hidden)]
-pub use worker::ShortSendReply;
+pub use worker::SendReply;
 use worker::Worker;
 pub(crate) use worker::{ensure_control_thread, CallbackScope};
 
@@ -893,11 +892,22 @@ impl OutputConnection {
             .map(|message| crate::midi1::encode(message).map(Packet::Bytes))
             .collect::<std::result::Result<Vec<_>, _>>()
             .map_err(|_| Error::Invalid("message channel is unassigned".into()))?;
-        self.send_prepared_batch(packets)
+        self.send_prepared_batch(packets, SendReply::recv)
     }
 
     #[doc = transport_doc!(OutputConnection.send_byte_batch)]
     pub fn send_byte_batch(&self, packets: &[Vec<u8>]) -> Result<()> {
+        self.send_byte_batch_with_wait(packets, SendReply::recv)
+    }
+
+    // Python can release the interpreter lock for a slow batch without
+    // resubmitting any packets. Rust callers use send_byte_batch.
+    #[doc(hidden)]
+    pub fn send_byte_batch_with_wait(
+        &self,
+        packets: &[Vec<u8>],
+        wait: impl FnOnce(SendReply) -> Result<()>,
+    ) -> Result<()> {
         if self.encoding != Encoding::Midi1Bytes
             || packets.is_empty()
             || packets
@@ -910,14 +920,19 @@ impl OutputConnection {
             .iter()
             .map(|bytes| native::copy(bytes).map(Packet::Bytes))
             .collect::<Result<Vec<_>>>()?;
-        self.send_prepared_batch(packets)
+        self.send_prepared_batch(packets, wait)
     }
 
-    fn send_prepared_batch(&self, packets: Vec<Packet>) -> Result<()> {
+    fn send_prepared_batch(
+        &self,
+        packets: Vec<Packet>,
+        wait: impl FnOnce(SendReply) -> Result<()>,
+    ) -> Result<()> {
         let total_messages = packets.len();
         let _pending = self.direct.as_ref().map(|d| d.reserve_worker());
         self.worker
-            .call(move |native| native.send_packets(&packets))
+            .submit(move |native| native.send_packets(&packets))
+            .and_then(|reply| wait(SendReply::channel(reply)))
             .map_err(|cause| {
                 if matches!(cause, Error::CompoundSend { .. }) {
                     return cause;
@@ -938,7 +953,7 @@ impl OutputConnection {
         validate_packet(self.encoding, packet)?;
         let owned = match packet {
             Packet::Bytes(bytes) if bytes.len() <= 3 => {
-                return self.send_short_with_wait(bytes, ShortSendReply::recv);
+                return self.send_short_with_wait(bytes, SendReply::recv);
             }
             Packet::Bytes(bytes) => Packet::Bytes(native::copy(bytes)?),
             Packet::Ump(words) => Packet::Ump(native::copy(words)?),
@@ -960,7 +975,7 @@ impl OutputConnection {
     pub fn send_short_with_wait(
         &self,
         bytes: &[u8],
-        wait: impl FnOnce(ShortSendReply) -> Result<()>,
+        wait: impl FnOnce(SendReply) -> Result<()>,
     ) -> Result<()> {
         if self.encoding != Encoding::Midi1Bytes || !(1..=3).contains(&bytes.len()) {
             return Err(Error::Invalid("invalid short MIDI 1 packet".into()));

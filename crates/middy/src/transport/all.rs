@@ -10,7 +10,12 @@ pub enum AllItem {
     #[doc = transport_doc!(AllItem.Raw)]
     Raw(live::Item<ReceivedPacket>, events::Clock),
 }
-type Delivery = Arc<Mutex<Box<dyn FnMut(AllItem) + Send>>>;
+type ReadyHandler = dyn FnMut(&mut dyn Iterator<Item = AllItem>) + Send;
+type Delivery = Arc<Mutex<Box<ReadyHandler>>>;
+
+fn deliver_one(delivery: &Delivery, item: AllItem) {
+    (delivery.lock().unwrap_or_else(|p| p.into_inner()))(&mut std::iter::once(item));
+}
 
 struct Topology<C> {
     sources: Vec<(PortKey, C)>,
@@ -89,21 +94,20 @@ impl Source {
             let value = decoder
                 .decoder
                 .loss(remaining, "native receive dropped packets".into());
-            let mut callback = self.delivery.lock().unwrap_or_else(|p| p.into_inner());
             if self.raw {
                 if let live::Item::Diagnostic(value) = value {
-                    callback(AllItem::Raw(
-                        live::Item::Diagnostic(value),
-                        self.clock.clone(),
-                    ));
+                    deliver_one(
+                        &self.delivery,
+                        AllItem::Raw(live::Item::Diagnostic(value), self.clock.clone()),
+                    );
                 }
             } else {
-                callback(AllItem::Decoded(value));
+                deliver_one(&self.delivery, AllItem::Decoded(value));
             }
         }
         if !self.raw {
             for item in decoder.decoder.finish() {
-                (self.delivery.lock().unwrap_or_else(|p| p.into_inner()))(AllItem::Decoded(item));
+                deliver_one(&self.delivery, AllItem::Decoded(item));
             }
         }
         if disconnected {
@@ -114,11 +118,16 @@ impl Source {
                 lost: 0,
                 reason: "MIDI input port disconnected".into(),
             };
-            let mut callback = self.delivery.lock().unwrap_or_else(|p| p.into_inner());
             if self.raw {
-                callback(AllItem::Raw(live::Item::Diagnostic(diagnostic), self.clock));
+                deliver_one(
+                    &self.delivery,
+                    AllItem::Raw(live::Item::Diagnostic(diagnostic), self.clock),
+                );
             } else {
-                callback(AllItem::Decoded(live::Item::Diagnostic(diagnostic)));
+                deliver_one(
+                    &self.delivery,
+                    AllItem::Decoded(live::Item::Diagnostic(diagnostic)),
+                );
             }
         }
         result
@@ -258,7 +267,32 @@ impl Input {
         raw: bool,
         subprocess: Option<subprocess::SubprocessOptions>,
         patterns: Option<Vec<String>>,
-        callback: impl FnMut(AllItem) + Send + 'static,
+        mut callback: impl FnMut(AllItem) + Send + 'static,
+    ) -> Result<AllInputConnection> {
+        self.connect_all_ready(
+            stream,
+            sysex_limit,
+            raw,
+            subprocess,
+            patterns,
+            move |items| {
+                for item in items {
+                    callback(item);
+                }
+            },
+        )
+    }
+
+    // The Python binding can consume decoded items within their packet's ingress reservation.
+    #[doc(hidden)]
+    pub fn connect_all_ready(
+        self,
+        stream: String,
+        sysex_limit: usize,
+        raw: bool,
+        subprocess: Option<subprocess::SubprocessOptions>,
+        patterns: Option<Vec<String>>,
+        callback: impl FnMut(&mut dyn Iterator<Item = AllItem>) + Send + 'static,
     ) -> Result<AllInputConnection> {
         ensure_control_thread()?;
         if patterns
@@ -366,7 +400,8 @@ impl Input {
                             decoder.expected = packet.sequence.saturating_add(1);
                             if raw {
                                 if gap > 0 {
-                                    (deliver.lock().unwrap_or_else(|p| p.into_inner()))(
+                                    deliver_one(
+                                        &deliver,
                                         AllItem::Raw(
                                             live::Item::Diagnostic(live::Diagnostic {
                                                 stream: callback_stream.clone(),
@@ -379,10 +414,13 @@ impl Input {
                                         ),
                                     );
                                 }
-                                (deliver.lock().unwrap_or_else(|p| p.into_inner()))(AllItem::Raw(
-                                    live::Item::Message(Box::new(packet)),
-                                    source_clock.clone(),
-                                ));
+                                deliver_one(
+                                    &deliver,
+                                    AllItem::Raw(
+                                        live::Item::Message(Box::new(packet)),
+                                        source_clock.clone(),
+                                    ),
+                                );
                             } else {
                                 let before = decoder.decoder.pending();
                                 let values = decoder.decoder.feed_parts(
@@ -401,11 +439,9 @@ impl Input {
                                 }
                                 match values {
                                     Ok(values) => {
-                                        for value in values {
-                                            callback(AllItem::Decoded(value));
-                                        }
+                                        callback(&mut values.into_iter().map(AllItem::Decoded));
                                     }
-                                    Err(error) => callback(AllItem::Decoded(
+                                    Err(error) => callback(&mut std::iter::once(AllItem::Decoded(
                                         live::Item::Diagnostic(live::Diagnostic {
                                             stream: callback_stream.clone(),
                                             packet: packet.sequence,
@@ -413,7 +449,7 @@ impl Input {
                                             lost: 0,
                                             reason: error.to_string(),
                                         }),
-                                    )),
+                                    ))),
                                 }
                             }
                         };
