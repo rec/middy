@@ -76,7 +76,11 @@ impl RoutingInput {
             channels,
             queue,
         });
-        if !source.callback().start_routing(Arc::clone(&inbox)) {
+        let following = matches!(&source, Source::Following(_));
+        if !source
+            .callback()
+            .start_routing(Arc::clone(&inbox), following)
+        {
             return Ok(None);
         }
         Ok(Some(Self { source, inbox }))
@@ -84,23 +88,31 @@ impl RoutingInput {
 
     #[getter]
     fn failure(&self, py: Python<'_>) -> Option<PyErr> {
-        self.inbox.queue.map_failure(|error| error.clone_ref(py))
+        let queue = &self.inbox.queue;
+        if !queue.unavailable() {
+            return None;
+        }
+        py.detach(|| queue.map_failure(Arc::clone))
+            .map(|error| error.clone_ref(py))
     }
 
     #[cfg(feature = "inline-forward")]
     #[getter]
-    fn _inline_active(&self) -> bool {
-        self.inbox.queue.inline().active()
+    fn _inline_active(&self, py: Python<'_>) -> bool {
+        py.detach(|| self.inbox.queue.inline().active())
     }
 
     fn finish(&self, py: Python<'_>) -> PyResult<(Vec<Py<PyAny>>, u64, Option<PyErr>)> {
-        self.source.callback().end_routing();
-        let (pending, lost, failure) = self.inbox.queue.finish();
+        // An inline send can wait for a destination callback that needs Python.
+        let (pending, lost, failure) = py.detach(|| {
+            self.source.callback().end_routing();
+            self.inbox.queue.finish()
+        });
         let items = pending
             .into_iter()
             .map(|item| crate::live::item(py, item))
             .collect::<PyResult<_>>()?;
-        Ok((items, lost, failure))
+        Ok((items, lost, failure.map(|error| error.clone_ref(py))))
     }
 }
 
@@ -108,11 +120,11 @@ pub(crate) struct Inbox {
     decoder: Arc<Mutex<events::PacketDecoder>>,
     port: Option<Arc<events::PortInfo>>,
     channels: Option<HashSet<Option<u8>>>,
-    queue: RoutingInbox<PyErr>,
+    queue: RoutingInbox<Arc<PyErr>>,
 }
 
-fn overflow() -> PyErr {
-    crate::errors::ResourceError::new_err(RECEIVE_OVERFLOW)
+fn overflow() -> Arc<PyErr> {
+    Arc::new(crate::errors::ResourceError::new_err(RECEIVE_OVERFLOW))
 }
 
 impl Inbox {
@@ -134,7 +146,7 @@ impl Inbox {
                 );
                 self.decoded(items.into_iter());
             }
-            Err(error) => self.queue.fail(crate::files::os_error(error)),
+            Err(error) => self.queue.fail(Arc::new(crate::files::os_error(error))),
         }
     }
     pub(crate) fn decoded(&self, items: impl Iterator<Item = InputItem>) {
@@ -203,7 +215,10 @@ impl RoutingError {
 impl Failure {
     fn remember(&self, calls: &Calls<'_>) {
         if let Some(error) = calls.failure.take() {
-            self.0.lock().unwrap().replace(RoutingError::Python(error));
+            let previous = calls
+                .py
+                .detach(|| self.0.lock().unwrap().replace(RoutingError::Python(error)));
+            drop(previous);
         }
     }
 }
@@ -574,6 +589,83 @@ pub(super) fn run(
 mod tests {
     use super::*;
     use middy::messages::PrimitiveMessage;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn finishing_routing_allows_a_waiting_destination_to_enter_python() {
+        use pyo3::types::{PyDict, PyList};
+        use std::thread;
+
+        const TIMEOUT: Duration = Duration::from_secs(5);
+        const NAME: &str = "routing-finish-python-destination";
+        middy_coremidi_fixture::enable();
+        Python::initialize();
+        Python::attach(|py| {
+            crate::lifecycle::initialize(py).unwrap();
+            let options = PyDict::new(py);
+            options.set_item("identity", NAME).unwrap();
+            let input = py
+                .get_type::<crate::input::Input>()
+                .call((), Some(&options))
+                .unwrap();
+            let callback = PyList::empty(py).getattr("append").unwrap();
+            let source = input
+                .call_method1("create_virtual", (NAME, callback, NAME))
+                .unwrap();
+            let decoder = crate::live::PacketDecoder {
+                value: Arc::new(Mutex::new(
+                    events::PacketDecoder::new(NAME.into(), transport::Encoding::Midi1Bytes, 1024)
+                        .unwrap(),
+                )),
+            };
+            let routing = RoutingInput::start(&source, &decoder, None, None, 4, 1024, vec![])
+                .unwrap()
+                .unwrap();
+            let native = source.extract::<Py<InputConnection>>().unwrap();
+            let callback = Arc::clone(native.get().resource.callback.as_ref().unwrap());
+            let (locked, holding_lock) = mpsc::channel();
+            let (finishing, wait_for_finish) = mpsc::channel();
+            let send = thread::spawn(move || {
+                let mut entered = false;
+                let mut destination = None;
+                // Model the routing queue lock held during a synchronous send.
+                let tick = Payload::from(middy::messages::TimingClock::new().unwrap());
+                callback.deliver_ready(
+                    std::iter::once(InputItem::Message(Box::new(tick))),
+                    |inbox, items| {
+                        inbox.queue.push(
+                            items.inspect(|_| {
+                                locked.send(()).unwrap();
+                                wait_for_finish.recv_timeout(TIMEOUT).unwrap();
+                                let (attached, done) = mpsc::channel();
+                                let callback = Arc::clone(&callback);
+                                destination = Some(thread::spawn(move || {
+                                    Python::attach(|py| {
+                                        // Like GC traversal, this touches the callback state.
+                                        assert!(callback.failure(py).is_none());
+                                        let _ = attached.send(());
+                                    })
+                                }));
+                                entered = done.recv_timeout(TIMEOUT).is_ok();
+                            }),
+                            overflow,
+                        )
+                    },
+                    |_, _| unreachable!(),
+                );
+                destination.unwrap().join().unwrap();
+                entered
+            });
+            py.detach(move || holding_lock.recv_timeout(TIMEOUT).unwrap());
+            finishing.send(()).unwrap();
+            let (pending, lost, failure) = routing.finish(py).unwrap();
+            assert_eq!(pending.len(), 1);
+            assert_eq!(lost, 0);
+            assert!(failure.is_none());
+            source.call_method0("close").unwrap();
+            assert!(py.detach(move || send.join().unwrap()));
+        });
+    }
 
     #[test]
     fn packed_admission_obeys_both_limits_after_channel_filtering() {

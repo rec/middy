@@ -141,17 +141,21 @@ impl Callback {
         self.attach(|py| self.deliver_attached(py, make_packet));
     }
 
-    pub(crate) fn start_routing(&self, queue: std::sync::Arc<Inbox>) -> bool {
+    pub(crate) fn start_routing(&self, inbox: std::sync::Arc<Inbox>, following: bool) -> bool {
         let mut state = self.recover(self.state.lock());
         if !state.accepting || state.active != 0 || state.routing.is_some() {
             return false;
         }
-        state.routing = Some(queue);
+        state.routing = Some(Routing { inbox, following });
         true
     }
 
     pub(crate) fn end_routing(&self) {
-        self.recover(self.state.lock()).routing = None;
+        let mut state = self.recover(self.state.lock());
+        while state.routing.is_some() && state.active != 0 {
+            state = self.recover(self.drained.wait(state));
+        }
+        state.routing = None;
     }
 
     pub fn deliver_ready<T>(
@@ -168,13 +172,23 @@ impl Callback {
                 .fetch_add(items.count() as u64, Ordering::Relaxed);
             return;
         }
-        if let Some(queue) = &state.routing {
-            route(queue, &mut items);
+        if let Some(routing) = state.routing.as_ref().filter(|r| r.following) {
+            route(&routing.inbox, &mut items);
             return;
         }
+        let inbox = state
+            .routing
+            .as_ref()
+            .map(|r| std::sync::Arc::clone(&r.inbox));
         state.active += 1;
         let _packet = Delivery { callback: self };
         drop(state);
+        if let Some(inbox) = inbox {
+            // A single native receiver already serializes deliveries. Let
+            // Python GC reach the callable while the backend sends the packet.
+            route(&inbox, &mut items);
+            return;
+        }
         while let Some(first) = items.next() {
             // deliver_attached checks for close or failure before each item.
             self.attach(|py| {
@@ -329,7 +343,7 @@ pub fn check_blocking_thread() -> PyResult<()> {
 }
 
 struct DispatchState {
-    routing: Option<std::sync::Arc<Inbox>>,
+    routing: Option<Routing>,
     callable: Option<Py<PyAny>>,
     result_types: Option<Py<PyTuple>>,
     accepting: bool,
@@ -337,6 +351,11 @@ struct DispatchState {
     #[cfg(test)]
     cutoff: Option<Py<PyAny>>,
     failure: Option<Py<PyAny>>,
+}
+
+struct Routing {
+    inbox: std::sync::Arc<Inbox>,
+    following: bool,
 }
 
 struct Delivery<'a> {

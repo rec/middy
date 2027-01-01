@@ -1,4 +1,6 @@
 use std::any::Any;
+#[cfg(feature = "inline-forward")]
+use std::collections::BTreeMap;
 use std::ffi::{c_char, c_void, CString};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::ptr;
@@ -37,6 +39,21 @@ pub(super) fn relay_send<T>(send: impl FnOnce() -> T) -> T {
 struct Admission {
     sequence: u64,
     admitted: u64,
+    #[cfg(feature = "inline-forward")]
+    draining: bool,
+    #[cfg(feature = "inline-forward")]
+    relay_active: bool,
+    #[cfg(feature = "inline-forward")]
+    ready: BTreeMap<u64, PendingPacket>,
+}
+
+#[cfg(feature = "inline-forward")]
+struct PendingPacket {
+    sequence: u64,
+    timestamp: i64,
+    packet: Option<Packet>,
+    reservation: Reservation,
+    size: usize,
 }
 
 pub(super) struct Receiver {
@@ -51,6 +68,8 @@ pub(super) struct Receiver {
     pub dropped: AtomicU64,
     pub transport_dropped: AtomicU64,
     admission: Mutex<Admission>,
+    #[cfg(feature = "inline-forward")]
+    admission_changed: Condvar,
     serving: AtomicU64,
     limits: super::ReceiveLimits,
     #[cfg(any(feature = "routing-trace", feature = "inline-forward"))]
@@ -79,6 +98,8 @@ impl Receiver {
             dropped: AtomicU64::new(0),
             transport_dropped: AtomicU64::new(0),
             admission: Mutex::default(),
+            #[cfg(feature = "inline-forward")]
+            admission_changed: Condvar::new(),
             serving: AtomicU64::new(0),
             limits,
             #[cfg(any(feature = "routing-trace", feature = "inline-forward"))]
@@ -95,7 +116,14 @@ impl Receiver {
 
     #[cfg(any(feature = "routing-trace", feature = "inline-forward"))]
     pub(super) fn enable_benchmark_relay(&self) {
+        #[cfg(feature = "inline-forward")]
+        let mut admission = self.admission.lock().unwrap_or_else(|p| p.into_inner());
         self.benchmark_relay.store(true, Ordering::Release);
+        #[cfg(feature = "inline-forward")]
+        {
+            admission.relay_active = admission.admitted != self.serving.load(Ordering::Relaxed);
+            self.admission_changed.notify_all();
+        }
     }
 
     // Only admitted packets take a turn. A rejection still consumes a sequence
@@ -110,20 +138,25 @@ impl Receiver {
         let sequence = admission.sequence;
         let Some(next) = sequence.checked_add(1) else {
             self.retired.store(true, Ordering::SeqCst);
+            #[cfg(feature = "inline-forward")]
+            self.admission_changed.notify_all();
             self.dropped.fetch_add(1, Ordering::Relaxed);
             self.ingress.lose(1);
             return;
         };
         admission.sequence = next;
-        // A driver can invoke native ingress inline during a benchmark send.
-        // Reject it before copying or waiting on a cutoff, turn or handler.
+        // A driver can reenter ingress on the sending thread.
         #[cfg(any(feature = "routing-trace", feature = "inline-forward"))]
-        if self.benchmark_relay.load(Ordering::Acquire) && RELAY_SENDING.get() {
+        let relay = self.benchmark_relay.load(Ordering::Acquire);
+        #[cfg(feature = "inline-forward")]
+        let relay = relay || admission.relay_active;
+        #[cfg(any(feature = "routing-trace", feature = "inline-forward"))]
+        if relay && RELAY_SENDING.get() {
             self.dropped.fetch_add(1, Ordering::Relaxed);
             self.ingress.lose(1);
             return;
         }
-        let Some(_reservation) = self.admit(size) else {
+        let Some(payload) = self.admit(size) else {
             self.dropped.fetch_add(1, Ordering::Relaxed);
             self.ingress.lose(1);
             return;
@@ -132,7 +165,115 @@ impl Receiver {
         admission.admitted += 1;
         let reservation = self.ingress.reserve();
         drop(admission);
-        self.dispatch(sequence, Some(timestamp), packet(), Some(turn), reservation);
+        let packet = packet();
+        #[cfg(feature = "inline-forward")]
+        self.dispatch_native(
+            turn,
+            PendingPacket {
+                sequence,
+                timestamp,
+                packet,
+                reservation,
+                size,
+            },
+            payload,
+        );
+        #[cfg(not(feature = "inline-forward"))]
+        {
+            let _payload = payload;
+            self.dispatch(sequence, Some(timestamp), packet, Some(turn), reservation);
+        }
+    }
+
+    #[cfg(feature = "inline-forward")]
+    fn dispatch_native<'a>(
+        &'a self,
+        turn: u64,
+        mut pending: PendingPacket,
+        mut payload: Payload<'a>,
+    ) {
+        let mut admission = self.admission.lock().unwrap_or_else(|p| p.into_inner());
+        loop {
+            if self.retired.load(Ordering::SeqCst) {
+                self.dropped.fetch_add(1, Ordering::Relaxed);
+                if !admission.draining {
+                    let ready = std::mem::take(&mut admission.ready);
+                    drop(admission);
+                    self.discard_pending(ready);
+                }
+                return;
+            }
+            let relay = self.benchmark_relay.load(Ordering::Acquire);
+            if !admission.draining && turn == self.serving.load(Ordering::Relaxed) {
+                admission.draining = true;
+                admission.relay_active |= relay;
+                break;
+            }
+            // The driver can wait for this callback to return before its
+            // send completes. Leave the owned packet for the next turn.
+            if relay || admission.relay_active {
+                // The queue now owns the charge and releases it on dispatch
+                // or retirement.
+                admission.ready.insert(turn, pending);
+                payload.size = None;
+                return;
+            }
+            admission = self
+                .admission_changed
+                .wait(admission)
+                .unwrap_or_else(|p| p.into_inner());
+        }
+
+        loop {
+            drop(admission);
+            self.dispatch(
+                pending.sequence,
+                Some(pending.timestamp),
+                pending.packet,
+                None,
+                pending.reservation,
+            );
+            drop(payload);
+
+            admission = self.admission.lock().unwrap_or_else(|p| p.into_inner());
+            let next_turn = self.serving.fetch_add(1, Ordering::Relaxed) + 1;
+            if self.retired.load(Ordering::SeqCst) {
+                let ready = std::mem::take(&mut admission.ready);
+                admission.draining = false;
+                admission.relay_active = false;
+                self.admission_changed.notify_all();
+                drop(admission);
+                self.discard_pending(ready);
+                return;
+            }
+            let Some(next) = admission.ready.remove(&next_turn) else {
+                admission.draining = false;
+                // An earlier copy can finish later and resume draining.
+                admission.relay_active &= admission.admitted != next_turn;
+                self.admission_changed.notify_all();
+                return;
+            };
+            pending = next;
+            payload = self.payload(pending.size);
+        }
+    }
+
+    #[cfg(feature = "inline-forward")]
+    fn discard_pending(&self, ready: BTreeMap<u64, PendingPacket>) {
+        self.dropped
+            .fetch_add(ready.len() as u64, Ordering::Relaxed);
+        for packet in ready.into_values() {
+            let _payload = self.payload(packet.size);
+            drop(packet);
+        }
+    }
+
+    fn payload(&self, size: usize) -> Payload<'_> {
+        Payload {
+            used: &self.used,
+            packets: &self.packets,
+            size: Some(size),
+        }
     }
 
     fn admit(&self, size: usize) -> Option<Payload<'_>> {
@@ -152,11 +293,7 @@ impl Receiver {
             ) {
                 Ok(_) => {
                     self.packets.fetch_add(1, Ordering::AcqRel);
-                    return Some(Payload {
-                        used: &self.used,
-                        packets: &self.packets,
-                        size,
-                    });
+                    return Some(self.payload(size));
                 }
                 Err(current) => used = current,
             }
@@ -245,6 +382,14 @@ impl Receiver {
 
     fn drain(&self) {
         self.retired.store(true, Ordering::SeqCst);
+        #[cfg(feature = "inline-forward")]
+        {
+            let mut admission = self.admission.lock().unwrap_or_else(|p| p.into_inner());
+            let ready = std::mem::take(&mut admission.ready);
+            self.admission_changed.notify_all();
+            drop(admission);
+            self.discard_pending(ready);
+        }
         let mut slot = self.handler.lock().unwrap_or_else(|p| p.into_inner());
         self.changed.notify_all();
         while slot.is_none() {
@@ -282,12 +427,14 @@ pub(super) fn drop_user_value(value: impl Sized) {
 struct Payload<'a> {
     used: &'a AtomicUsize,
     packets: &'a AtomicUsize,
-    size: usize,
+    size: Option<usize>,
 }
 impl Drop for Payload<'_> {
     fn drop(&mut self) {
-        self.used.fetch_sub(self.size, Ordering::AcqRel);
-        self.packets.fetch_sub(1, Ordering::AcqRel);
+        if let Some(size) = self.size {
+            self.used.fetch_sub(size, Ordering::AcqRel);
+            self.packets.fetch_sub(1, Ordering::AcqRel);
+        }
     }
 }
 
@@ -1042,6 +1189,12 @@ unsafe extern "C" fn on_error(
                 if let Some(receiver) = receiver.upgrade() {
                     receiver.retired.store(true, Ordering::SeqCst);
                     receiver.dropped.fetch_add(1, Ordering::Relaxed);
+                    #[cfg(feature = "inline-forward")]
+                    {
+                        let _admission =
+                            receiver.admission.lock().unwrap_or_else(|p| p.into_inner());
+                        receiver.admission_changed.notify_all();
+                    }
                     let _slot = receiver.handler.lock().unwrap_or_else(|p| p.into_inner());
                     receiver.changed.notify_all();
                 }
@@ -1260,17 +1413,21 @@ mod tests {
 
     #[cfg(feature = "inline-forward")]
     #[test]
-    fn cross_thread_relay_reentry_waits_for_the_active_handler() {
+    fn cross_thread_relay_reentry_returns_before_the_active_send() {
         let timeout = std::time::Duration::from_secs(5);
         let (entered, sending) = mpsc::channel();
         let (release_send, release) = mpsc::channel();
         let (delivered, deliveries) = mpsc::channel();
-        let input = receiver(TimestampMode::Off, 32, move |p| {
+        let cutoff_sealed = Arc::new(AtomicBool::new(false));
+        let sealed = Arc::clone(&cutoff_sealed);
+        let input = receiver(TimestampMode::Off, 3, move |p| {
             if p.sequence == 0 {
                 relay_send(|| {
                     entered.send(()).unwrap();
                     release.recv_timeout(timeout).unwrap();
                 });
+            } else {
+                assert!(sealed.load(Ordering::Acquire));
             }
             delivered.send(p.sequence).unwrap();
         });
@@ -1280,32 +1437,98 @@ mod tests {
             source.receive(0, 1, || Some(Packet::Bytes(vec![1])));
         });
         sending.recv_timeout(timeout).unwrap();
+        let (cutoff, losses) = mpsc::channel();
+        input.ingress.cutoff(move |lost| {
+            cutoff_sealed.store(true, Ordering::Release);
+            cutoff.send(lost).unwrap();
+        });
 
         let (copied, copying) = mpsc::channel();
+        let (finish_copy, finishing) = mpsc::channel();
         let (returned, returning) = mpsc::channel();
         let source = Arc::clone(&input);
         let second = std::thread::spawn(move || {
             source.receive(1, 1, || {
                 copied.send(()).unwrap();
+                finishing.recv_timeout(timeout).unwrap();
                 Some(Packet::Bytes(vec![2]))
             });
             returned.send(()).unwrap();
         });
-        // The second callback passes admission, but cannot take the handler
-        // until the first send returns. A driver waiting for it would deadlock.
         copying.recv_timeout(timeout).unwrap();
-        assert_eq!(
-            returning.recv_timeout(std::time::Duration::from_millis(50)),
-            Err(mpsc::RecvTimeoutError::Timeout)
-        );
+        input.disable_inline_relay();
+        let (returned, third_returning) = mpsc::channel();
+        let source = Arc::clone(&input);
+        let third = std::thread::spawn(move || {
+            source.receive(2, 1, || Some(Packet::Bytes(vec![3])));
+            source.receive(3, 1, || panic!("over-limit packet copied"));
+            returned.send(()).unwrap();
+        });
+        third_returning.recv_timeout(timeout).unwrap();
+        finish_copy.send(()).unwrap();
+        returning.recv_timeout(timeout).unwrap();
+        assert_eq!(deliveries.try_recv(), Err(mpsc::TryRecvError::Empty));
         release_send.send(()).unwrap();
         assert_eq!(deliveries.recv_timeout(timeout), Ok(0));
+        assert_eq!(losses.recv_timeout(timeout), Ok(0));
         assert_eq!(deliveries.recv_timeout(timeout), Ok(1));
-        returning.recv_timeout(timeout).unwrap();
+        assert_eq!(deliveries.recv_timeout(timeout), Ok(2));
         first.join().unwrap();
         second.join().unwrap();
+        third.join().unwrap();
         assert!(!input.panicked.load(Ordering::Relaxed));
-        assert_eq!(input.dropped.load(Ordering::Relaxed), 0);
+        assert_eq!(input.dropped.load(Ordering::Relaxed), 1);
+        assert_eq!(input.used.load(Ordering::Relaxed), 0);
+        assert_eq!(input.packets.load(Ordering::Relaxed), 0);
+        let (cutoff, losses) = mpsc::channel();
+        input.ingress.cutoff(move |lost| cutoff.send(lost).unwrap());
+        assert_eq!(losses.try_recv(), Ok(1));
+    }
+
+    #[cfg(feature = "inline-forward")]
+    #[test]
+    fn retiring_a_relay_with_a_copy_pending_discards_queued_packets() {
+        let timeout = std::time::Duration::from_secs(5);
+        let (delivered, deliveries) = mpsc::channel();
+        let input = receiver(TimestampMode::Off, 32, move |p| {
+            delivered.send(p.sequence).unwrap();
+        });
+        input.enable_benchmark_relay();
+        let (copying, entered) = mpsc::channel();
+        let (release, released) = mpsc::channel();
+        let source = Arc::clone(&input);
+        let first = std::thread::spawn(move || {
+            source.receive(0, 1, || {
+                copying.send(()).unwrap();
+                released.recv_timeout(timeout).unwrap();
+                Some(Packet::Bytes(vec![1]))
+            });
+        });
+        entered.recv_timeout(timeout).unwrap();
+        let (returned, returning) = mpsc::channel();
+        let source = Arc::clone(&input);
+        let second = std::thread::spawn(move || {
+            source.receive(1, 1, || Some(Packet::Bytes(vec![2])));
+            returned.send(()).unwrap();
+        });
+        returning.recv_timeout(timeout).unwrap();
+        second.join().unwrap();
+        let (cutoff, losses) = mpsc::channel();
+        input.ingress.cutoff(move |lost| cutoff.send(lost).unwrap());
+
+        input.drain();
+        assert_eq!(input.used.load(Ordering::Relaxed), 1);
+        assert_eq!(input.packets.load(Ordering::Relaxed), 1);
+        assert_eq!(input.dropped.load(Ordering::Relaxed), 1);
+        assert_eq!(losses.try_recv(), Err(mpsc::TryRecvError::Empty));
+        release.send(()).unwrap();
+        first.join().unwrap();
+
+        assert_eq!(deliveries.try_recv(), Err(mpsc::TryRecvError::Empty));
+        assert_eq!(losses.try_recv(), Ok(2));
+        assert_eq!(input.used.load(Ordering::Relaxed), 0);
+        assert_eq!(input.packets.load(Ordering::Relaxed), 0);
+        assert_eq!(input.dropped.load(Ordering::Relaxed), 2);
     }
 
     #[cfg(feature = "inline-forward")]
