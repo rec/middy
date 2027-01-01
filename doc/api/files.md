@@ -100,6 +100,8 @@ with md.Reader('song.mid') as reader, md.testing.Output() as output:
 
 ## Rust API
 
+- `WriteItem` One item accepted by [write()]. You can supply any type that implements [WriteRecord], or an `io::Result` containing one. This lets you pass a [Reader] directly to the function. If reading fails, writing stops and the destination stays unchanged.
+- `WriteItem.write_item` Write the record to the supplied writer or propagate the item's error.
 - `DEFAULT_PAYLOAD_LIMIT` Default maximum payload size in bytes.
 - `Archive` A middy archive record.
 - `Header` A Standard MIDI File header.

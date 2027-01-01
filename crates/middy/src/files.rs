@@ -53,9 +53,9 @@ pub fn write(
     )
 }
 
-/// Accept either records or the results yielded by a reader.
-#[doc(hidden)]
+#[doc = files_doc!(WriteItem)]
 pub trait WriteItem {
+    #[doc = files_doc!(WriteItem.write_item)]
     fn write_item(self, writer: &mut Writer) -> io::Result<()>;
 }
 

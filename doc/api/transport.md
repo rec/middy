@@ -67,3 +67,31 @@ is uncertain. Retrying the whole batch can send some packets twice.
 - `worker_diagnostics` Obtain a handle to the worker's health information.
 - `worker_failure` Terminal error of the subprocess worker, when present.
 - `close` Close the connection and return its client on success.
+
+## Following input ports
+
+- `all` Receive packets or decoded messages from a changing set of input ports with [Input::connect_all].
+- `Input.connect_all` Follow matching input ports as they appear and disappear. Pass None for all ports, an empty list for none, or a list of case-sensitive substrings or shell patterns. A port matching several patterns is opened once.
+
+Supply a nonempty stream name and a positive SysEx byte limit. Each
+source gets a stream name formed by appending a slash and its port
+identity. Set `raw` to receive packets instead of decoded messages.
+Both modes report diagnostics through [AllItem].
+
+All sources share one callback. Return promptly so other ports can
+deliver data. Never call transport operations from the callback.
+Keep the [AllInputConnection] alive while receiving.
+
+- `AllItem` One delivery from a port followed by [Input::connect_all]. Match the variant to get the message or packet and check for diagnostics in either mode.
+- `AllItem.Decoded` A decoded MIDI message or a stream diagnostic.
+- `AllItem.Raw` A received packet or a stream diagnostic, paired with the source's event clock.
+- `AllInputConnection` Owns the connections to matching ports. Dropping this handle requests shutdown. Call [Self::close] to wait for shutdown and recover the input client.
+- `AllInputConnection.diagnostics` Get a handle to inspect activity, packet loss and worker failures. You can keep it after closing the connection.
+- `AllInputConnection.clock` Return the input client's transport clock. Individual ports have their own event clocks.
+- `AllInputConnection.close` Stop following ports, drain accepted deliveries and wait for the worker to finish. Return the input client on success.
+- `AllDiagnostics` Inspect the connection without consuming input. Clones share the same state and retain the final counts after shutdown.
+- `AllDiagnostics.single_source` Return the stream name and event clock when exactly one port matches and is connected. Silent ports count.
+- `AllDiagnostics.pending` Whether any decoder is waiting for the rest of a message. Always false in raw mode.
+- `AllDiagnostics.last_packet_time` Local arrival time of the most recent packet across all ports, or None before the first packet.
+- `AllDiagnostics.worker_failure` Return the terminal worker error, if any.
+- `AllDiagnostics.dropped_packets` Total reported packet losses across current and disconnected ports.

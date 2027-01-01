@@ -147,7 +147,8 @@ impl Poller {
     }
 }
 
-/// Shared complete-scan admission and lifecycle, independent of client ownership.
+// The Python binding owns its own clients but shares scan limits and lifecycle
+// checks with Poller. Rust callers can use Poller or feed scans to topology::Tracker.
 #[doc(hidden)]
 pub struct PollState {
     tracker: topology::Tracker,
