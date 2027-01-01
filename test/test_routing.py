@@ -113,6 +113,8 @@ def test_forward_to_selects_before_remapping(
         duration=0.05,
     )
     assert report.confirmed == expected
+    assert report.recovery_sent == report.recovery_dropped == 0
+    assert report.recovery_uncertain == 0
     packets = [bytes.fromhex("91 3c 5a"), bytes.fromhex("81 3c 00")]
     if expected == 4:
         packets[1:1] = [b"\xf8", bytes.fromhex("f0 7d 01 02 f7")]
@@ -304,6 +306,8 @@ def test_midi1_remap_retains_source_span_and_immutable_snapshot() -> None:
         router.confirm(delivery.id + 1)
     router.confirm(delivery.id)
     assert before.confirmed == 0 and router.snapshot().confirmed == 1
+    assert before.recovery_sent == before.recovery_dropped == 0
+    assert before.recovery_uncertain == 0
     before.routes.clear()
     detail = before.routes["r"]
     assert isinstance(detail, routing.RouteReport)

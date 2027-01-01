@@ -227,10 +227,12 @@ fn live_routing_resumes_after_followed_input_disconnect() {
     let mut router = routing::Router::new(vec![route("out", "s")], 8, 1024).unwrap();
     let report = routing::run(&mut router, &mut input, &mut outputs, None, None).unwrap();
     assert_eq!(report.confirmed, 2);
+    assert_eq!(report.recovery_sent, 1);
     assert_eq!(
         outputs.get_mut("out").unwrap().drain_packets(),
         [
             middy::transport::Packet::Bytes(vec![0x90, 60, 100]),
+            middy::transport::Packet::Bytes(vec![0x80, 60, 0]),
             middy::transport::Packet::Bytes(vec![0x90, 61, 100]),
         ]
     );

@@ -323,9 +323,11 @@ explicitly to override this rule. Group selection still applies.
 Remapping happens after selection. Supply a duration or cancellation
 token to stop forwarding. For multiple destinations, use routing.run.
 
-Following inputs resume when ports return. For followed outputs, keep
-unsent channel messages for up to 500 ms by default. The report counts
-replayed and dropped deliveries. Direct sends do not use this buffer.
+On a followed input disconnect, release its held notes and pedals where
+possible, then resume receiving from matching ports when they return.
+For followed outputs, keep unsent channel messages for up to 500 ms by
+default. The report counts replayed and dropped deliveries and the
+outcomes of synthesized releases. Direct sends do not use this buffer.
 
 - `Output.open` Open the configured destination immediately.
 

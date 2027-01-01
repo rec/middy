@@ -214,15 +214,24 @@ impl Input<'_, '_> {
     }
 }
 impl Sender for Output<'_, '_> {
+    fn routing_channel(&self) -> Option<u8> {
+        if !self.is_builtin() {
+            return None;
+        }
+        self.object
+            .getattr("channel")
+            .ok()?
+            .extract()
+            .ok()
+            .flatten()
+    }
+
+    fn routing_identity(&self) -> Option<usize> {
+        Some(self.object.as_ptr() as usize)
+    }
+
     fn routing_limit(&self) -> usize {
-        let built_in = ["middy._clients", "middy.testing"].iter().any(|module| {
-            self.calls
-                .py
-                .import(*module)
-                .and_then(|m| m.getattr("Output"))
-                .is_ok_and(|class| self.object.get_type().is(class))
-        });
-        if !built_in
+        if !self.is_builtin()
             || !self
                 .object
                 .getattr("encoding")
@@ -323,6 +332,16 @@ fn routing_failure(py: Python<'_>, error: &PyErr) -> Option<midi::Error> {
 }
 
 impl Output<'_, '_> {
+    fn is_builtin(&self) -> bool {
+        ["middy._clients", "middy.testing"].iter().any(|module| {
+            self.calls
+                .py
+                .import(*module)
+                .and_then(|m| m.getattr("Output"))
+                .is_ok_and(|class| self.object.get_type().is(class))
+        })
+    }
+
     fn send_python(&self, message: Py<PyAny>) -> midi::Result<()> {
         let report = self
             .calls
