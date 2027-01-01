@@ -141,6 +141,24 @@ impl Backend {
     }
 }
 
+#[cfg(feature = "inline-forward")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum InlineRelay {
+    Callback,
+    RoutingThread,
+}
+
+#[cfg(feature = "inline-forward")]
+impl InlineRelay {
+    fn for_backend(backend: Backend) -> Option<Self> {
+        match backend {
+            Backend::CoreMidi | Backend::AlsaSeq => Some(Self::Callback),
+            Backend::WinMm => Some(Self::RoutingThread),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[doc = midi_doc!(TimestampMode)]
 pub enum TimestampMode {
@@ -772,10 +790,7 @@ impl Output {
         #[cfg(feature = "inline-forward")]
         let relay = port.is_some()
             && self.encoding == Encoding::Midi1Bytes
-            && matches!(
-                self.backend,
-                Backend::CoreMidi | Backend::AlsaSeq | Backend::WinMm
-            );
+            && InlineRelay::for_backend(self.backend).is_some();
         let direct = self.worker.call(move |native| {
             native.open_output(port.as_ref(), &name)?;
             #[cfg(feature = "inline-forward")]
@@ -836,18 +851,19 @@ impl OutputConnection {
 impl InputConnection {
     #[doc(hidden)]
     pub fn enable_inline_relay(&self, inbox: &crate::drivers::InlineInbox) -> bool {
-        if self.clock.backend == Backend::WinMm {
-            return self.health.is_some();
-        }
-        if self.health.is_none()
-            || !matches!(self.clock.backend, Backend::CoreMidi | Backend::AlsaSeq)
-        {
+        if self.health.is_none() {
             return false;
         }
-        self.receiver.enable_benchmark_relay();
-        let receiver = self.receiver.clone();
-        inbox.on_exit(move || receiver.disable_inline_relay());
-        true
+        match InlineRelay::for_backend(self.clock.backend) {
+            Some(InlineRelay::Callback) => {
+                self.receiver.enable_benchmark_relay();
+                let receiver = self.receiver.clone();
+                inbox.on_exit(move || receiver.disable_inline_relay());
+                true
+            }
+            Some(InlineRelay::RoutingThread) => true,
+            None => false,
+        }
     }
 }
 
@@ -1184,6 +1200,23 @@ const UMP_WORDS: [usize; 16] = [1, 1, 1, 2, 2, 4, 1, 1, 2, 2, 2, 3, 3, 4, 4, 4];
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "inline-forward")]
+    #[test]
+    fn inline_relay_selects_callback_only_for_coremidi_and_alsa_sequencer() {
+        for (backend, expected) in [
+            (Backend::CoreMidi, Some(InlineRelay::Callback)),
+            (Backend::AlsaSeq, Some(InlineRelay::Callback)),
+            (Backend::WinMm, Some(InlineRelay::RoutingThread)),
+            (Backend::AlsaRaw, None),
+            (Backend::AlsaSeqUmp, None),
+            (Backend::AlsaRawUmp, None),
+            (Backend::CoreMidiUmp, None),
+            (Backend::WindowsMidiServices, None),
+        ] {
+            assert_eq!(InlineRelay::for_backend(backend), expected, "{backend:?}");
+        }
+    }
 
     #[test]
     fn reopening_checks_the_fresh_catalog_before_choosing_an_endpoint() {

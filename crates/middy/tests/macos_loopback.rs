@@ -132,6 +132,129 @@ fn forwarding_preserves_system_traffic_and_tracks_the_output_channel() {
     sink.close().unwrap();
 }
 
+#[cfg(feature = "inline-forward")]
+#[test]
+#[ignore = "requires disposable CoreMIDI endpoints"]
+fn bounded_feedback_stops_and_reuses_the_same_connections() {
+    const MODE: &str = "MIDDY_TEST_FEEDBACK_MODE";
+    if std::env::var_os(MODE).is_none() {
+        for mode in ["ordinary", "inline"] {
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--ignored",
+                    "--exact",
+                    "bounded_feedback_stops_and_reuses_the_same_connections",
+                    "--nocapture",
+                ])
+                .env(MODE, mode)
+                .env(
+                    "MIDDY_DISABLE_INLINE_FORWARD",
+                    if mode == "ordinary" { "1" } else { "0" },
+                )
+                .env_remove("MIDDY_EXPERIMENTAL_DIRECT_SEND")
+                .status()
+                .unwrap();
+            assert!(status.success(), "{mode} feedback failed");
+        }
+        return;
+    }
+    // Keep teardown inside the timeout too. A wedged driver must not hold up
+    // the test runner while dropping a connection or joining the sender.
+    let (done, finished) = mpsc::channel();
+    let run = std::thread::spawn(move || {
+        feedback_rounds();
+        done.send(()).unwrap();
+    });
+    if let Err(mpsc::RecvTimeoutError::Timeout) = finished.recv_timeout(Duration::from_secs(30)) {
+        panic!("CoreMIDI feedback did not shut down");
+    }
+    run.join().unwrap();
+}
+
+#[cfg(feature = "inline-forward")]
+fn feedback_rounds() {
+    use middy::{events::Cancellation, routing::ForwardOptions};
+
+    let inline = std::env::var_os("MIDDY_DISABLE_INLINE_FORWARD").as_deref()
+        != Some(std::ffi::OsStr::new("1"));
+    let origin = format!("middy-cycle-in-{}", std::process::id());
+    let destination = format!("middy-cycle-out-{}", std::process::id());
+    let sender = Output::new(OutputOptions::default())
+        .unwrap()
+        .create_virtual(&origin)
+        .unwrap();
+    let mut input = middy::Input::new().with_subprocess(false).unwrap();
+    let port = input
+        .ports()
+        .unwrap()
+        .into_iter()
+        .find(|p| p.name() == origin)
+        .unwrap();
+    let mut input = input.connect(&port).unwrap();
+    let (tx, mut rx) = mpsc::channel();
+    let sink = Input::new(InputOptions::default())
+        .unwrap()
+        .create_virtual(&destination, move |p| {
+            tx.send(p.packet).unwrap();
+        })
+        .unwrap();
+    let mut output = middy::Output::new().with_subprocess(false).unwrap();
+    let port = output
+        .ports()
+        .unwrap()
+        .into_iter()
+        .find(|p| p.name() == destination)
+        .unwrap();
+    let mut output = output.connect(&port).unwrap();
+
+    for round in 0..16 {
+        let cancel = Cancellation::default();
+        let report = std::thread::scope(|scope| {
+            let (rx, sender, cancel_ref) = (&mut rx, &sender, &cancel);
+            let feedback = scope.spawn(move || {
+                std::thread::sleep(Duration::from_millis(50));
+                let expected = Packet::Bytes(vec![0xb0, 1, round]);
+                let mut packet = expected.clone();
+                // Feed back only the packet actually received, with a hard
+                // hop limit independent of cancellation and route duration.
+                for _ in 0..64 {
+                    sender.send(&packet).unwrap();
+                    packet = rx.recv_timeout(Duration::from_secs(1)).unwrap();
+                    assert_eq!(packet, expected);
+                }
+                cancel_ref.cancel();
+            });
+            let result = input.forward_to(
+                &mut output,
+                ForwardOptions {
+                    duration: Some(Duration::from_secs(3)),
+                    cancel: Some(&cancel),
+                    ..Default::default()
+                },
+            );
+            feedback.join().unwrap();
+            result.unwrap()
+        });
+        assert_eq!(report.received, 64);
+        assert_eq!(report.confirmed, 64);
+        assert_eq!(report.inline_count, if inline { 64 } else { 0 });
+        assert_eq!(report.dropped, 0);
+        assert_eq!(report.pending, 0);
+        assert!(report.uncertain_delivery.is_none());
+        assert_eq!(report.reason.as_deref(), Some("cancelled by caller"));
+    }
+    input.close().unwrap();
+    output.close().unwrap();
+    // Closing restores the last modulation value to zero exactly once.
+    assert_eq!(
+        rx.recv_timeout(Duration::from_secs(1)).unwrap(),
+        Packet::Bytes(vec![0xb0, 1, 0])
+    );
+    sender.close().unwrap();
+    sink.close().unwrap();
+    assert!(rx.try_recv().is_err());
+}
+
 #[test]
 #[ignore = "requires authorization to create CoreMIDI virtual ports"]
 fn refreshing_ports_rejects_old_discovery_snapshots() {
