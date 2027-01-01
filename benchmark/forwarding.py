@@ -15,7 +15,7 @@ from time import monotonic_ns
 from typing import Literal
 
 import tyro
-from middy import midi, routing
+from middy import midi
 from pydantic import BaseModel, Field
 
 from compare_send import DIRECT_ENV, sequence_error
@@ -169,17 +169,8 @@ def _measure(case: Trial) -> dict[str, object]:
 
         details: dict[str, object] = {}
         if path == "routing":
-            route = routing.Route(
-                name="forward",
-                source=source.stream,
-                destination="sink",
-                encoding=midi.Encoding.Midi1Bytes,
-                include_nonchannel=mode == "clock",
-            )
-            report = routing.run(
-                routing.Router(routes=[route]),
-                source,
-                {"sink": output},
+            report = source.forward_to(
+                output,
                 duration=(count * interval_ns / 1e9 + 0.5)
                 if case.switch_ms
                 else (1 if interval_ns == 2_000_000 else 6),

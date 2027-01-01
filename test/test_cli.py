@@ -53,6 +53,43 @@ def test_inspect_serializes_observed_pitches_as_numbers(
     assert data["note_state"]["channels"][0]["notes"][0]["note"] == 61
 
 
+@pytest.mark.parametrize(
+    ("options", "planned"),
+    [
+        ([], 1),
+        (["--channel", "1"], 0),
+        (["--channel", "1", "--include-nonchannel"], 1),
+        (["--no-include-nonchannel"], 0),
+    ],
+)
+def test_route_preview_clock_filter(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], options: list[str], planned: int
+) -> None:
+    path = tmp_path / "clock.middy"
+    writer = archive.Writer(path)
+    writer.write(archive.Stream(id="s", label=""))
+    writer.write(messages.TimingClock().replace(stream="s"))
+    writer.finish()
+    with pytest.raises(SystemExit) as result:
+        cli.main(
+            [
+                "route-preview",
+                str(path),
+                "--stream",
+                "s",
+                "--encoding",
+                "bytes",
+                "--destinations",
+                "out",
+                "--output",
+                "json",
+                *options,
+            ]
+        )
+    assert result.value.code == 0
+    assert json.loads(capsys.readouterr().out)["planned"] == planned
+
+
 def test_route_preview_is_offline_and_labels_simulated_deliveries(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

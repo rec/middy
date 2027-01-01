@@ -175,6 +175,24 @@ impl Default for Input<Payload> {
     }
 }
 impl Input<Payload> {
+    #[doc = midi_doc!(Input.forward_to)]
+    pub fn forward_to(
+        &mut self,
+        output: &mut impl midi::PlaybackOutput,
+        options: crate::routing::ForwardOptions<'_>,
+    ) -> midi::Result<crate::routing::Report> {
+        let encoding = self
+            .core
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .options
+            .encoding;
+        crate::routing::forward_to(self, encoding, output, options)
+    }
+
+    pub(crate) fn receive_short_item(&mut self) -> midi::Result<Option<Item>> {
+        self.receive_inner(Some(Duration::ZERO), None, true)
+    }
     #[doc = midi_doc!(Input.new)]
     pub fn new() -> Self {
         Self::decoded(Core::new())
@@ -624,6 +642,15 @@ impl<T: Send + 'static> Input<T> {
         timeout: Option<Duration>,
         cancel: Option<&Cancellation>,
     ) -> midi::Result<Option<Item<T>>> {
+        self.receive_inner(timeout, cancel, false)
+    }
+
+    fn receive_inner(
+        &mut self,
+        timeout: Option<Duration>,
+        cancel: Option<&Cancellation>,
+        short_only: bool,
+    ) -> midi::Result<Option<Item<T>>> {
         transport::ensure_control_thread().map_err(midi::Error::Transport)?;
         if self.callback_mode {
             return Err(invalid("receive and iteration are unavailable in callback mode").into());
@@ -640,6 +667,9 @@ impl<T: Send + 'static> Input<T> {
                 .state
                 .lock()
                 .unwrap_or_else(|p| p.into_inner());
+            if short_only && state.pending.front().is_some_and(|(_, size)| *size > 3) {
+                return Ok(None);
+            }
             if let Some((item, size)) = state.pending.pop_front() {
                 state.bytes -= size;
                 return Ok(Some(item));
@@ -673,8 +703,12 @@ impl<T: Send + 'static> Input<T> {
                     let mut core = self.core.lock().unwrap_or_else(|p| p.into_inner());
                     (self.next)(&mut core, Some(poll)).transpose()
                 };
-                // Recheck cancellation before consuming: put an observed item back.
-                if cancel.is_some_and(Cancellation::cancelled) {
+                // A direct poll can decode a larger message before we know its
+                // size. Preserve it for the next receive, as on cancellation.
+                let cancelled = cancel.is_some_and(Cancellation::cancelled);
+                if cancelled
+                    || (short_only && matches!(&result, Ok(Some(item)) if (self.size)(item) > 3))
+                {
                     if let Ok(Some(item)) = result {
                         let size = (self.size)(&item);
                         let mut state = self
@@ -688,9 +722,12 @@ impl<T: Send + 'static> Input<T> {
                         self.retire_after_receive_error();
                         self.retain(error.into());
                     }
-                    return Err(midi::Error::Cancelled);
+                    return if cancelled {
+                        Err(midi::Error::Cancelled)
+                    } else {
+                        Ok(None)
+                    };
                 }
-                // A cancelled direct poll may have retained an item on an earlier call.
                 match result {
                     Ok(Some(item)) => return Ok(Some(item)),
                     Err(error) => {

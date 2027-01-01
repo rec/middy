@@ -149,15 +149,23 @@ impl Receiver for Input<'_, '_> {
         visit: &mut dyn FnMut(InputItem) -> midi::Result<bool>,
     ) -> midi::Result<()> {
         if limit == 1 || self.object.is_exact_instance_of::<crate::testing::Input>() {
-            let mut wait = timeout;
-            for _ in 0..limit {
-                let Some(item) = self.receive(wait)? else {
+            for index in 0..limit {
+                let next = if index == 0 {
+                    self.receive(timeout)?
+                } else {
+                    self.calls.check()?;
+                    let input = self.object.cast::<crate::testing::Input>().unwrap();
+                    let mut input = self
+                        .calls
+                        .convert(input.try_borrow_mut().map_err(PyErr::from))?;
+                    Receiver::receive_short(&mut input.value)?
+                };
+                let Some(item) = next else {
                     break;
                 };
                 if !visit(item)? {
                     break;
                 }
-                wait = Duration::ZERO;
             }
             return Ok(());
         }

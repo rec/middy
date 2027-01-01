@@ -65,6 +65,8 @@ with md.testing.Input(stream='keys') as source:
     assert source.receive() == md.NoteOn('C4', 90, channel=1)
 ```
 
+- `Input.encoding` Wire encoding of injected packets.
+- `Input.forward_to` Forward queued messages using the same filters and defaults as a live input. Supply a duration or cancellation token. An empty queue keeps polling until the route stops.
 - `InputReport` Current queue usage, loss counters and terminal state of a test input.
 - `Output` Run normal playback with manual time and an in-memory packet sink.
 

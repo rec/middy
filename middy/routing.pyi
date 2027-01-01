@@ -24,16 +24,16 @@ def run(
     correct the mapping and retry with the same router. Deliveries already
     queued by Router.feed are sent before reading new input.
 
-    With built-in inputs and outputs and only MIDI 1 channel routes, run
+    With built-in inputs and outputs and only MIDI 1 routes, run
     takes up to 128 ready items at a time. It never waits to fill a batch.
     It sends consecutive deliveries to the same destination together, within
     the router and output limits. It checks for input loss before each send.
     If a send fails, the router confirms the successful prefix. Check the
     report for the first uncertain delivery and any further pending deliveries.
 
-    Supplying a cancellation token keeps per-delivery checks. Custom endpoints,
-    UMP routes and routes that include nonchannel messages also keep individual
-    sends.
+    Messages longer than three bytes travel individually, in order.
+    Supplying a cancellation token keeps per-delivery checks. Custom endpoints
+    and UMP routes also keep individual sends.
 
     Pass a Router, its input and a dictionary mapping each route's
     destination name to an output. Use preview_file() to try the same
@@ -82,7 +82,10 @@ class Route:
         remap_group
             Replacement UMP group to apply after matching, when configured.
         include_nonchannel
-            Whether to route messages with no channel.
+            Forward messages without a channel, including MIDI Clock and
+            SysEx. The default is true unless a channel filter is set.
+            Remapping alone leaves them enabled. A group filter still
+            applies.
     """
     def __init__(
         self,
@@ -95,7 +98,7 @@ class Route:
         group: int | None = None,
         remap_channel: int | None = None,
         remap_group: int | None = None,
-        include_nonchannel: bool = False,
+        include_nonchannel: bool | None = None,
     ) -> None: ...
     @property
     def name(self) -> str:
@@ -123,7 +126,10 @@ class Route:
         """Replacement UMP group to apply after matching, when configured."""
     @property
     def include_nonchannel(self) -> bool:
-        """Whether to route messages with no channel."""
+        """Forward messages without a channel, including MIDI Clock and SysEx.
+        The default is true unless a channel filter is set. Remapping alone
+        leaves them enabled. A group filter still applies.
+        """
 
 class Router:
     """Apply routes in order and queue deliveries within an event and byte

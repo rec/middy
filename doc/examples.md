@@ -292,6 +292,17 @@ to channel 2. Keep the synth's returning MIDI traffic out of the input.
 import middy as md
 
 with md.Input() as source, md.Output() as destination:
+    print(source.forward_to(destination, remap_channel=2, duration=10))
+```
+
+By default, MIDI Clock and SysEx pass through unchanged. Selecting a channel
+excludes them unless you set `include_nonchannel=True`. Use an explicit router
+to inspect progress after a failure or send to multiple destinations.
+
+```python
+import middy as md
+
+with md.Input() as source, md.Output() as destination:
     router = md.routing.Router(routes=[md.routing.Route(
         name='keys', source=source.stream, destination='synth',
         encoding=md.Encoding.Midi1Bytes, remap_channel=2,
@@ -302,7 +313,7 @@ with md.Input() as source, md.Output() as destination:
 The driver stops all routes on known loss, overload or send failure. After an
 exception, `router.snapshot()` retains confirmed sends and any uncertain delivery.
 It leaves connections open; the surrounding contexts close them using their normal
-cleanup policy. Non-channel traffic requires `include_nonchannel=True` on the route.
+cleanup policy.
 `md.routing.Report.routes` maps route names to read-only RouteReport snapshots, each with
 admitted, confirmed and capacity_rejections counts. A snapshot keeps its counts
 when routing continues or fails.

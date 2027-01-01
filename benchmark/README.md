@@ -249,7 +249,7 @@ cargo test --manifest-path benchmark/native/Cargo.toml --target-dir target/bench
 ```
 
 Both suites compare ordinary input iteration, `Input.batches` with limits of
-8, 16, 32, 64 and 128, and a single pass-through route using `routing.run`.
+8, 16, 32, 64 and 128, and a single pass-through route using `Input.forward_to`.
 The `direct` trial repeats ordinary iteration with
 `MIDDY_EXPERIMENTAL_DIRECT_SEND=1` in its trial process. Batch output is
 immediate. Python sends `output.send(*group)` and Rust removes metadata
@@ -294,7 +294,7 @@ checks their count and contents but cannot detect a missing tick replaced
 by a duplicate. With 72 ticks, p99 is the worst sample in a trial.
 
 The routing trials use local, decoded MIDI 1 inputs and outputs. Python's
-`routing.run` can run the Rust router on a dedicated thread for these
+`Input.forward_to` uses `routing.run`, which can run the Rust router on a dedicated thread for these
 connections. The calling thread checks Python signals and waits for the
 router to finish. Short messages, including MIDI Clock, can travel from
 input to output without waiting for the interpreter. This also applies

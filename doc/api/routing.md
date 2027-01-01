@@ -10,16 +10,16 @@ destination, including those with no pending messages. If a name is missing,
 correct the mapping and retry with the same router. Deliveries already
 queued by Router.feed are sent before reading new input.
 
-With built-in inputs and outputs and only MIDI 1 channel routes, run
+With built-in inputs and outputs and only MIDI 1 routes, run
 takes up to 128 ready items at a time. It never waits to fill a batch.
 It sends consecutive deliveries to the same destination together, within
 the router and output limits. It checks for input loss before each send.
 If a send fails, the router confirms the successful prefix. Check the
 report for the first uncertain delivery and any further pending deliveries.
 
-Supplying a cancellation token keeps per-delivery checks. Custom endpoints,
-UMP routes and routes that include nonchannel messages also keep individual
-sends.
+Messages longer than three bytes travel individually, in order.
+Supplying a cancellation token keeps per-delivery checks. Custom endpoints
+and UMP routes also keep individual sends.
 
 <!-- python -->
 Pass a Router, its input and a dictionary mapping each route's
@@ -63,7 +63,7 @@ assert router.snapshot().confirmed == 1
 - `name` Identifier used to attribute deliveries to this route.
 - `source` Input stream selected by the route.
 - `destination` Name of the output that should receive the message.
-- `include_nonchannel` Whether to route messages with no channel.
+- `include_nonchannel` Forward messages without a channel, including MIDI Clock and SysEx. The default is true unless a channel filter is set. Remapping alone leaves them enabled. A group filter still applies.
 - `remap_channel` Replacement channel to apply after matching, when configured.
 - `remap_group` Replacement UMP group to apply after matching, when configured.
 - `feed` Queue all matching deliveries for one input together. If they cannot all fit, queue none of them.
@@ -109,7 +109,7 @@ use middy::{events, routing, testing, transport::Encoding, Packet};
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let route = routing::Route::new(
         "piano".into(), "keys".into(), "synth".into(), Encoding::Midi1Bytes,
-        None, None, None, None, false,
+        None, None, None, None, None,
     )?;
     let mut router = routing::Router::new(vec![route], 8, 1024)?;
     assert_eq!(router.destinations().collect::<Vec<_>>(), ["synth"]);

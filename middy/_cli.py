@@ -110,7 +110,10 @@ class RouteOptions(BaseModel, frozen=True):
     group: int | None = Field(default=None, ge=1, le=16)
     remap_channel: int | None = Field(default=None, ge=1, le=16)
     remap_group: int | None = Field(default=None, ge=1, le=16)
-    include_nonchannel: bool = False
+    include_nonchannel: tyro.conf.DisallowNone[bool | None] = None
+    """Include MIDI Clock, SysEx and other messages without a channel.
+    By default these pass unless --channel is set.
+    """
     event_limit: int = Field(default=128, gt=0)
     byte_limit: Annotated[
         int, units.unit_validator("byte"), tyro.conf.arg(constructor=str)

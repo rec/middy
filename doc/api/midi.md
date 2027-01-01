@@ -315,6 +315,14 @@ Omit the callback to use receive() or iterate over the input. If you
 provide a callback, return promptly. Slow callbacks delay later items.
 Close the input from the controlling thread.
 
+- `Input.forward_to` Forward decoded messages to one output with the same encoding and return a routing report. Both connections remain yours to close.
+
+By default, forward everything. Selecting a channel excludes messages
+without a channel, such as MIDI Clock and SysEx. Set include_nonchannel
+explicitly to override this rule. Group selection still applies.
+Remapping happens after selection. Supply a duration or cancellation
+token to stop forwarding. For multiple destinations, use routing.run.
+
 - `Output.open` Open the configured destination immediately.
 
 Open explicitly to detect connection errors before playback. Otherwise

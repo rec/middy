@@ -5,7 +5,7 @@ use crate::packets::{extract_packet, Clock, Encoding, UmpPacket};
 use middy::{testing, transport};
 use pyo3::exceptions::{PyInterruptedError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::{PyBytes, PyInt, PyTuple};
+use pyo3::types::{PyBytes, PyDict, PyInt, PyTuple};
 
 #[doc = testing_doc!(ManualClock)]
 #[pyclass(module = "middy.testing")]
@@ -42,7 +42,7 @@ impl ManualClock {
 #[doc = testing_doc!(Input)]
 #[pyclass(module = "middy.testing")]
 pub(crate) struct Input {
-    value: testing::Input,
+    pub(crate) value: testing::Input,
 }
 #[pymethods]
 impl Input {
@@ -68,6 +68,27 @@ impl Input {
             .map_err(error)?,
         })
     }
+    #[getter]
+    #[doc = testing_doc!(Input.encoding)]
+    fn encoding(&self) -> Encoding {
+        self.value.encoding().into()
+    }
+
+    #[doc = testing_doc!(Input.forward_to)]
+    #[pyo3(signature=(output, **kwargs), text_signature="($self, output, *, channel=None, remap_channel=None, group=None, remap_group=None, include_nonchannel=None, duration=None, cancel=None)")]
+    fn forward_to(
+        slf: Py<Self>,
+        py: Python<'_>,
+        output: &Bound<'_, PyAny>,
+        kwargs: Option<&Bound<'_, PyDict>>,
+    ) -> PyResult<Py<PyAny>> {
+        Ok(py
+            .import("middy._clients")?
+            .getattr("_forward_to")?
+            .call((slf, output), kwargs)?
+            .unbind())
+    }
+
     #[pyo3(signature=(packet, *, clock, timestamp_ns=None))]
     #[doc = testing_doc!(Input.inject)]
     fn inject(

@@ -2,6 +2,50 @@ use middy::messages::Message;
 use middy::{archive, events, messages, routing, transport::Encoding, ump};
 
 #[test]
+fn forward_to_filters_before_remapping_and_keeps_mixed_messages_in_order() {
+    use middy::transport::Packet;
+    for (channel, include_nonchannel, pass) in [
+        (None, None, true),
+        (Some(1), None, false),
+        (Some(1), Some(true), true),
+        (None, Some(false), false),
+    ] {
+        let mut source = middy::testing::Input::new("s").unwrap();
+        let mut output = middy::testing::Output::new();
+        let clock = events::Clock::new("c".into(), 1, 1_000_000_000, "test".into(), None).unwrap();
+        source
+            .inject(
+                Packet::Bytes(vec![
+                    0x90, 60, 90, 0xf8, 0xf0, 0x7d, 1, 2, 0xf7, 0x80, 60, 0,
+                ]),
+                clock,
+                None,
+            )
+            .unwrap();
+        let report = source
+            .forward_to(
+                &mut output,
+                routing::ForwardOptions {
+                    channel,
+                    include_nonchannel,
+                    remap_channel: Some(2),
+                    duration: Some(std::time::Duration::from_millis(50)),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let mut expected = vec![Packet::Bytes(vec![0x91, 60, 90])];
+        if pass {
+            expected.push(Packet::Bytes(vec![0xf8]));
+            expected.push(Packet::Bytes(vec![0xf0, 0x7d, 1, 2, 0xf7]));
+        }
+        expected.push(Packet::Bytes(vec![0x81, 60, 0]));
+        assert_eq!(report.confirmed, expected.len() as u64);
+        assert_eq!(output.drain_packets(), expected);
+    }
+}
+
+#[test]
 fn live_routing_requires_all_outputs_before_receiving_or_sending() {
     use middy::transport::Packet;
     use std::{collections::BTreeMap, io::ErrorKind, time::Duration};
@@ -157,7 +201,7 @@ fn route(name: &str, source: &str) -> routing::Route {
         None,
         None,
         None,
-        false,
+        None,
     )
     .unwrap()
 }
@@ -240,7 +284,7 @@ fn ump_remapping_preserves_native_value_and_source_provenance() {
         Some(16),
         Some(1),
         Some(1),
-        false,
+        None,
     )
     .unwrap();
     let mut router = routing::Router::new(vec![route], 128, 1024).unwrap();

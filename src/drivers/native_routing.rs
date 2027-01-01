@@ -255,8 +255,23 @@ impl Receiver for LiveInput {
         })
     }
     fn receive(&mut self, timeout: Duration) -> midi::Result<Option<InputItem>> {
+        self.next_item(timeout, false)
+    }
+    fn receive_short(&mut self) -> midi::Result<Option<InputItem>> {
+        self.next_item(Duration::ZERO, true)
+    }
+}
+impl LiveInput {
+    fn next_item(
+        &mut self,
+        timeout: Duration,
+        short_only: bool,
+    ) -> midi::Result<Option<InputItem>> {
         let inbox = &self.session.get().inbox;
         let mut queue = inbox.state.lock().unwrap();
+        if short_only && (queue.done || queue.items.front().is_some_and(|item| size(item) > 3)) {
+            return Ok(None);
+        }
         if queue.done {
             drop(queue);
             return self.attached(|input| input.receive(timeout));

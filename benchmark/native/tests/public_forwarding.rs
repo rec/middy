@@ -3,19 +3,17 @@
 #[path = "../src/mixed.rs"]
 mod mixed;
 
-use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Lines, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use middy::transport::{InputOptions, OutputOptions};
-use middy::{routing, Backend, Encoding, Input, Message, Output};
+use middy::{routing, Backend, Input, Message, Output};
 
 const PATH_ENV: &str = "MIDDY_BENCH_FORWARD_PATH";
 const WORKLOAD_ENV: &str = "MIDDY_BENCH_FORWARD_WORKLOAD";
 const DIRECT_ENV: &str = "MIDDY_EXPERIMENTAL_DIRECT_SEND";
-const SINK: &str = "sink";
 const PATHS: [&str; 8] = [
     "individual",
     "batch-8",
@@ -137,7 +135,7 @@ fn measure(workload: &str, path: &str, count: usize, interval_ns: u64) {
     let [port] = matching.as_slice() else {
         panic!("Expected one instrument destination named {instrument_destination}");
     };
-    let mut outputs = BTreeMap::from([(SINK.to_owned(), output.connect(port).unwrap())]);
+    let mut output = output.connect(port).unwrap();
 
     let capture = thread::spawn(move || {
         instrument.write("clock");
@@ -152,27 +150,15 @@ fn measure(workload: &str, path: &str, count: usize, interval_ns: u64) {
 
     let mut batch_details = String::new();
     if path == "routing" {
-        let route = routing::Route::new(
-            "forward".into(),
-            source.stream().unwrap().into(),
-            SINK.into(),
-            Encoding::Midi1Bytes,
-            None,
-            None,
-            None,
-            None,
-            false,
-        )
-        .unwrap();
-        let mut router = routing::Router::new(vec![route], 128, 8_388_608).unwrap();
-        let report = routing::run(
-            &mut router,
-            &mut source,
-            &mut outputs,
-            Some(Duration::from_secs(if workload == "low" { 1 } else { 6 })),
-            None,
-        )
-        .unwrap();
+        let report = source
+            .forward_to(
+                &mut output,
+                routing::ForwardOptions {
+                    duration: Some(Duration::from_secs(if workload == "low" { 1 } else { 6 })),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
         assert_eq!(report.confirmed, count as u64, "routing report: {report:?}");
         assert!(
             report.uncertain_delivery.is_none(),
@@ -182,7 +168,6 @@ fn measure(workload: &str, path: &str, count: usize, interval_ns: u64) {
         let mut forwarded = 0;
         let mut batches = 0;
         let mut max_batch = 0;
-        let output = outputs.get_mut(SINK).unwrap();
         for group in source.batches(maximum.parse().unwrap()).unwrap() {
             let group = group.unwrap();
             let size = group.len();
@@ -198,7 +183,6 @@ fn measure(workload: &str, path: &str, count: usize, interval_ns: u64) {
         }
         batch_details = format!("; {batches} batches, max batch {max_batch}");
     } else {
-        let output = outputs.get_mut(SINK).unwrap();
         for message in source.by_ref().take(count) {
             output.send(message.unwrap()).unwrap();
         }
@@ -232,7 +216,7 @@ fn measure(workload: &str, path: &str, count: usize, interval_ns: u64) {
     }
     assert_eq!(instrument.reply(), "END");
     source.close().unwrap();
-    outputs.get_mut(SINK).unwrap().close().unwrap();
+    output.close().unwrap();
 
     latencies.sort_unstable();
     let percentile = |p: usize| latencies[(count * p).div_ceil(100) - 1] as f64 / 1000.0;

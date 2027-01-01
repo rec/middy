@@ -12,7 +12,7 @@ from collections.abc import Iterator
 from types import TracebackType
 from typing import Self
 
-from . import _native, events, messages, midi
+from . import _native, events, messages, midi, routing
 
 class ManualClock:
     """A clock that advances without sleeping and records successful waits.
@@ -50,7 +50,7 @@ class Input:
         stream
             Identifier linking observations from the same source.
         encoding
-            Wire representation, either MIDI 1 bytes or UMP words.
+            Wire encoding of injected packets.
         packet_limit
             Maximum number of queued packets.
         event_limit
@@ -86,6 +86,47 @@ class Input:
                 Source clock for the injected packet.
             timestamp_ns
                 Arrival time in nanoseconds, if known.
+        """
+    @property
+    def encoding(self) -> midi.Encoding:
+        """Wire encoding of injected packets."""
+    def forward_to(
+        self,
+        output: midi.PlaybackOutput,
+        *,
+        channel: int | None = None,
+        remap_channel: int | None = None,
+        group: int | None = None,
+        remap_group: int | None = None,
+        include_nonchannel: bool | None = None,
+        duration: float | str | None = None,
+        cancel: events.Cancellation | None = None,
+    ) -> routing.Report:
+        """Forward queued messages using the same filters and defaults as a live
+        input. Supply a duration or cancellation token. An empty queue keeps
+        polling until the route stops.
+
+        Keyword arguments
+
+            channel
+                MIDI channel from 1 to 16 when assigned.
+            remap_channel
+                Replace the channel after filtering. Messages without a channel
+                pass through unchanged when included.
+            group
+                UMP group from 1 to 16 when present. Ungrouped MIDI has no
+                group.
+            remap_group
+                Replace the UMP group after filtering.
+            include_nonchannel
+                Include messages without a channel. By default they pass unless
+                you select a channel.
+            duration
+                How long to run, in seconds or as a time expression. Omit to run
+                until stopped.
+            cancel
+                Pass a Cancellation object. Call its cancel() method to stop the
+                operation.
         """
     def receive(
         self,

@@ -89,6 +89,9 @@ These terms recur across modules. A class can describe a more specific use.
 - `argument.best_effort` Allow gaps in the recording if the writer falls behind.
 - `argument.record_limit` Maximum number of records in memory or waiting to be written.
 - `argument.metrics` Collect additional timing and resource measurements.
+- `argument.remap_channel` Replace the channel after filtering. Messages without a channel pass through unchanged when included.
+- `argument.remap_group` Replace the UMP group after filtering.
+- `argument.include_nonchannel` Include messages without a channel. By default they pass unless you select a channel.
 - `argument.cancel` Pass a Cancellation object. Call its cancel() method to stop the operation.
 - `argument.timeout` Maximum wait in seconds or a time expression such as '500 ms'.
 - `argument.now_ns` Current time in nanoseconds from the same monotonic clock on each call.
