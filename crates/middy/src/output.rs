@@ -53,6 +53,14 @@ pub trait PlaybackOutput {
         false
     }
 
+    #[doc(hidden)]
+    fn try_send_routed(
+        &mut self,
+        _deliveries: &[crate::routing::Delivery],
+    ) -> Option<Result<(), (usize, midi::Error)>> {
+        None
+    }
+
     /// Packet encoding used by the output.
     fn encoding(&self) -> Encoding;
 
@@ -114,11 +122,20 @@ pub trait PlaybackOutput {
 }
 
 macro_rules! impl_playback_output {
-    ($output:ty) => {
+    ($output:ty $(, $route:ident)?) => {
         impl PlaybackOutput for $output {
             fn supports_routing_batches(&self) -> bool {
                 self.encoding() == Encoding::Midi1Bytes
             }
+
+            $(
+                fn try_send_routed(
+                    &mut self,
+                    deliveries: &[crate::routing::Delivery],
+                ) -> Option<Result<(), (usize, midi::Error)>> {
+                    self.$route(deliveries)
+                }
+            )?
 
             fn encoding(&self) -> Encoding {
                 self.encoding()
@@ -182,7 +199,7 @@ macro_rules! impl_playback_output {
     };
 }
 
-impl_playback_output!(Output);
+impl_playback_output!(Output, try_route);
 impl_playback_output!(crate::testing::Output);
 
 #[doc = midi_doc!(Output)]
@@ -628,6 +645,39 @@ impl Output {
         options: &PlaybackOptions,
     ) -> Result<crate::playback::Report, crate::playback::Failure<crate::midi::Error>> {
         self.play(source, options, false)
+    }
+
+    fn try_route(
+        &mut self,
+        deliveries: &[crate::routing::Delivery],
+    ) -> Option<Result<(), (usize, midi::Error)>> {
+        if self.closed
+            || self.run_in_subprocess
+            || self.mpe.is_some()
+            || self.encoding() != Encoding::Midi1Bytes
+        {
+            return None;
+        }
+        let Some(Connection::Native(port)) = &self.connection else {
+            return None;
+        };
+        let packets = RoutedBytes::prepare(
+            deliveries,
+            self.channel,
+            self.sequence_limit,
+            self.sequence_byte_limit,
+        )?;
+        if transport::ensure_control_thread().is_err() || !packets.preflight(&self.state) {
+            return None;
+        }
+        let result = packets.send(port);
+        let completed = packets.completed(&result);
+        Some(
+            packets
+                .confirm(&mut self.state, completed)
+                .map_err(|error| (completed, error.into()))
+                .and_then(|()| result.map_err(|error| (completed, byte_batch_cause(error)))),
+        )
     }
 
     fn play<K>(
@@ -1173,25 +1223,16 @@ impl Output {
             .as_mut()
             .expect("connected")
             .send_byte_batch(&packets);
-        let (completed, error) = match result {
-            Ok(()) => (packets.len(), None),
-            Err(midi::Error::Send(transport::Error::CompoundSend {
-                completed_messages,
-                cause,
-                ..
-            })) => (
-                completed_messages.unwrap_or(0),
-                Some(midi::Error::Send(*cause)),
-            ),
-            Err(e) => (0, Some(e)),
-        };
+        let completed = byte_batch_completed(packets.len(), &result);
         for bytes in packets.iter().take(completed) {
             self.state.feed(bytes).map_err(|e| Cause::Send(e.into()))?;
             report
                 .sent(lateness, false, &mut None)
                 .map_err(Cause::Source)?;
         }
-        error.map_or(Ok(true), |e| Err(Cause::Send(e)))
+        result
+            .map(|()| true)
+            .map_err(|e| Cause::Send(byte_batch_cause(e)))
     }
 
     fn emit(
@@ -1279,14 +1320,7 @@ impl Output {
             }
             Prepared::Command(packets) => {
                 let result = connection.send_byte_batch(&packets);
-                let completed = match &result {
-                    Ok(()) => packets.len(),
-                    Err(crate::midi::Error::Send(transport::Error::CompoundSend {
-                        completed_messages,
-                        ..
-                    })) => completed_messages.unwrap_or(0),
-                    Err(_) => 0,
-                };
+                let completed = byte_batch_completed(packets.len(), &result);
                 for bytes in packets.iter().take(if tracked { completed } else { 0 }) {
                     self.state.feed(bytes)?;
                 }
@@ -1384,6 +1418,101 @@ enum Connection {
     Group(Box<OutputGroup>),
     Test(Arc<Mutex<crate::testing::PacketOutput>>),
 }
+
+/// Prepared immediate deliveries for the Rust and Python live routers.
+#[doc(hidden)]
+pub struct RoutedBytes(Vec<Vec<u8>>);
+
+impl RoutedBytes {
+    pub fn prepare(
+        deliveries: &[crate::routing::Delivery],
+        channel: Option<u8>,
+        sequence_limit: usize,
+        byte_limit: usize,
+    ) -> Option<Self> {
+        if !(1..=sequence_limit.min(128)).contains(&deliveries.len()) {
+            return None;
+        }
+        let mut packets = Vec::with_capacity(deliveries.len());
+        let mut remaining = byte_limit;
+        for delivery in deliveries {
+            let Payload::Message(message) = &delivery.event else {
+                return None;
+            };
+            if delivery.wire_bytes > 3
+                || message.group().is_some()
+                || matches!(message, AnyMessage::SysEx(v) if v.data().len() > 1)
+            {
+                return None;
+            }
+            delivery.event.validate().ok()?;
+            let resolved = channel.or(message.channel()).unwrap_or(1);
+            let bytes = if message.channel() == Some(resolved) {
+                message.encode()
+            } else {
+                message
+                    .clone()
+                    .with_channel(resolved.into())
+                    .and_then(|m| m.encode())
+            }
+            .ok()?;
+            if !(1..=3).contains(&bytes.len()) {
+                return None;
+            }
+            remaining = remaining.checked_sub(bytes.len())?;
+            packets.push(bytes);
+        }
+        Some(Self(packets))
+    }
+
+    pub fn preflight(&self, tracker: &OutputState) -> bool {
+        tracker.check_packets(self.packets()).is_ok()
+    }
+
+    pub fn packets(&self) -> impl Iterator<Item = &[u8]> + Clone {
+        self.0.iter().map(Vec::as_slice)
+    }
+
+    pub fn send(&self, port: &transport::OutputConnection) -> midi::Result<()> {
+        let result = if let [one] = self.0.as_slice() {
+            port.send_short_with_wait(one, transport::SendReply::recv)
+        } else {
+            port.send_byte_batch(&self.0)
+        };
+        result.map_err(midi::Error::Send)
+    }
+
+    pub fn completed(&self, result: &midi::Result<()>) -> usize {
+        byte_batch_completed(self.0.len(), result)
+    }
+
+    pub fn confirm(&self, tracker: &mut OutputState, completed: usize) -> io::Result<()> {
+        for bytes in self.packets().take(completed) {
+            tracker.feed(bytes)?;
+        }
+        Ok(())
+    }
+}
+
+fn byte_batch_completed(total: usize, result: &midi::Result<()>) -> usize {
+    match result {
+        Ok(()) => total,
+        Err(midi::Error::Send(transport::Error::CompoundSend {
+            completed_messages, ..
+        })) => completed_messages.unwrap_or(0).min(total),
+        Err(_) => 0,
+    }
+}
+
+fn byte_batch_cause(error: midi::Error) -> midi::Error {
+    match error {
+        midi::Error::Send(transport::Error::CompoundSend { cause, .. }) => {
+            midi::Error::Send(*cause)
+        }
+        error => error,
+    }
+}
+
 impl Connection {
     fn send(&mut self, packet: &Packet) -> crate::midi::Result<()> {
         match self {
@@ -1819,6 +1948,35 @@ mod tests {
     }
     fn bytes(values: &[&[u8]]) -> Vec<Packet> {
         values.iter().map(|v| Packet::Bytes(v.to_vec())).collect()
+    }
+
+    #[test]
+    fn routed_bytes_resolve_channels_and_bound_mixed_short_messages() {
+        let note = messages::NoteOn::new(60).unwrap().with_channel(2).unwrap();
+        let program = messages::ProgramChange::new(5).unwrap();
+        let clock = messages::TimingClock::new().unwrap();
+        let delivery = |event, wire_bytes| crate::routing::Delivery {
+            id: 0,
+            route: "forward".into(),
+            destination: "output".into(),
+            event,
+            wire_bytes,
+        };
+        let items = [
+            delivery(note.into(), 3),
+            delivery(clock.into(), 1),
+            delivery(program.into(), 2),
+        ];
+
+        let default = RoutedBytes::prepare(&items, None, 3, 6).unwrap();
+        assert_eq!(default.0, [vec![0x91, 60, 90], vec![0xf8], vec![0xc0, 4]]);
+        let override_channel = RoutedBytes::prepare(&items, Some(4), 3, 6).unwrap();
+        assert_eq!(
+            override_channel.0,
+            [vec![0x93, 60, 90], vec![0xf8], vec![0xc3, 4]]
+        );
+        assert!(RoutedBytes::prepare(&items, None, 2, 6).is_none());
+        assert!(RoutedBytes::prepare(&items, None, 3, 5).is_none());
     }
 
     #[test]

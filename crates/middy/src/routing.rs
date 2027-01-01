@@ -1,5 +1,4 @@
-use crate::messages::Message;
-use crate::messages::PrimitiveMessage;
+use crate::messages::{AnyMessage, Message, PrimitiveMessage};
 use crate::{archive, events, transport::Encoding, ump};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io::{self, Read};
@@ -165,6 +164,15 @@ struct DriveOptions<'a> {
     recover_output: bool,
 }
 
+// Restore the decoder and unread input even if a custom sender unwinds.
+struct RoutingSession<'a, R: crate::drivers::Receiver>(&'a mut R);
+
+impl<R: crate::drivers::Receiver> Drop for RoutingSession<'_, R> {
+    fn drop(&mut self) {
+        self.0.end_routing();
+    }
+}
+
 fn drive(
     router: &mut Router,
     receiver: &mut impl crate::drivers::Receiver,
@@ -185,6 +193,16 @@ fn drive(
         return Ok(router.snapshot());
     }
     let mut offline = OfflineOutputs::default();
+    if router.report.stopped {
+        return Ok(router.snapshot());
+    }
+    if cancel.cancelled() {
+        router.stop("cancelled by caller");
+        return Ok(router.snapshot());
+    }
+    receiver.begin_routing();
+    let session = RoutingSession(receiver);
+    let receiver = &mut *session.0;
     let result = (|| -> crate::midi::Result<()> {
         let mut diagnostic: Option<events::InputItem> = None;
         while !router.report.stopped {
@@ -208,6 +226,10 @@ fn drive(
                     .count()
                     .max(1);
                 let dispatch_at = recover_output.then(&mut elapsed);
+                let stats = &mut router.report.batch_stats;
+                stats.0 += 1;
+                stats.1 = stats.1.max(count);
+                stats.2 = stats.2.max(pending.len());
                 let result = send(&pending[..count]);
                 let completed = result
                     .as_ref()
@@ -438,6 +460,9 @@ pub struct RouteReport {
 #[derive(Clone, Debug, Default)]
 #[doc = routing_doc!(Report)]
 pub struct Report {
+    /// Benchmark counters for attempted sends, largest send and peak pending at send time.
+    #[doc(hidden)]
+    pub batch_stats: (u64, usize, usize),
     #[doc = routing_doc!(Report.received)]
     pub received: u64,
     #[doc = routing_doc!(Report.filtered)]
@@ -476,6 +501,7 @@ pub struct Report {
 pub struct Router {
     routes: Vec<Route>,
     queue: VecDeque<Delivery>,
+    selected_routes: Vec<usize>,
     event_limit: usize,
     byte_limit: usize,
     reconnect_window: Duration,
@@ -530,6 +556,7 @@ impl Router {
             ..Report::default()
         };
         Ok(Self {
+            selected_routes: Vec::with_capacity(routes.len()),
             routes,
             queue: VecDeque::new(),
             event_limit,
@@ -652,9 +679,9 @@ impl Router {
         }
     }
     fn admit(&mut self, event: &events::Payload) -> io::Result<()> {
-        if event.stream().is_none() {
+        let Some(source) = event.stream() else {
             return Err(invalid("routing requires a source identity"));
-        }
+        };
         self.report.received = self
             .report
             .received
@@ -664,14 +691,15 @@ impl Router {
             .routes
             .iter()
             .enumerate()
-            .filter(|(_, r)| crate::events::source_matches(&r.source, event.stream()))
+            .filter(|(_, r)| crate::events::source_matches(&r.source, Some(source)))
             .peekable();
         if candidates.peek().is_none() {
             self.report.filtered += 1;
             return Ok(());
         }
         let info = classify(event)?;
-        let mut selected = Vec::new();
+        let selected = &mut self.selected_routes;
+        selected.clear();
         for (i, r) in candidates {
             if info.encoding != r.encoding
                 || r.group.is_some_and(|g| Some(g) != info.group)
@@ -692,8 +720,7 @@ impl Router {
             return Ok(());
         }
         let bytes = match event {
-            events::Payload::Message(v) if info.group.is_some() => ump::encode(v)?.len() * 4,
-            events::Payload::Message(v) => v.encode()?.len(),
+            events::Payload::Message(v) => message_wire_bytes(v, &info)?,
             events::Payload::Ump(_) => info.ump_bytes,
             events::Payload::Command(_) => unreachable!("commands rejected during selection"),
         };
@@ -708,10 +735,10 @@ impl Router {
             || total.is_none_or(|v| v > self.byte_limit)
         {
             self.report.capacity_rejections += selected.len() as u64;
-            for i in &selected {
+            for &i in selected.iter() {
                 self.report
                     .routes
-                    .get_mut(&self.routes[*i].name)
+                    .get_mut(&self.routes[i].name)
                     .expect("configured route")
                     .capacity_rejections += 1;
             }
@@ -719,17 +746,23 @@ impl Router {
                 "routing queue capacity exceeded; fan-out was not admitted",
             ));
         }
-        self.report
+        let admitted = self
+            .report
             .admitted
             .checked_add(selected.len() as u64)
             .ok_or_else(|| invalid("delivery count exhausted"))?;
-        // Transform before committing any queue state. Encoded lengths do not change.
-        let mut deliveries = Vec::with_capacity(selected.len());
-        for (n, i) in selected.into_iter().enumerate() {
+        // Stage the fan-out in the queue, rolling back before changing any counters on failure.
+        let pending = self.queue.len();
+        for (n, &i) in selected.iter().enumerate() {
             let r = &self.routes[i];
-            let outgoing = remap(event, r, &info)?
-                .with_metadata(event.metadata().cloned().unwrap_or_default())?;
-            deliveries.push(Delivery {
+            let outgoing = match remap(event, r, &info) {
+                Ok(outgoing) => outgoing,
+                Err(error) => {
+                    self.queue.truncate(pending);
+                    return Err(error);
+                }
+            };
+            self.queue.push_back(Delivery {
                 id: self.report.admitted + n as u64,
                 route: r.name.clone(),
                 destination: r.destination.clone(),
@@ -737,15 +770,14 @@ impl Router {
                 wire_bytes: bytes,
             });
         }
-        for d in deliveries {
+        for &i in selected.iter() {
             self.report
                 .routes
-                .get_mut(&d.route)
+                .get_mut(&self.routes[i].name)
                 .expect("configured route")
                 .admitted += 1;
-            self.queue.push_back(d);
-            self.report.admitted += 1;
         }
+        self.report.admitted = admitted;
         self.report.pending = self.queue.len();
         self.report.queued_bytes = total.expect("checked byte count");
         Ok(())
@@ -853,41 +885,67 @@ pub(crate) struct Info {
 }
 pub(crate) fn classify(payload: &events::Payload) -> io::Result<Info> {
     match payload {
-        events::Payload::Message(v) => Ok(Info {
-            encoding: if v.group().is_some() {
-                Encoding::Ump
-            } else {
-                Encoding::Midi1Bytes
-            },
-            group: v.group(),
-            channel: v.channel(),
-            forwardable: true,
-            ump_bytes: 0,
-        }),
+        events::Payload::Message(v) => {
+            let group = v.group();
+            Ok(Info {
+                encoding: if group.is_some() {
+                    Encoding::Ump
+                } else {
+                    Encoding::Midi1Bytes
+                },
+                group,
+                channel: v.channel(),
+                forwardable: true,
+                ump_bytes: 0,
+            })
+        }
         events::Payload::Command(_) => Err(invalid(
             "compound commands must be explicitly expanded before routing",
         )),
-        events::Payload::Ump(v) => {
-            let words = ump::encode(v)?;
-            let kind = words[0] >> 28;
-            Ok(Info {
-                encoding: Encoding::Ump,
-                ump_bytes: words.len() * 4,
-                group: matches!(kind, 1..=5 | 13).then_some(((words[0] >> 24) & 15) as u8 + 1),
-                channel: match v {
-                    ump::PacketValue::FlexData(v) => v.channel(),
-                    _ => matches!(kind, 2 | 4).then_some(((words[0] >> 16) & 15) as u8 + 1),
-                },
-                forwardable: !matches!(
-                    v,
-                    ump::PacketValue::Opaque(_)
-                        | ump::PacketValue::DeltaClockstamp(_)
-                        | ump::PacketValue::DeltaClockstampTicksPerQuarter(_)
-                ) && !matches!(v, ump::PacketValue::Stream(v) if matches!(v.status(), 32 | 33)),
-            })
-        }
+        events::Payload::Ump(v) => Ok(Info {
+            encoding: Encoding::Ump,
+            ump_bytes: v.encoded_len() * 4,
+            group: v.group(),
+            channel: match v {
+                ump::PacketValue::FlexData(v) => v.channel(),
+                ump::PacketValue::Opaque(v) => {
+                    let first = v.words()[0];
+                    matches!(first >> 28, 2 | 4).then_some(((first >> 16) & 15) as u8 + 1)
+                }
+                _ => None,
+            },
+            forwardable: !matches!(
+                v,
+                ump::PacketValue::Opaque(_)
+                    | ump::PacketValue::DeltaClockstamp(_)
+                    | ump::PacketValue::DeltaClockstampTicksPerQuarter(_)
+            ) && !matches!(v, ump::PacketValue::Stream(v) if matches!(v.status(), 32 | 33)),
+        }),
     }
 }
+
+fn message_wire_bytes(message: &AnyMessage, info: &Info) -> io::Result<usize> {
+    let grouped = info.group.is_some();
+    let unassigned = info.channel.is_none();
+    // Keep encoder errors for unassigned channels and compound messages passed as primitives.
+    let needs_encoding = match message {
+        AnyMessage::ControlChange(v) => unassigned || !grouped && v.resolution() == 14,
+        AnyMessage::ProgramChange(v) => unassigned || !grouped && v.bank_msb().is_some(),
+        AnyMessage::NoteOn(_)
+        | AnyMessage::NoteOff(_)
+        | AnyMessage::PolyPressure(_)
+        | AnyMessage::ChannelPressure(_)
+        | AnyMessage::PitchBend(_) => unassigned,
+        _ => false,
+    };
+    match (needs_encoding, grouped) {
+        (false, false) => Ok(message.midi1_len()),
+        (false, true) => Ok(message.encoded_len()),
+        (true, false) => Ok(message.encode()?.len()),
+        (true, true) => Ok(ump::encode(message)?.len() * 4),
+    }
+}
+
 fn remap(payload: &events::Payload, route: &Route, info: &Info) -> io::Result<events::Payload> {
     match payload {
         events::Payload::Message(v) => {

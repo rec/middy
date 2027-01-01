@@ -4,10 +4,14 @@ use crate::live::{Decoder, DiagnosticKind, Item};
 use crate::output::transport_error;
 use crate::transport::all::AllItem;
 use crate::transport::{self, Packet, Port};
+use inbox::{RoutingInbox, RECEIVE_OVERFLOW};
 use std::collections::VecDeque;
 use std::io::{self, Write};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
+#[doc(hidden)]
+#[path = "input_inbox.rs"]
+pub(crate) mod inbox;
 #[path = "input_recording.rs"]
 mod recording;
 pub use recording::Recording;
@@ -434,6 +438,10 @@ impl Core {
         if let Some(error) = self.worker_failure() {
             return Err(error);
         }
+        self.check_connection_health()
+    }
+
+    fn check_connection_health(&self) -> crate::midi::Result<()> {
         if let Some(connection) = &self.connection {
             connection
                 .check_health()
@@ -451,6 +459,7 @@ impl Core {
         if self.closed {
             return Ok(());
         }
+        self.end_routing();
         self.closed = true;
         if let Some(connection) = self.all_connection.take() {
             let diagnostics = connection.diagnostics();
@@ -628,6 +637,77 @@ impl Core {
         }
         Ok(())
     }
+
+    fn begin_routing(&mut self) -> Option<Arc<RoutingInbox<RoutingFailure>>> {
+        if self.closed
+            || self.dispatching
+            || self.raw
+            || self.run_in_subprocess
+            || self.all_connection.is_some()
+            || self.options.encoding != transport::Encoding::Midi1Bytes
+            || self.recording.is_some()
+            || self.event_overflow
+            || !self.pending.is_empty()
+        {
+            return None;
+        }
+        let clock = self.clock.clone()?;
+        let mut state = self.queue.state.lock().unwrap_or_else(|p| p.into_inner());
+        let native_dropped = self.connection.as_ref().map_or(
+            self.native_dropped,
+            transport::InputConnection::dropped_packets,
+        );
+        // The ordinary consumer still owns any packet, loss or cutoff already
+        // queued at the boundary. An idle ingress can switch without reordering.
+        if !state.packets.is_empty()
+            || state.cutoff.is_some()
+            || state.next_sequence > self.expected
+            || state.lost.saturating_add(native_dropped) > self.reported_loss
+        {
+            return None;
+        }
+        let decoder = self.decoder.take()?;
+        let inbox = Arc::new(RoutingInbox::new(self.event_limit, self.queue.byte_limit));
+        state.routing = Some(RoutingIngress {
+            inbox: Arc::clone(&inbox),
+            decoder,
+            clock,
+            channels: self.channels,
+            expected: self.expected,
+            reported_loss: self.reported_loss,
+        });
+        Some(inbox)
+    }
+
+    fn end_routing(&mut self) {
+        let routing = self
+            .queue
+            .state
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .routing
+            .take();
+        let Some(routing) = routing else {
+            return;
+        };
+        self.decoder = Some(routing.decoder);
+        self.expected = routing.expected;
+        self.reported_loss = routing.reported_loss;
+        let (items, _, failure) = routing.inbox.finish();
+        for item in items {
+            self.pending_bytes += decoded_size(&item);
+            self.pending.push_back(Ok(item));
+        }
+        match failure {
+            Some(RoutingFailure::Overflow) => {
+                self.event_overflow = true;
+                self.pending.push_back(Err(event_overflow().into()));
+            }
+            Some(RoutingFailure::Decode(error)) => self.pending.push_back(Err(error)),
+            None => {}
+        }
+    }
+
     fn decode(&mut self, packet: Ingress) {
         self.expected = packet.sequence.saturating_add(1);
         let result = self
@@ -927,9 +1007,7 @@ fn channel_selected(mask: u32, message: &Payload) -> io::Result<bool> {
     Ok(mask & (1 << channel.map_or(16, |c| c - 1)) != 0)
 }
 fn event_overflow() -> crate::midi::Error {
-    crate::midi::Error::Transport(transport::Error::Resource(
-        "input receive queue overflowed; recording has independent admission".into(),
-    ))
+    crate::midi::Error::Transport(transport::Error::Resource(RECEIVE_OVERFLOW.into()))
 }
 pub(crate) fn decoded_size(item: &Item) -> usize {
     match item {
@@ -1014,6 +1092,7 @@ struct QueueState {
     closed: bool,
     next_sequence: u64,
     cutoff: Option<recording::Boundary>,
+    routing: Option<RoutingIngress>,
 }
 impl QueueState {
     fn completed_cutoff(&mut self) -> Option<u64> {
@@ -1040,6 +1119,10 @@ impl Queue {
             return;
         }
         state.next_sequence = packet.sequence.saturating_add(1);
+        if let Some(routing) = &mut state.routing {
+            routing.decode(packet);
+            return;
+        }
         let size = packet.size();
         if state.packets.len() == self.packet_limit || size > self.byte_limit - state.bytes {
             state.lost = state.lost.saturating_add(1);
@@ -1048,6 +1131,54 @@ impl Queue {
             state.packets.push_back(packet);
         }
         self.changed.notify_one();
+    }
+}
+struct RoutingIngress {
+    inbox: Arc<RoutingInbox<RoutingFailure>>,
+    decoder: Decoder,
+    clock: Clock,
+    channels: Option<u32>,
+    expected: u64,
+    reported_loss: u64,
+}
+
+enum RoutingFailure {
+    Overflow,
+    Decode(io::Error),
+}
+
+impl RoutingIngress {
+    fn decode(&mut self, packet: Ingress) {
+        self.expected = packet.sequence.saturating_add(1);
+        let items = match self.decoder.feed_parts(
+            &packet.packet,
+            &self.clock,
+            packet.timestamp,
+            Some(packet.sequence),
+        ) {
+            Ok(items) => items,
+            Err(error) => {
+                self.inbox.fail(RoutingFailure::Decode(error));
+                return;
+            }
+        };
+        for item in &items {
+            if let Item::Diagnostic(diagnostic) = item {
+                if diagnostic.kind == DiagnosticKind::Loss {
+                    self.reported_loss = self.reported_loss.saturating_add(diagnostic.lost);
+                }
+            }
+        }
+        let channels = self.channels;
+        self.inbox.push(
+            items.into_iter().filter(|item| match (channels, item) {
+                (Some(mask), Item::Message(message)) => {
+                    channel_selected(mask, message).expect("decoded MIDI 1 channel")
+                }
+                _ => true,
+            }),
+            || RoutingFailure::Overflow,
+        );
     }
 }
 fn invalid(reason: &str) -> io::Error {
@@ -1064,9 +1195,10 @@ fn report(error: &impl std::fmt::Display) {
 
 #[cfg(test)]
 mod tests {
+    use super::inbox::RoutingRead;
     use super::*;
     use crate::archive::Record;
-    use crate::messages::{AnyMessage, Message};
+    use crate::messages::{AnyMessage, Message, PrimitiveMessage};
 
     fn input(encoding: transport::Encoding) -> Core {
         let mut input = Core::new();
@@ -1084,6 +1216,66 @@ mod tests {
             timestamp: Some(sequence as i64 * 100),
         }
     }
+
+    #[test]
+    fn routing_handoff_preserves_packet_framing_and_the_unread_tail() {
+        let mut input = input(transport::Encoding::Midi1Bytes);
+        input.queue.push(packet(0, &[0x90, 60]));
+        assert!(input.begin_routing().is_none());
+        assert!(input.next_item(Some(Instant::now())).is_none());
+
+        let inbox = input.begin_routing().unwrap();
+        input.queue.push(packet(1, &[90, 0xf0, 0x7d, 0x01]));
+        let RoutingRead::Item(Item::Message(note)) = inbox.next(Duration::ZERO, false) else {
+            panic!("expected routed note");
+        };
+        assert_eq!(note.span().unwrap().first_packet, 0);
+        assert_eq!(note.span().unwrap().last_packet, 1);
+        input.queue.push(packet(2, &[0x02, 0xf7, 0x90, 61, 90]));
+        assert!(matches!(
+            inbox.next(Duration::ZERO, true),
+            RoutingRead::Empty
+        ));
+
+        input.end_routing();
+        input.queue.push(packet(3, &[62, 90]));
+        for expected in [
+            vec![0xf0, 0x7d, 1, 2, 0xf7],
+            vec![0x90, 61, 90],
+            vec![0x90, 62, 90],
+        ] {
+            let Some(Ok(Item::Message(message))) = input.next_item(Some(Instant::now())) else {
+                panic!("expected unread message");
+            };
+            let Payload::Message(message) = message.as_ref() else {
+                panic!("expected MIDI 1 message");
+            };
+            assert_eq!(message.encode().unwrap(), expected);
+        }
+        assert!(input.next_item(Some(Instant::now())).is_none());
+    }
+
+    #[test]
+    fn routing_handoff_preserves_the_terminal_overflow_after_the_prefix() {
+        let mut input = input(transport::Encoding::Midi1Bytes);
+        input.event_limit = 1;
+        input.channels = Some(1 << 1);
+        let inbox = input.begin_routing().unwrap();
+        input
+            .queue
+            .push(packet(0, &[0x90, 59, 90, 0x91, 60, 90, 61, 90]));
+        assert!(inbox.unavailable());
+        input.end_routing();
+
+        let Some(Ok(Item::Message(message))) = input.next_item(Some(Instant::now())) else {
+            panic!("expected accepted message");
+        };
+        assert_eq!(crate::routing::classify(&message).unwrap().channel, Some(2));
+        let error = input.next_item(Some(Instant::now())).unwrap().unwrap_err();
+        assert_eq!(error.to_string(), RECEIVE_OVERFLOW);
+        assert!(input.next_item(Some(Instant::now())).is_none());
+    }
+
     fn recorded_notes(records: &[Record]) -> Vec<u8> {
         records
             .iter()
@@ -1135,6 +1327,57 @@ mod tests {
         );
         assert!(input.receive(Some(Duration::ZERO), None).unwrap().is_none());
         assert!(!input.closed());
+    }
+
+    #[test]
+    fn routing_restores_input_after_a_sender_unwinds() {
+        use crate::routing::{self, Route, Router};
+        use std::panic::{catch_unwind, AssertUnwindSafe};
+
+        let core = input(transport::Encoding::Midi1Bytes);
+        let queue = core.queue.clone();
+        let mut source = Input::decoded(core);
+        let route = Route::new(
+            "notes".into(),
+            "keyboard".into(),
+            "out".into(),
+            transport::Encoding::Midi1Bytes,
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        let mut router = Router::new(vec![route], 8, 1024).unwrap();
+        let tick = Payload::from(crate::messages::TimingClock::new().unwrap())
+            .with_stream("keyboard")
+            .unwrap();
+        router.feed(&tick).unwrap();
+        let result = catch_unwind(AssertUnwindSafe(|| {
+            routing::run_with(
+                &mut router,
+                &mut source,
+                |_| {
+                    queue.push(packet(0, &[0x90, 60, 90, 62]));
+                    panic!("sender panicked");
+                },
+                &mut events::MonotonicClock::default(),
+                Some(Duration::from_secs(1)),
+                &events::Cancellation::default(),
+            )
+        }));
+        assert!(result.is_err());
+        queue.push(packet(1, &[91]));
+        for expected in [60, 62] {
+            let Some(Item::Message(message)) = source.receive(Some(Duration::ZERO), None).unwrap()
+            else {
+                panic!("missing note after handback");
+            };
+            assert!(
+                matches!(*message, Payload::Message(AnyMessage::NoteOn(note)) if note.note() == expected)
+            );
+        }
     }
 
     #[test]

@@ -4,14 +4,14 @@
 use super::{Calls, Input, Output};
 use crate::input::{AllInputConnection, InputConnection};
 use crate::output::{OutputConnection, OutputState};
-use middy::drivers::{Receiver, Sender};
+use middy::drivers::{Receiver, RoutedBytes, RoutingInbox, RoutingRead, Sender, RECEIVE_OVERFLOW};
 use middy::events::{self, InputItem, Payload};
-use middy::messages::{Message, PrimitiveMessage};
+use middy::messages::Message;
 use middy::routing::{Delivery, Report, Router};
 use middy::{midi, transport};
 use pyo3::prelude::*;
-use std::collections::{BTreeMap, HashSet, VecDeque};
-use std::sync::{mpsc, Arc, Condvar, Mutex};
+use std::collections::{BTreeMap, HashSet};
+use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 
 enum Source {
@@ -52,27 +52,27 @@ impl RoutingInput {
         } else {
             Source::Following(native.extract()?)
         };
-        let mut state = Queue::default();
+        let queue = RoutingInbox::new(limit, byte_limit);
+        let mut items = Vec::with_capacity(pending.len());
         for value in pending {
             // Loss diagnostics have already been counted by Python. Leave a
             // diagnostic boundary in the original queue for the normal driver.
             if value.is_instance_of::<crate::live::StreamDiagnostic>() {
                 return Ok(None);
             }
-            let item = InputItem::Message(Box::new(crate::event_values::extract_with_profiles(
-                &value,
-            )?));
-            state.bytes += size(&item);
-            state.items.push_back(item);
+            items.push(InputItem::Message(Box::new(
+                crate::event_values::extract_with_profiles(&value)?,
+            )));
+        }
+        queue.push(items, overflow);
+        if queue.unavailable() {
+            return Ok(None);
         }
         let inbox = Arc::new(Inbox {
             decoder: Arc::clone(&decoder.value),
             port: port.map(|p| p.value.clone()),
             channels,
-            limit,
-            byte_limit,
-            state: Mutex::new(state),
-            ready: Condvar::new(),
+            queue,
         });
         if !source.callback().start_routing(Arc::clone(&inbox)) {
             return Ok(None);
@@ -82,24 +82,12 @@ impl RoutingInput {
 
     #[getter]
     fn failure(&self, py: Python<'_>) -> Option<PyErr> {
-        self.inbox
-            .state
-            .lock()
-            .unwrap()
-            .error
-            .as_ref()
-            .map(|e| e.clone_ref(py))
+        self.inbox.queue.map_failure(|error| error.clone_ref(py))
     }
 
     fn finish(&self, py: Python<'_>) -> PyResult<(Vec<Py<PyAny>>, u64, Option<PyErr>)> {
         self.source.callback().end_routing();
-        let mut state = self.inbox.state.lock().unwrap();
-        state.done = true;
-        self.inbox.ready.notify_one();
-        let pending = std::mem::take(&mut state.items);
-        let lost = state.lost;
-        let failure = state.error.take();
-        drop(state);
+        let (pending, lost, failure) = self.inbox.queue.finish();
         let items = pending
             .into_iter()
             .map(|item| crate::live::item(py, item))
@@ -112,28 +100,11 @@ pub(crate) struct Inbox {
     decoder: Arc<Mutex<events::PacketDecoder>>,
     port: Option<Arc<events::PortInfo>>,
     channels: Option<HashSet<Option<u8>>>,
-    limit: usize,
-    byte_limit: usize,
-    state: Mutex<Queue>,
-    ready: Condvar,
+    queue: RoutingInbox<PyErr>,
 }
 
-#[derive(Default)]
-struct Queue {
-    items: VecDeque<InputItem>,
-    bytes: usize,
-    lost: u64,
-    error: Option<PyErr>,
-    done: bool,
-}
-
-fn size(item: &InputItem) -> usize {
-    if let InputItem::Message(payload) = item {
-        if let Payload::Message(m) = payload.as_ref() {
-            return m.encoded_len();
-        }
-    }
-    0
+fn overflow() -> PyErr {
+    crate::errors::ResourceError::new_err(RECEIVE_OVERFLOW)
 }
 
 impl Inbox {
@@ -146,22 +117,11 @@ impl Inbox {
         );
         match result {
             Ok(items) => self.decoded(items.into_iter()),
-            Err(error) => {
-                self.state
-                    .lock()
-                    .unwrap()
-                    .error
-                    .get_or_insert_with(|| crate::files::os_error(error));
-                self.ready.notify_one();
-            }
+            Err(error) => self.queue.fail(crate::files::os_error(error)),
         }
     }
     pub(crate) fn decoded(&self, items: impl Iterator<Item = InputItem>) {
-        let mut queue = self.state.lock().unwrap();
-        for mut item in items {
-            if queue.error.is_some() {
-                break;
-            }
+        let selected = items.filter_map(|mut item| {
             if let InputItem::Message(payload) = &mut item {
                 if let Payload::Message(m) = payload.as_mut() {
                     if self
@@ -169,7 +129,7 @@ impl Inbox {
                         .as_ref()
                         .is_some_and(|c| !c.contains(&m.channel()))
                     {
-                        continue;
+                        return None;
                     }
                     if let Some(port) = &self.port {
                         *m = m
@@ -179,17 +139,9 @@ impl Inbox {
                     }
                 }
             }
-            let len = size(&item);
-            if queue.items.len() >= self.limit || len > self.byte_limit - queue.bytes {
-                queue.error = Some(crate::errors::ResourceError::new_err(
-                    "input receive queue overflowed; recording has independent admission",
-                ));
-                break;
-            }
-            queue.bytes += len;
-            queue.items.push_back(item);
-        }
-        self.ready.notify_one();
+            Some(item)
+        });
+        self.queue.push(selected, overflow);
     }
 }
 
@@ -245,9 +197,7 @@ impl Receiver for LiveInput {
             Source::Single(c) => c.get().closed(),
             Source::Following(c) => c.get().closed(),
         };
-        let state = session.inbox.state.lock().unwrap();
-        if closed || state.done || state.error.is_some() {
-            drop(state);
+        if closed || session.inbox.queue.unavailable() {
             return self.attached(|input| input.check_monitor());
         }
         Ok(())
@@ -271,28 +221,11 @@ impl LiveInput {
         timeout: Duration,
         short_only: bool,
     ) -> midi::Result<Option<InputItem>> {
-        let inbox = &self.session.get().inbox;
-        let mut queue = inbox.state.lock().unwrap();
-        if short_only && (queue.done || queue.items.front().is_some_and(|item| size(item) > 3)) {
-            return Ok(None);
+        match self.session.get().inbox.queue.next(timeout, short_only) {
+            RoutingRead::Item(item) => Ok(Some(item)),
+            RoutingRead::Finished if !short_only => self.attached(|input| input.receive(timeout)),
+            RoutingRead::Empty | RoutingRead::Failed | RoutingRead::Finished => Ok(None),
         }
-        if queue.done {
-            drop(queue);
-            return self.attached(|input| input.receive(timeout));
-        }
-        if !timeout.is_zero() && queue.items.is_empty() && queue.error.is_none() {
-            queue = inbox.ready.wait_timeout(queue, timeout).unwrap().0;
-        }
-        let Some(item) = queue.items.pop_front() else {
-            return Ok(None);
-        };
-        queue.bytes -= size(&item);
-        if let InputItem::Diagnostic(d) = &item {
-            if d.kind == events::StreamDiagnosticKind::Loss {
-                queue.lost += d.lost;
-            }
-        }
-        Ok(Some(item))
     }
 }
 
@@ -302,6 +235,7 @@ struct LiveOutput {
     failure: Failure,
     limit: usize,
     bytes: usize,
+    channel: Option<u8>,
 }
 impl LiveOutput {
     fn connected(
@@ -322,19 +256,7 @@ impl Sender for LiveOutput {
     }
     fn send_routed(&mut self, deliveries: &[Delivery]) -> Result<(), (usize, midi::Error)> {
         if let Some((connection, state)) = &self.connection {
-            let packets = deliveries
-                .iter()
-                .map(|d| match &d.event {
-                    Payload::Message(m)
-                        if d.wire_bytes <= self.bytes
-                            && d.wire_bytes <= 3
-                            && m.group().is_none() =>
-                    {
-                        m.encode().ok()
-                    }
-                    _ => None,
-                })
-                .collect::<Option<Vec<_>>>();
+            let packets = RoutedBytes::prepare(deliveries, self.channel, self.limit, self.bytes);
             if let Some(result) =
                 packets.and_then(|packets| connection.get().route(state.get(), &packets))
             {
@@ -440,6 +362,7 @@ pub(super) fn run(
                     .getattr("sequence_byte_limit")?
                     .extract()
                     .unwrap_or(usize::MAX),
+                channel: object.getattr("channel")?.extract()?,
                 failure: failure.clone(),
             },
         );
@@ -504,6 +427,7 @@ pub(super) fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use middy::messages::PrimitiveMessage;
 
     #[test]
     fn packed_admission_obeys_both_limits_after_channel_filtering() {
@@ -522,10 +446,7 @@ mod tests {
                 )),
                 port: None,
                 channels: Some(HashSet::from([Some(2)])),
-                limit,
-                byte_limit,
-                state: Mutex::default(),
-                ready: Condvar::new(),
+                queue: RoutingInbox::new(limit, byte_limit),
             };
             let items = inbox
                 .decoder
@@ -539,10 +460,9 @@ mod tests {
                 )
                 .unwrap();
             inbox.decoded(items.into_iter());
-            let queue = inbox.state.lock().unwrap();
-            assert_eq!(queue.items.len(), 1);
-            assert_eq!(queue.bytes, 3);
-            let InputItem::Message(payload) = &queue.items[0] else {
+            let (mut items, _, failure) = inbox.queue.finish();
+            assert_eq!(items.len(), 1);
+            let Some(InputItem::Message(payload)) = items.pop_front() else {
                 panic!("expected a note")
             };
             let Payload::Message(message) = payload.as_ref() else {
@@ -550,9 +470,7 @@ mod tests {
             };
             assert_eq!(message.encode().unwrap(), [0x91, 61, 90]);
             Python::attach(|py| {
-                assert!(queue
-                    .error
-                    .as_ref()
+                assert!(failure
                     .unwrap()
                     .is_instance_of::<crate::errors::ResourceError>(py))
             });

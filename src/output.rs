@@ -4,7 +4,7 @@ use crate::lifecycle::{self, Managed, Resource};
 use crate::packets::{extract_packet, Backend, Encoding};
 use crate::ports::Port;
 use crate::state::Client;
-use middy::transport;
+use middy::{drivers::RoutedBytes, transport};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyTuple};
@@ -634,7 +634,7 @@ impl OutputConnection {
     pub(crate) fn route(
         &self,
         state: &OutputState,
-        packets: &[Vec<u8>],
+        packets: &RoutedBytes,
     ) -> Option<Result<(), (usize, PyErr)>> {
         if !state.try_begin() {
             return None;
@@ -647,45 +647,38 @@ impl OutputConnection {
         }
         let _sending = Sending(state);
         let mut tracker = state.tracked();
-        if state.retired.load(Ordering::Acquire)
-            || self.closed()
-            || tracker
-                .check_packets(packets.iter().map(Vec::as_slice))
-                .is_err()
-        {
+        if state.retired.load(Ordering::Acquire) || self.closed() || !packets.preflight(&tracker) {
             return None;
         }
         let mut completed = 0;
         let mut group = false;
-        let result = self.send_value(None, &packets, false, |native, packets, _| {
-            if matches!(native.port, SenderPort::Group(_)) {
-                // Broadcast destinations own their individual cleanup trackers.
-                // Keep one broadcast per event, including membership refresh.
-                group = true;
-                for packet in *packets {
-                    native.send(&transport::Packet::Bytes(packet.clone()))?;
-                    completed += 1;
+        let result = self.send_value(None, packets, false, |native, packets, _| {
+            let result = match &native.port {
+                SenderPort::Single(port) => packets.send(port),
+                SenderPort::Group(_) => {
+                    // Broadcast destinations own their trackers. Refresh membership for each event.
+                    group = true;
+                    for packet in packets.packets() {
+                        native.send(&transport::Packet::Bytes(packet.to_vec()))?;
+                        completed += 1;
+                    }
+                    return Ok(());
                 }
-                return Ok(());
-            }
-            let result = if let [one] = *packets {
-                native.send(&transport::Packet::Bytes(one.clone()))
-            } else {
-                native.port.send_byte_batch(packets)
+                SenderPort::Test(_) => {
+                    let packets = packets.packets().map(<[u8]>::to_vec).collect::<Vec<_>>();
+                    if let [one] = packets.as_slice() {
+                        native.send(&transport::Packet::Bytes(one.clone()))
+                    } else {
+                        native.port.send_byte_batch(&packets)
+                    }
+                }
             };
-            completed = match &result {
-                Ok(()) => packets.len(),
-                Err(middy::midi::Error::Send(transport::Error::CompoundSend {
-                    completed_messages,
-                    ..
-                })) => completed_messages.unwrap_or(0),
-                Err(_) => 0,
-            };
+            completed = packets.completed(&result);
             result
         });
-        for packet in packets.iter().take(if group { 0 } else { completed }) {
-            if let Err(e) = tracker.feed(packet) {
-                return Some(Err((completed, crate::files::os_error(e))));
+        if !group {
+            if let Err(error) = packets.confirm(&mut tracker, completed) {
+                return Some(Err((completed, crate::files::os_error(error))));
             }
         }
         Some(result.map_err(|error| (completed, error)))

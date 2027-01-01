@@ -1,5 +1,11 @@
 //! Typed input, background recording and serial callback delivery.
-use super::{checked_deadline, invalid, recording::Session, report, Core};
+use super::{
+    checked_deadline,
+    inbox::{RoutingInbox, RoutingRead},
+    invalid,
+    recording::Session,
+    report, Core, RoutingFailure,
+};
 use crate::transport::all::AllItem;
 use crate::{
     archive::{Record, Recorder, RecordingReport},
@@ -58,6 +64,7 @@ pub struct Input<T: Send + 'static = Payload> {
     pub(super) callback_mode: bool,
     dispatch: Option<Dispatch>,
     delivery: Arc<Delivery<T>>,
+    routing: Option<Arc<RoutingInbox<RoutingFailure>>>,
     stream: Option<String>,
     clock: Option<Clock>,
     iteration_finished: bool,
@@ -190,8 +197,41 @@ impl Input<Payload> {
         crate::routing::forward_to(self, encoding, output, options)
     }
 
-    pub(crate) fn receive_short_item(&mut self) -> midi::Result<Option<Item>> {
-        self.receive_inner(Some(Duration::ZERO), None, true)
+    pub(crate) fn begin_routing(&mut self) {
+        if self.routing.is_some() || self.callback_mode || self.dispatch.is_some() {
+            return;
+        }
+        let delivery = self
+            .delivery
+            .state
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        if delivery.closed || !delivery.pending.is_empty() || delivery.failure.is_some() {
+            return;
+        }
+        drop(delivery);
+        self.routing = self
+            .core
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .begin_routing();
+    }
+
+    pub(crate) fn receive_routing_item(
+        &mut self,
+        timeout: Duration,
+        short_only: bool,
+    ) -> midi::Result<Option<Item>> {
+        if let Some(inbox) = &self.routing {
+            transport::ensure_control_thread().map_err(midi::Error::Transport)?;
+            checked_deadline(timeout, "receive timeout")?;
+            match inbox.next(timeout, short_only) {
+                RoutingRead::Item(item) => return Ok(Some(item)),
+                RoutingRead::Empty => return Ok(None),
+                RoutingRead::Failed | RoutingRead::Finished => self.end_routing(),
+            }
+        }
+        self.receive_inner(Some(timeout), None, short_only)
     }
     #[doc = midi_doc!(Input.new)]
     pub fn new() -> Self {
@@ -379,6 +419,7 @@ impl<T: Send + 'static> Input<T> {
                 state: Mutex::new(State::default()),
                 changed: Condvar::new(),
             }),
+            routing: None,
             stream: None,
             clock: None,
             iteration_finished: false,
@@ -625,16 +666,40 @@ impl<T: Send + 'static> Input<T> {
     }
     #[doc = midi_doc!(check_health)]
     pub fn check_health(&self) -> midi::Result<()> {
-        if let Some(error) = self.failure() {
-            return Err(midi::Error::Shared(error));
+        let delivery = self
+            .delivery
+            .state
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        if let Some(error) = &delivery.failure {
+            return Err(midi::Error::Shared(Arc::clone(error)));
         }
-        if self.closed() {
+        let closed = delivery.closed;
+        drop(delivery);
+        if self.routing.as_ref().is_some_and(|inbox| {
+            inbox.unavailable()
+                && inbox.map_failure(|error| matches!(error, RoutingFailure::Overflow))
+                    == Some(true)
+        }) {
+            return Err(midi::Error::Shared(Arc::new(super::event_overflow())));
+        }
+        let core = self.core.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(error) = core.consumer_failure().or_else(|| core.worker_failure()) {
+            return Err(midi::Error::Shared(Arc::new(error)));
+        }
+        if closed || core.closed {
             return Err(midi::Error::Closed);
         }
-        self.core
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .check_health()
+        core.check_connection_health()
+    }
+
+    pub(crate) fn end_routing(&mut self) {
+        if self.routing.take().is_some() {
+            self.core
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .end_routing();
+        }
     }
     #[doc = midi_doc!(Input.receive)]
     pub fn receive(
@@ -785,6 +850,7 @@ impl<T: Send + 'static> Input<T> {
     #[doc = midi_doc!(Input.close)]
     pub fn close(&mut self) -> midi::Result<()> {
         transport::ensure_control_thread().map_err(midi::Error::Transport)?;
+        self.end_routing();
         self.delivery
             .state
             .lock()

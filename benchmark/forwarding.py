@@ -27,7 +27,9 @@ from live_workloads import _cpu_load
 
 class Options(BaseModel, frozen=True):
     trials: int = Field(default=1, gt=0)
-    workload: Literal["all", "low", "sustained", "contention", "packed"] = "all"
+    workload: Literal["all", "low", "sustained", "contention", "packed", "routing"] = (
+        "all"
+    )
     output_directory: Path = ROOT / "target/benchmark"
 
 
@@ -41,6 +43,12 @@ class Trial(BaseModel, frozen=True):
 
 
 def cases(workload: str) -> Iterator[Trial]:
+    if workload == "routing":
+        for name, (count, interval) in ROUTING_WORKLOADS.items():
+            yield Trial(
+                workload=name, path="routing", count=count, interval_ns=interval
+            )
+        return
     if workload in {"contention", "packed"}:
         if workload == "packed":
             streams = [("packed", 8000, 125_000)]
@@ -116,7 +124,7 @@ def main(options: Options) -> None:
     options.output_directory.mkdir(parents=True, exist_ok=True)
     filename = (
         f"{options.workload}.json"
-        if options.workload in {"contention", "packed"}
+        if options.workload in {"contention", "packed", "routing"}
         else "forwarding-python.json"
     )
     destination = options.output_directory / filename
@@ -171,10 +179,10 @@ def _measure(case: Trial) -> dict[str, object]:
         if path == "routing":
             report = source.forward_to(
                 output,
-                duration=(count * interval_ns / 1e9 + 0.5)
-                if case.switch_ms
-                else (1 if interval_ns == 2_000_000 else 6),
+                duration=count * interval_ns / 1e9 + 0.5,
             )
+            batches, largest, peak = report._batch_stats
+            details.update(batch_count=batches, max_batch=largest, peak_pending=peak)
             if report.confirmed != count or report.uncertain_delivery is not None:
                 details["error"] = (
                     f"Routing confirmed {report.confirmed}/{count}: {report.reason}"
@@ -242,6 +250,7 @@ def _print_row(workload: str, path: str, row: dict[str, object]) -> None:
 
 
 WORKLOADS = {"low": (256, 2_000_000), "sustained": (200_000, 10_000)}
+ROUTING_WORKLOADS = {**WORKLOADS, "packed": (8000, 125_000), "clock": (72, 20_833_333)}
 PATHS = (
     "individual",
     "batch-8",

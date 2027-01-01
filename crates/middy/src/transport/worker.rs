@@ -3,7 +3,7 @@ use std::mem;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, SyncSender, TrySendError};
 use std::sync::{Arc, Condvar, Mutex};
-use std::thread::{self, ThreadId};
+use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use super::{Error, Result};
@@ -23,7 +23,7 @@ enum Command<T> {
 
 pub(super) struct Worker<T> {
     sender: SyncSender<Command<T>>,
-    owner: ThreadId,
+    owner: JoinHandle<()>,
     short_reply: Arc<ReplySlot>,
 }
 
@@ -81,15 +81,12 @@ impl<T: 'static> Worker<T> {
                 }
             })
             .map_err(|error| Error::Worker(error.to_string()))?;
-        let owner = thread.thread().id();
-        // Dropping the JoinHandle detaches. Dropping a client must not join a
-        // native driver call that may never return. The last sender closes the
-        // queue; native state is then destroyed on its owning thread.
-        drop(thread);
+        // Retain the handle to detect failure without sending a command.
+        // Dropping it detaches, so teardown still never waits for a driver.
         startup.recv().map_err(|_| Error::Closed)??;
         Ok(Self {
             sender,
-            owner,
+            owner: thread,
             short_reply: Arc::new(ReplySlot::default()),
         })
     }
@@ -145,8 +142,10 @@ impl<T: 'static> Worker<T> {
     }
 
     pub(super) fn check_caller(&self) -> Result<()> {
-        if IN_CALLBACK.get() || thread::current().id() == self.owner {
+        if IN_CALLBACK.get() || thread::current().id() == self.owner.thread().id() {
             Err(Error::CallbackThread)
+        } else if self.owner.is_finished() {
+            Err(Error::Closed)
         } else {
             Ok(())
         }
@@ -349,6 +348,7 @@ const CLIENT_LIMIT: usize = 32;
 mod tests {
     use super::*;
     use std::rc::Rc;
+    use std::thread::ThreadId;
     use std::time::Duration;
 
     struct Local {

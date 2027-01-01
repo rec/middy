@@ -220,6 +220,10 @@ fn blocked_send_allows_python_to_run_and_close(name: &str, fail_second_packet: b
 
 #[test]
 fn detached_routing_tracks_only_the_accepted_prefix() {
+    use middy::drivers::RoutedBytes;
+    use middy::messages::{NoteOff, NoteOn, TimingClock};
+    use middy::routing::Delivery;
+
     with_failing_destination("routed-prefix", |py, outgoing, received, endpoint| {
         let state = py
             .get_type::<crate::output::OutputState>()
@@ -230,18 +234,36 @@ fn detached_routing_tracks_only_the_accepted_prefix() {
         let output = outgoing
             .extract::<Py<crate::output::OutputConnection>>()
             .unwrap();
-        middy_coremidi_fixture::fail_send_after(endpoint, 1);
+        let delivery = |event, wire_bytes| Delivery {
+            id: 0,
+            route: "forward".into(),
+            destination: "output".into(),
+            event,
+            wire_bytes,
+        };
+        let deliveries = [
+            delivery(NoteOn::new(60).unwrap().into(), 3),
+            delivery(TimingClock::new().unwrap().into(), 1),
+            delivery(NoteOff::new(60).unwrap().into(), 3),
+        ];
+        let packets = RoutedBytes::prepare(&deliveries, Some(2), 3, 7).unwrap();
+        middy_coremidi_fixture::fail_send_after(endpoint, 2);
         let (completed, error) = py
-            .detach(|| {
-                output
-                    .get()
-                    .route(state.get(), &[vec![0x91, 60, 90], vec![0x81, 60, 0]])
-            })
+            .detach(|| output.get().route(state.get(), &packets))
             .unwrap()
             .unwrap_err();
-        assert_eq!(completed, 1);
+        assert_eq!(completed, 2);
         assert_eq!(error.get_type(py).name().unwrap(), "CompoundSendError");
-        assert_eq!(received.len(), 1);
+        assert_eq!(received.len(), 2);
+        for (index, bytes) in [vec![0x91, 60, 90], vec![0xf8]].into_iter().enumerate() {
+            assert!(received
+                .get_item(index)
+                .unwrap()
+                .getattr("packet")
+                .unwrap()
+                .eq(PyBytes::new(py, &bytes))
+                .unwrap());
+        }
         let cleanup = state.call_method0(py, "cleanup").unwrap();
         assert_eq!(cleanup.bind(py).len().unwrap(), 1);
         let release = cleanup

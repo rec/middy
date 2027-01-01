@@ -64,6 +64,76 @@ fn virtual_ports_preserve_byte_and_native_ump_packets() {
 
 #[test]
 #[ignore = "requires authorization to create CoreMIDI virtual ports"]
+fn forwarding_preserves_system_traffic_and_tracks_the_output_channel() {
+    let origin = format!("middy-forward-in-{}", std::process::id());
+    let destination = format!("middy-forward-out-{}", std::process::id());
+    let mut source = middy::Input::new().create_virtual(&origin).unwrap();
+    let sender = Output::new(OutputOptions::default()).unwrap();
+    let port = sender
+        .ports()
+        .unwrap()
+        .into_iter()
+        .find(|p| p.name() == origin)
+        .unwrap();
+    let sender = sender.connect(&port).unwrap();
+    let (tx, rx) = mpsc::channel();
+    let sink = Input::new(InputOptions::default())
+        .unwrap()
+        .create_virtual(&destination, move |p| {
+            tx.send(p.packet).unwrap();
+        })
+        .unwrap();
+    let mut output = middy::Output::new().with_channel(5).unwrap();
+    let port = output
+        .ports()
+        .unwrap()
+        .into_iter()
+        .find(|p| p.name() == destination)
+        .unwrap();
+    let mut output = output.connect(&port).unwrap();
+    let send = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(50));
+        for bytes in [vec![0x90, 60, 90], vec![0xf8], vec![0xf0, 0x7d, 1, 2, 0xf7]] {
+            sender.send(&Packet::Bytes(bytes)).unwrap();
+        }
+        sender
+    });
+    let report = source
+        .forward_to(
+            &mut output,
+            middy::routing::ForwardOptions {
+                duration: Some(Duration::from_millis(500)),
+                remap_channel: Some(2),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let sender = send.join().unwrap();
+    assert_eq!(report.confirmed, 3);
+    output.close().unwrap();
+    for bytes in [
+        vec![0x94, 60, 90],
+        vec![0xf8],
+        vec![0xf0, 0x7d, 1, 2, 0xf7],
+        vec![0x84, 60, 0],
+    ] {
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(2)).unwrap(),
+            Packet::Bytes(bytes)
+        );
+    }
+    sender.send(&Packet::Bytes(vec![0xf8])).unwrap();
+    assert!(source
+        .receive(Some(Duration::from_secs(2)), None)
+        .unwrap()
+        .is_some());
+    sender.close().unwrap();
+    source.close().unwrap();
+    sink.close().unwrap();
+}
+
+#[test]
+#[ignore = "requires authorization to create CoreMIDI virtual ports"]
 fn refreshing_ports_rejects_old_discovery_snapshots() {
     let name = format!("middy-stale-test-{}", std::process::id());
     let input = Input::new(InputOptions::default())

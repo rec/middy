@@ -14,8 +14,8 @@ from measure import emit, measure
 from middy import _clients, archive, events, messages, midi, routing
 
 
-def _connect(name: str) -> midi.Output:
-    output = midi.Output(subprocess=False)
+def _connect(name: str, *, channel: int | None = None) -> midi.Output:
+    output = midi.Output(subprocess=False, channel=channel)
     (port,) = (p for p in output.ports() if p.name == name)
     return output.connect(port)
 
@@ -114,13 +114,16 @@ def test_routing_hands_back_admission_when_recording_starts(tmp_path: Path) -> N
             ]
 
 
-def test_routing_preserves_clock_and_sysex_between_channel_messages() -> None:
+@pytest.mark.parametrize("channel", [None, 5])
+def test_routing_preserves_clock_and_sysex_between_channel_messages(
+    channel: int | None,
+) -> None:
     origin, destination = (f"middy-route-{uuid4().hex}" for _ in range(2))
     with (
         midi.Input().create_virtual(origin) as source,
         midi.Input().create_virtual(destination) as sink,
         _connect(origin) as sender,
-        _connect(destination) as output,
+        _connect(destination, channel=channel) as output,
     ):
         clock = messages.TimingClock()
         sysex = messages.SysEx(bytes.fromhex("7d 01 02"))
@@ -128,10 +131,10 @@ def test_routing_preserves_clock_and_sysex_between_channel_messages() -> None:
         report = source.forward_to(output, remap_channel=4, duration=0.5)
         assert report.confirmed == 4
         assert [sink.receive(timeout=1) for _ in range(4)] == [
-            messages.NoteOn(60, channel=4),
+            messages.NoteOn(60, channel=channel or 4),
             clock,
             sysex,
-            messages.NoteOff(60, channel=4),
+            messages.NoteOff(60, channel=channel or 4),
         ]
 
 
