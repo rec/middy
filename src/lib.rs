@@ -75,10 +75,27 @@ mod universe;
 #[cfg(all(test, target_os = "macos"))]
 mod transport_tests;
 
+#[cfg(all(feature = "routing-trace", target_os = "macos"))]
+#[pyfunction]
+fn _start_clock_trace(count: usize) -> bool {
+    middy::routing_trace::start(count)
+}
+
+#[cfg(all(feature = "routing-trace", target_os = "macos"))]
+#[pyfunction]
+fn _finish_clock_trace() -> Option<Vec<Vec<u64>>> {
+    middy::routing_trace::finish()
+}
+
 /// One private binary. Public loaders select which definitions to register.
 #[pymodule]
 fn _core(module: &Bound<'_, PyModule>) -> PyResult<()> {
     lifecycle::validate_interpreter(module.py())?;
+    #[cfg(all(feature = "routing-trace", target_os = "macos"))]
+    {
+        module.add_function(wrap_pyfunction!(_start_clock_trace, module)?)?;
+        module.add_function(wrap_pyfunction!(_finish_clock_trace, module)?)?;
+    }
     module.add_function(wrap_pyfunction!(run_subprocess_worker, module)?)?;
     module.add_class::<drivers::DiscoveryPollState>()?;
     module.add_function(wrap_pyfunction!(drivers::run_sysex_dump, module)?)?;

@@ -339,6 +339,8 @@ impl DirectSender {
 
     fn send_locked(&self, handle: &SendHandle, bytes: &[u8]) -> Result<()> {
         self.health.check(0)?;
+        #[cfg(all(feature = "routing-trace", target_os = "macos"))]
+        crate::routing_trace::native();
         // SAFETY: the lock keeps the output live and exclusively borrowed.
         // These short non-SysEx sends consume the buffer synchronously.
         let result = unsafe { ffi::md_send_bytes(handle.0.as_ptr(), bytes.as_ptr(), bytes.len()) };
@@ -798,6 +800,8 @@ impl Native {
     fn send_local_bytes(&self, bytes: &[u8]) -> Result<()> {
         #[cfg(all(test, target_os = "macos"))]
         let started_at = super::short_send_benchmark::driver_start();
+        #[cfg(all(feature = "routing-trace", target_os = "macos"))]
+        crate::routing_trace::native();
         // SAFETY: exclusive owner with a checked handle; the borrowed bytes
         // live through the synchronous bridge call.
         let result = unsafe { ffi::md_send_bytes(self.output, bytes.as_ptr(), bytes.len()) };
@@ -997,6 +1001,8 @@ unsafe fn borrow_receiver(ctx: *mut c_void) -> Arc<Receiver> {
 }
 
 unsafe extern "C" fn on_bytes(ctx: *mut c_void, timestamp: i64, bytes: *const u8, size: usize) {
+    #[cfg(all(feature = "routing-trace", target_os = "macos"))]
+    let _trace = crate::routing_trace::callback();
     // SAFETY: the boxed Arc context outlives all registered native callbacks.
     let receiver = unsafe { borrow_receiver(ctx) };
     receiver.receive(timestamp, size, || {

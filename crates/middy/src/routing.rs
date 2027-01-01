@@ -230,6 +230,8 @@ fn drive(
                 stats.0 += 1;
                 stats.1 = stats.1.max(count);
                 stats.2 = stats.2.max(pending.len());
+                #[cfg(all(feature = "routing-trace", target_os = "macos"))]
+                crate::routing_trace::dispatch(count);
                 let result = send(&pending[..count]);
                 let completed = result
                     .as_ref()

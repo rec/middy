@@ -19,6 +19,19 @@ def test_clock_pairs_each_tempo_and_source_with_the_minimal_relay() -> None:
         )
 
 
+def test_stage_traces_compare_worker_and_direct_for_the_same_streams() -> None:
+    trials = list(forwarding.cases("clock-stages"))
+    assert len(trials) == 8
+    assert all(t.trace and t.workload == "clock" for t in trials)
+    for path in ("routing", "routing-direct"):
+        assert [(t.bpm, t.precise) for t in trials if t.path == path] == [
+            (120, False),
+            (60, True),
+            (120, True),
+            (240, True),
+        ]
+
+
 def test_routing_comparison_uses_the_same_four_streams_as_rust() -> None:
     trials = list(forwarding.cases("routing"))
     assert all(t.path == "routing" and t.condition == "idle" for t in trials)

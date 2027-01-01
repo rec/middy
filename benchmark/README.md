@@ -316,6 +316,50 @@ to arrival. All four values are in microseconds. The clock rows also count
 changes in spacing over 1 ms. Identical ticks allow count and content
 checks only.
 
+### Where a clock tick spends its time
+
+On macOS, the optional `routing-trace` feature records seven timestamps in
+preallocated storage. Ordinary builds omit the probes. After the clock
+comparison above, build a separate wheel for the benchmark interpreter.
+Use the wheel path printed by maturin if the directory contains several
+builds.
+
+```sh
+.venv/bin/maturin build --locked --release --features routing-trace --interpreter benchmark/.venv/bin/python --out target/clock-wheel
+uv run --project benchmark --frozen --no-sync --with target/clock-wheel/middy-*.whl python -B benchmark/forwarding.py --workload clock-stages
+```
+
+This runs the same clock streams through `forward_to` with the default
+worker and with experimental direct sending enabled. Each process captures
+one input and one output. The benchmark rejects incomplete traces and
+timestamps that run backwards. The instrument supplies the send and
+arrival timestamps. The intermediate measurements in
+`target/benchmark/clock-stages.json` divide that time as follows.
+
+| Stage | Starts at | Ends at |
+|---|---|---|
+| input | Instrument send | Rust MIDI byte callback entry |
+| decode | Callback entry | Decoder returns messages |
+| enqueue | Decoder returns | Messages queued, before notification |
+| inbox | Messages queued | Router removes the tick from the queue |
+| route | Removal | Router dispatches the delivery |
+| prepare | Dispatch | Submission to the transport |
+| output | Submission | Call into the native send bridge |
+| delivery | Bridge entry | Instrument destination callback |
+
+The inbox interval includes queueing and lock acquisition. The output
+interval includes the worker handoff when used. The first and last stages
+include backend processing. Batched messages can share timestamps.
+`slowest_stage_counts` credits each tick taking over 1 ms to its longest
+stage, breaking ties in travel order. Stage percentiles cannot be added
+to obtain the end-to-end percentile.
+
+To check the Rust API separately at 120 BPM, run
+
+```sh
+cargo test --manifest-path benchmark/native/Cargo.toml --target-dir target/benchmark-native --release --locked --features routing-trace --test public_forwarding benchmark_clock_stages -- --ignored --nocapture
+```
+
 ### Competing Python threads
 
 After building the native instrument, run either comparison on macOS.

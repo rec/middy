@@ -37,6 +37,13 @@ fn benchmark_routing() {
     run_trials(true);
 }
 
+#[cfg(feature = "routing-trace")]
+#[test]
+#[ignore = "requires disposable CoreMIDI endpoints"]
+fn benchmark_clock_stages() {
+    measure("clock-precise", "routing", 1440, 20_833_333);
+}
+
 #[test]
 #[ignore = "requires the macOS MIDI server and creates disposable instrument endpoints"]
 fn benchmark_public_forwarding() {
@@ -162,12 +169,16 @@ fn measure(workload: &'static str, path: &str, count: usize, interval_ns: u64) {
     };
     let mut output = output.connect(port).unwrap();
 
+    #[cfg(feature = "routing-trace")]
+    if workload == "clock-precise" {
+        assert!(middy::routing_trace::start(count));
+    }
     let capture = thread::spawn(move || {
         instrument.write("clock");
         let start = instrument.count("CLOCK") + 25_000_000;
         let mode = match workload {
             "packed" => "packed",
-            "clock" => "clock",
+            "clock" | "clock-precise" => workload,
             _ => "mixed",
         };
         instrument.write(&format!("schedule {count} {interval_ns} {start} {mode}"));
@@ -243,7 +254,7 @@ fn measure(workload: &'static str, path: &str, count: usize, interval_ns: u64) {
     for (index, sent) in times.iter().copied().enumerate() {
         let [timestamp, status, first, second] = instrument.fields();
         let bytes = [status, first, second].map(|v| u8::try_from(v).unwrap());
-        let expected = if workload == "clock" {
+        let expected = if workload.starts_with("clock") {
             [0xf8, 0, 0]
         } else {
             mixed::message(index)
@@ -254,6 +265,30 @@ fn measure(workload: &'static str, path: &str, count: usize, interval_ns: u64) {
         last_destination = last_destination.max(timestamp);
     }
     assert_eq!(instrument.reply(), "END");
+    #[cfg(feature = "routing-trace")]
+    if workload == "clock-precise" {
+        let columns = middy::routing_trace::finish().expect("complete routing trace");
+        let arrivals: Vec<_> = times.iter().zip(&latencies).map(|(s, l)| s + l).collect();
+        let stages = [
+            "input", "decode", "enqueue", "inbox", "route", "prepare", "output", "delivery",
+        ];
+        let mut previous = &times;
+        for (stage, column) in stages.iter().zip(columns.iter().chain([&arrivals])) {
+            assert_eq!(column.len(), count);
+            assert!(column.is_sorted());
+            let mut durations: Vec<_> = column
+                .iter()
+                .zip(previous)
+                .map(|(end, start)| end.checked_sub(*start).expect("stage time reversed"))
+                .collect();
+            durations.sort_unstable();
+            println!(
+                "{stage:10} p99 {:.1} µs",
+                durations[(count * 99).div_ceil(100) - 1] as f64 / 1000.0
+            );
+            previous = column;
+        }
+    }
     source.close().unwrap();
     output.close().unwrap();
 
@@ -262,7 +297,7 @@ fn measure(workload: &'static str, path: &str, count: usize, interval_ns: u64) {
     let median = (latencies[(count - 1) / 2] + latencies[count / 2]) as f64 / 2000.0;
     let events_per_second = |end: u64| (count - 1) as f64 * 1e9 / (end - times[0]) as f64;
     let drained_ms = (last_destination - last_source) as f64 / 1e6;
-    let verification = if workload == "clock" {
+    let verification = if workload.starts_with("clock") {
         "pulse count verified"
     } else {
         "ordered"

@@ -45,6 +45,8 @@ impl<E> RoutingInbox<E> {
         if state.finished || state.error.is_some() {
             return;
         }
+        #[cfg(all(feature = "routing-trace", target_os = "macos"))]
+        let mut queued = 0;
         for item in items {
             let bytes = decoded_size(&item);
             if state.items.len() >= self.event_limit || bytes > self.byte_limit - state.bytes {
@@ -52,9 +54,15 @@ impl<E> RoutingInbox<E> {
                 self.unavailable.store(true, Ordering::Release);
                 break;
             }
+            #[cfg(all(feature = "routing-trace", target_os = "macos"))]
+            {
+                queued += usize::from(matches!(&item, InputItem::Message(_)));
+            }
             state.items.push_back((item, bytes));
             state.bytes += bytes;
         }
+        #[cfg(all(feature = "routing-trace", target_os = "macos"))]
+        crate::routing_trace::queued(queued);
         self.ready.notify_one();
     }
 
@@ -103,6 +111,10 @@ impl<E> RoutingInbox<E> {
             return RoutingRead::Empty;
         }
         if let Some((item, bytes)) = state.items.pop_front() {
+            #[cfg(all(feature = "routing-trace", target_os = "macos"))]
+            if matches!(&item, InputItem::Message(_)) {
+                crate::routing_trace::dequeued();
+            }
             state.bytes -= bytes;
             if let InputItem::Diagnostic(diagnostic) = &item {
                 if diagnostic.kind == StreamDiagnosticKind::Loss {

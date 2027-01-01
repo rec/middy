@@ -15,9 +15,10 @@ from time import monotonic_ns
 from typing import Literal
 
 import tyro
-from middy import midi
+from middy import _core, midi
 from pydantic import BaseModel, Field
 
+from clock_stages import summarize
 from compare_send import DIRECT_ENV, sequence_error
 from live_instrument import INSTRUMENT, ROOT, Arrival, Instrument, Transmission
 from live_metrics import payload, timing_row
@@ -28,7 +29,14 @@ from live_workloads import _cpu_load
 class Options(BaseModel, frozen=True):
     trials: int = Field(default=1, gt=0)
     workload: Literal[
-        "all", "low", "sustained", "contention", "packed", "routing", "clock"
+        "all",
+        "low",
+        "sustained",
+        "contention",
+        "packed",
+        "routing",
+        "clock",
+        "clock-stages",
     ] = "all"
     output_directory: Path = ROOT / "target/benchmark"
 
@@ -42,12 +50,16 @@ class Trial(BaseModel, frozen=True):
     switch_ms: int | None = None
     bpm: int | None = None
     precise: bool = False
+    trace: bool = False
 
 
 def cases(workload: str) -> Iterator[Trial]:
-    if workload == "clock":
+    if workload in {"clock", "clock-stages"}:
+        trace = workload == "clock-stages"
         for bpm, precise in ((120, False), (60, True), (120, True), (240, True)):
-            for path in ("coremidi", "routing"):
+            for path in (
+                ("routing", "routing-direct") if trace else ("coremidi", "routing")
+            ):
                 yield Trial(
                     workload="clock",
                     path=path,
@@ -55,6 +67,7 @@ def cases(workload: str) -> Iterator[Trial]:
                     interval_ns=round(60e9 / (bpm * 24)),
                     bpm=bpm,
                     precise=precise,
+                    trace=trace,
                 )
         return
     if workload == "routing":
@@ -110,6 +123,10 @@ def main(options: Options) -> None:
         "   p99 µs   Max µs  By source end  Drain ms"
     )
     selected = list(cases(options.workload))
+    if options.workload == "clock-stages" and START_TRACE is None:
+        sys.exit(
+            "Build Middy with the routing-trace feature before running clock-stages"
+        )
     for trial in range(1, options.trials + 1):
         for case in selected if trial % 2 else reversed(selected):
             row = _trial(case)
@@ -140,7 +157,8 @@ def main(options: Options) -> None:
     options.output_directory.mkdir(parents=True, exist_ok=True)
     filename = (
         f"{options.workload}.json"
-        if options.workload in {"contention", "packed", "routing", "clock"}
+        if options.workload
+        in {"contention", "packed", "routing", "clock", "clock-stages"}
         else "forwarding-python.json"
     )
     destination = options.output_directory / filename
@@ -153,7 +171,7 @@ def main(options: Options) -> None:
 def _trial(case: Trial) -> dict[str, object]:
     env = os.environ.copy()
     env.pop(DIRECT_ENV, None)
-    if case.path == "direct":
+    if case.path in {"direct", "routing-direct"}:
         env[DIRECT_ENV] = "1"
     try:
         child = subprocess.run(
@@ -202,12 +220,14 @@ def _measure(case: Trial) -> dict[str, object]:
         assert isinstance(output, midi.Output)
         executor = stack.enter_context(ThreadPoolExecutor(max_workers=1))
         stack.enter_context(_cpu_load(case.condition))
+        if case.trace and (START_TRACE is None or not START_TRACE(count)):
+            raise RuntimeError("Could not start MIDI Clock trace")
         capture = executor.submit(
             _capture, instrument, count, interval_ns, mode, case.precise
         )
 
         details: dict[str, object] = {}
-        if path == "routing":
+        if path in {"routing", "routing-direct"}:
             report = source.forward_to(
                 output,
                 duration=count * interval_ns / 1e9 + 0.5,
@@ -233,6 +253,11 @@ def _measure(case: Trial) -> dict[str, object]:
                 output.send(message)
 
         sent, arrivals = capture.result()
+        if case.trace:
+            columns = FINISH_TRACE() if FINISH_TRACE else None
+            if columns is None:
+                raise RuntimeError("Incomplete or inconsistent MIDI Clock trace")
+            details.update(summarize(sent, arrivals, columns))
         if source.dropped_packets:
             details["error"] = f"Input dropped {source.dropped_packets} packets"
     expected = [payload(n, "mixed" if mode == "packed" else mode) for n in range(count)]
@@ -286,8 +311,16 @@ def _print_row(workload: str, path: str, row: dict[str, object]) -> None:
             f"   change in spacing {metric('added_jitter_p99_us', 8, 1)}",
             flush=True,
         )
+    if "slow_ticks" in row:
+        print(
+            f"  Longest stage for {row['slow_ticks']} ticks over 1 ms"
+            f"   {row['slowest_stage_counts']}",
+            flush=True,
+        )
 
 
+START_TRACE = getattr(_core, "_start_clock_trace", None)
+FINISH_TRACE = getattr(_core, "_finish_clock_trace", None)
 WORKLOADS = {"low": (256, 2_000_000), "sustained": (200_000, 10_000)}
 ROUTING_WORKLOADS = {**WORKLOADS, "packed": (8000, 125_000), "clock": (72, 20_833_333)}
 PATHS = (

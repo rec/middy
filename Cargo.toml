@@ -17,6 +17,9 @@ members = ["crates/middy"]
 default-members = ["."]
 resolver = "2"
 
+[features]
+routing-trace = ["middy/routing-trace"]
+
 [dependencies]
 middy = { path = "crates/middy" }
 pyo3 = "=0.30.1"
