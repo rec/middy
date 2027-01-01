@@ -1156,7 +1156,7 @@ mod tests {
         ))
     }
 
-    #[cfg(feature = "routing-trace")]
+    #[cfg(any(feature = "routing-trace", feature = "inline-forward"))]
     #[test]
     fn relay_reentry_is_rejected_before_waiting_on_the_callback_cutoff() {
         let (cutoff, losses) = mpsc::channel();
@@ -1182,6 +1182,7 @@ mod tests {
             Ok(0)
         );
         delivery.join().unwrap();
+        assert!(!receiver.panicked.load(Ordering::Relaxed));
         assert_eq!(receiver.dropped.load(Ordering::Relaxed), 1);
         let (cutoff, losses) = mpsc::channel();
         receiver
@@ -1190,9 +1191,9 @@ mod tests {
         assert_eq!(losses.try_recv(), Ok(1));
     }
 
-    #[cfg(feature = "routing-trace")]
+    #[cfg(any(feature = "routing-trace", feature = "inline-forward"))]
     #[test]
-    fn relay_send_scope_rejects_only_benchmark_input_and_restores_after_unwind() {
+    fn relay_send_scope_rejects_only_enabled_input_and_restores_after_unwind() {
         let (send, received) = mpsc::channel();
         let benchmark_input = receiver(TimestampMode::Off, 32, move |p| {
             send.send(p.sequence).unwrap();
@@ -1216,7 +1217,7 @@ mod tests {
         assert_eq!(received.try_recv(), Ok(1));
     }
 
-    #[cfg(feature = "routing-trace")]
+    #[cfg(any(feature = "routing-trace", feature = "inline-forward"))]
     #[test]
     fn relay_receiver_drains_an_active_send_during_retirement() {
         let (inside_send, sending) = mpsc::channel();
@@ -1255,6 +1256,92 @@ mod tests {
         delivery.join().unwrap();
         assert!(!receiver.panicked.load(Ordering::Relaxed));
         assert_eq!(receiver.dropped.load(Ordering::Relaxed), 1);
+    }
+
+    #[cfg(feature = "inline-forward")]
+    #[test]
+    fn cross_thread_relay_reentry_waits_for_the_active_handler() {
+        let timeout = std::time::Duration::from_secs(5);
+        let (entered, sending) = mpsc::channel();
+        let (release_send, release) = mpsc::channel();
+        let (delivered, deliveries) = mpsc::channel();
+        let input = receiver(TimestampMode::Off, 32, move |p| {
+            if p.sequence == 0 {
+                relay_send(|| {
+                    entered.send(()).unwrap();
+                    release.recv_timeout(timeout).unwrap();
+                });
+            }
+            delivered.send(p.sequence).unwrap();
+        });
+        input.enable_benchmark_relay();
+        let source = Arc::clone(&input);
+        let first = std::thread::spawn(move || {
+            source.receive(0, 1, || Some(Packet::Bytes(vec![1])));
+        });
+        sending.recv_timeout(timeout).unwrap();
+
+        let (copied, copying) = mpsc::channel();
+        let (returned, returning) = mpsc::channel();
+        let source = Arc::clone(&input);
+        let second = std::thread::spawn(move || {
+            source.receive(1, 1, || {
+                copied.send(()).unwrap();
+                Some(Packet::Bytes(vec![2]))
+            });
+            returned.send(()).unwrap();
+        });
+        // The second callback passes admission, but cannot take the handler
+        // until the first send returns. A driver waiting for it would deadlock.
+        copying.recv_timeout(timeout).unwrap();
+        assert_eq!(
+            returning.recv_timeout(std::time::Duration::from_millis(50)),
+            Err(mpsc::RecvTimeoutError::Timeout)
+        );
+        release_send.send(()).unwrap();
+        assert_eq!(deliveries.recv_timeout(timeout), Ok(0));
+        assert_eq!(deliveries.recv_timeout(timeout), Ok(1));
+        returning.recv_timeout(timeout).unwrap();
+        first.join().unwrap();
+        second.join().unwrap();
+        assert!(!input.panicked.load(Ordering::Relaxed));
+        assert_eq!(input.dropped.load(Ordering::Relaxed), 0);
+    }
+
+    #[cfg(feature = "inline-forward")]
+    #[test]
+    fn relay_feedback_on_fresh_callback_threads_repeats_until_retirement() {
+        const FEEDBACK_PACKETS: u64 = 4;
+        let timeout = std::time::Duration::from_secs(5);
+        let (forwarded, feedback) = mpsc::channel();
+        let input = receiver(TimestampMode::Off, 32, move |p| {
+            relay_send(|| forwarded.send((p.sequence, p.packet)).unwrap());
+        });
+        input.enable_benchmark_relay();
+        let expected = vec![0x90, 60, 100];
+        let mut packet = Packet::Bytes(expected.clone());
+        for sequence in 0..FEEDBACK_PACKETS {
+            let source = Arc::clone(&input);
+            let delivery = std::thread::spawn(move || {
+                source.receive(sequence as i64, 3, || Some(packet));
+            });
+            let (observed_sequence, echoed) = feedback.recv_timeout(timeout).unwrap();
+            assert_eq!(observed_sequence, sequence);
+            assert!(matches!(&echoed, Packet::Bytes(bytes) if bytes == &expected));
+            packet = echoed;
+            delivery.join().unwrap();
+        }
+
+        input.drain();
+        input.receive(FEEDBACK_PACKETS as i64, 3, || {
+            panic!("retired feedback packet copied")
+        });
+        assert!(matches!(
+            feedback.try_recv(),
+            Err(mpsc::TryRecvError::Empty)
+        ));
+        assert!(!input.panicked.load(Ordering::Relaxed));
+        assert_eq!(input.dropped.load(Ordering::Relaxed), 0);
     }
 
     #[test]

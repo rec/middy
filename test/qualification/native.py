@@ -1,9 +1,12 @@
 """Opt-in MIDI 1.0 loopback; never select a pre-existing endpoint."""
 
+import faulthandler
+import os
+import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from statistics import median, quantiles
-from sys import platform
+from sys import argv, executable, platform
 from threading import Event
 from time import perf_counter_ns, process_time_ns, sleep
 from typing import cast
@@ -282,6 +285,119 @@ def test_forward_to_matches_ordinary_delivery_and_cleanup(
         assert source.receive(timeout=1) == messages.NoteOff(61, channel=2)
 
 
+@pytest.mark.parametrize("mode", ["ordinary", "inline"])
+@pytest.mark.parametrize(
+    "stop", ["cancel", "input-close", "output-close", "disconnect"]
+)
+def test_forward_to_lifecycle_stress(mode: str, stop: str) -> None:
+    if platform != "darwin" or not hasattr(routing.Report, "_inline_count"):
+        pytest.skip("requires a CoreMIDI build with inline forwarding")
+    env = os.environ.copy()
+    env.pop("MIDDY_EXPERIMENTAL_DIRECT_SEND", None)
+    if mode == "inline":
+        env.pop("MIDDY_DISABLE_INLINE_FORWARD", None)
+    else:
+        env["MIDDY_DISABLE_INLINE_FORWARD"] = "1"
+
+    # CoreMIDI disposal or Python thread teardown can block indefinitely.
+    try:
+        result = subprocess.run(
+            [executable, str(Path(__file__).resolve()), mode, stop],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+    except subprocess.TimeoutExpired as error:
+        pytest.fail(
+            f"{stop} ({mode}) exceeded 30 seconds\n{error.stdout}\n{error.stderr}"
+        )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def _forward_to_lifecycle_worker(inline: bool, stop: str) -> None:
+    origin, destination = (f"middy-lifecycle-{uuid4().hex}" for _ in range(2))
+    note = messages.NoteOn(60, channel=2)
+    probe = messages.ControlChange(channel=2, controller=7, value=127)
+
+    with midi.Input(subprocess=False).create_virtual(destination) as sink:
+        for iteration in range(12):
+            print(f"{stop}: iteration {iteration + 1}", flush=True)
+            origin_input = midi.Input(subprocess=False)
+            with (
+                midi.Output(subprocess=False).create_virtual(origin) as sender,
+                origin_input.connect(
+                    next(p for p in origin_input.ports() if p.name == origin)
+                ) as source,
+                _connect(destination) as output,
+                ThreadPoolExecutor(max_workers=1) as pool,
+            ):
+                cancel = events.Cancellation()
+                run = pool.submit(
+                    source.forward_to,
+                    output,
+                    remap_channel=4,
+                    duration=4,
+                    cancel=cancel,
+                )
+                _wait_for_routing(source, inline=inline)
+                first = probe if stop == "disconnect" else note
+                sender.send(first)
+                assert sink.receive(timeout=1) == first.replace(channel=4)
+
+                if stop == "input-close":
+                    source.close()
+                    with pytest.raises(midi.StateError, match="input is closed"):
+                        run.result(timeout=2)
+                elif stop == "output-close":
+                    output.close()
+                    sender.send(probe)
+                    with pytest.raises((events.PlaybackError, midi.StateError)):
+                        run.result(timeout=2)
+                elif stop == "disconnect":
+                    sender.close()
+                    assert not any(
+                        p.name == origin for p in midi.Input(subprocess=False).ports()
+                    )
+                    cancel.cancel()
+                    report = run.result(timeout=2)
+                    assert report.reason == "cancelled by caller"
+                    assert report.confirmed == 1
+                    assert report._inline_count == int(inline)
+                else:
+                    burst = [
+                        messages.ControlChange(channel=2, controller=7, value=n)
+                        for n in range(8)
+                    ]
+                    sender.send(*burst)
+                    cancel.cancel()
+                    report = run.result(timeout=2)
+                    assert report.reason == "cancelled by caller"
+                    assert report.dropped == 0 and report.uncertain_delivery is None
+                    assert 1 <= report.confirmed <= 1 + len(burst)
+                    assert report._inline_count == (report.confirmed if inline else 0)
+                    for item in burst[: report.confirmed - 1]:
+                        assert sink.receive(timeout=1) == item.replace(channel=4)
+
+                output.close()
+                if stop != "disconnect":
+                    release = sink.receive(timeout=1)
+                    assert isinstance(release, messages.NoteOff)
+                    assert release.note == note.note and release.channel == 4
+                assert sink.receive(timeout=0) is None
+
+                if stop in ("cancel", "output-close"):
+                    sender.send(probe)
+                    for _ in range(9):
+                        if source.receive(timeout=1) == probe:
+                            break
+                    else:
+                        pytest.fail(
+                            "the input did not receive after forwarding stopped"
+                        )
+                    assert sink.receive(timeout=0) is None
+
+
 def test_routing_leaves_the_unread_tail_when_output_is_closed() -> None:
     origin, destination = (f"middy-route-{uuid4().hex}" for _ in range(2))
     with (
@@ -417,3 +533,9 @@ def test_roundtrip(run_in_subprocess: bool, tmp_path: Path) -> None:
                     "includes recording admission"
                 ),
             )
+
+
+if __name__ == "__main__":
+    faulthandler.enable()
+    faulthandler.dump_traceback_later(25)
+    _forward_to_lifecycle_worker(argv[1] == "inline", argv[2])

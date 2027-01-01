@@ -204,6 +204,28 @@ fn drive(
     router: &mut Router,
     receiver: &mut impl crate::drivers::Receiver,
     #[cfg(feature = "inline-forward")] inline: Option<InlineSend>,
+    send: impl FnMut(&[Delivery]) -> Result<(), (usize, crate::midi::Error)>,
+    clock: &mut impl events::PlaybackClock,
+    options: DriveOptions<'_>,
+) -> crate::midi::Result<Report> {
+    drive_on_platform(
+        router,
+        receiver,
+        #[cfg(feature = "inline-forward")]
+        inline,
+        #[cfg(feature = "inline-forward")]
+        cfg!(target_os = "windows"),
+        send,
+        clock,
+        options,
+    )
+}
+
+fn drive_on_platform(
+    router: &mut Router,
+    receiver: &mut impl crate::drivers::Receiver,
+    #[cfg(feature = "inline-forward")] inline: Option<InlineSend>,
+    #[cfg(feature = "inline-forward")] inline_on_worker: bool,
     mut send: impl FnMut(&[Delivery]) -> Result<(), (usize, crate::midi::Error)>,
     clock: &mut impl events::PlaybackClock,
     options: DriveOptions<'_>,
@@ -234,7 +256,7 @@ fn drive(
     let session = RoutingSession(receiver);
     let receiver = &mut *session.0;
     #[cfg(feature = "inline-forward")]
-    let (mut submitted, mut worker) = if cfg!(target_os = "windows") {
+    let (mut submitted, mut worker) = if inline_on_worker {
         // WinMM forbids multimedia calls on the input callback. The existing
         // routing thread already provides the necessary handoff.
         (
@@ -1090,4 +1112,158 @@ pub fn preview_file(
         options.payload_limit,
         options.detail_limit,
     )
+}
+
+#[cfg(all(test, feature = "inline-forward"))]
+mod worker_tests {
+    use super::*;
+    use crate::{drivers::Receiver, messages::NoteOn, midi};
+    use std::{
+        sync::{Arc, Mutex},
+        thread,
+    };
+
+    struct QueuedInput {
+        inbox: inline::InlineInbox,
+        items: VecDeque<events::InputItem>,
+        cancel: events::Cancellation,
+        ended: bool,
+    }
+
+    impl Receiver for QueuedInput {
+        fn receive(&mut self, _: Duration) -> midi::Result<Option<events::InputItem>> {
+            assert!(!self.inbox.active());
+            let item = self.items.pop_front();
+            if item.is_none() {
+                self.cancel.cancel();
+            }
+            Ok(item)
+        }
+
+        fn check_monitor(&self) -> midi::Result<()> {
+            Ok(())
+        }
+
+        fn inline_inbox(&self) -> Option<&inline::InlineInbox> {
+            Some(&self.inbox)
+        }
+
+        fn end_routing(&mut self) {
+            self.ended = true;
+        }
+    }
+
+    #[test]
+    fn winmm_routing_thread_falls_back_only_before_submission() {
+        for fail in [false, true] {
+            let mut reference = Vec::new();
+            for fast in [false, true] {
+                let cancel = events::Cancellation::default();
+                let mut input = QueuedInput {
+                    inbox: inline::InlineInbox::default(),
+                    items: (60..63)
+                        .map(|note| {
+                            let message = NoteOn::new(note)
+                                .unwrap()
+                                .with_channel(1)
+                                .unwrap()
+                                .with_metadata(crate::messages::Metadata {
+                                    stream: Some("input".into()),
+                                    ..Default::default()
+                                })
+                                .unwrap();
+                            events::InputItem::Message(Box::new(events::Payload::Message(
+                                AnyMessage::NoteOn(message),
+                            )))
+                        })
+                        .collect(),
+                    cancel: cancel.clone(),
+                    ended: false,
+                };
+                let route = Route::new(
+                    "route".into(),
+                    "input".into(),
+                    "output".into(),
+                    Encoding::Midi1Bytes,
+                    None,
+                    None,
+                    Some(2),
+                    None,
+                    None,
+                )
+                .unwrap();
+                let mut router = Router::new(vec![route], 8, 24).unwrap();
+                let sent = Arc::new(Mutex::new(Vec::new()));
+                let thread = thread::current().id();
+                let recorded = Arc::clone(&sent);
+                let submit = move |delivery: &Delivery, worker| -> midi::Result<()> {
+                    assert_eq!(thread::current().id(), thread);
+                    recorded
+                        .lock()
+                        .unwrap()
+                        .push((worker, delivery.id, delivery.event.clone()));
+                    if fail && delivery.id == 1 {
+                        Err(io::Error::other("uncertain send").into())
+                    } else {
+                        Ok(())
+                    }
+                };
+                let inline = fast.then(|| {
+                    let submit = submit.clone();
+                    Box::new(move |delivery: &Delivery| {
+                        if delivery.id == 1 && !fail {
+                            None
+                        } else {
+                            Some(submit(delivery, true))
+                        }
+                    }) as InlineSend
+                });
+                let result = drive_on_platform(
+                    &mut router,
+                    &mut input,
+                    inline,
+                    true,
+                    |deliveries| submit(&deliveries[0], false).map_err(|error| (0, error)),
+                    &mut events::MonotonicClock::default(),
+                    DriveOptions {
+                        duration: None,
+                        cancel: &cancel,
+                        limit: 1,
+                        recover_input: false,
+                        recover_output: false,
+                    },
+                );
+                drop(submit);
+                assert_eq!(result.is_err(), fail);
+                assert!(input.ended);
+                assert!(!input.inbox.active());
+                let report = router.snapshot();
+                assert_eq!(input.items.len(), usize::from(fail), "{report:?}");
+                assert_eq!(report.confirmed, if fail { 1 } else { 3 });
+                assert_eq!(report.uncertain_delivery, fail.then_some(1));
+                assert_eq!(report.pending, usize::from(fail));
+                let (paths, packets): (Vec<_>, Vec<_>) = Arc::try_unwrap(sent)
+                    .unwrap()
+                    .into_inner()
+                    .unwrap()
+                    .into_iter()
+                    .map(|(worker, id, event)| (worker, (id, event)))
+                    .unzip();
+                if fast {
+                    assert_eq!(
+                        paths,
+                        if fail {
+                            vec![true, true]
+                        } else {
+                            vec![true, false, false]
+                        }
+                    );
+                    assert_eq!(packets, reference);
+                } else {
+                    assert!(paths.iter().all(|worker| !worker));
+                    reference = packets;
+                }
+            }
+        }
+    }
 }
