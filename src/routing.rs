@@ -238,6 +238,10 @@ impl Report {
         self.value.disconnections
     }
     #[getter]
+    fn _batch_stats(&self) -> (u64, usize, usize) {
+        self.value.batch_stats
+    }
+    #[getter]
     #[doc = routing_doc!(Report.received)]
     fn received(&self) -> u64 {
         self.value.received

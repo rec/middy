@@ -388,6 +388,7 @@ pub struct Output {
 /// Owns the client until close returns it. Drop retires delivery immediately;
 /// native teardown is performed by the client thread without joining it here.
 pub struct InputConnection {
+    health: Option<native::LocalHealth>,
     failure: Arc<FailureState>,
     worker: Option<Worker<Native>>,
     receiver: Arc<Receiver>,
@@ -669,9 +670,12 @@ impl Input {
         ));
         let context = Arc::clone(&receiver);
         let failure = Arc::clone(&self.failure);
-        self.worker
-            .call(move |native| native.open_input(port.as_ref(), &name, context, failure))?;
+        let health = self.worker.call(move |native| {
+            native.open_input(port.as_ref(), &name, context, failure)?;
+            Ok(native.local_health())
+        })?;
         Ok(InputConnection {
+            health,
             failure: self.failure,
             worker: Some(self.worker),
             receiver,
@@ -798,10 +802,13 @@ impl InputConnection {
     }
 
     pub(crate) fn check_health(&self) -> Result<()> {
-        self.worker
-            .as_ref()
-            .ok_or(Error::Closed)?
-            .call(|native| native.check_health())
+        let worker = self.worker.as_ref().ok_or(Error::Closed)?;
+        if let Some(health) = &self.health {
+            worker.check_caller()?;
+            health.check(0)
+        } else {
+            worker.call(|native| native.check_health())
+        }
     }
     pub(super) fn probe_health(&self) -> Result<std::sync::mpsc::Receiver<Result<()>>> {
         self.worker

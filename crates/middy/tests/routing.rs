@@ -357,6 +357,79 @@ fn capacity_failure_never_admits_a_partial_fanout_or_discards_progress() {
 }
 
 #[test]
+fn routing_retains_encoding_errors_for_selected_midi1_messages() {
+    use messages::AnyMessage;
+
+    let note = messages::NoteOn::new(60).unwrap();
+    let program = messages::ProgramChange::new(1)
+        .and_then(|v| v.with_bank(0, 0))
+        .and_then(|v| v.with_channel(1))
+        .unwrap();
+    let control = messages::ControlChange::new(0, 0)
+        .and_then(|v| v.with_resolution(14))
+        .and_then(|v| v.with_channel(1))
+        .unwrap();
+    let cases = [
+        (AnyMessage::NoteOn(note), "message channel is unassigned"),
+        (
+            AnyMessage::ProgramChange(program),
+            "banked ProgramChange requires command expansion",
+        ),
+        (
+            AnyMessage::ControlChange(control),
+            "14-bit ControlChange requires expansion into two messages",
+        ),
+    ];
+    for (message, expected) in cases {
+        let payload = events::Payload::Message(message);
+        let mut router = routing::Router::new(vec![route("a", "s")], 1, 3).unwrap();
+        router.feed(&event("s", 60)).unwrap();
+        router
+            .feed(&payload.clone().with_stream("other").unwrap())
+            .unwrap();
+        let error = router.feed(&payload.with_stream("s").unwrap()).unwrap_err();
+        assert_eq!(error.to_string(), expected);
+        let report = router.snapshot();
+        assert_eq!(report.filtered, 1);
+        assert_eq!(report.pending, 1);
+        assert_eq!(report.queued_bytes, 3);
+        assert_eq!(report.capacity_rejections, 0);
+    }
+}
+
+#[test]
+fn routing_counts_bytes_for_segmented_sysex_and_flex_data() {
+    let route = routing::Route::new(
+        "r".into(),
+        "s".into(),
+        "out".into(),
+        Encoding::Ump,
+        Some(3),
+        Some(4),
+        Some(5),
+        Some(6),
+        Some(true),
+    )
+    .unwrap();
+    let sysex = messages::SysEx::new(vec![1; 7])
+        .and_then(|v| v.with_group(4))
+        .unwrap();
+    let flex = ump::FlexData::new(4, 0, Some(3), 1, 0, vec![0; 3]).unwrap();
+    let mut router = routing::Router::new(vec![route], 2, 32).unwrap();
+    for payload in [events::Payload::from(sysex), flex.into()] {
+        let event = payload.with_stream("s/port").unwrap();
+        router.feed(&event).unwrap();
+        let delivery = router.peek().unwrap();
+        assert_eq!(delivery.wire_bytes, 16);
+        assert_eq!(delivery.event.group(), Some(6));
+        assert_eq!(delivery.event.metadata(), event.metadata());
+        router.confirm(delivery.id).unwrap();
+    }
+    assert_eq!(router.snapshot().queued_bytes, 0);
+    assert_eq!(router.snapshot().confirmed, 2);
+}
+
+#[test]
 fn ump_remapping_preserves_native_value_and_source_provenance() {
     let route = routing::Route::new(
         "r".into(),

@@ -271,13 +271,29 @@ impl Diagnostics {
     }
 }
 
+// These diagnostics contain no port handles. Local input health checks can
+// read the exact same errors without a round trip through the owner thread.
+pub(super) struct LocalHealth {
+    diagnostics: Arc<Diagnostics>,
+    observer: Option<Arc<Diagnostics>>,
+}
+
+impl LocalHealth {
+    pub(super) fn check(&self, code: i32) -> Result<()> {
+        self.diagnostics.check(code, false)?;
+        if let Some(observer) = &self.observer {
+            observer.check(0, false)?;
+        }
+        Ok(())
+    }
+}
+
 // Only this capability can leave the owner thread. Native retains ownership
 // of the port, runtime, observer and teardown, including on worker unwind.
 pub(super) struct DirectSender {
     handle: Mutex<Option<SendHandle>>,
     pending: AtomicUsize,
-    diagnostics: Arc<Diagnostics>,
-    observer: Option<Arc<Diagnostics>>,
+    health: LocalHealth,
 }
 
 struct SendHandle(ptr::NonNull<c_void>);
@@ -322,19 +338,11 @@ impl DirectSender {
     }
 
     fn send_locked(&self, handle: &SendHandle, bytes: &[u8]) -> Result<()> {
-        self.check(0)?;
+        self.health.check(0)?;
         // SAFETY: the lock keeps the output live and exclusively borrowed.
         // These short non-SysEx sends consume the buffer synchronously.
         let result = unsafe { ffi::md_send_bytes(handle.0.as_ptr(), bytes.as_ptr(), bytes.len()) };
-        self.check(result)
-    }
-
-    fn check(&self, code: i32) -> Result<()> {
-        self.diagnostics.check(code, false)?;
-        if let Some(observer) = &self.observer {
-            observer.check(0, false)?;
-        }
-        Ok(())
+        self.health.check(result)
     }
 }
 
@@ -663,23 +671,27 @@ impl Native {
         Ok(())
     }
 
+    pub(super) fn local_health(&self) -> Option<LocalHealth> {
+        self.remote.is_none().then(|| LocalHealth {
+            diagnostics: Arc::clone(&self.diagnostics),
+            observer: (!self.is_coremidi()).then(|| Arc::clone(&self.observer_diagnostics)),
+        })
+    }
+
     pub(super) fn enable_direct(&mut self) -> Option<Arc<DirectSender>> {
         if let Some(direct) = &self.direct {
             return Some(Arc::clone(direct));
         }
-        if self.remote.is_some()
-            || !matches!(
-                self.backend,
-                Backend::CoreMidi | Backend::AlsaSeq | Backend::AlsaRaw | Backend::WinMm
-            )
-        {
+        if !matches!(
+            self.backend,
+            Backend::CoreMidi | Backend::AlsaSeq | Backend::AlsaRaw | Backend::WinMm
+        ) {
             return None;
         }
         let direct = Arc::new(DirectSender {
             handle: Mutex::new(Some(SendHandle(ptr::NonNull::new(self.output)?))),
             pending: AtomicUsize::new(0),
-            diagnostics: Arc::clone(&self.diagnostics),
-            observer: (!self.is_coremidi()).then(|| Arc::clone(&self.observer_diagnostics)),
+            health: self.local_health()?,
         });
         self.direct = Some(Arc::clone(&direct));
         Some(direct)
@@ -1069,6 +1081,21 @@ mod tests {
             Arc::default(),
             handler,
         ))
+    }
+
+    #[test]
+    fn local_health_observes_late_port_and_backend_errors_without_consuming_them() {
+        for backend in [Backend::CoreMidi, Backend::AlsaSeq, Backend::WinMm] {
+            let native = Native::new(true, backend);
+            let health = native.local_health().unwrap();
+            assert!(health.check(0).is_ok());
+            *native.observer_diagnostics.error.lock().unwrap() = Some("observer".into());
+            assert_eq!(health.check(0), native.check_health());
+            assert_eq!(health.check(0).is_ok(), backend == Backend::CoreMidi);
+            *native.diagnostics.error.lock().unwrap() = Some("port".into());
+            assert_eq!(health.check(0), Err(Error::Native("port".into())));
+            assert_eq!(health.check(0), native.check_health());
+        }
     }
 
     #[test]

@@ -8,6 +8,17 @@ import pytest
 import forwarding
 
 
+def test_routing_comparison_uses_the_same_four_streams_as_rust() -> None:
+    trials = list(forwarding.cases("routing"))
+    assert all(t.path == "routing" and t.condition == "idle" for t in trials)
+    assert [(t.workload, t.count, t.interval_ns) for t in trials] == [
+        ("low", 256, 2_000_000),
+        ("sustained", 200_000, 10_000),
+        ("packed", 8_000, 125_000),
+        ("clock", 72, 20_833_333),
+    ]
+
+
 def test_contention_trials_isolate_switch_intervals_and_validate_clock_counts(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

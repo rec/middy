@@ -24,12 +24,26 @@ const PATHS: [&str; 8] = [
     "routing",
     "direct",
 ];
-const WORKLOADS: [(&str, usize, u64); 2] =
-    [("low", 256, 2_000_000), ("sustained", 200_000, 10_000)];
+const WORKLOADS: [(&str, usize, u64); 4] = [
+    ("low", 256, 2_000_000),
+    ("sustained", 200_000, 10_000),
+    ("packed", 8000, 125_000),
+    ("clock", 72, 20_833_333),
+];
+
+#[test]
+#[ignore = "requires disposable CoreMIDI endpoints"]
+fn benchmark_routing() {
+    run_trials(true);
+}
 
 #[test]
 #[ignore = "requires the macOS MIDI server and creates disposable instrument endpoints"]
 fn benchmark_public_forwarding() {
+    run_trials(false);
+}
+
+fn run_trials(routing_only: bool) {
     if let Ok(path) = std::env::var(PATH_ENV) {
         let selected = std::env::var(WORKLOAD_ENV).unwrap();
         let &(workload, count, interval_ns) = WORKLOADS.iter().find(|c| c.0 == selected).unwrap();
@@ -49,6 +63,9 @@ fn benchmark_public_forwarding() {
                 paths.reverse();
             }
             for path in paths {
+                if (routing_only || matches!(*workload, "packed" | "clock")) && path != "routing" {
+                    continue;
+                }
                 let mut command = Command::new(&executable);
                 command
                     .args([
@@ -87,7 +104,7 @@ fn benchmark_public_forwarding() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-fn measure(workload: &str, path: &str, count: usize, interval_ns: u64) {
+fn measure(workload: &'static str, path: &str, count: usize, interval_ns: u64) {
     assert!(count <= mixed::MAX_COUNT);
     let mut instrument = Instrument::start();
     let greeting = instrument.reply();
@@ -119,7 +136,15 @@ fn measure(workload: &str, path: &str, count: usize, interval_ns: u64) {
     let [port] = matching.as_slice() else {
         panic!("Expected one instrument source named {instrument_source}");
     };
-    let mut source = source.connect(port).unwrap();
+    let mut source = if workload == "packed" {
+        source
+            .with_port(*instrument_source)
+            .unwrap()
+            .open()
+            .unwrap()
+    } else {
+        source.connect(port).unwrap()
+    };
 
     let mut output = Output::new()
         .with_transport(OutputOptions {
@@ -140,7 +165,12 @@ fn measure(workload: &str, path: &str, count: usize, interval_ns: u64) {
     let capture = thread::spawn(move || {
         instrument.write("clock");
         let start = instrument.count("CLOCK") + 25_000_000;
-        instrument.write(&format!("schedule {count} {interval_ns} {start} mixed"));
+        let mode = match workload {
+            "packed" => "packed",
+            "clock" => "clock",
+            _ => "mixed",
+        };
+        instrument.write(&format!("schedule {count} {interval_ns} {start} {mode}"));
         assert_eq!(instrument.reply(), "OK");
         instrument.write(&format!("wait {count} 8000000000"));
         let received = instrument.count("COUNT");
@@ -154,12 +184,16 @@ fn measure(workload: &str, path: &str, count: usize, interval_ns: u64) {
             .forward_to(
                 &mut output,
                 routing::ForwardOptions {
-                    duration: Some(Duration::from_secs(if workload == "low" { 1 } else { 6 })),
+                    duration: Some(Duration::from_nanos(
+                        count as u64 * interval_ns + 500_000_000,
+                    )),
                     ..Default::default()
                 },
             )
             .unwrap();
         assert_eq!(report.confirmed, count as u64, "routing report: {report:?}");
+        let (batches, max_batch, peak) = report.batch_stats;
+        batch_details = format!("; {batches} batches, max batch {max_batch}, peak pending {peak}");
         assert!(
             report.uncertain_delivery.is_none(),
             "routing report: {report:?}"
@@ -209,7 +243,12 @@ fn measure(workload: &str, path: &str, count: usize, interval_ns: u64) {
     for (index, sent) in times.iter().copied().enumerate() {
         let [timestamp, status, first, second] = instrument.fields();
         let bytes = [status, first, second].map(|v| u8::try_from(v).unwrap());
-        assert_eq!(bytes, mixed::message(index), "MIDI event {index}");
+        let expected = if workload == "clock" {
+            [0xf8, 0, 0]
+        } else {
+            mixed::message(index)
+        };
+        assert_eq!(bytes, expected, "MIDI event {index}");
         latencies.push(timestamp.checked_sub(sent).expect("receive preceded send"));
         by_end += usize::from(timestamp <= last_source);
         last_destination = last_destination.max(timestamp);
@@ -223,8 +262,13 @@ fn measure(workload: &str, path: &str, count: usize, interval_ns: u64) {
     let median = (latencies[(count - 1) / 2] + latencies[count / 2]) as f64 / 2000.0;
     let events_per_second = |end: u64| (count - 1) as f64 * 1e9 / (end - times[0]) as f64;
     let drained_ms = (last_destination - last_source) as f64 / 1e6;
+    let verification = if workload == "clock" {
+        "pulse count verified"
+    } else {
+        "ordered"
+    };
     println!(
-        "{workload:10} {path:10} {:9.0} offered/s {:9.0} delivered/s; p50 {median:.1} µs p95 {:.1} µs p99 {:.1} µs max {:.1} µs; {by_end}/{count} by source end; {drained_ms:.2} ms to drain; ordered{batch_details}",
+        "{workload:10} {path:10} {:9.0} offered/s {:9.0} delivered/s; p50 {median:.1} µs p95 {:.1} µs p99 {:.1} µs max {:.1} µs; {by_end}/{count} by source end; {drained_ms:.2} ms to drain; {verification}{batch_details}",
         events_per_second(last_source),
         events_per_second(last_destination),
         percentile(95),

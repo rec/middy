@@ -5,8 +5,18 @@ use crate::{
 };
 use std::time::Duration;
 
+// Shared with the Python binding's built-in input adapter.
+#[doc(hidden)]
+pub use crate::input::inbox::{RoutingInbox, RoutingRead, RECEIVE_OVERFLOW};
+
 /// Supplies decoded input items and reports the health of the input connection.
 pub trait Receiver {
+    #[doc(hidden)]
+    fn begin_routing(&mut self) {}
+
+    #[doc(hidden)]
+    fn end_routing(&mut self) {}
+
     // Only built-in queues opt into routing read-ahead. Custom receivers
     // can rely on one receive per call without knowing the batch policy.
     #[doc(hidden)]
@@ -90,8 +100,14 @@ impl StreamReceiver for midi::Input {
     }
 }
 impl Receiver for midi::Input {
+    fn begin_routing(&mut self) {
+        midi::Input::begin_routing(self);
+    }
+    fn end_routing(&mut self) {
+        midi::Input::end_routing(self);
+    }
     fn receive_short(&mut self) -> midi::Result<Option<InputItem>> {
-        self.receive_short_item()
+        self.receive_routing_item(Duration::ZERO, true)
     }
     fn supports_routing_batches(&self) -> bool {
         true
@@ -104,7 +120,7 @@ impl Receiver for midi::Input {
         self.check_health()
     }
     fn receive(&mut self, timeout: Duration) -> midi::Result<Option<InputItem>> {
-        self.receive(Some(timeout), None)
+        self.receive_routing_item(timeout, false)
     }
     fn follows_ports(&self) -> bool {
         self.follows_ports()
@@ -162,6 +178,9 @@ impl<T: midi::PlaybackOutput> Sender for T {
         deliveries: &[crate::routing::Delivery],
     ) -> Result<(), (usize, midi::Error)> {
         use crate::messages::Message;
+        if let Some(result) = self.try_send_routed(deliveries) {
+            return result;
+        }
         if let [delivery] = deliveries {
             return Sender::send(self, delivery.event.clone()).map_err(|error| (0, error));
         }
@@ -182,6 +201,10 @@ impl<T: midi::PlaybackOutput> Sender for T {
         sent(midi::PlaybackOutput::send(self, message))
     }
 }
+
+#[doc(hidden)]
+pub use crate::output::RoutedBytes;
+
 fn sent(
     result: Result<crate::events::PlaybackReport, crate::events::PlaybackError<midi::Error>>,
 ) -> midi::Result<()> {

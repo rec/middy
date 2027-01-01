@@ -268,6 +268,30 @@ prints those fields alongside the timing results. Pass `--trials 3` in
 Python or set `MIDDY_BENCH_FORWARD_TRIALS=3` for Rust to repeat the suite.
 The trial order reverses on successive repetitions.
 
+### Compare automatic routing in Rust and Python
+
+After building the native instrument, run the following commands separately
+so the trials don't compete for CPU time.
+
+```sh
+uv run --project benchmark --locked --no-editable benchmark/forwarding.py --workload routing --trials 3
+cargo test --manifest-path benchmark/native/Cargo.toml --target-dir target/benchmark-native --release --locked --test public_forwarding benchmark_routing -- --ignored --nocapture
+```
+
+Both use `forward_to` with the same four workloads. The low and sustained
+trials use the mixed sequence above. The packed trial follows one named
+source and sends 8,000 messages in packets of 16. The clock trial sends
+72 identical MIDI Clock ticks at 120 BPM. It checks the count and contents,
+but a duplicate could mask a missing tick.
+
+Python writes `target/benchmark/routing.json`. Compare `latency_p50_us`
+and `latency_p99_us` with Rust's printed latencies. For clock, Python's
+separate `p99` field measures interval error. The router counts submissions
+to the output, including single messages (`batch_count`), the largest
+submission (`max_batch`) and the most deliveries queued immediately before
+a submission (`peak_pending`). These counts exclude the input and driver
+queues. Use the drain time to check how far delivery fell behind the source.
+
 ### Competing Python threads
 
 After building the native instrument, run either comparison on macOS.
