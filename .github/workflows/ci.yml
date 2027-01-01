@@ -75,10 +75,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, macos-15, macos-15-intel, windows-2025]
-        python: ['3.13']
-        include:
-          - os: ubuntu-24.04
-            python: '3.14'
+        python: ['3.13', '3.14', '3.15']
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     defaults:
@@ -106,6 +103,25 @@ jobs:
       - name: Install package with extras
         run: |
           uv sync --frozen --no-editable --python '${{ matrix.python }}' --all-extras
+      - name: Build wheel and source distribution
+        uses: PyO3/maturin-action@3e2bdf6ba6453a61e649744019b8a2d906c7eb38 # v1.51.0
+        with:
+          maturin-version: 'v1.16.0'
+          rust-toolchain: '1.87.0'
+          command: build
+          args: --release --locked --sdist -i ${{ runner.os == 'Linux' && format('python{0}', matrix.python) || 'python' }} --out dist
+          manylinux: '2_28'
+          before-script-linux: |
+            dnf install -y alsa-lib-devel
+      - name: Check release artifacts and test the wheel on Python ${{ matrix.python }}
+        run: >-
+          uv run --no-sync python -P -m pytest -n 0 -sv
+          test/release/artifacts.py test/release/installed.py
+          ${{ (github.event_name == 'release' || inputs.check_index) && '--check-index' || '' }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: middy-${{ matrix.os }}-py${{ matrix.python }}
+          path: dist/*
       - name: Rust checks and linked tests
         run: |
           if [[ "$RUNNER_OS" == Windows ]]; then
@@ -141,25 +157,3 @@ jobs:
       - run: uv run --no-sync ruff format --check middy test
       - name: Type check the selected Python surface
         run: uv run --no-sync ty check --python-version '${{ matrix.python }}' middy test
-      - name: Build wheel and source distribution
-        if: matrix.python == '3.13'
-        uses: PyO3/maturin-action@3e2bdf6ba6453a61e649744019b8a2d906c7eb38 # v1.51.0
-        with:
-          maturin-version: 'v1.16.0'
-          rust-toolchain: '1.87.0'
-          command: build
-          args: --release --locked --sdist -i ${{ runner.os == 'Linux' && format('python{0}', matrix.python) || 'python' }} --out dist
-          manylinux: '2_28'
-          before-script-linux: |
-            dnf install -y alsa-lib-devel
-      - name: Check release artifacts and test the wheel on Python 3.13 and 3.14
-        if: matrix.python == '3.13'
-        run: >-
-          uv run --no-sync python -P -m pytest -n 0 -sv
-          test/release/artifacts.py test/release/installed.py
-          ${{ (github.event_name == 'release' || inputs.check_index) && '--check-index' || '' }}
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: matrix.python == '3.13'
-        with:
-          name: middy-${{ matrix.os }}-cp313-abi3
-          path: dist/*

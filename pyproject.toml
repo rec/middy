@@ -18,6 +18,7 @@ classifiers = [
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
 ]
 
 [project.optional-dependencies]
@@ -50,8 +51,6 @@ reccy = { git = "https://github.com/rec/reccy.git",  tag = "v0.3.0"}
 [tool.maturin]
 python-source = "."
 module-name = "middy._core"
-# Keep Cargo's embedded interpreter tests on the full CPython API.
-features = ["pyo3/abi3-py313"]
 locked = true
 
 [tool.uv]
