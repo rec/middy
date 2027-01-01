@@ -200,6 +200,8 @@ fn drive(
         router.stop("cancelled by caller");
         return Ok(router.snapshot());
     }
+    #[cfg(all(feature = "routing-trace", target_os = "macos"))]
+    let _priority = crate::routing_trace::qos::Role::Router.enter()?;
     receiver.begin_routing();
     let session = RoutingSession(receiver);
     let receiver = &mut *session.0;

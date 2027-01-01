@@ -43,6 +43,53 @@ def test_routing_comparison_uses_the_same_four_streams_as_rust() -> None:
     ]
 
 
+def test_clock_qos_compares_worker_threads_in_forward_and_reverse_order(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    launches = []
+
+    def run(
+        command: list[str], *, env: dict[str, str], **kwargs: object
+    ) -> subprocess.CompletedProcess[str]:
+        case = forwarding.Trial.model_validate_json(command[-1])
+        launches.append((env.get(forwarding.QOS_ENV), env.get(forwarding.DIRECT_ENV)))
+        row = dict.fromkeys(("lost", "duplicates", "out_of_order", "unexpected"), 0)
+        row.update(expected=case.count, received=case.count, cpu_ns=100)
+        row["sequence_verified"] = False
+        return subprocess.CompletedProcess(command, 0, stdout=json.dumps(row))
+
+    monkeypatch.setattr(forwarding.sys, "platform", "darwin")
+    monkeypatch.setattr(forwarding.platform, "platform", lambda: "test")
+    monkeypatch.setattr(forwarding, "INSTRUMENT", Path(__file__))
+    monkeypatch.setattr(forwarding, "START_TRACE", lambda count: True)
+    monkeypatch.setattr(forwarding._core, "_clock_qos", True, raising=False)
+    monkeypatch.setattr(forwarding.subprocess, "run", run)
+    monkeypatch.setenv(forwarding.DIRECT_ENV, "1")
+    monkeypatch.setenv(forwarding.QOS_ENV, "inherited")
+    forwarding.main(
+        forwarding.Options(workload="clock-qos", trials=2, output_directory=tmp_path)
+    )
+    rows = json.loads((tmp_path / "clock-qos.json").read_text())
+    settings = [
+        (condition, qos)
+        for condition in ("idle", "python_cpu")
+        for qos in ("control", "router", "output", "both")
+    ]
+    assert [(r["condition"], r["qos"]) for r in rows] == settings + settings[::-1]
+    assert all(
+        (r["bpm"], r["count"], r["interval_ns"], r["switch_ms"])
+        == (120, 720, 20_833_333, 5)
+        for r in rows
+    )
+    assert all(r["precise"] and r["trace"] and r["delivery_valid"] for r in rows)
+    assert all(r["path"] == "routing" and r["cpu_ns"] == 100 for r in rows)
+    assert launches == [
+        (None if r["qos"] == "control" else r["qos"], None) for r in rows
+    ]
+    forwarding._trial(next(forwarding.cases("routing")))
+    assert launches[-1] == (None, None)
+
+
 def test_contention_trials_isolate_switch_intervals_and_validate_clock_counts(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
