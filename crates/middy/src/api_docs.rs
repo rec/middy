@@ -3156,9 +3156,11 @@ explicitly to override this rule. Group selection still applies.
 Remapping happens after selection. Supply a duration or cancellation
 token to stop forwarding. For multiple destinations, use routing.run.
 
-Following inputs resume when ports return. For followed outputs, keep
-unsent channel messages for up to 500 ms by default. The report counts
-replayed and dropped deliveries. Direct sends do not use this buffer."###, r###"Forward decoded messages to one output with the same encoding and
+On a followed input disconnect, release its held notes and pedals where
+possible, then resume receiving from matching ports when they return.
+For followed outputs, keep unsent channel messages for up to 500 ms by
+default. The report counts replayed and dropped deliveries and the
+outcomes of synthesized releases. Direct sends do not use this buffer."###, r###"Forward decoded messages to one output with the same encoding and
 return a routing report. Both connections remain yours to close.
 
 By default, forward everything. Selecting a channel excludes messages
@@ -3167,9 +3169,11 @@ explicitly to override this rule. Group selection still applies.
 Remapping happens after selection. Supply a duration or cancellation
 token to stop forwarding. For multiple destinations, use routing.run.
 
-Following inputs resume when ports return. For followed outputs, keep
-unsent channel messages for up to 500 ms by default. The report counts
-replayed and dropped deliveries. Direct sends do not use this buffer.
+On a followed input disconnect, release its held notes and pedals where
+possible, then resume receiving from matching ports when they return.
+For followed outputs, keep unsent channel messages for up to 500 ms by
+default. The report counts replayed and dropped deliveries and the
+outcomes of synthesized releases. Direct sends do not use this buffer.
 
 Keyword arguments
 
@@ -4050,12 +4054,19 @@ pending until the caller confirms it or reports failure."### };
     (run) => { api_text!(r###"Forward input in arrival order per destination. The caller retains the
 connections and handles cleanup.
 
-If a followed input disconnects, keep listening for its return. When a
-followed output has no available ports, other routes continue. Buffer
+If a followed input disconnects, release its held notes and pedals where
+possible and keep listening for its return. Track confirmed deliveries,
+including replays, at their outgoing addresses. Defer a note release
+while another source holds the same outgoing pitch. Release sustain or
+sostenuto only when the lost source held that pedal exclusively.
+
+When a followed output has no available ports, other routes continue. Buffer
 unsent channel messages for up to 500 ms by default. Each destination
 has its own queue with the router's event and byte limits. Discard the
 oldest messages first. On reconnection, send the remaining messages in
 order without waiting between them. Ending the run discards the backlog.
+Recovery messages known to be unsent share those limits. Send them
+before the ordinary backlog so an old Note Off cannot cut off a new note.
 
 Never replay SysEx, system messages or a send that might have reached
 an instrument. A destination that matches several ports is one broadcast.
@@ -4079,12 +4090,19 @@ Supplying a cancellation token keeps per-delivery checks. Custom endpoints
 and UMP routes also keep individual sends."###, r###"Forward input in arrival order per destination. The caller retains the
 connections and handles cleanup.
 
-If a followed input disconnects, keep listening for its return. When a
-followed output has no available ports, other routes continue. Buffer
+If a followed input disconnects, release its held notes and pedals where
+possible and keep listening for its return. Track confirmed deliveries,
+including replays, at their outgoing addresses. Defer a note release
+while another source holds the same outgoing pitch. Release sustain or
+sostenuto only when the lost source held that pedal exclusively.
+
+When a followed output has no available ports, other routes continue. Buffer
 unsent channel messages for up to 500 ms by default. Each destination
 has its own queue with the router's event and byte limits. Discard the
 oldest messages first. On reconnection, send the remaining messages in
 order without waiting between them. Ending the run discards the backlog.
+Recovery messages known to be unsent share those limits. Send them
+before the ordinary backlog so an old Note Off cannot cut off a new note.
 
 Never replay SysEx, system messages or a send that might have reached
 an instrument. A destination that matches several ports is one broadcast.
@@ -4235,6 +4253,10 @@ cleanup messages."### };
     (replayed) => { r###"Buffered deliveries confirmed after reconnecting. Included in
 confirmed."### };
     (disconnections) => { r###"Disconnections of followed input ports observed while routing."### };
+    (recovery_sent) => { r###"Synthesized note and pedal releases confirmed by the sender."### };
+    (recovery_dropped) => { r###"Synthesized note and pedal releases discarded without delivery."### };
+    (recovery_uncertain) => { r###"Synthesized note and pedal releases whose delivery could not be
+confirmed or ruled out."### };
     (capacity_rejections) => { r###"Rejections caused by the event or byte limit."### };
     (filtered) => { r###"Input excluded by route filters."### };
     (received) => { r###"Number of input items received."### };

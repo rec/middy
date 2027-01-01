@@ -377,6 +377,14 @@ impl Sender for LiveOutput {
         self.inline.take()
     }
 
+    fn routing_channel(&self) -> Option<u8> {
+        self.channel
+    }
+
+    fn routing_identity(&self) -> Option<usize> {
+        Some(self.object.as_ptr() as usize)
+    }
+
     fn routing_limit(&self) -> usize {
         self.limit
     }

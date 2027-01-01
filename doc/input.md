@@ -39,10 +39,10 @@ every matching port, including ones that appear later. The default input
 follows all ports. The default output picks the first port once.
 Connections made with `connect(port)` and virtual ports also stay fixed.
 
-While forwarding, you can unplug the keyboard and plug it back in.
-If the synth disappears, middy keeps up to 500 ms of unsent channel
-messages and sends them in order when a match returns. To avoid a burst
-of late notes, set `reconnect_window=0` on `forward_to` or `routing.Router`.
+If the synth disappears while forwarding, middy keeps up to 500 ms of
+unsent channel messages and sends them in order when a match returns.
+To avoid a burst of late notes, set `reconnect_window=0` on `forward_to`
+or `routing.Router`.
 In Rust use `ForwardOptions { reconnect_window: Some(Duration::ZERO), ..Default::default() }`
 or `Router::with_reconnect_window(Duration::ZERO)`. Other routes keep running.
 
@@ -60,8 +60,24 @@ After startup, middy replaces crashed or unresponsive subprocess workers
 for followed ports. Retries start at 100 ms and back off to two seconds.
 The replay window limits message age when retrying. It does not shorten
 the worker timeout or guarantee that a device will return in time.
-If an input disappears while a note is held, its release can be lost.
-Use `output.silence()` if you need to stop all sound.
+
+During `Input.forward_to` and `routing.run` (Rust `routing::run`), a followed
+input can disconnect and return while forwarding continues. When a source
+disconnects, middy releases notes it was still holding based on deliveries
+confirmed during that run, including replays. Releases use the actual
+outgoing channel after remapping and any output channel override. If
+another source still holds the same pitch on that output address, the
+release is deferred until the last holder releases it. Sustain and
+sostenuto pedals are released only if the disconnected source held them
+exclusively.
+
+If a recovery message is known to be unsent, it can use the configured
+replay window. A recovery send with an unknown outcome is never retried.
+Check `report.recovery_sent`, `report.recovery_dropped` and
+`report.recovery_uncertain` for the outcomes of synthesized releases.
+Each release is counted once, independently of the ordinary delivery
+counters. For fixed inputs, manual routing, or after cancellation, use
+`output.silence()` if you need to stop all sound.
 
 ## Choose how to read input
 

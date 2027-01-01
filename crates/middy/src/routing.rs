@@ -7,6 +7,11 @@ use std::time::Duration;
 #[path = "routing_recovery.rs"]
 mod recovery;
 use recovery::OfflineOutputs;
+mod held;
+#[cfg(test)]
+mod held_tests;
+mod notes;
+use held::Held;
 #[cfg(feature = "inline-forward")]
 pub(crate) mod inline;
 #[cfg(feature = "inline-forward")]
@@ -64,7 +69,9 @@ pub(crate) fn forward_to(
     let mut router = Router::new(vec![route], 128, 8_388_608)?
         .with_reconnect_window(options.reconnect_window.unwrap_or(RECONNECT_WINDOW));
     let limit = batch_limit(&router, input, options.cancel).min(output.routing_limit().max(1));
-    let recover_input = input.follows_ports();
+    let held = input
+        .follows_ports()
+        .then(|| Held::new([("output", &*output)]));
     #[cfg(feature = "inline-forward")]
     let inline = inline::enabled()
         .then(|| crate::midi::PlaybackOutput::inline_send(output))
@@ -80,7 +87,7 @@ pub(crate) fn forward_to(
             duration: options.duration,
             cancel: options.cancel.unwrap_or(&events::Cancellation::default()),
             limit,
-            recover_input,
+            held,
             recover_output: true,
         },
     );
@@ -124,7 +131,9 @@ pub fn run(
         })?;
         limit = limit.min(output.routing_limit().max(1));
     }
-    let recover_input = receiver.follows_ports();
+    let held = receiver
+        .follows_ports()
+        .then(|| Held::new(router.destinations().map(|name| (name, &outputs[name]))));
     #[cfg(feature = "inline-forward")]
     let inline = if outputs.len() == 1 && inline::enabled() {
         outputs
@@ -150,7 +159,7 @@ pub fn run(
             duration,
             cancel: cancel.unwrap_or(&events::Cancellation::default()),
             limit,
-            recover_input,
+            held,
             recover_output: true,
         },
     )
@@ -176,18 +185,17 @@ pub fn run_with(
             duration,
             cancel,
             limit: 1,
-            recover_input: false,
+            held: None,
             recover_output: false,
         },
     )
 }
 
-#[derive(Clone, Copy)]
 struct DriveOptions<'a> {
     duration: Option<Duration>,
     cancel: &'a events::Cancellation,
     limit: usize,
-    recover_input: bool,
+    held: Option<Held>,
     recover_output: bool,
 }
 
@@ -228,13 +236,13 @@ fn drive_on_platform(
     #[cfg(feature = "inline-forward")] inline_on_worker: bool,
     mut send: impl FnMut(&[Delivery]) -> Result<(), (usize, crate::midi::Error)>,
     clock: &mut impl events::PlaybackClock,
-    options: DriveOptions<'_>,
+    mut options: DriveOptions<'_>,
 ) -> crate::midi::Result<Report> {
     let DriveOptions {
         duration,
         cancel,
         limit,
-        recover_input,
+        held: _,
         recover_output,
     } = options;
     let start = clock.now_ns();
@@ -242,7 +250,7 @@ fn drive_on_platform(
     if duration.is_some_and(|d| elapsed() >= d) {
         return Ok(router.snapshot());
     }
-    let mut offline = OfflineOutputs::default();
+    let mut offline = OfflineOutputs::new(options.held.take());
     if router.report.stopped {
         return Ok(router.snapshot());
     }
@@ -279,7 +287,7 @@ fn drive_on_platform(
         let mut diagnostic: Option<events::InputItem> = None;
         while !router.report.stopped {
             if diagnostic.is_none()
-                && !offline.replay(router, receiver, &mut send, &mut elapsed, options)?
+                && !offline.replay(router, receiver, &mut send, &mut elapsed, &options)?
             {
                 break;
             }
@@ -294,6 +302,12 @@ fn drive_on_platform(
                 if offline.defer_if_waiting(router, &mut elapsed) {
                     continue;
                 }
+                // Finish a deferred release before a later attack in the same batch.
+                let limit = if offline.held.as_ref().is_some_and(|h| h.sharing) {
+                    1
+                } else {
+                    limit
+                };
                 let pending = router.queue.make_contiguous();
                 let count = pending
                     .iter()
@@ -328,8 +342,12 @@ fn drive_on_platform(
                     .as_ref()
                     .map_or_else(|(n, _)| (*n).min(count), |_| count);
                 for _ in 0..completed {
+                    if let Some(held) = &mut offline.held {
+                        held.observe(&router.queue[0], true);
+                    }
                     router.confirm(router.queue[0].id)?;
                 }
+                offline.release(router, &mut send, &mut elapsed, &options)?;
                 if let Err((_, error)) = result {
                     if let Some(started) = dispatch_at {
                         match error.routing_unavailable() {
@@ -340,6 +358,15 @@ fn drive_on_platform(
                             Some(false) => {
                                 if completed < count {
                                     let delivery = router.take_pending();
+                                    if let Some(held) = &mut offline.held {
+                                        held.observe(&delivery, false);
+                                        offline.release(
+                                            router,
+                                            &mut send,
+                                            &mut elapsed,
+                                            &options,
+                                        )?;
+                                    }
                                     router.drop_uncertain(&delivery);
                                 }
                                 continue;
@@ -354,14 +381,16 @@ fn drive_on_platform(
                 }
             }
             if let Some(item) = diagnostic.take() {
-                if recover_input {
+                if offline.held.is_some() {
                     if let events::InputItem::Diagnostic(d) = &item {
                         if d.is_recoverable_disconnect() {
                             offline.discard_source(router, &d.stream);
-                            if d.kind == events::StreamDiagnosticKind::ClockChange
-                                && router.routes_source(&d.stream)
-                            {
-                                router.report.disconnections += 1;
+                            if d.kind == events::StreamDiagnosticKind::ClockChange {
+                                if router.routes_source(&d.stream) {
+                                    router.report.disconnections += 1;
+                                }
+                                offline.held.as_mut().unwrap().disconnect(&d.stream);
+                                offline.release(router, &mut send, &mut elapsed, &options)?;
                             }
                             continue;
                         }
@@ -575,6 +604,12 @@ pub struct Report {
     pub replayed: u64,
     #[doc = routing_doc!(disconnections)]
     pub disconnections: u64,
+    #[doc = routing_doc!(Report.recovery_sent)]
+    pub recovery_sent: u64,
+    #[doc = routing_doc!(Report.recovery_dropped)]
+    pub recovery_dropped: u64,
+    #[doc = routing_doc!(Report.recovery_uncertain)]
+    pub recovery_uncertain: u64,
     #[doc = routing_doc!(Report.pending)]
     pub pending: usize,
     #[doc = routing_doc!(Report.queued_bytes)]
@@ -1229,7 +1264,7 @@ mod worker_tests {
                         duration: None,
                         cancel: &cancel,
                         limit: 1,
-                        recover_input: false,
+                        held: None,
                         recover_output: false,
                     },
                 );

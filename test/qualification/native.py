@@ -4,6 +4,7 @@ import faulthandler
 import os
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from pathlib import Path
 from statistics import median, quantiles
 from sys import argv, executable, platform
@@ -15,7 +16,7 @@ from uuid import uuid4
 import pytest
 from measure import emit, measure
 
-from middy import _clients, archive, events, messages, midi, routing
+from middy import _clients, _native, archive, events, messages, midi, routing
 
 
 def _connect(name: str, *, channel: int | None = None) -> midi.Output:
@@ -89,6 +90,49 @@ def test_routing_remaps_tracks_cleanup_and_returns_the_input(
         assert release.channel == expected_channel and release.note == 60
         sender.send(messages.NoteOff(60, channel=2))
         assert source.receive(timeout=1) == messages.NoteOff(60, channel=2)
+
+
+@pytest.mark.skipif(platform != "darwin", reason="requires CoreMIDI virtual sources")
+def test_native_routing_releases_only_notes_from_the_disconnected_source() -> None:
+    first, second, destination = (f"middy-route-{uuid4().hex}" for _ in range(3))
+    # Send through the raw connections so closing a keyboard cannot send its
+    # own Note Off before the input sees the disconnect.
+    with (
+        closing(_native.Output(identity=first).create_virtual(first)) as first_keyboard,
+        closing(
+            _native.Output(identity=second).create_virtual(second)
+        ) as second_keyboard,
+        midi.Input(port=(first, second), subprocess=False).open() as source,
+        midi.Input(subprocess=False).create_virtual(destination) as sink,
+        _connect(destination, channel=5) as output,
+        ThreadPoolExecutor(max_workers=1) as pool,
+    ):
+        cancel = events.Cancellation()
+        run = pool.submit(
+            source.forward_to, output, remap_channel=4, duration=6, cancel=cancel
+        )
+        try:
+            _wait_for_routing(source)
+            first_keyboard.send(bytes.fromhex("91 3c 5a"))
+            assert sink.receive(timeout=1) == messages.NoteOn(60, channel=5)
+            second_keyboard.send(bytes.fromhex("91 3d 5a"))
+            assert sink.receive(timeout=1) == messages.NoteOn(61, channel=5)
+
+            first_keyboard.close()
+            assert sink.receive(timeout=2) == messages.NoteOff(60, channel=5)
+
+            second_keyboard.send(bytes.fromhex("81 3d 20"))
+            assert sink.receive(timeout=1) == messages.NoteOff(
+                61, velocity=32, channel=5
+            )
+        finally:
+            cancel.cancel()
+
+        report = run.result(timeout=2)
+        assert report.confirmed == 3
+        assert report.disconnections == report.recovery_sent == 1
+        assert report.recovery_dropped == report.recovery_uncertain == 0
+        assert sink.receive(timeout=0) is None
 
 
 def test_routing_hands_back_admission_when_recording_starts(tmp_path: Path) -> None:

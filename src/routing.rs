@@ -238,6 +238,21 @@ impl Report {
         self.value.disconnections
     }
     #[getter]
+    #[doc = routing_doc!(Report.recovery_sent)]
+    fn recovery_sent(&self) -> u64 {
+        self.value.recovery_sent
+    }
+    #[getter]
+    #[doc = routing_doc!(Report.recovery_dropped)]
+    fn recovery_dropped(&self) -> u64 {
+        self.value.recovery_dropped
+    }
+    #[getter]
+    #[doc = routing_doc!(Report.recovery_uncertain)]
+    fn recovery_uncertain(&self) -> u64 {
+        self.value.recovery_uncertain
+    }
+    #[getter]
     fn _batch_stats(&self) -> (u64, usize, usize) {
         self.value.batch_stats
     }

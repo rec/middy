@@ -19,12 +19,19 @@ def run(
     """Forward input in arrival order per destination. The caller retains the
     connections and handles cleanup.
 
-    If a followed input disconnects, keep listening for its return. When a
-    followed output has no available ports, other routes continue. Buffer
+    If a followed input disconnects, release its held notes and pedals where
+    possible and keep listening for its return. Track confirmed deliveries,
+    including replays, at their outgoing addresses. Defer a note release
+    while another source holds the same outgoing pitch. Release sustain or
+    sostenuto only when the lost source held that pedal exclusively.
+
+    When a followed output has no available ports, other routes continue. Buffer
     unsent channel messages for up to 500 ms by default. Each destination
     has its own queue with the router's event and byte limits. Discard the
     oldest messages first. On reconnection, send the remaining messages in
     order without waiting between them. Ending the run discards the backlog.
+    Recovery messages known to be unsent share those limits. Send them
+    before the ordinary backlog so an old Note Off cannot cut off a new note.
 
     Never replay SysEx, system messages or a send that might have reached
     an instrument. A destination that matches several ports is one broadcast.
@@ -266,6 +273,17 @@ class Report:
     @property
     def disconnections(self) -> int:
         """Disconnections of followed input ports observed while routing."""
+    @property
+    def recovery_sent(self) -> int:
+        """Synthesized note and pedal releases confirmed by the sender."""
+    @property
+    def recovery_dropped(self) -> int:
+        """Synthesized note and pedal releases discarded without delivery."""
+    @property
+    def recovery_uncertain(self) -> int:
+        """Synthesized note and pedal releases whose delivery could not be
+        confirmed or ruled out.
+        """
     @property
     def capacity_rejections(self) -> int:
         """Rejections caused by the event or byte limit."""

@@ -148,6 +148,17 @@ pub trait Sender {
     fn inline_send(&mut self) -> Option<crate::routing::InlineSend> {
         None
     }
+
+    #[doc(hidden)]
+    fn routing_channel(&self) -> Option<u8> {
+        None
+    }
+
+    #[doc(hidden)]
+    fn routing_identity(&self) -> Option<usize> {
+        None
+    }
+
     // The router uses this internal bound to keep short channel messages
     // within the output's playback limits. Custom senders default to one.
     #[doc(hidden)]
@@ -180,6 +191,10 @@ pub trait Sender {
     }
 }
 impl<T: midi::PlaybackOutput> Sender for T {
+    fn routing_channel(&self) -> Option<u8> {
+        self.channel()
+    }
+
     fn routing_limit(&self) -> usize {
         if self.supports_routing_batches() {
             self.sequence_limit()

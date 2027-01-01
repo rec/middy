@@ -1071,12 +1071,18 @@ def test_routing_resumes_after_a_followed_input_worker_hangs(
     output = testing.Output()
     with midi.Input(port="Keys", subprocess=True, timeout=0.5) as source:
         write_ports(fault, "hang-once")
-        report = source.forward_to(output, duration=4)
+        report = source.forward_to(output, remap_channel=2, duration=4)
         assert report.confirmed == 2
         assert report.disconnections == 1
+        assert report.recovery_sent == 1
+        assert report.recovery_dropped == report.recovery_uncertain == 0
         assert source.worker_failure is None
         assert not source.closed
-    assert output.drain_packets() == [b"\x90\x3c\x7f", b"\x90\x3c\x7f"]
+    assert output.drain_packets() == [
+        b"\x91\x3c\x7f",
+        b"\x81\x3c\x00",
+        b"\x91\x3c\x7f",
+    ]
 
 
 def test_output_keeps_open_destinations_after_a_transient_catalog_error(
