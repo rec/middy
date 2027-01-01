@@ -197,7 +197,8 @@ fn bend_value(semitones: f64) -> Result<i64, ValueError> {
     Ok(value.min(8191))
 }
 
-/// Authored note after its timing has been converted to exact seconds.
+// The Python binding passes notes to the shared scheduler after resolving
+// beats to exact seconds. Callers supply NoteOnOff and Chord instead.
 #[doc(hidden)]
 pub struct ResolvedNote {
     attack: NoteOn,
@@ -285,7 +286,8 @@ pub(crate) fn check_event_limit(notes: &[NoteOnOff], mut remaining: usize) -> io
     Ok(())
 }
 
-/// Shared authored-note planner for the Rust and Python output APIs.
+// The scheduler returns events and MPE allocation details to both playback
+// loops. Only the loops need the member count for setup and cleanup.
 #[doc(hidden)]
 pub struct NoteSchedule {
     pub events: Vec<(Rational, Payload)>,

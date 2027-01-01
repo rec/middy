@@ -3,7 +3,8 @@ use crate::messages::{AnyMessage, Command, ParameterSet, ValueError};
 use crate::transport::{Encoding, Packet};
 use std::collections::BTreeSet;
 
-/// State of an authored MPE phrase on the lower zone.
+// Both playback loops track attempted attacks and confirmed releases so they
+// can clean up an interrupted lower-zone phrase. These updates depend on send order.
 #[doc(hidden)]
 pub struct PlaybackState {
     members: u8,

@@ -32,7 +32,8 @@ impl Destination {
     }
 }
 
-/// Internal shared sender for the Rust API and Python binding.
+// Rust and Python Output share port discovery and per-device cleanup here.
+// Pinning the destinations for a phrase is internal to playback.
 #[doc(hidden)]
 pub struct OutputGroup {
     encoding: transport::Encoding,

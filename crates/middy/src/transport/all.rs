@@ -1,11 +1,13 @@
-//! Shared hot-plug subscription used by the Rust input and Python facade.
 use super::*;
 use crate::{events, live};
 use std::sync::{atomic::AtomicBool, mpsc};
 use std::thread::{self, JoinHandle};
 
+#[doc = transport_doc!(AllItem)]
 pub enum AllItem {
+    #[doc = transport_doc!(AllItem.Decoded)]
     Decoded(live::Item),
+    #[doc = transport_doc!(AllItem.Raw)]
     Raw(live::Item<ReceivedPacket>, events::Clock),
 }
 type Delivery = Arc<Mutex<Box<dyn FnMut(AllItem) + Send>>>;
@@ -135,8 +137,7 @@ impl Drop for DiscoveryGuard {
     }
 }
 
-/// Follows the shared scanner and owns a connection per visible input. Explicit
-/// close joins the follower and drains accepted deliveries before returning the client.
+#[doc = transport_doc!(AllInputConnection)]
 pub struct AllInputConnection {
     single: SharedSource,
     pending: Arc<std::sync::atomic::AtomicUsize>,
@@ -152,6 +153,7 @@ pub struct AllInputConnection {
 type SharedSource = Arc<Mutex<Option<(String, events::Clock)>>>;
 
 #[derive(Clone)]
+#[doc = transport_doc!(AllDiagnostics)]
 pub struct AllDiagnostics {
     single: SharedSource,
     pending: Arc<std::sync::atomic::AtomicUsize>,
@@ -161,18 +163,22 @@ pub struct AllDiagnostics {
     ingress: Arc<super::ingress::Ingress>,
 }
 impl AllDiagnostics {
+    #[doc = transport_doc!(AllDiagnostics.single_source)]
     pub fn single_source(&self) -> Option<(String, events::Clock)> {
         self.single
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .clone()
     }
+    #[doc = transport_doc!(AllDiagnostics.pending)]
     pub fn pending(&self) -> bool {
         self.pending.load(Ordering::Acquire) != 0
     }
+    #[doc = transport_doc!(AllDiagnostics.last_packet_time)]
     pub fn last_packet_time(&self) -> Option<std::time::Instant> {
         self.activity.last_packet_time()
     }
+    #[doc = transport_doc!(AllDiagnostics.worker_failure)]
     pub fn worker_failure(&self) -> Option<Error> {
         self.failure
             .error
@@ -180,6 +186,7 @@ impl AllDiagnostics {
             .unwrap_or_else(|p| p.into_inner())
             .clone()
     }
+    #[doc = transport_doc!(AllDiagnostics.dropped_packets)]
     pub fn dropped_packets(&self) -> u64 {
         self.dropped.load(Ordering::Relaxed)
     }
@@ -195,6 +202,7 @@ impl AllDiagnostics {
     }
 }
 impl AllInputConnection {
+    #[doc = transport_doc!(AllInputConnection.diagnostics)]
     pub fn diagnostics(&self) -> AllDiagnostics {
         AllDiagnostics {
             single: Arc::clone(&self.single),
@@ -205,9 +213,11 @@ impl AllInputConnection {
             ingress: Arc::clone(&self.ingress),
         }
     }
+    #[doc = transport_doc!(AllInputConnection.clock)]
     pub fn clock(&self) -> Clock {
         self.clock
     }
+    #[doc = transport_doc!(AllDiagnostics.worker_failure)]
     pub fn worker_failure(&self) -> Option<Error> {
         self.failure
             .error
@@ -215,9 +225,11 @@ impl AllInputConnection {
             .unwrap_or_else(|p| p.into_inner())
             .clone()
     }
+    #[doc = transport_doc!(AllDiagnostics.dropped_packets)]
     pub fn dropped_packets(&self) -> u64 {
         self.dropped.load(Ordering::Relaxed)
     }
+    #[doc = transport_doc!(AllInputConnection.close)]
     pub fn close(mut self) -> Result<Input> {
         ensure_control_thread()?;
         self.signal_stop();
@@ -238,8 +250,7 @@ impl Drop for AllInputConnection {
     }
 }
 impl Input {
-    /// Sources share a serial delivery callback. Return promptly so other sources
-    /// can deliver packets and close can finish draining accepted deliveries.
+    #[doc = transport_doc!(Input.connect_all)]
     pub fn connect_all(
         self,
         stream: String,

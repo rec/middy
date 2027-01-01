@@ -241,10 +241,14 @@ pub trait OutputSource<Kind> {
     where
         Self: 'a;
 }
+
+// Inferred marker for a single value or port pattern. Callers pass the value directly.
 #[doc(hidden)]
 pub struct Single;
+// This marker keeps iterable arguments distinct from the single-value trait impls.
 #[doc(hidden)]
 pub struct Sequence;
+// Tuple arguments infer one marker per source so send can mix values and iterables.
 #[doc(hidden)]
 pub struct Sources<K>(std::marker::PhantomData<K>);
 impl<T: Into<OutputValue>> OutputSource<Single> for T {
@@ -1463,6 +1467,8 @@ where
     }
     Ok(packets)
 }
+// Rust and Python outputs track held notes and controller resets for cleanup.
+// The checks and updates must stay synchronized with the packets actually sent.
 #[doc(hidden)]
 #[derive(Clone)]
 pub struct OutputState {

@@ -553,7 +553,8 @@ impl Default for Output {
     }
 }
 
-// The Python binding uses the same packet capture at its transport boundary.
+// Rust and Python testing outputs share packet capture and fault injection.
+// Use testing::Output to exercise playback and cleanup as well.
 #[doc(hidden)]
 pub struct PacketOutput {
     encoding: Encoding,

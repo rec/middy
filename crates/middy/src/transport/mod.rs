@@ -1,4 +1,4 @@
-#[doc(hidden)]
+#[doc = transport_doc!(all)]
 pub mod all;
 mod ffi;
 mod ingress;
@@ -17,6 +17,8 @@ use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use native::{Native, Receiver};
+// Python waits for short sends with the interpreter lock released.
+// Only the internal send_short_with_wait callback needs this reply handle.
 #[doc(hidden)]
 pub use worker::ShortSendReply;
 use worker::Worker;

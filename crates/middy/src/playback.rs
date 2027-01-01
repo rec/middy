@@ -63,8 +63,8 @@ pub struct Planner {
     last: Option<Rational>,
     allow_rounding: bool,
 }
-/// Source metadata has no timing mode. The first playable item fixes the
-/// mode for the rest of that source.
+// Both send implementations infer timing from the first playable item,
+// skipping metadata. The mode lasts only for the current source.
 #[doc(hidden)]
 pub struct SourceTiming {
     timed: Option<bool>,

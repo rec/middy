@@ -485,6 +485,8 @@ impl Drop for Recorder {
     }
 }
 
+// The Python binding also records live input. Both paths must emit descriptors
+// before the first event that uses each stream, port or clock.
 #[doc(hidden)]
 pub struct RecordingSources {
     sources: BTreeMap<String, Option<crate::events::PortInfo>>,
