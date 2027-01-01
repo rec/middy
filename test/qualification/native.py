@@ -118,6 +118,86 @@ def test_routing_hands_back_admission_when_recording_starts(tmp_path: Path) -> N
             ]
 
 
+@pytest.mark.parametrize("native_handoff", [False, True])
+def test_recording_uses_the_same_routing_batches_after_native_handoff(
+    native_handoff: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    origin = f"middy-route-{uuid4().hex}"
+    first = messages.ControlChange(channel=1, controller=7, value=1)
+    short = messages.ControlChange(channel=1, controller=7, value=2)
+    sysex = messages.SysEx(bytes.fromhex("7d 01 02"))
+    tail = [short, short, sysex, short, short]
+    batches: list[tuple[messages.Message, ...]] = []
+    started = Event()
+    resume = Event()
+    sent = Event()
+
+    def send(_output: midi.Output, *batch: messages.Message) -> None:
+        batches.append(batch)
+        if not started.is_set():
+            started.set()
+            assert resume.wait(2)
+        if sum(map(len, batches)) == 1 + len(tail):
+            sent.set()
+
+    with (
+        midi.Input().create_virtual(origin) as source,
+        _connect(origin) as sender,
+        ThreadPoolExecutor(max_workers=1) as pool,
+    ):
+        send_input = sender.send
+        monkeypatch.setattr(_clients.Output, "send", send)
+        output = midi.Output(subprocess=False)
+        connection = cast(_clients.Input, source)._input.connection
+        assert connection is not None
+        if not native_handoff:
+            source.start_recording()
+        # A cancellation token deliberately limits routing to one item at a time.
+        run = pool.submit(source.forward_to, output, duration=1.5)
+        try:
+            if native_handoff:
+                _wait_for_routing(source)
+            # Keep the first delivery in flight until the recorded tail is
+            # queued, so batching depends only on the handoff and message sizes.
+            send_input(first)
+            assert started.wait(2)
+            if native_handoff:
+                source.start_recording()
+                assert connection._routing is None
+            send_input(*tail)
+            deadline = perf_counter_ns() + 2_000_000_000
+            while connection._queue.qsize() != len(tail):
+                assert perf_counter_ns() < deadline
+                sleep(0.001)
+            resume.set()
+            assert sent.wait(2)
+        finally:
+            resume.set()
+        assert run.result(timeout=2).confirmed == 1 + len(tail)
+        assert batches == [(first,), (short, short), (sysex,), (short, short)]
+        assert source.stop_recording().complete
+
+
+def test_native_routing_does_not_start_while_public_input_is_closing() -> None:
+    origin = f"middy-route-{uuid4().hex}"
+    with (
+        midi.Input().create_virtual(origin) as source,
+        ThreadPoolExecutor(max_workers=1) as pool,
+    ):
+        client = cast(_clients.Input, source)
+        connection = client._input.connection
+        assert connection is not None
+        with connection._close_lock:
+            closing = pool.submit(source.close)
+            deadline = perf_counter_ns() + 2_000_000_000
+            while not source.closed:
+                assert perf_counter_ns() < deadline
+                sleep(0.001)
+            assert not connection.closed
+            assert client._start_routing() is None
+        closing.result(timeout=2)
+
+
 @pytest.mark.parametrize("channel", [None, 5])
 def test_routing_preserves_clock_and_sysex_between_channel_messages(
     channel: int | None,

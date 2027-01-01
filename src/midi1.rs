@@ -171,22 +171,6 @@ fn expand(py: Python<'_>, command: &Bound<'_, PyAny>) -> PyResult<Vec<Py<PyAny>>
         .collect()
 }
 
-pub fn prepare_command<'py>(
-    py: Python<'py>,
-    command: &middy::messages::AnyCommand,
-) -> PyResult<Bound<'py, pyo3::types::PyTuple>> {
-    use middy::messages::PrimitiveMessage;
-    let packets = midi1::expand(command)
-        .and_then(|messages| {
-            messages
-                .iter()
-                .map(PrimitiveMessage::encode)
-                .collect::<Result<Vec<_>, _>>()
-        })
-        .map_err(|error| PyValueError::new_err(error.to_string()))?;
-    pyo3::types::PyTuple::new(py, packets.iter().map(|bytes| PyBytes::new(py, bytes)))
-}
-
 fn items_to_python(py: Python<'_>, items: Vec<midi1::DecodeItem>) -> PyResult<Vec<Py<PyAny>>> {
     items
         .into_iter()

@@ -647,13 +647,25 @@ impl PacketOutput {
         Ok(())
     }
     pub fn send_byte_batch(&mut self, packets: &[Vec<u8>]) -> Result<()> {
+        self.send_byte_batch_observed(packets, || (), |_| {})
+    }
+
+    #[doc(hidden)]
+    pub fn send_byte_batch_observed<T>(
+        &mut self,
+        packets: &[Vec<u8>],
+        mut start: impl FnMut() -> T,
+        mut confirm: impl FnMut(T),
+    ) -> Result<()> {
         for (index, bytes) in packets.iter().enumerate() {
-            self.send(Packet::Bytes(bytes.clone()))
-                .map_err(|cause| Error::CompoundSend {
-                    completed_messages: Some(index),
-                    total_messages: packets.len(),
-                    cause: Box::new(cause),
-                })?;
+            let packet = Packet::Bytes(bytes.clone());
+            let dispatch = start();
+            self.send(packet).map_err(|cause| Error::CompoundSend {
+                completed_messages: Some(index),
+                total_messages: packets.len(),
+                cause: Box::new(cause),
+            })?;
+            confirm(dispatch);
         }
         Ok(())
     }

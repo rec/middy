@@ -10,6 +10,8 @@ from itertools import repeat
 from pathlib import Path
 from threading import Event
 from time import monotonic
+from typing import cast
+from unittest.mock import Mock
 
 import pytest
 
@@ -17,6 +19,7 @@ import middy
 from middy import (
     Chord,
     NoteOnOff,
+    _clients,
     _native,
     archive,
     controls,
@@ -47,12 +50,20 @@ class NativeConnection:
         if self.group_state is not None:
             self.group_state.feed(packet)
 
-    def send_byte_batch(self, packets: tuple[bytes, ...]) -> None:
+    def send_byte_batch(
+        self,
+        packets: tuple[bytes, ...],
+        *,
+        dispatch: _native.BatchDispatch | None = None,
+    ) -> None:
         for i, packet in enumerate(packets):
             if self.partial == i:
                 raise midi.CompoundSendError("partial", i, len(packets))
             try:
+                at = dispatch.start() if dispatch is not None else 0
                 self.send(packet)
+                if dispatch is not None:
+                    dispatch.confirm(at)
             except midi.SendError as error:
                 raise midi.CompoundSendError(str(error), i, len(packets)) from error
 
@@ -426,18 +437,16 @@ def test_staggered_chord_bends_only_one_note_and_advances_to_last_release(
 ) -> None:
     wire: list[tuple[int, bytes | midi.UmpPacket]] = []
 
-    def sequence(
-        send: Callable[[object], None],
-        prepare: Callable[[], Iterable[tuple[int, object, bool, int | None]]],
-        **options: object,
-    ) -> None:
-        for at, message, _, _ in prepare():
-            if message is not None:
-                send(message)
-                wire.extend((at, p) for p in transport.packets())
+    clock = testing.ManualClock()
+    send = transport.send
 
-    monkeypatch.setattr(_native, "output_sequence", sequence)
+    def observe(packet: bytes) -> None:
+        send(packet)
+        wire.append((clock.now_ns, packet))
+
+    monkeypatch.setattr(transport, "send", observe)
     with midi.Output(bpm=120) as out:
+        monkeypatch.setattr(out, "_playback_clock", clock)
         out.send(
             Chord(
                 NoteOnOff(duration="2 beats", note=60),
@@ -628,24 +637,10 @@ def test_full_notes_and_rests_schedule_beats_and_release_before_next_attack(
     transport: NativeConnection,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from middy import _native
-
-    deadlines: list[int] = []
-
-    def sequence(
-        send: Callable[[object], None],
-        prepare: Callable[[], Iterable[tuple[int, object, bool, int | None]]],
-        **options: object,
-    ) -> None:
-        timeline = [(t, m) for t, m, _, _ in prepare()]
-        for t, m in timeline:
-            deadlines.append(t)
-            if m is not None:
-                send(m)
-
-    monkeypatch.setattr(_native, "output_sequence", sequence)
+    clock = testing.ManualClock()
     note = messages.NoteOnOff(1, 60)
     with midi.Output(bpm=120, channel=2) as out:
+        monkeypatch.setattr(out, "_playback_clock", clock)
         out.send(
             note,
             messages.NoteOnOff(0.5, 60, 70),
@@ -653,7 +648,7 @@ def test_full_notes_and_rests_schedule_beats_and_release_before_next_attack(
             messages.NoteOnOff("250ms", 64, channel=3),
         )
     assert note.channel is None
-    assert deadlines == [
+    assert clock.deadlines_ns == [
         0,
         1_000_000_000,
         1_500_000_000,
@@ -1131,23 +1126,52 @@ def test_simultaneous_notes_retain_progress_and_cleanup(
     assert transport.packets() == [b"\x80\x3c\x00"]
 
 
-def test_mixed_channel_batch_retains_confirmed_prefix_for_cleanup(
+@pytest.mark.parametrize("metrics", [False, True])
+@pytest.mark.parametrize("fail", [False, True])
+def test_batch_and_individual_dispatch_agree_on_progress_lateness_and_cleanup(
     transport: NativeConnection,
+    monkeypatch: pytest.MonkeyPatch,
+    metrics: bool,
+    fail: bool,
 ) -> None:
     output = midi.Output()
-    transport.partial = 2
-    with pytest.raises(events.PlaybackError) as failure:
-        output.send(
-            messages.NoteOn(60, channel=1),
-            messages.ControlChange(64, 100, channel=2),
-            messages.ProgramChange(4, channel=3),
-            messages.NoteOff(60, channel=1),
-        )
-    assert failure.value.report.sent_events == 2
-    assert isinstance(failure.value.__cause__, midi.SendError)
-    assert transport.packets() == [b"\x90\x3c\x5a", b"\xb1\x40\x64"]
+    clock = testing.ManualClock(now_ns=100)
+    monkeypatch.setattr(output, "_playback_clock", clock)
+    send = transport.send
+    batch = Mock(wraps=transport.send_byte_batch)
+    monkeypatch.setattr(transport, "send_byte_batch", batch)
+
+    def delayed_send(packet: bytes) -> None:
+        clock.advance(7)
+        if fail and packet[0] == 0xC2:
+            raise midi.SendError("program change failed")
+        send(packet)
+
+    monkeypatch.setattr(transport, "send", delayed_send)
+    values = (
+        messages.NoteOn(60, channel=1),
+        messages.ControlChange(64, 100, channel=2),
+        messages.ProgramChange(4, channel=3),
+        messages.NoteOff(60, channel=1),
+    )
+    if fail:
+        with pytest.raises(events.PlaybackError) as failure:
+            output.send(*values, metrics=metrics)
+        assert isinstance(failure.value.__cause__, midi.SendError)
+        report = failure.value.report
+    else:
+        report = output.send(*values, metrics=metrics)
+    assert batch.call_count == int(not metrics)
+    assert report.sent_events == (2 if fail else 4)
+    assert report.max_lateness_ns == (7 if fail else 21)
+    expected = [b"\x90\x3c\x5a", b"\xb1\x40\x64"]
+    if not fail:
+        expected.extend([b"\xc2\x03", b"\x80\x3c\x00"])
+    assert transport.packets() == expected
     output.close()
-    assert transport.packets() == [b"\x80\x3c\x00", b"\xb1\x40\x00"]
+    assert transport.packets() == ([b"\x80\x3c\x00"] if fail else []) + [
+        b"\xb1\x40\x00"
+    ]
 
 
 def test_mixed_channel_batches_follow_deadlines_and_stop_at_128_packets(
@@ -1160,9 +1184,11 @@ def test_mixed_channel_batches_follow_deadlines_and_stop_at_128_packets(
     batches: list[tuple[int, tuple[bytes, ...]]] = []
     send_byte_batch = transport.send_byte_batch
 
-    def record_batch(packets: tuple[bytes, ...]) -> None:
+    def record_batch(
+        packets: tuple[bytes, ...], *, dispatch: _native.BatchDispatch | None = None
+    ) -> None:
         batches.append((clock.now_ns, packets))
-        send_byte_batch(packets)
+        send_byte_batch(packets, dispatch=dispatch)
 
     monkeypatch.setattr(transport, "send_byte_batch", record_batch)
     pair = (b"\xc2\x04", b"\xb1\x40\x00")
@@ -1174,6 +1200,97 @@ def test_mixed_channel_batches_follow_deadlines_and_stop_at_128_packets(
     assert report.sent_events == 132 and report.max_lateness_ns == 0
     assert batches == [(1_000_000, pair * 64), (1_000_000, pair), (2_000_000, pair)]
     assert transport.packets() == list(pair * 66)
+
+
+def test_tracker_limit_reports_lateness_of_last_sent_packet(
+    transport: NativeConnection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    output = midi.Output()
+    clock = testing.ManualClock()
+    monkeypatch.setattr(output, "_playback_clock", clock)
+    tracker = cast(_clients.Output, output)._output.send_lock
+    for _ in range(4095):
+        tracker.feed(b"\x90\x3c\x5a")
+    send = transport.send
+
+    def delayed_send(packet: bytes) -> None:
+        clock.advance(7)
+        send(packet)
+
+    monkeypatch.setattr(transport, "send", delayed_send)
+    with (
+        output,
+        pytest.raises(events.PlaybackError, match="held note limit") as failure,
+    ):
+        try:
+            output.send(b"\xc0\x04", b"\x90\x3e\x5a", b"\x90\x40\x5a")
+        finally:
+            tracker.feed(b"\xb0\x7b\x00")
+
+    assert failure.value.report.sent_events == 2
+    assert failure.value.report.max_lateness_ns == 7
+    assert transport.packets() == [b"\xc0\x04", b"\x90\x3e\x5a"]
+
+
+def test_immediate_send_obeys_the_same_manual_clock_as_a_sequence(
+    transport: NativeConnection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clock = testing.ManualClock()
+    with midi.Output() as output:
+        monkeypatch.setattr(output, "_playback_clock", clock)
+        ticks = iter((0, 100))
+        monkeypatch.setattr(_clients, "monotonic_ns", lambda: next(ticks))
+        message = messages.ProgramChange(4)
+        direct = output.send(message)
+        scheduled = output.send([message])
+        assert direct.max_lateness_ns == scheduled.max_lateness_ns == 0
+        assert transport.packets() == [b"\xc0\x03"] * 2
+
+
+@pytest.mark.parametrize(
+    ("message", "limit"),
+    [
+        (messages.NoteOn(60, channel=2), 3),
+        (messages.NoteOn(60, channel=2), 2),
+        (messages.TimingClock(), 1),
+        (b"\x91\x3c\x5a", 3),
+        (messages.ProgramChange(4), 2),
+        (messages.ControlChange(7, 10000, 2, resolution=14), 6),
+        (messages.NoteOn(60, group=1), 3),
+        (midi.UmpPacket(words=(0x20B10740,)), 4),
+        (midi.UmpPacket(words=(0x20B10740,)), 3),
+    ],
+)
+def test_immediate_and_scheduled_sends_agree_on_wire_progress_and_cleanup(
+    transport: NativeConnection,
+    monkeypatch: pytest.MonkeyPatch,
+    message: messages.Message | bytes | midi.UmpPacket,
+    limit: int,
+) -> None:
+    encoding = (
+        midi.Encoding.Ump
+        if isinstance(message, midi.UmpPacket)
+        else midi.Encoding.Midi1Bytes
+    )
+    sequence = Mock(wraps=_native.output_sequence)
+    monkeypatch.setattr(_native, "output_sequence", sequence)
+    results = []
+    for scheduled in (False, True):
+        transport.closed = False
+        transport.sink = testing._PacketOutput(encoding=encoding)
+        with midi.Output(
+            encoding=encoding, channel=5, sequence_byte_limit=limit
+        ) as output:
+            cause = None
+            try:
+                report = output.send([message] if scheduled else message)
+            except events.PlaybackError as error:
+                report = error.report
+                cause = type(error.__cause__)
+            sent = transport.packets()
+        assert sequence.call_count == int(scheduled)
+        results.append((sent, transport.packets(), report.sent_events, cause))
+    assert results[0] == results[1]
 
 
 def test_immediate_send_respects_byte_limit_and_metrics(

@@ -732,13 +732,15 @@ class Input[T = events.InputItem](_Client, frozen=True):
     def _start_routing(self) -> _native.RoutingInput | None:
         if self.raw or self.subprocess or self.encoding != midi.Encoding.Midi1Bytes:
             return None
-        connection = self._input.connection
+        state = self._input
+        connection = state.connection
         if connection is None:
             return None
         with connection._lock:
             raw = connection._raw
             if (
-                raw is None
+                state.closed
+                or raw is None
                 or not isinstance(
                     raw._native, (_native.InputConnection, _native.AllInputConnection)
                 )
@@ -1001,16 +1003,17 @@ class PlaybackOutput(ResourceModel, frozen=True):
         default=_native.DEFAULT_SEQUENCE_BYTE_LIMIT, strict=True, gt=0
     )
 
-    __slots__ = ("_output",)
+    __slots__ = ("_output", "_playback_clock")
     if TYPE_CHECKING:
         _output: _OutputState
+        _playback_clock: ManualClock | None
 
-    _playback_clock: ManualClock | None = PrivateAttr(default=None)
     _tempo_lock: LockType = PrivateAttr(default_factory=Lock)
     _tempo_expression: tuple[str, Fraction] | None = PrivateAttr(default=None)
 
     def model_post_init(self, context: object) -> None:
         object.__setattr__(self, "_output", _OutputState(self.encoding))
+        object.__setattr__(self, "_playback_clock", None)
 
     @model_validator(mode="wrap")
     @classmethod
@@ -1168,7 +1171,13 @@ class PlaybackOutput(ResourceModel, frozen=True):
         immediate = len(values) == 1 and isinstance(
             values[0], (bytes, messages.Message, midi.UmpPacket)
         )
-        if immediate and cancel is None and metrics is False and type(self) is Output:
+        if (
+            immediate
+            and cancel is None
+            and metrics is False
+            and type(self) is Output
+            and self._playback_clock is None
+        ):
             return self._send_immediate(values[0])
         if not immediate:
             with self._tempo_lock:
@@ -1661,11 +1670,13 @@ class _OutputState:
             except OSError:
                 # Preserve the accepted prefix when reaching the held-note limit.
                 for packet in packets:
+                    dispatch = value.dispatch.start()
                     self._send(packet)
+                    value.dispatch.confirm(dispatch)
                     value.completed += 1
                 return
             try:
-                native.send_byte_batch(packets)
+                native.send_byte_batch(packets, dispatch=value.dispatch)
             except CompoundSendError as error:
                 value.completed = error.completed_messages or 0
                 for packet in packets[: value.completed]:

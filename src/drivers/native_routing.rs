@@ -218,23 +218,37 @@ impl Receiver for LiveInput {
         })
     }
     fn receive(&mut self, timeout: Duration) -> midi::Result<Option<InputItem>> {
-        self.next_item(timeout, false)
+        let mut item = None;
+        self.receive_routed(timeout, 1, &mut |next| {
+            item = Some(next);
+            Ok(false)
+        })?;
+        Ok(item)
     }
-    fn receive_short(&mut self) -> midi::Result<Option<InputItem>> {
-        self.next_item(Duration::ZERO, true)
-    }
-}
-impl LiveInput {
-    fn next_item(
+
+    fn receive_routed(
         &mut self,
         timeout: Duration,
-        short_only: bool,
-    ) -> midi::Result<Option<InputItem>> {
-        match self.session.get().inbox.queue.next(timeout, short_only) {
-            RoutingRead::Item(item) => Ok(Some(item)),
-            RoutingRead::Finished if !short_only => self.attached(|input| input.receive(timeout)),
-            RoutingRead::Empty | RoutingRead::Failed | RoutingRead::Finished => Ok(None),
+        limit: usize,
+        visit: &mut dyn FnMut(InputItem) -> midi::Result<bool>,
+    ) -> midi::Result<()> {
+        let queue = &self.session.get().inbox.queue;
+        for index in 0..limit {
+            let first = index == 0;
+            let wait = if first { timeout } else { Duration::ZERO };
+            match queue.next(wait, !first) {
+                RoutingRead::Item(item) => {
+                    if !visit(item)? {
+                        break;
+                    }
+                }
+                RoutingRead::Finished if first => {
+                    return self.attached(|input| input.receive_routed(timeout, limit, visit));
+                }
+                RoutingRead::Empty | RoutingRead::Failed | RoutingRead::Finished => break,
+            }
         }
+        Ok(())
     }
 }
 

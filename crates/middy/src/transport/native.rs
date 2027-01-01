@@ -744,17 +744,29 @@ impl Native {
     }
 
     pub fn send_packets(&mut self, packets: &[Packet]) -> Result<()> {
+        self.send_packets_inner(packets, None)
+    }
+
+    pub(super) fn send_packets_inner(
+        &mut self,
+        packets: &[Packet],
+        mut last_dispatch: Option<&mut Option<std::time::Instant>>,
+    ) -> Result<()> {
         if let Some(remote) = &self.remote {
             return remote.send(packets, true);
         }
         let _guard = self.output_guard()?;
         for (completed_messages, packet) in packets.iter().enumerate() {
+            let dispatch = last_dispatch.as_ref().map(|_| std::time::Instant::now());
             self.send_local(packet)
                 .map_err(|cause| Error::CompoundSend {
                     completed_messages: Some(completed_messages),
                     total_messages: packets.len(),
                     cause: Box::new(cause),
                 })?;
+            if let Some(last_dispatch) = last_dispatch.as_deref_mut() {
+                *last_dispatch = dispatch;
+            }
         }
         Ok(())
     }
