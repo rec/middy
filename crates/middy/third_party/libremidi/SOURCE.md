@@ -6,8 +6,8 @@ Both Rust and Python build the native transport from this snapshot of the
 of libremidi. The branch is rebased periodically. Use the tag to reproduce
 this version after a rebase.
 
-- Revision: `fdb63cc32a16bb8ebfbd1f3847b3ae645166edfd`
-- Tag: [middy-fdb63cc](https://github.com/rec/libremidi/tree/middy-fdb63cc)
+- Revision: `0d987c4e5b9f46061fab9cdadd2399cb15ab2d50`
+- Tag: [middy-0d987c4](https://github.com/rec/libremidi/tree/middy-0d987c4)
 - Upstream: [celtera/libremidi at 511120b](https://github.com/celtera/libremidi/commit/511120bf9cb7b5630012a6b606e260847ccc5283)
 
 ## Changes carried on the branch
@@ -26,6 +26,8 @@ this version after a rebase.
    Report terminal ALSA input errors and check for shutdown even under sustained traffic.
 7. [fdb63cc](https://github.com/rec/libremidi/commit/fdb63cc32a16bb8ebfbd1f3847b3ae645166edfd)
    Keep C handles retryable when close or failed-open cleanup fails.
+8. [0d987c4](https://github.com/rec/libremidi/commit/0d987c4e5b9f46061fab9cdadd2399cb15ab2d50)
+   Check ALSA sequencer MIDI 1 and UMP writes and stop on uncertain delivery.
 
 The CoreMIDI notification client and its thread live until process exit.
 Keep the library loaded for that lifetime. Creation and disposal wait up to
