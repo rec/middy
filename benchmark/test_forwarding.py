@@ -82,7 +82,7 @@ def test_relay_compares_the_same_filters_and_mapping_on_both_executors() -> None
         group = [t for t in trials if t.workload == "clock" and t.condition == load]
         assert {t.path for t in group} == {
             "coremidi",
-            "routing",
+            "ordinary",
             "relay-worker",
             "callback",
         }
@@ -102,7 +102,7 @@ def test_inline_uses_identical_public_forwarding_trials_for_both_modes() -> None
 
 def test_callback_comparison_pairs_each_stream_and_load_across_four_paths() -> None:
     trials = list(forwarding.cases("callback"))
-    paths = {"coremidi", "routing", "routing-direct", "callback"}
+    paths = {"coremidi", "ordinary", "routing-direct", "callback"}
     assert len(trials) == 44
     for workload in ("low", "packed"):
         assert {t.path for t in trials if t.workload == workload} == paths
@@ -141,7 +141,13 @@ def test_clock_qos_compares_worker_threads_in_forward_and_reverse_order(
         command: list[str], *, env: dict[str, str], **kwargs: object
     ) -> subprocess.CompletedProcess[str]:
         case = forwarding.Trial.model_validate_json(command[-1])
-        launches.append((env.get(forwarding.QOS_ENV), env.get(forwarding.DIRECT_ENV)))
+        launches.append(
+            (
+                env.get(forwarding.QOS_ENV),
+                env.get(forwarding.DIRECT_ENV),
+                env.get("MIDDY_DISABLE_INLINE_FORWARD"),
+            )
+        )
         row = dict.fromkeys(("lost", "duplicates", "out_of_order", "unexpected"), 0)
         row.update(expected=case.count, received=case.count, cpu_ns=100)
         row["sequence_verified"] = False
@@ -155,6 +161,7 @@ def test_clock_qos_compares_worker_threads_in_forward_and_reverse_order(
     monkeypatch.setattr(forwarding.subprocess, "run", run)
     monkeypatch.setenv(forwarding.DIRECT_ENV, "1")
     monkeypatch.setenv(forwarding.QOS_ENV, "inherited")
+    monkeypatch.setenv("MIDDY_DISABLE_INLINE_FORWARD", "1")
     forwarding.main(
         forwarding.Options(workload="clock-qos", trials=2, output_directory=tmp_path)
     )
@@ -173,10 +180,10 @@ def test_clock_qos_compares_worker_threads_in_forward_and_reverse_order(
     assert all(r["precise"] and r["trace"] and r["delivery_valid"] for r in rows)
     assert all(r["path"] == "routing" and r["cpu_ns"] == 100 for r in rows)
     assert launches == [
-        (None if r["qos"] == "control" else r["qos"], None) for r in rows
+        (None if r["qos"] == "control" else r["qos"], None, "1") for r in rows
     ]
     forwarding._trial(next(forwarding.cases("routing")))
-    assert launches[-1] == (None, None)
+    assert launches[-1] == (None, None, None)
 
 
 def test_contention_trials_isolate_switch_intervals_and_validate_clock_counts(

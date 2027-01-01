@@ -946,7 +946,6 @@ fn refreshed_and_foreign_discovery_snapshots_cannot_open_a_connection() {
     drop(input.close().unwrap());
 }
 
-#[cfg(feature = "inline-forward")]
 #[test]
 fn inline_forward_matches_ordinary_before_and_after_fallback() {
     use middy::{
@@ -1137,7 +1136,6 @@ fn inline_forward_matches_ordinary_before_and_after_fallback() {
     }
 }
 
-#[cfg(feature = "inline-forward")]
 fn concurrent_feedback_during_send(inline: bool, record: bool) {
     use middy::{archive::Record, midi, routing};
     let mut input = midi::Input::new()

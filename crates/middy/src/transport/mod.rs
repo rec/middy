@@ -141,14 +141,14 @@ impl Backend {
     }
 }
 
-#[cfg(feature = "inline-forward")]
+#[cfg(any(target_os = "macos", feature = "inline-forward"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum InlineRelay {
     Callback,
     RoutingThread,
 }
 
-#[cfg(feature = "inline-forward")]
+#[cfg(any(target_os = "macos", feature = "inline-forward"))]
 impl InlineRelay {
     fn for_backend(backend: Backend) -> Option<Self> {
         match backend {
@@ -420,7 +420,7 @@ pub struct InputConnection {
 }
 #[doc = transport_doc!(OutputConnection)]
 pub struct OutputConnection {
-    #[cfg(feature = "inline-forward")]
+    #[cfg(any(target_os = "macos", feature = "inline-forward"))]
     relay: Option<InlineSender>,
     direct: Option<Arc<native::DirectSender>>,
     failure: Arc<FailureState>,
@@ -787,13 +787,13 @@ impl Output {
     }
     fn open(self, port: Option<Port>, name: &str, experimental: bool) -> Result<OutputConnection> {
         let name = native::port_name(name)?;
-        #[cfg(feature = "inline-forward")]
+        #[cfg(any(target_os = "macos", feature = "inline-forward"))]
         let relay = port.is_some()
             && self.encoding == Encoding::Midi1Bytes
             && InlineRelay::for_backend(self.backend).is_some();
         let direct = self.worker.call(move |native| {
             native.open_output(port.as_ref(), &name)?;
-            #[cfg(feature = "inline-forward")]
+            #[cfg(any(target_os = "macos", feature = "inline-forward"))]
             let experimental = experimental || relay;
             Ok(if experimental {
                 native.enable_direct()
@@ -802,7 +802,7 @@ impl Output {
             })
         })?;
         Ok(OutputConnection {
-            #[cfg(feature = "inline-forward")]
+            #[cfg(any(target_os = "macos", feature = "inline-forward"))]
             relay: direct.clone().filter(|_| relay).map(InlineSender),
             direct: direct.filter(|_| experimental),
             failure: self.failure,
@@ -817,11 +817,11 @@ fn direct_requested() -> bool {
     std::env::var_os("MIDDY_EXPERIMENTAL_DIRECT_SEND").as_deref() == Some(std::ffi::OsStr::new("1"))
 }
 
-#[cfg(feature = "inline-forward")]
+#[cfg(any(target_os = "macos", feature = "inline-forward"))]
 #[doc(hidden)]
 pub struct InlineSender(Arc<native::DirectSender>);
 
-#[cfg(feature = "inline-forward")]
+#[cfg(any(target_os = "macos", feature = "inline-forward"))]
 impl InlineSender {
     pub fn try_send(&self, bytes: &[u8]) -> Option<Result<()>> {
         if !(1..=3).contains(&bytes.len()) || bytes[0] == 0xf0 {
@@ -831,7 +831,7 @@ impl InlineSender {
     }
 }
 
-#[cfg(feature = "inline-forward")]
+#[cfg(any(target_os = "macos", feature = "inline-forward"))]
 impl OutputConnection {
     #[doc(hidden)]
     pub fn inline_sender(&self) -> Option<InlineSender> {
@@ -847,7 +847,7 @@ impl OutputConnection {
     }
 }
 
-#[cfg(feature = "inline-forward")]
+#[cfg(any(target_os = "macos", feature = "inline-forward"))]
 impl InputConnection {
     #[doc(hidden)]
     pub fn enable_inline_relay(&self, inbox: &crate::drivers::InlineInbox) -> bool {
@@ -1201,7 +1201,7 @@ const UMP_WORDS: [usize; 16] = [1, 1, 1, 2, 2, 4, 1, 1, 2, 2, 2, 3, 3, 4, 4, 4];
 mod tests {
     use super::*;
 
-    #[cfg(feature = "inline-forward")]
+    #[cfg(any(target_os = "macos", feature = "inline-forward"))]
     #[test]
     fn inline_relay_selects_callback_only_for_coremidi_and_alsa_sequencer() {
         for (backend, expected) in [

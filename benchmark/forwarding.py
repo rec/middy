@@ -64,7 +64,7 @@ class Trial(BaseModel, frozen=True):
 def cases(workload: str) -> Iterator[Trial]:
     if workload in {"relay", "inline"}:
         paths = (
-            ("coremidi", "routing", "relay-worker", "callback")
+            ("coremidi", "ordinary", "relay-worker", "callback")
             if workload == "relay"
             else ("coremidi", "ordinary", "inline")
         )
@@ -96,7 +96,7 @@ def cases(workload: str) -> Iterator[Trial]:
                 )
         return
     if workload == "callback":
-        paths = ("coremidi", "routing", "routing-direct", "callback")
+        paths = ("coremidi", "ordinary", "routing-direct", "callback")
         for path in paths:
             for name in ("low", "packed"):
                 count, interval = ROUTING_WORKLOADS[name]
@@ -272,10 +272,10 @@ def _trial(case: Trial) -> dict[str, object]:
     env = os.environ.copy()
     env.pop(DIRECT_ENV, None)
     env.pop(QOS_ENV, None)
-    if case.path == "inline":
-        env.pop("MIDDY_DISABLE_INLINE_FORWARD", None)
-    else:
+    if case.path in {"ordinary", "routing-direct"} or case.trace:
         env["MIDDY_DISABLE_INLINE_FORWARD"] = "1"
+    else:
+        env.pop("MIDDY_DISABLE_INLINE_FORWARD", None)
     if case.path in {"direct", "routing-direct"}:
         env[DIRECT_ENV] = "1"
     if case.qos is not None and case.qos != "control":
@@ -365,9 +365,12 @@ def _measure(case: Trial) -> dict[str, object]:
                 remap_channel=case.target,
                 duration=count * interval_ns / 1e9 + 0.5,
             )
-            inline = getattr(report, "_inline_count", 0)
+            inline = report._inline_count
             details["inline_count"] = inline
-            if inline != (count if path == "inline" else 0):
+            if (path == "inline" and inline != count) or (
+                inline
+                and (path in {"ordinary", "routing-direct"} or case.trace or follow)
+            ):
                 raise RuntimeError(
                     f"Unexpected inline count for {path}: {inline}/{count}"
                 )

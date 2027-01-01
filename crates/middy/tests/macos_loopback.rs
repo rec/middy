@@ -132,7 +132,6 @@ fn forwarding_preserves_system_traffic_and_tracks_the_output_channel() {
     sink.close().unwrap();
 }
 
-#[cfg(feature = "inline-forward")]
 #[test]
 #[ignore = "requires disposable CoreMIDI endpoints"]
 fn bounded_feedback_stops_and_reuses_the_same_connections() {
@@ -171,7 +170,6 @@ fn bounded_feedback_stops_and_reuses_the_same_connections() {
     run.join().unwrap();
 }
 
-#[cfg(feature = "inline-forward")]
 fn feedback_rounds() {
     use middy::{events::Cancellation, routing::ForwardOptions};
 

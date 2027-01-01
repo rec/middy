@@ -12,9 +12,9 @@ mod held;
 mod held_tests;
 mod notes;
 use held::Held;
-#[cfg(feature = "inline-forward")]
+#[cfg(any(target_os = "macos", feature = "inline-forward"))]
 pub(crate) mod inline;
-#[cfg(feature = "inline-forward")]
+#[cfg(any(target_os = "macos", feature = "inline-forward"))]
 #[doc(hidden)]
 pub type InlineSend = Box<dyn FnMut(&Delivery) -> Option<crate::midi::Result<()>> + Send>;
 
@@ -72,14 +72,14 @@ pub(crate) fn forward_to(
     let held = input
         .follows_ports()
         .then(|| Held::new([("output", &*output)]));
-    #[cfg(feature = "inline-forward")]
+    #[cfg(any(target_os = "macos", feature = "inline-forward"))]
     let inline = inline::enabled()
         .then(|| crate::midi::PlaybackOutput::inline_send(output))
         .flatten();
     let result = drive(
         &mut router,
         input,
-        #[cfg(feature = "inline-forward")]
+        #[cfg(any(target_os = "macos", feature = "inline-forward"))]
         inline,
         |items| output.send_routed(items),
         &mut events::MonotonicClock::default(),
@@ -91,7 +91,7 @@ pub(crate) fn forward_to(
             recover_output: true,
         },
     );
-    #[cfg(feature = "inline-forward")]
+    #[cfg(any(target_os = "macos", feature = "inline-forward"))]
     output.finish_inline();
     result
 }
@@ -134,7 +134,7 @@ pub fn run(
     let held = receiver
         .follows_ports()
         .then(|| Held::new(router.destinations().map(|name| (name, &outputs[name]))));
-    #[cfg(feature = "inline-forward")]
+    #[cfg(any(target_os = "macos", feature = "inline-forward"))]
     let inline = if outputs.len() == 1 && inline::enabled() {
         outputs
             .values_mut()
@@ -146,7 +146,7 @@ pub fn run(
     drive(
         router,
         receiver,
-        #[cfg(feature = "inline-forward")]
+        #[cfg(any(target_os = "macos", feature = "inline-forward"))]
         inline,
         |deliveries| {
             outputs
@@ -177,7 +177,7 @@ pub fn run_with(
     drive(
         router,
         receiver,
-        #[cfg(feature = "inline-forward")]
+        #[cfg(any(target_os = "macos", feature = "inline-forward"))]
         None,
         |items| send(&items[0]).map_err(|e| (0, e)),
         clock,
@@ -211,7 +211,7 @@ impl<R: crate::drivers::Receiver> Drop for RoutingSession<'_, R> {
 fn drive(
     router: &mut Router,
     receiver: &mut impl crate::drivers::Receiver,
-    #[cfg(feature = "inline-forward")] inline: Option<InlineSend>,
+    #[cfg(any(target_os = "macos", feature = "inline-forward"))] inline: Option<InlineSend>,
     send: impl FnMut(&[Delivery]) -> Result<(), (usize, crate::midi::Error)>,
     clock: &mut impl events::PlaybackClock,
     options: DriveOptions<'_>,
@@ -219,9 +219,9 @@ fn drive(
     drive_on_platform(
         router,
         receiver,
-        #[cfg(feature = "inline-forward")]
+        #[cfg(any(target_os = "macos", feature = "inline-forward"))]
         inline,
-        #[cfg(feature = "inline-forward")]
+        #[cfg(any(target_os = "macos", feature = "inline-forward"))]
         cfg!(target_os = "windows"),
         send,
         clock,
@@ -232,8 +232,8 @@ fn drive(
 fn drive_on_platform(
     router: &mut Router,
     receiver: &mut impl crate::drivers::Receiver,
-    #[cfg(feature = "inline-forward")] inline: Option<InlineSend>,
-    #[cfg(feature = "inline-forward")] inline_on_worker: bool,
+    #[cfg(any(target_os = "macos", feature = "inline-forward"))] inline: Option<InlineSend>,
+    #[cfg(any(target_os = "macos", feature = "inline-forward"))] inline_on_worker: bool,
     mut send: impl FnMut(&[Delivery]) -> Result<(), (usize, crate::midi::Error)>,
     clock: &mut impl events::PlaybackClock,
     mut options: DriveOptions<'_>,
@@ -263,7 +263,7 @@ fn drive_on_platform(
     receiver.begin_routing();
     let session = RoutingSession(receiver);
     let receiver = &mut *session.0;
-    #[cfg(feature = "inline-forward")]
+    #[cfg(any(target_os = "macos", feature = "inline-forward"))]
     let (mut submitted, mut worker) = if inline_on_worker {
         // WinMM forbids multimedia calls on the input callback. The existing
         // routing thread already provides the necessary handoff.
@@ -292,9 +292,9 @@ fn drive_on_platform(
                 break;
             }
             while router.peek().is_some() {
-                #[cfg(feature = "inline-forward")]
+                #[cfg(any(target_os = "macos", feature = "inline-forward"))]
                 let already_sent = submitted.is_some();
-                #[cfg(not(feature = "inline-forward"))]
+                #[cfg(not(any(target_os = "macos", feature = "inline-forward")))]
                 let already_sent = false;
                 if !already_sent && !routing_ready(router, receiver, cancel)? {
                     return Ok(());
@@ -322,7 +322,7 @@ fn drive_on_platform(
                 stats.2 = stats.2.max(pending.len());
                 #[cfg(all(feature = "routing-trace", target_os = "macos"))]
                 crate::routing_trace::dispatch(count);
-                #[cfg(feature = "inline-forward")]
+                #[cfg(any(target_os = "macos", feature = "inline-forward"))]
                 let result = if let Some(error) = submitted.take() {
                     Err((0, error))
                 } else if let Some(attempt) = worker.as_mut() {
@@ -336,7 +336,7 @@ fn drive_on_platform(
                 } else {
                     send(&pending[..count])
                 };
-                #[cfg(not(feature = "inline-forward"))]
+                #[cfg(not(any(target_os = "macos", feature = "inline-forward")))]
                 let result = send(&pending[..count]);
                 let completed = result
                     .as_ref()
@@ -582,7 +582,7 @@ pub struct RouteReport {
 #[derive(Clone, Debug, Default)]
 #[doc = routing_doc!(Report)]
 pub struct Report {
-    #[cfg(feature = "inline-forward")]
+    #[cfg(any(target_os = "macos", feature = "inline-forward"))]
     #[doc(hidden)]
     pub inline_count: u64,
     /// Benchmark counters for attempted sends, largest send and peak pending at send time.
@@ -629,7 +629,7 @@ pub struct Report {
 }
 
 #[doc = routing_doc!(Router)]
-#[cfg_attr(feature = "inline-forward", derive(Clone))]
+#[cfg_attr(any(target_os = "macos", feature = "inline-forward"), derive(Clone))]
 pub struct Router {
     routes: Vec<Route>,
     queue: VecDeque<Delivery>,
@@ -1149,7 +1149,7 @@ pub fn preview_file(
     )
 }
 
-#[cfg(all(test, feature = "inline-forward"))]
+#[cfg(all(test, any(target_os = "macos", feature = "inline-forward")))]
 mod worker_tests {
     use super::*;
     use crate::{drivers::Receiver, messages::NoteOn, midi};

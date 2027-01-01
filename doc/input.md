@@ -31,6 +31,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
+## Forwarding on macOS
+
+For low latency with MIDI 1, use `connect(port)` on both ends before calling
+`forward_to`. In Python and Rust, middy can then forward short messages such
+as MIDI clock directly from the CoreMIDI input callback. A SysEx message or
+a busy output switches the rest of that run to ordinary routing.
+
+Following ports, recording from the input or running the connection in a
+subprocess uses ordinary routing. To compare the two paths on macOS, set
+`MIDDY_DISABLE_INLINE_FORWARD=1` before starting your program.
+
 ## When a device goes offline
 
 To follow a keyboard or synth across disconnects, specify its name with

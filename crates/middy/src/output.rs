@@ -62,13 +62,13 @@ pub trait PlaybackOutput {
         None
     }
 
-    #[cfg(feature = "inline-forward")]
+    #[cfg(any(target_os = "macos", feature = "inline-forward"))]
     #[doc(hidden)]
     fn inline_send(&mut self) -> Option<crate::routing::InlineSend> {
         None
     }
 
-    #[cfg(feature = "inline-forward")]
+    #[cfg(any(target_os = "macos", feature = "inline-forward"))]
     #[doc(hidden)]
     fn finish_inline(&mut self) {}
 
@@ -148,12 +148,12 @@ macro_rules! impl_playback_output {
                 }
 
                 $(
-                    #[cfg(feature = "inline-forward")]
+                    #[cfg(any(target_os = "macos", feature = "inline-forward"))]
                     fn inline_send(&mut self) -> Option<crate::routing::InlineSend> {
                         self.$inline()
                     }
 
-                    #[cfg(feature = "inline-forward")]
+                    #[cfg(any(target_os = "macos", feature = "inline-forward"))]
                     fn finish_inline(&mut self) {
                         self.$finish();
                     }
@@ -240,7 +240,7 @@ pub struct Output {
     clock: Box<dyn PlaybackClock>,
     realtime_clock: MonotonicClock,
     state: OutputState,
-    #[cfg(feature = "inline-forward")]
+    #[cfg(any(target_os = "macos", feature = "inline-forward"))]
     inline_state: Option<Arc<Mutex<Option<OutputState>>>>,
     mpe: Option<crate::mpe::PlaybackState>,
     worker_failure: Option<Arc<crate::midi::Error>>,
@@ -491,7 +491,7 @@ impl Output {
             clock: Box::new(realtime_clock.clone()),
             realtime_clock,
             state: OutputState::default(),
-            #[cfg(feature = "inline-forward")]
+            #[cfg(any(target_os = "macos", feature = "inline-forward"))]
             inline_state: None,
             mpe: None,
             worker_failure: None,
@@ -681,7 +681,7 @@ impl Output {
         &mut self,
         deliveries: &[crate::routing::Delivery],
     ) -> Option<Result<(), (usize, midi::Error)>> {
-        #[cfg(feature = "inline-forward")]
+        #[cfg(any(target_os = "macos", feature = "inline-forward"))]
         self.finish_inline();
         let port = self.routed_port()?;
         let packets = RoutedBytes::prepare(
@@ -717,14 +717,14 @@ impl Output {
         Some(port)
     }
 
-    #[cfg(feature = "inline-forward")]
+    #[cfg(any(target_os = "macos", feature = "inline-forward"))]
     fn inline_send(&mut self) -> Option<crate::routing::InlineSend> {
         transport::ensure_control_thread().ok()?;
         let sender = self.routed_port()?.inline_sender()?;
         Some(self.start_inline(move |bytes| sender.try_send(bytes)))
     }
 
-    #[cfg(feature = "inline-forward")]
+    #[cfg(any(target_os = "macos", feature = "inline-forward"))]
     fn start_inline(
         &mut self,
         mut send: impl FnMut(&[u8]) -> Option<transport::Result<()>> + Send + 'static,
@@ -751,7 +751,7 @@ impl Output {
         })
     }
 
-    #[cfg(feature = "inline-forward")]
+    #[cfg(any(target_os = "macos", feature = "inline-forward"))]
     fn finish_inline(&mut self) {
         if let Some(tracker) = self.inline_state.take() {
             self.state = tracker
@@ -769,7 +769,7 @@ impl Output {
         batch: bool,
     ) -> Result<PlaybackReport, PlaybackError<midi::Error>> {
         use crate::playback::{Cause, Failure, Planner, Report};
-        #[cfg(feature = "inline-forward")]
+        #[cfg(any(target_os = "macos", feature = "inline-forward"))]
         self.finish_inline();
         let bpm = self.bpm();
         let mut histogram = options.metrics.then(crate::metrics::Histogram::default);
@@ -955,7 +955,7 @@ impl Output {
         group: i64,
     ) -> crate::midi::Result<()> {
         transport::ensure_control_thread().map_err(crate::midi::Error::Transport)?;
-        #[cfg(feature = "inline-forward")]
+        #[cfg(any(target_os = "macos", feature = "inline-forward"))]
         self.finish_inline();
         if self.closed {
             return Err(crate::midi::Error::Closed);
@@ -999,7 +999,7 @@ impl Output {
     #[doc = fields_doc!(Output.close)]
     pub fn close(&mut self) -> crate::midi::Result<()> {
         transport::ensure_control_thread().map_err(crate::midi::Error::Transport)?;
-        #[cfg(feature = "inline-forward")]
+        #[cfg(any(target_os = "macos", feature = "inline-forward"))]
         self.finish_inline();
         if self.closed {
             return Ok(());
@@ -2144,7 +2144,7 @@ mod tests {
         assert!(fixture.packets().is_empty());
     }
 
-    #[cfg(feature = "inline-forward")]
+    #[cfg(any(target_os = "macos", feature = "inline-forward"))]
     #[test]
     fn inline_output_matches_ordinary_failure_and_confirmed_note_cleanup() {
         use std::sync::atomic::{AtomicUsize, Ordering};

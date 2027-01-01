@@ -1,5 +1,5 @@
 use std::any::Any;
-#[cfg(feature = "inline-forward")]
+#[cfg(any(target_os = "macos", feature = "inline-forward"))]
 use std::collections::BTreeMap;
 use std::ffi::{c_char, c_void, CString};
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -16,12 +16,20 @@ use super::{
 
 type Handler = Box<dyn FnMut(ReceivedPacket) + Send>;
 
-#[cfg(any(feature = "routing-trace", feature = "inline-forward"))]
+#[cfg(any(
+    feature = "routing-trace",
+    target_os = "macos",
+    feature = "inline-forward"
+))]
 thread_local! {
     static RELAY_SENDING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-#[cfg(any(feature = "routing-trace", feature = "inline-forward"))]
+#[cfg(any(
+    feature = "routing-trace",
+    target_os = "macos",
+    feature = "inline-forward"
+))]
 pub(super) fn relay_send<T>(send: impl FnOnce() -> T) -> T {
     struct Restore(bool);
 
@@ -39,15 +47,15 @@ pub(super) fn relay_send<T>(send: impl FnOnce() -> T) -> T {
 struct Admission {
     sequence: u64,
     admitted: u64,
-    #[cfg(feature = "inline-forward")]
+    #[cfg(any(target_os = "macos", feature = "inline-forward"))]
     draining: bool,
-    #[cfg(feature = "inline-forward")]
+    #[cfg(any(target_os = "macos", feature = "inline-forward"))]
     relay_active: bool,
-    #[cfg(feature = "inline-forward")]
+    #[cfg(any(target_os = "macos", feature = "inline-forward"))]
     ready: BTreeMap<u64, PendingPacket>,
 }
 
-#[cfg(feature = "inline-forward")]
+#[cfg(any(target_os = "macos", feature = "inline-forward"))]
 struct PendingPacket {
     sequence: u64,
     timestamp: i64,
@@ -68,11 +76,15 @@ pub(super) struct Receiver {
     pub dropped: AtomicU64,
     pub transport_dropped: AtomicU64,
     admission: Mutex<Admission>,
-    #[cfg(feature = "inline-forward")]
+    #[cfg(any(target_os = "macos", feature = "inline-forward"))]
     admission_changed: Condvar,
     serving: AtomicU64,
     limits: super::ReceiveLimits,
-    #[cfg(any(feature = "routing-trace", feature = "inline-forward"))]
+    #[cfg(any(
+        feature = "routing-trace",
+        target_os = "macos",
+        feature = "inline-forward"
+    ))]
     benchmark_relay: AtomicBool,
     packets: AtomicUsize,
     used: AtomicUsize,
@@ -98,28 +110,36 @@ impl Receiver {
             dropped: AtomicU64::new(0),
             transport_dropped: AtomicU64::new(0),
             admission: Mutex::default(),
-            #[cfg(feature = "inline-forward")]
+            #[cfg(any(target_os = "macos", feature = "inline-forward"))]
             admission_changed: Condvar::new(),
             serving: AtomicU64::new(0),
             limits,
-            #[cfg(any(feature = "routing-trace", feature = "inline-forward"))]
+            #[cfg(any(
+                feature = "routing-trace",
+                target_os = "macos",
+                feature = "inline-forward"
+            ))]
             benchmark_relay: AtomicBool::new(false),
             packets: AtomicUsize::new(0),
             used: AtomicUsize::new(0),
         }
     }
 
-    #[cfg(feature = "inline-forward")]
+    #[cfg(any(target_os = "macos", feature = "inline-forward"))]
     pub(super) fn disable_inline_relay(&self) {
         self.benchmark_relay.store(false, Ordering::Release);
     }
 
-    #[cfg(any(feature = "routing-trace", feature = "inline-forward"))]
+    #[cfg(any(
+        feature = "routing-trace",
+        target_os = "macos",
+        feature = "inline-forward"
+    ))]
     pub(super) fn enable_benchmark_relay(&self) {
-        #[cfg(feature = "inline-forward")]
+        #[cfg(any(target_os = "macos", feature = "inline-forward"))]
         let mut admission = self.admission.lock().unwrap_or_else(|p| p.into_inner());
         self.benchmark_relay.store(true, Ordering::Release);
-        #[cfg(feature = "inline-forward")]
+        #[cfg(any(target_os = "macos", feature = "inline-forward"))]
         {
             admission.relay_active = admission.admitted != self.serving.load(Ordering::Relaxed);
             self.admission_changed.notify_all();
@@ -138,7 +158,7 @@ impl Receiver {
         let sequence = admission.sequence;
         let Some(next) = sequence.checked_add(1) else {
             self.retired.store(true, Ordering::SeqCst);
-            #[cfg(feature = "inline-forward")]
+            #[cfg(any(target_os = "macos", feature = "inline-forward"))]
             self.admission_changed.notify_all();
             self.dropped.fetch_add(1, Ordering::Relaxed);
             self.ingress.lose(1);
@@ -146,11 +166,19 @@ impl Receiver {
         };
         admission.sequence = next;
         // A driver can reenter ingress on the sending thread.
-        #[cfg(any(feature = "routing-trace", feature = "inline-forward"))]
+        #[cfg(any(
+            feature = "routing-trace",
+            target_os = "macos",
+            feature = "inline-forward"
+        ))]
         let relay = self.benchmark_relay.load(Ordering::Acquire);
-        #[cfg(feature = "inline-forward")]
+        #[cfg(any(target_os = "macos", feature = "inline-forward"))]
         let relay = relay || admission.relay_active;
-        #[cfg(any(feature = "routing-trace", feature = "inline-forward"))]
+        #[cfg(any(
+            feature = "routing-trace",
+            target_os = "macos",
+            feature = "inline-forward"
+        ))]
         if relay && RELAY_SENDING.get() {
             self.dropped.fetch_add(1, Ordering::Relaxed);
             self.ingress.lose(1);
@@ -166,7 +194,7 @@ impl Receiver {
         let reservation = self.ingress.reserve();
         drop(admission);
         let packet = packet();
-        #[cfg(feature = "inline-forward")]
+        #[cfg(any(target_os = "macos", feature = "inline-forward"))]
         self.dispatch_native(
             turn,
             PendingPacket {
@@ -178,14 +206,14 @@ impl Receiver {
             },
             payload,
         );
-        #[cfg(not(feature = "inline-forward"))]
+        #[cfg(not(any(target_os = "macos", feature = "inline-forward")))]
         {
             let _payload = payload;
             self.dispatch(sequence, Some(timestamp), packet, Some(turn), reservation);
         }
     }
 
-    #[cfg(feature = "inline-forward")]
+    #[cfg(any(target_os = "macos", feature = "inline-forward"))]
     fn dispatch_native<'a>(
         &'a self,
         turn: u64,
@@ -258,7 +286,7 @@ impl Receiver {
         }
     }
 
-    #[cfg(feature = "inline-forward")]
+    #[cfg(any(target_os = "macos", feature = "inline-forward"))]
     fn discard_pending(&self, ready: BTreeMap<u64, PendingPacket>) {
         self.dropped
             .fetch_add(ready.len() as u64, Ordering::Relaxed);
@@ -382,7 +410,7 @@ impl Receiver {
 
     fn drain(&self) {
         self.retired.store(true, Ordering::SeqCst);
-        #[cfg(feature = "inline-forward")]
+        #[cfg(any(target_os = "macos", feature = "inline-forward"))]
         {
             let mut admission = self.admission.lock().unwrap_or_else(|p| p.into_inner());
             let ready = std::mem::take(&mut admission.ready);
@@ -1189,7 +1217,7 @@ unsafe extern "C" fn on_error(
                 if let Some(receiver) = receiver.upgrade() {
                     receiver.retired.store(true, Ordering::SeqCst);
                     receiver.dropped.fetch_add(1, Ordering::Relaxed);
-                    #[cfg(feature = "inline-forward")]
+                    #[cfg(any(target_os = "macos", feature = "inline-forward"))]
                     {
                         let _admission =
                             receiver.admission.lock().unwrap_or_else(|p| p.into_inner());
@@ -1309,7 +1337,11 @@ mod tests {
         ))
     }
 
-    #[cfg(any(feature = "routing-trace", feature = "inline-forward"))]
+    #[cfg(any(
+        feature = "routing-trace",
+        target_os = "macos",
+        feature = "inline-forward"
+    ))]
     #[test]
     fn relay_reentry_is_rejected_before_waiting_on_the_callback_cutoff() {
         let (cutoff, losses) = mpsc::channel();
@@ -1344,7 +1376,11 @@ mod tests {
         assert_eq!(losses.try_recv(), Ok(1));
     }
 
-    #[cfg(any(feature = "routing-trace", feature = "inline-forward"))]
+    #[cfg(any(
+        feature = "routing-trace",
+        target_os = "macos",
+        feature = "inline-forward"
+    ))]
     #[test]
     fn relay_send_scope_rejects_only_enabled_input_and_restores_after_unwind() {
         let (send, received) = mpsc::channel();
@@ -1370,7 +1406,11 @@ mod tests {
         assert_eq!(received.try_recv(), Ok(1));
     }
 
-    #[cfg(any(feature = "routing-trace", feature = "inline-forward"))]
+    #[cfg(any(
+        feature = "routing-trace",
+        target_os = "macos",
+        feature = "inline-forward"
+    ))]
     #[test]
     fn relay_receiver_drains_an_active_send_during_retirement() {
         let (inside_send, sending) = mpsc::channel();
@@ -1411,7 +1451,7 @@ mod tests {
         assert_eq!(receiver.dropped.load(Ordering::Relaxed), 1);
     }
 
-    #[cfg(feature = "inline-forward")]
+    #[cfg(any(target_os = "macos", feature = "inline-forward"))]
     #[test]
     fn cross_thread_relay_reentry_returns_before_the_active_send() {
         let timeout = std::time::Duration::from_secs(5);
@@ -1485,7 +1525,7 @@ mod tests {
         assert_eq!(losses.try_recv(), Ok(1));
     }
 
-    #[cfg(feature = "inline-forward")]
+    #[cfg(any(target_os = "macos", feature = "inline-forward"))]
     #[test]
     fn retiring_a_relay_with_a_copy_pending_discards_queued_packets() {
         let timeout = std::time::Duration::from_secs(5);
@@ -1531,7 +1571,7 @@ mod tests {
         assert_eq!(input.dropped.load(Ordering::Relaxed), 2);
     }
 
-    #[cfg(feature = "inline-forward")]
+    #[cfg(any(target_os = "macos", feature = "inline-forward"))]
     #[test]
     fn relay_feedback_on_fresh_callback_threads_repeats_until_retirement() {
         const FEEDBACK_PACKETS: u64 = 4;
