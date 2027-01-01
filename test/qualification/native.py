@@ -46,15 +46,18 @@ def _wait_for_routing(source: midi.Input) -> None:
 
 
 @pytest.mark.parametrize("follow", [False, True])
-def test_routing_remaps_tracks_cleanup_and_returns_the_input(follow: bool) -> None:
+@pytest.mark.parametrize("channel", [None, 5])
+def test_routing_remaps_tracks_cleanup_and_returns_the_input(
+    follow: bool, channel: int | None
+) -> None:
     origin, destination = (f"middy-route-{uuid4().hex}" for _ in range(2))
     with (
         midi.Input(channel=[1, 2]).create_virtual(origin) as source,
         midi.Input().create_virtual(destination) as sink,
         _connect(origin) as sender,
-        midi.Output(port=destination).open()
+        midi.Output(port=destination, channel=channel).open()
         if follow
-        else _connect(destination) as output,
+        else _connect(destination, channel=channel) as output,
         ThreadPoolExecutor(max_workers=1) as pool,
     ):
         cancel = events.Cancellation()
@@ -68,7 +71,8 @@ def test_routing_remaps_tracks_cleanup_and_returns_the_input(follow: bool) -> No
         )
         _wait_for_routing(source)
         sender.send(*(messages.NoteOn(60, channel=c) for c in (3, 1, 2)))
-        assert sink.receive(timeout=1) == messages.NoteOn(60, channel=4)
+        expected_channel = channel or 4
+        assert sink.receive(timeout=1) == messages.NoteOn(60, channel=expected_channel)
         cancel.cancel()
         report = run.result(timeout=2)
         assert report.confirmed == report.filtered == 1
@@ -76,7 +80,7 @@ def test_routing_remaps_tracks_cleanup_and_returns_the_input(follow: bool) -> No
         output.close()
         release = sink.receive(timeout=1)
         assert isinstance(release, messages.NoteOff)
-        assert release.channel == 4 and release.note == 60
+        assert release.channel == expected_channel and release.note == 60
         sender.send(messages.NoteOff(60, channel=2))
         assert source.receive(timeout=1) == messages.NoteOff(60, channel=2)
 
