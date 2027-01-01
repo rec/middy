@@ -7,5 +7,8 @@ publish = false
 
 [workspace]
 
+[features]
+routing-trace = ["middy/routing-trace"]
+
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 middy = { path = "../../crates/middy" }

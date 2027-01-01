@@ -32,6 +32,9 @@ pub mod notes;
 pub use notes::{Note, NoteNamer, NoteRangeError, Overflow, TransposeOptions};
 #[doc = routing_doc!(routing)]
 pub mod routing;
+#[cfg(all(feature = "routing-trace", target_os = "macos"))]
+#[doc(hidden)]
+pub mod routing_trace;
 #[doc = state_doc!(state)]
 pub mod state;
 #[doc = testing_doc!(testing)]

@@ -1162,6 +1162,13 @@ impl RoutingIngress {
                 return;
             }
         };
+        #[cfg(all(feature = "routing-trace", target_os = "macos"))]
+        crate::routing_trace::decoded(
+            items
+                .iter()
+                .filter(|i| matches!(i, Item::Message(_)))
+                .count(),
+        );
         for item in &items {
             if let Item::Diagnostic(diagnostic) = item {
                 if diagnostic.kind == DiagnosticKind::Loss {

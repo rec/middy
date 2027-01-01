@@ -1474,6 +1474,8 @@ impl RoutedBytes {
     }
 
     pub fn send(&self, port: &transport::OutputConnection) -> midi::Result<()> {
+        #[cfg(all(feature = "routing-trace", target_os = "macos"))]
+        crate::routing_trace::submit(self.0.len());
         let result = if let [one] = self.0.as_slice() {
             port.send_short_with_wait(one, transport::SendReply::recv)
         } else {

@@ -116,7 +116,16 @@ impl Inbox {
             Some(packet.sequence),
         );
         match result {
-            Ok(items) => self.decoded(items.into_iter()),
+            Ok(items) => {
+                #[cfg(all(feature = "routing-trace", target_os = "macos"))]
+                middy::routing_trace::decoded(
+                    items
+                        .iter()
+                        .filter(|item| matches!(item, InputItem::Message(_)))
+                        .count(),
+                );
+                self.decoded(items.into_iter());
+            }
             Err(error) => self.queue.fail(crate::files::os_error(error)),
         }
     }
