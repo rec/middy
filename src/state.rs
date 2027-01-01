@@ -147,7 +147,7 @@ impl<T> Connection<T> {
     where
         T: Send,
     {
-        self.send_with_wait(client, py, message, false, |native, value, _| {
+        self.send_with_wait(client, Some(py), message, false, |native, value, _| {
             operation(native, value)
         })
     }
@@ -157,7 +157,7 @@ impl<T> Connection<T> {
     pub fn send_with_wait<C: Send, P: Sync>(
         &self,
         client: &Client<C>,
-        py: Python<'_>,
+        py: Option<Python<'_>>,
         message: &P,
         bounded: bool,
         operation: impl FnOnce(&mut T, &P, Option<Python<'_>>) -> PyResult<()> + Send,
@@ -179,6 +179,9 @@ impl<T> Connection<T> {
                     Err(error)
                 }
             }
+        };
+        let Some(py) = py else {
+            return run(self.lock_native(client)?, None);
         };
         if bounded {
             if let Ok(handle) = self.native.try_lock() {

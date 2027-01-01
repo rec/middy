@@ -1,15 +1,170 @@
 """Opt-in MIDI 1.0 loopback; never select a pre-existing endpoint."""
 
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from statistics import median, quantiles
 from threading import Event
 from time import perf_counter_ns, process_time_ns, sleep
+from typing import cast
 from uuid import uuid4
 
 import pytest
 from measure import emit, measure
 
-from middy import archive, messages, midi
+from middy import _clients, archive, events, messages, midi, routing
+
+
+def _connect(name: str) -> midi.Output:
+    output = midi.Output(subprocess=False)
+    (port,) = (p for p in output.ports() if p.name == name)
+    return output.connect(port)
+
+
+def _router(source: midi.Input) -> routing.Router:
+    return routing.Router(
+        routes=[
+            routing.Route(
+                name="notes",
+                source=source.stream,
+                destination="out",
+                encoding=midi.Encoding.Midi1Bytes,
+                channel=2,
+                remap_channel=4,
+            )
+        ]
+    )
+
+
+def _wait_for_routing(source: midi.Input) -> None:
+    # Synchronize injection with the native handoff, even on a busy test host.
+    deadline = perf_counter_ns() + 2_000_000_000
+    connection = cast(_clients.Input, source)._input.connection
+    assert connection is not None
+    while connection._routing is None:
+        assert perf_counter_ns() < deadline
+        sleep(0.001)
+
+
+@pytest.mark.parametrize("follow", [False, True])
+def test_routing_remaps_tracks_cleanup_and_returns_the_input(follow: bool) -> None:
+    origin, destination = (f"middy-route-{uuid4().hex}" for _ in range(2))
+    with (
+        midi.Input(channel=[1, 2]).create_virtual(origin) as source,
+        midi.Input().create_virtual(destination) as sink,
+        _connect(origin) as sender,
+        midi.Output(port=destination).open()
+        if follow
+        else _connect(destination) as output,
+        ThreadPoolExecutor(max_workers=1) as pool,
+    ):
+        cancel = events.Cancellation()
+        run = pool.submit(
+            routing.run,
+            _router(source),
+            source,
+            {"out": output},
+            duration=4,
+            cancel=cancel,
+        )
+        _wait_for_routing(source)
+        sender.send(*(messages.NoteOn(60, channel=c) for c in (3, 1, 2)))
+        assert sink.receive(timeout=1) == messages.NoteOn(60, channel=4)
+        cancel.cancel()
+        report = run.result(timeout=2)
+        assert report.confirmed == report.filtered == 1
+        assert report.reason == "cancelled by caller"
+        output.close()
+        release = sink.receive(timeout=1)
+        assert isinstance(release, messages.NoteOff)
+        assert release.channel == 4 and release.note == 60
+        sender.send(messages.NoteOff(60, channel=2))
+        assert source.receive(timeout=1) == messages.NoteOff(60, channel=2)
+
+
+def test_routing_hands_back_admission_when_recording_starts(tmp_path: Path) -> None:
+    origin, destination = (f"middy-route-{uuid4().hex}" for _ in range(2))
+    with (
+        midi.Input().create_virtual(origin) as source,
+        midi.Input().create_virtual(destination) as sink,
+        _connect(origin) as sender,
+        _connect(destination) as output,
+        ThreadPoolExecutor(max_workers=1) as pool,
+    ):
+        cancel = events.Cancellation()
+        run = pool.submit(
+            routing.run,
+            _router(source),
+            source,
+            {"out": output},
+            duration=4,
+            cancel=cancel,
+        )
+        _wait_for_routing(source)
+        sender.send(messages.NoteOn(60, channel=2))
+        assert sink.receive(timeout=1) == messages.NoteOn(60, channel=4)
+        source.start_recording(tmp_path / "routed.middy")
+        sender.send(messages.NoteOff(60, channel=2))
+        assert sink.receive(timeout=1) == messages.NoteOff(60, channel=4)
+        cancel.cancel()
+        assert run.result(timeout=2).confirmed == 2
+        assert source.stop_recording().complete
+        with archive.Reader(tmp_path / "routed.middy") as reader:
+            assert [i for i in reader if isinstance(i, messages.Message)] == [
+                messages.NoteOff(60, channel=2)
+            ]
+
+
+def test_routing_leaves_the_unread_tail_when_output_is_closed() -> None:
+    origin, destination = (f"middy-route-{uuid4().hex}" for _ in range(2))
+    with (
+        midi.Input().create_virtual(origin) as source,
+        midi.Input().create_virtual(destination) as sink,
+        _connect(origin) as sender,
+        _connect(destination) as output,
+    ):
+        router = _router(source)
+        sender.send(messages.NoteOn(60, channel=2), messages.NoteOff(60, channel=2))
+        connection = cast(_clients.Input, source)._input.connection
+        assert connection is not None
+        deadline = perf_counter_ns() + 2_000_000_000
+        while connection._queue.qsize() != 2:
+            assert perf_counter_ns() < deadline
+            sleep(0.001)
+        output.close()
+        with pytest.raises(events.PlaybackError):
+            routing.run(
+                router,
+                source,
+                {"out": output},
+                duration=1,
+                cancel=events.Cancellation(),
+            )
+        report = router.snapshot()
+        assert report.stopped and report.pending == 1
+        assert report.confirmed == 0 and report.uncertain_delivery is None
+        assert sink.receive(timeout=0) is None
+        assert source.receive(timeout=0) == messages.NoteOff(60, channel=2)
+
+
+def test_routing_stops_on_native_packet_loss() -> None:
+    origin, destination = (f"middy-route-{uuid4().hex}" for _ in range(2))
+    with (
+        midi.Input(receive_byte_limit=2).create_virtual(origin) as source,
+        midi.Input().create_virtual(destination) as sink,
+        _connect(origin) as sender,
+        _connect(destination) as output,
+        ThreadPoolExecutor(max_workers=1) as pool,
+    ):
+        router = _router(source)
+        run = pool.submit(routing.run, router, source, {"out": output}, duration=4)
+        _wait_for_routing(source)
+        sender.send(messages.NoteOn(60, channel=2))
+        report = run.result(timeout=2)
+        assert report.stopped and report.confirmed == 0
+        assert source.dropped_packets == 1
+        assert sink.receive(timeout=0) is None
+        loss = source.receive(timeout=0)
+        assert isinstance(loss, events.StreamDiagnostic) and loss.lost == 1
 
 
 def test_callback_throughput() -> None:

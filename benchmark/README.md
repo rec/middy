@@ -293,6 +293,20 @@ interval, including source jitter. Since ticks are identical, the harness
 checks their count and contents but cannot detect a missing tick replaced
 by a duplicate. With 72 ticks, p99 is the worst sample in a trial.
 
+The routing trials use local, decoded MIDI 1 inputs and outputs. Python's
+`routing.run` can run the Rust router on a dedicated thread for these
+connections. The calling thread checks Python signals and waits for the
+router to finish. Short messages, including MIDI Clock, can travel from
+input to output without waiting for the interpreter. This also applies
+to channel selection and remapping.
+
+Individual and batched forwarding still run Python code. Custom endpoints,
+subprocesses and inputs with a recorder attached use the Python adapters.
+Starting a recording or reading the input from another thread during a
+route returns queued items to the Python input in order. Opening an output
+on its first send and handling larger messages such as SysEx can also
+require Python. Open both endpoints before measuring steady-state latency.
+
 ## How to read the measurements
 
 ### CPU, files and memory

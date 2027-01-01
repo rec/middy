@@ -69,8 +69,13 @@ impl StreamDiagnostic {
 }
 #[doc = events_doc!(PacketDecoder)]
 #[pyclass(module = "middy.events")]
-struct PacketDecoder {
-    value: model::PacketDecoder,
+pub(crate) struct PacketDecoder {
+    pub(crate) value: std::sync::Arc<std::sync::Mutex<model::PacketDecoder>>,
+}
+impl PacketDecoder {
+    fn decoder(&self) -> std::sync::MutexGuard<'_, model::PacketDecoder> {
+        self.value.lock().unwrap_or_else(|p| p.into_inner())
+    }
 }
 #[pymethods]
 impl PacketDecoder {
@@ -82,8 +87,10 @@ impl PacketDecoder {
         #[pyo3(from_py_with=crate::units::bytes)] sysex_limit: usize,
     ) -> PyResult<Self> {
         Ok(Self {
-            value: model::PacketDecoder::new(stream, encoding.native(), sysex_limit)
-                .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))?,
+            value: std::sync::Arc::new(std::sync::Mutex::new(
+                model::PacketDecoder::new(stream, encoding.native(), sysex_limit)
+                    .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))?,
+            )),
         })
     }
     #[doc = events_doc!(PacketDecoder.feed)]
@@ -101,18 +108,16 @@ impl PacketDecoder {
         packet: PyRef<'_, ReceivedPacket>,
         port: Option<&crate::ports::PortInfo>,
     ) -> PyResult<Vec<Py<PyAny>>> {
-        items(
-            py,
-            self.value
-                .feed_parts(
-                    &packet.packet,
-                    &packet.clock.value,
-                    packet.timestamp_ns,
-                    packet.sequence,
-                )
-                .map_err(os_error)?,
-            port,
-        )
+        let decoded = self
+            .decoder()
+            .feed_parts(
+                &packet.packet,
+                &packet.clock.value,
+                packet.timestamp_ns,
+                packet.sequence,
+            )
+            .map_err(os_error)?;
+        items(py, decoded, port)
     }
     #[pyo3(signature=(*,lost,reason))]
     #[doc = events_doc!(PacketDecoder.loss)]
@@ -122,10 +127,12 @@ impl PacketDecoder {
         lost: &Bound<'_, PyAny>,
         reason: String,
     ) -> PyResult<Py<PyAny>> {
-        item(py, self.value.loss(uint(lost)?, reason))
+        let loss = self.decoder().loss(uint(lost)?, reason);
+        item(py, loss)
     }
     fn _skip_lost_packets(&mut self, lost: u64, reason: String) -> StreamDiagnostic {
-        let model::InputItem::Diagnostic(value) = self.value.skip_lost_packets(lost, reason) else {
+        let model::InputItem::Diagnostic(value) = self.decoder().skip_lost_packets(lost, reason)
+        else {
             unreachable!("packet loss always produces a diagnostic");
         };
         StreamDiagnostic { value }
@@ -133,15 +140,16 @@ impl PacketDecoder {
     #[getter]
     #[doc = events_doc!(PacketDecoder.pending)]
     fn pending(&self) -> bool {
-        self.value.pending()
+        self.decoder().pending()
     }
     #[doc = events_doc!(PacketDecoder.reset)]
     fn reset(&mut self) {
-        self.value.reset();
+        self.decoder().reset();
     }
     #[doc = events_doc!(PacketDecoder.finish)]
     fn finish(&mut self, py: Python<'_>) -> PyResult<Vec<Py<PyAny>>> {
-        items(py, self.value.finish(), None)
+        let decoded = self.decoder().finish();
+        items(py, decoded, None)
     }
 }
 fn items(

@@ -660,6 +660,62 @@ class Input[T = events.InputItem](_Client, frozen=True):
             with connection._lock:
                 yield from connection._ready()
 
+    def _start_routing(self) -> _native.RoutingInput | None:
+        if self.raw or self.subprocess or self.encoding != midi.Encoding.Midi1Bytes:
+            return None
+        connection = self._input.connection
+        if connection is None:
+            return None
+        with connection._lock:
+            raw = connection._raw
+            if (
+                raw is None
+                or not isinstance(
+                    raw._native, (_native.InputConnection, _native.AllInputConnection)
+                )
+                or connection._bridge is not None
+                or connection._recorder is not None
+                or connection._recording_starting
+                or connection._routing is not None
+                or connection.closed
+            ):
+                return None
+            assert connection._decoder is not None
+            if not connection._all and connection._port is None:
+                backend = raw.clock.backend
+                if backend is None:
+                    return None
+                connection._port = events.PortInfo(
+                    name=connection._port_name,
+                    backend=backend,
+                    backend_id=connection._port_id,
+                    identity=connection.stream,
+                )
+            # The input lock excludes both admission and consumption. Transfer
+            # the existing prefix only once native admission has taken over.
+            with connection._queue.mutex:
+                pending = list(connection._queue.queue)
+            connection._routing = _native.RoutingInput.start(
+                raw._native,
+                connection._decoder,
+                connection._port,
+                connection._channels,
+                self.event_limit,
+                self.receive_byte_limit,
+                pending,
+            )
+            if connection._routing is not None:
+                for _ in pending:
+                    connection._queue.get_nowait()
+            return connection._routing
+
+    def _end_routing(self, routing: _native.RoutingInput) -> None:
+        connection = self._input.connection
+        assert connection is not None
+        with connection._lock:
+            if connection._routing is routing:
+                connection._restore_queue()
+
     def start_recording(
         self,
         destination: str | PathLike[str] | None = None,
@@ -1060,7 +1116,7 @@ class PlaybackOutput(ResourceModel, frozen=True):
             nonlocal sending
             if self._output.closed:
                 raise midi.StateError("output is closed")
-            if not send_lock.acquire(blocking=False):
+            if not send_lock.try_begin():
                 raise midi.StateError("output is already sending")
             sending = True
             if immediate:
@@ -1126,7 +1182,7 @@ class PlaybackOutput(ResourceModel, frozen=True):
             _native.check_thread()
             if output.closed:
                 raise midi.StateError("output is closed")
-            if not send_lock.acquire(blocking=False):
+            if not send_lock.try_begin():
                 raise midi.StateError("output is already sending")
             sending = True
             if output._native is not None:
@@ -1178,7 +1234,7 @@ class PlaybackOutput(ResourceModel, frozen=True):
         """
         _native.check_thread()
         output = self._output
-        if not output.send_lock.acquire(blocking=False):
+        if not output.send_lock.try_begin():
             raise midi.StateError("output is already sending")
         try:
             if output.closed:
@@ -1252,6 +1308,7 @@ class PlaybackOutput(ResourceModel, frozen=True):
             if output.closed:
                 return
             output.closed = True
+            output.send_lock.retire()
         try:
             output.close()
         finally:
@@ -1508,11 +1565,11 @@ class _OutputState:
     def __init__(self, encoding: midi.Encoding) -> None:
         # Exclude overlapping sends for the whole playback, but let close()
         # retire the connection while playback waits for a source or deadline.
-        self.send_lock = Lock()
+        self.send_lock = _native.OutputState()
         self.connection_lock = Lock()
         self.closed = False
         self._failure: BaseException | None = None
-        self._tracker: _native.OutputState | None = _native.OutputState()
+        self._tracker: _native.OutputState | None = self.send_lock
         self._encoding = encoding
         self._native: _native.OutputConnection | _PacketOutput | None = None
         self._mpe_pending = False
@@ -1680,6 +1737,7 @@ class _InputState[T = events.InputItem]:
     _stream: str
     _decoder: events.PacketDecoder | None
     _bridge: _native.CallbackBridge | None
+    _routing: _native.RoutingInput | None
     _queue: ReceiveQueue[T]
     _lock: LockType
     _recording_changed: Condition
@@ -1708,6 +1766,7 @@ class _InputState[T = events.InputItem]:
     ) -> _InputState[T]:
         connection = object.__new__(cls)
         connection._raw = None
+        connection._routing = None
         channel = client.channel
         connection._channels = (
             None
@@ -1779,6 +1838,8 @@ class _InputState[T = events.InputItem]:
     def failure(self) -> BaseException | None:
         if self._failure is not None:
             return self._failure
+        if self._routing is not None and (failure := self._routing.failure) is not None:
+            return failure
         if self._bridge is not None and (failure := self._bridge.failure) is not None:
             return failure
         return None if self._raw is None else self._raw.worker_failure
@@ -1794,6 +1855,15 @@ class _InputState[T = events.InputItem]:
     @property
     def recording_report(self) -> archive.RecordingReport | None:
         return self._recording_report
+
+    def _restore_queue(self) -> None:
+        if self._routing is not None:
+            pending, lost, failure = self._routing.finish()
+            self._routing = None
+            self._known_lost += lost
+            self._accept(pending)
+            if failure is not None:
+                self._failure = failure
 
     def _accept(
         self,
@@ -1977,6 +2047,7 @@ class _InputState[T = events.InputItem]:
             if cancel is not None and cancel.cancelled:
                 raise InterruptedError("MIDI receive cancelled")
             with self._lock:
+                self._restore_queue()
                 try:
                     return self._queue.get_nowait()
                 except Empty:
@@ -2013,6 +2084,7 @@ class _InputState[T = events.InputItem]:
             raise midi.StateError("recording requires decoded input (raw=False)")
         _native.check_thread()
         with self._lock:
+            self._restore_queue()
             if (
                 self._closing
                 or (destination is not None and self.closed)
@@ -2134,6 +2206,8 @@ class _InputState[T = events.InputItem]:
         with self._close_lock:
             if self._raw is None or self._closing and self._raw.closed:
                 return
+            with self._lock:
+                self._restore_queue()
             self._failure = self.failure
             failure: BaseException | None = None
             try:

@@ -160,7 +160,7 @@ impl Input {
 #[pyclass(frozen, weakref, module = "middy._native")]
 pub struct InputConnection {
     time_origin: MonotonicOrigin,
-    resource: Arc<Managed<transport::Input, transport::InputConnection>>,
+    pub(crate) resource: Arc<Managed<transport::Input, transport::InputConnection>>,
     client: Py<Input>,
     clock: OnceLock<Clock>,
     diagnostics: OnceLock<transport::InputDiagnostics>,
@@ -194,7 +194,7 @@ impl InputConnection {
         result
     }
     #[getter]
-    fn closed(&self) -> bool {
+    pub(crate) fn closed(&self) -> bool {
         self.resource.native.closed() || self.client.get().diagnostics.failure().is_some()
     }
     #[getter]
@@ -205,7 +205,7 @@ impl InputConnection {
             .ok_or_else(|| StateError::new_err("input is not open"))
     }
     #[getter]
-    fn dropped_packets(&self) -> u64 {
+    pub(crate) fn dropped_packets(&self) -> u64 {
         self.diagnostics
             .get()
             .map_or(0, transport::InputDiagnostics::dropped_packets)
@@ -302,18 +302,26 @@ impl InputConnection {
                             Backend::from_native(packet.clock.backend),
                             mode,
                         );
-                        callback.deliver(move |py| {
-                            Ok(Py::new(
-                                py,
-                                ReceivedPacket {
-                                    sequence: Some(packet.sequence),
-                                    timestamp_ns: packet.timestamp_ns,
-                                    clock,
-                                    packet: packet.packet,
-                                },
-                            )?
-                            .into_any())
-                        });
+                        callback.deliver_ready(
+                            std::iter::once((packet, clock)),
+                            |queue, packets| {
+                                for (packet, clock) in packets {
+                                    queue.packet(packet, &clock.value);
+                                }
+                            },
+                            |py, (packet, clock)| {
+                                Ok(Py::new(
+                                    py,
+                                    ReceivedPacket {
+                                        sequence: Some(packet.sequence),
+                                        timestamp_ns: packet.timestamp_ns,
+                                        clock,
+                                        packet: packet.packet,
+                                    },
+                                )?
+                                .into_any())
+                            },
+                        );
                     }),
                 )
                 .map_err(|e| transport_error(e, "open"))?;
@@ -346,7 +354,7 @@ impl Drop for InputConnection {
 #[pyclass(frozen, weakref, module = "middy._native")]
 pub struct AllInputConnection {
     time_origin: MonotonicOrigin,
-    resource: Arc<Managed<transport::Input, transport::all::AllInputConnection>>,
+    pub(crate) resource: Arc<Managed<transport::Input, transport::all::AllInputConnection>>,
     client: Py<Input>,
     clock: OnceLock<Clock>,
     diagnostics: OnceLock<transport::all::AllDiagnostics>,
@@ -387,7 +395,7 @@ impl AllInputConnection {
         result
     }
     #[getter]
-    fn closed(&self) -> bool {
+    pub(crate) fn closed(&self) -> bool {
         self.resource.native.closed()
             || self
                 .diagnostics
@@ -402,7 +410,7 @@ impl AllInputConnection {
             .ok_or_else(|| StateError::new_err("input is not open"))
     }
     #[getter]
-    fn dropped_packets(&self) -> u64 {
+    pub(crate) fn dropped_packets(&self) -> u64 {
         self.diagnostics
             .get()
             .map_or(0, |d| d.dropped_packets())
@@ -480,29 +488,38 @@ impl AllInputConnection {
                         subprocess,
                         patterns,
                         move |items| {
-                            callback.deliver_ready(items, |py, item| match item {
-                                transport::all::AllItem::Decoded(item) => {
-                                    crate::live::item(py, item)
-                                }
-                                transport::all::AllItem::Raw(
-                                    middy::events::InputItem::Diagnostic(value),
-                                    _,
-                                ) => Ok(Py::new(py, crate::live::StreamDiagnostic { value })?
+                            callback.deliver_ready(
+                                items,
+                                |queue, items| {
+                                    queue.decoded(items.map(|item| match item {
+                                        transport::all::AllItem::Decoded(item) => item,
+                                        _ => unreachable!("routing requires decoded input"),
+                                    }))
+                                },
+                                |py, item| match item {
+                                    transport::all::AllItem::Decoded(item) => {
+                                        crate::live::item(py, item)
+                                    }
+                                    transport::all::AllItem::Raw(
+                                        middy::events::InputItem::Diagnostic(value),
+                                        _,
+                                    ) => Ok(Py::new(py, crate::live::StreamDiagnostic { value })?
+                                        .into_any()),
+                                    transport::all::AllItem::Raw(
+                                        middy::events::InputItem::Message(packet),
+                                        clock,
+                                    ) => Ok(Py::new(
+                                        py,
+                                        ReceivedPacket {
+                                            sequence: Some(packet.sequence),
+                                            timestamp_ns: packet.timestamp_ns,
+                                            clock: Clock { value: clock },
+                                            packet: packet.packet,
+                                        },
+                                    )?
                                     .into_any()),
-                                transport::all::AllItem::Raw(
-                                    middy::events::InputItem::Message(packet),
-                                    clock,
-                                ) => Ok(Py::new(
-                                    py,
-                                    ReceivedPacket {
-                                        sequence: Some(packet.sequence),
-                                        timestamp_ns: packet.timestamp_ns,
-                                        clock: Clock { value: clock },
-                                        packet: packet.packet,
-                                    },
-                                )?
-                                .into_any()),
-                            });
+                                },
+                            );
                         },
                     )
                     .map_err(|e| transport_error(e, "open"))?;
