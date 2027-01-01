@@ -40,7 +40,8 @@ public:
   {
     if (outHandle)
       return std::errc::device_or_resource_busy;
-    MMRESULT result = midiOutOpen(&this->outHandle, portNumber, 0, 0, CALLBACK_NULL);
+    HMIDIOUT handle{};
+    MMRESULT result = midiOutOpen(&handle, portNumber, 0, 0, CALLBACK_NULL);
     if (result != MMSYSERR_NOERROR)
     {
       libremidi_handle_error(
@@ -50,6 +51,7 @@ public:
       return from_mmerr(result);
     }
 
+    outHandle = handle;
     return stdx::error{};
   }
 
@@ -72,12 +74,24 @@ public:
     {
       const auto status = midiOutUnprepareHeader(outHandle, &pending->header, sizeof(MIDIHDR));
       if (status != MMSYSERR_NOERROR)
+      {
+        libremidi_handle_warning(configuration, "WinMM SysEx buffer still owned by driver");
         return from_mmerr(status);
+      }
       pending.reset();
     }
-    const auto result = midiOutClose(outHandle);
+    auto result = midiOutClose(outHandle);
+    if (result == MIDIERR_STILLPLAYING)
+    {
+      midiOutReset(outHandle);
+      result = midiOutClose(outHandle);
+    }
     if (result != MMSYSERR_NOERROR)
+    {
+      libremidi_handle_warning(
+          configuration, "error closing Windows MM MIDI output port (midiOutClose).");
       return from_mmerr(result);
+    }
     outHandle = nullptr;
     return stdx::error{};
   }

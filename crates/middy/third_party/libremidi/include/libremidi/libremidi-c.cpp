@@ -87,6 +87,7 @@ int libremidi_midi_api_configuration_init(libremidi_api_configuration* conf)
 int libremidi_midi_observer_configuration_init(libremidi_observer_configuration* conf)
 {
   memset(conf, 0, sizeof(*conf));
+  conf->track_network = true; // As in the C++ API, and as before this field existed
   return 0;
 }
 
@@ -176,7 +177,7 @@ int libremidi_midi_observer_new(
     const libremidi_observer_configuration* c, libremidi_api_configuration* api,
     libremidi_midi_observer_handle** out)
 {
-  if (!out || !c)
+  if (!out || !c || !api)
     return -EINVAL;
 
   libremidi::observer_configuration conf;
@@ -185,6 +186,7 @@ int libremidi_midi_observer_new(
 
   conf.track_hardware = c->track_hardware;
   conf.track_virtual = c->track_virtual;
+  conf.track_network = c->track_network;
   conf.track_any = c->track_any;
   conf.notify_in_constructor = c->notify_in_constructor;
 
@@ -268,7 +270,7 @@ int libremidi_midi_in_new(
     const libremidi_midi_configuration* c, const libremidi_api_configuration* api,
     libremidi_midi_in_handle** out)
 {
-  if (!out || !c)
+  if (!out || !c || !api)
     return -EINVAL;
   if (!c->virtual_port && !c->in_port)
     return -EINVAL;
@@ -442,7 +444,7 @@ int libremidi_midi_out_new(
     const libremidi_midi_configuration* c, const libremidi_api_configuration* api,
     libremidi_midi_out_handle** out)
 {
-  if (!out || !c)
+  if (!out || !c || !api)
     return -EINVAL;
   if (!c->virtual_port && !c->out_port)
     return -EINVAL;

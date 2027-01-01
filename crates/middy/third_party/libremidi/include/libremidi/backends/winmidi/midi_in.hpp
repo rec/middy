@@ -2,9 +2,10 @@
 #include <libremidi/backends/winmidi/config.hpp>
 #include <libremidi/backends/winmidi/helpers.hpp>
 #include <libremidi/backends/winmidi/observer.hpp>
+#include <libremidi/detail/callback_lifetime.hpp>
 #include <libremidi/detail/midi_in.hpp>
 #include <libremidi/detail/midi_stream_decoder.hpp>
-#include <libremidi/detail/callback_lifetime.hpp>
+#include <libremidi/detail/ump_stream.hpp>
 
 NAMESPACE_LIBREMIDI::winmidi
 {
@@ -97,6 +98,12 @@ public:
 
   stdx::error open_port(const input_port& port, std::string_view) override
   {
+    if (m_endpoint)
+      return std::errc::device_or_resource_busy;
+#if LIBREMIDI_WINMIDI_HAS_VIRTUAL_DEVICE
+    if (m_virtual)
+      return std::errc::device_or_resource_busy;
+#endif
     m_callbacks.resume();
     m_disconnected = false;
     auto device_id = get_if<std::string>(&port.device);
@@ -132,9 +139,9 @@ public:
   #else
       m_endpoint.as(libremidi::IID_IMidiEndpointConnectionRaw, m_raw_endpoint.put_void());
 
-      m_raw_endpoint->SetMessagesReceivedCallback(
-          &raw_callback
-      );
+      if (FAILED(m_raw_endpoint->SetMessagesReceivedCallback(&raw_callback)))
+        return std::errc::io_error;
+      m_raw_registered = true;
   #endif
 
       m_endpoint.Open();
@@ -154,8 +161,11 @@ public:
     using namespace winrt::Microsoft::Windows::Devices::Midi2;
     using namespace winrt::Microsoft::Windows::Devices::Midi2::Endpoints::Virtual;
 
+    if (m_endpoint || m_virtual)
+      return std::errc::device_or_resource_busy;
     m_callbacks.resume();
     m_disconnected = false;
+    m_group_filter = -1;
     auto conf = setup_virtualdevice_config(configuration.client_name, port_name, port_name, MidiFunctionBlockDirection::BlockInput);
 
     m_virtual = MidiVirtualDeviceManager::CreateVirtualDevice(conf);
@@ -226,11 +236,11 @@ public:
 
     uint32_t ump_space[64];
     array_view<uint32_t> ref{ump_space};
-    b.GetMany(0, ref);
+    const auto count = b.GetMany(0, ref);
 
     auto to_ns = [this, t = ump.Timestamp()] { return ticks_to_ns(t); };
     m_processing.on_bytes(
-        {ump_space, ump_space + b.Size()}, m_processing.timestamp<timestamp_info>(to_ns, 0));
+        {ump_space, ump_space + count}, m_processing.timestamp<timestamp_info>(to_ns, 0));
   }
 
 #if LIBREMIDI_WINMIDI_HAS_COM_EXTENSIONS
@@ -250,19 +260,19 @@ public:
         .has_samples = false,
     };
 
-    if(wordCount == 0)
+    // The COM event is a word-aligned batch, not necessarily all from the same group.
+    std::span<const uint32_t> words{ump, wordCount};
+    auto run = next_ump_group_run(words, m_group_filter);
+    if (run.empty())
       return;
 
-    if (m_group_filter >= 0)
-    {
-      int group = cmidi2_ump_get_group(ump);
-      if (group != m_group_filter)
-        return;
-    }
-
     auto to_ns = [this, t = timestamp] { return ticks_to_ns(t); };
-    m_processing.on_bytes(
-        {ump, ump + wordCount}, m_processing.timestamp<timestamp_info>(to_ns, 0));
+    const auto ts = m_processing.timestamp<timestamp_info>(to_ns, 0);
+    do
+    {
+      m_processing.on_bytes(run, ts);
+      run = next_ump_group_run(words, m_group_filter);
+    } while (guard.accepts_delivery() && !run.empty());
   }
 #endif
 
@@ -270,16 +280,16 @@ public:
   {
     if (!m_callbacks.begin_close())
       return std::errc::operation_in_progress;
-
     try
     {
 #if LIBREMIDI_WINMIDI_HAS_COM_EXTENSIONS
-      if (m_raw_endpoint)
+      if (m_raw_registered)
       {
         if (FAILED(m_raw_endpoint->RemoveMessagesReceivedCallback()))
           return std::errc::io_error;
-        m_raw_endpoint = nullptr;
+        m_raw_registered = false;
       }
+      m_raw_endpoint = nullptr;
 #endif
       if (m_endpoint && m_event_registered)
       {
@@ -291,11 +301,8 @@ public:
         m_session.DisconnectEndpointConnection(m_endpoint.ConnectionId());
         m_disconnected = true;
       }
-      // Keep the endpoint and callback object alive until callbacks already in
-      // progress return. A timed-out close must not become a successful retry
-      // simply because the endpoint was disconnected in the first attempt.
-      if (!m_callbacks.wait_until(std::chrono::steady_clock::now()
-                                  + std::chrono::milliseconds{50}))
+      if (!m_callbacks.wait_until(
+              std::chrono::steady_clock::now() + std::chrono::milliseconds{50}))
         return std::errc::timed_out;
 
 #if LIBREMIDI_WINMIDI_HAS_VIRTUAL_DEVICE
@@ -320,6 +327,9 @@ private:
   callback_lifetime m_callbacks;
   bool m_event_registered{};
   bool m_disconnected{};
+#if LIBREMIDI_WINMIDI_HAS_COM_EXTENSIONS
+  bool m_raw_registered{};
+#endif
   MidiSession m_session;
   winrt::event_token m_revoke_token{};
   winrt::Microsoft::Windows::Devices::Midi2::MidiEndpointConnection m_endpoint{nullptr};

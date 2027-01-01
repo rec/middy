@@ -68,8 +68,9 @@ overload, and compare the results with those limits.
 4. After publication, verify fresh wheel-only installs from the index. If a
    platform fails, pause distribution, identify affected artifacts, yank the
    affected version and verify the replacement before publishing it.
-5. On each libremidi update, reconcile the [local patches](../crates/middy/third_party/libremidi/SOURCE.md),
-   update notices and rerun the listed backend regressions.
+5. On each libremidi update, rebase the fork's `middy` branch onto upstream,
+   [tag and vendor the tested revision](../crates/middy/third_party/libremidi/SOURCE.md),
+   update notices and rerun the backend regressions.
 
 ## Additional work beyond the prompt
 

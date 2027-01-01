@@ -44,9 +44,11 @@ public:
     for (auto* entry = scope::current; entry; entry = entry->previous)
       if (&entry->owner == this)
         return false;
-    closing.store(true);
+    retire();
     return true;
   }
+
+  void retire() noexcept { closing.store(true); }
 
   bool wait_until(std::chrono::steady_clock::time_point deadline) const noexcept
   {

@@ -65,10 +65,11 @@ inline libremidi::ump pitch_bend(uint8_t group, uint8_t channel, uint32_t value)
 
 NAMESPACE_LIBREMIDI::from_midi1
 {
+//! vel: a MIDI 1 velocity. As in MIDI 1, 0 is a note off.
 inline libremidi::ump note_on(uint8_t channel, uint8_t pitch, uint8_t vel)
 {
   libremidi::ump u;
-  const int64_t msg = cmidi2_ump_midi2_note_on(0, channel, pitch, 0, u7_to_u16(vel), 0);
+  const int64_t msg = midi1_note_on_to_midi2(0, channel, pitch, vel, u7_to_u16(vel));
   cmidi2_reverse(msg, u.data);
   return u;
 }
@@ -113,10 +114,11 @@ inline libremidi::ump aftertouch(uint8_t channel, uint8_t value)
   return u;
 }
 
+//! value: a MIDI 1 pitch bend, 0 to 16383, centered on 8192
 inline libremidi::ump pitch_bend(uint8_t channel, uint16_t value)
 {
   libremidi::ump u;
-  const int64_t msg = cmidi2_ump_midi2_pitch_bend_direct(0, channel, u16_to_u32(value));
+  const int64_t msg = cmidi2_ump_midi2_pitch_bend_direct(0, channel, u14_to_u32(value));
   cmidi2_reverse(msg, u.data);
   return u;
 }
@@ -207,7 +209,8 @@ inline auto note_on(const libremidi::ump& mess)
   auto& ump = mess.data;
   res.channel = mess.get_channel_0_15();
   res.note = cmidi2_ump_get_midi2_note_note(ump);
-  res.velocity = cmidi2_ump_get_midi2_note_velocity(ump) / 0x200;
+  // MIDI 1 reads velocity 0 as a note off: a MIDI 2 note on keeps at least 1
+  res.velocity = std::max(1, cmidi2_ump_get_midi2_note_velocity(ump) / 0x200);
   return res;
 }
 
