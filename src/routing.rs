@@ -97,11 +97,13 @@ pub(crate) struct Router {
 #[pymethods]
 impl Router {
     #[new]
-    #[pyo3(signature=(*,routes,event_limit=128,byte_limit=8_388_608))]
+    #[pyo3(signature=(*,routes,event_limit=128,byte_limit=8_388_608,reconnect_window=500_000_000),
+        text_signature="(*, routes, event_limit=128, byte_limit=8388608, reconnect_window=0.5)")]
     fn new(
         routes: Vec<PyRef<'_, Route>>,
         #[pyo3(from_py_with=limit)] event_limit: usize,
         #[pyo3(from_py_with=crate::units::bytes)] byte_limit: usize,
+        #[pyo3(from_py_with=crate::units::duration)] reconnect_window: u64,
     ) -> PyResult<Self> {
         Ok(Self {
             value: routing::Router::new(
@@ -109,7 +111,8 @@ impl Router {
                 event_limit,
                 byte_limit,
             )
-            .map_err(error)?,
+            .map_err(error)?
+            .with_reconnect_window(std::time::Duration::from_nanos(reconnect_window)),
         })
     }
     #[doc = routing_doc!(Router.feed)]
@@ -187,6 +190,16 @@ struct RouteReport {
 #[pymethods]
 impl RouteReport {
     #[getter]
+    #[doc = routing_doc!(RouteReport.dropped)]
+    fn dropped(&self) -> u64 {
+        self.value.dropped
+    }
+    #[getter]
+    #[doc = routing_doc!(RouteReport.replayed)]
+    fn replayed(&self) -> u64 {
+        self.value.replayed
+    }
+    #[getter]
     #[doc = routing_doc!(RouteReport.admitted)]
     fn admitted(&self) -> u64 {
         self.value.admitted
@@ -209,6 +222,21 @@ pub(crate) struct Report {
 }
 #[pymethods]
 impl Report {
+    #[getter]
+    #[doc = routing_doc!(Report.dropped)]
+    fn dropped(&self) -> u64 {
+        self.value.dropped
+    }
+    #[getter]
+    #[doc = routing_doc!(Report.replayed)]
+    fn replayed(&self) -> u64 {
+        self.value.replayed
+    }
+    #[getter]
+    #[doc = routing_doc!(Report.disconnections)]
+    fn disconnections(&self) -> u64 {
+        self.value.disconnections
+    }
     #[getter]
     #[doc = routing_doc!(Report.received)]
     fn received(&self) -> u64 {

@@ -34,6 +34,29 @@ pub struct Diagnostic {
     #[doc = fields_doc!(reason)]
     pub reason: String,
 }
+
+pub(crate) const INPUT_WORKER_DISCONNECTED: &str = "MIDI input worker disconnected";
+pub(crate) const INPUT_PORT_DISCONNECTED: &str = "MIDI input port disconnected";
+
+impl Diagnostic {
+    pub(crate) fn is_recoverable_disconnect(&self) -> bool {
+        match self.kind {
+            DiagnosticKind::ClockChange => matches!(
+                self.reason.as_str(),
+                INPUT_WORKER_DISCONNECTED | INPUT_PORT_DISCONNECTED
+            ),
+            DiagnosticKind::Truncated => [INPUT_WORKER_DISCONNECTED, INPUT_PORT_DISCONNECTED]
+                .iter()
+                .any(|reason| {
+                    self.reason
+                        .strip_prefix(reason)
+                        .is_some_and(|s| s.starts_with(": "))
+                }),
+            _ => false,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[doc = events_doc!(InputItem)]
 pub enum Item<T = Payload> {

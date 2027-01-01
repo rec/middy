@@ -75,6 +75,20 @@ struct Input<'a, 'py> {
     object: Bound<'py, PyAny>,
 }
 impl Receiver for Input<'_, '_> {
+    fn follows_ports(&self) -> bool {
+        self.object
+            .getattr("_input")
+            .and_then(|state| state.getattr("connection"))
+            .is_ok_and(|connection| {
+                // An implicit open on the first receive follows port selection.
+                connection.is_none()
+                    || connection
+                        .getattr("_all")
+                        .and_then(|value| value.is_truthy())
+                        .unwrap_or(false)
+            })
+    }
+
     fn supports_routing_batches(&self) -> bool {
         self.object.is_exact_instance_of::<crate::testing::Input>()
             || self
@@ -268,7 +282,23 @@ impl Sender for Output<'_, '_> {
             self.calls.convert(result)?;
             Ok(())
         })();
-        result.map_err(|error| (completed, if closed { midi::Error::Closed } else { error }))
+        result.map_err(|error| {
+            if closed {
+                return (completed, midi::Error::Closed);
+            }
+            let mut failure = self.calls.failure.borrow_mut();
+            if let Some(cause) = failure
+                .as_ref()
+                .and_then(|e| e.cause(self.calls.py))
+                .and_then(|e| routing_failure(self.calls.py, &e))
+            {
+                // This delivery belongs to the router's recovery queue. Do
+                // not poison the next driver's check with its Python wrapper.
+                *failure = None;
+                return (completed, cause);
+            }
+            (completed, error)
+        })
     }
 
     fn send_management(&mut self, message: middy::ci::Management) -> midi::Result<()> {
@@ -286,6 +316,12 @@ impl Sender for Output<'_, '_> {
         self.send_python(message)
     }
 }
+fn routing_failure(py: Python<'_>, error: &PyErr) -> Option<midi::Error> {
+    let failure = error.value(py).getattr("_routing_failure").ok()?;
+    let cause = failure.cast::<crate::output::RoutingFailure>().ok()?;
+    Some(midi::Error::Shared(cause.get().0.clone()))
+}
+
 impl Output<'_, '_> {
     fn send_python(&self, message: Py<PyAny>) -> midi::Result<()> {
         let report = self

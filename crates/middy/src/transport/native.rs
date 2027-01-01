@@ -802,6 +802,10 @@ impl Native {
         self.check(0)
     }
 
+    pub fn ping(&self) -> Result<()> {
+        self.remote.as_ref().map_or(Ok(()), |remote| remote.ping())
+    }
+
     fn check(&self, code: i32) -> Result<()> {
         if let Some(remote) = &self.remote {
             return remote.check();

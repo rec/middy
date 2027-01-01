@@ -1,7 +1,64 @@
 //! Shared selected-output ownership, per-device cleanup and broadcast progress.
 use super::OutputState;
+use crate::transport::subprocess::RestartBackoff;
 use crate::{events::PortInfo, midi, transport};
 use std::sync::Arc;
+use std::time::Instant;
+
+const NO_MATCHING_OUTPUTS: &str = "no matching MIDI outputs";
+
+impl midi::Error {
+    /// An unavailable followed output and whether this operation sent nothing.
+    #[doc(hidden)]
+    pub fn routing_unavailable(&self) -> Option<bool> {
+        match self {
+            Self::Connect(transport::Error::Invalid(reason)) if reason == NO_MATCHING_OUTPUTS => {
+                Some(true)
+            }
+            Self::BroadcastSend(progress) => match &*progress.cause {
+                Self::Shared(_) => Some(progress.completed_ports.is_empty()),
+                Self::Send(error) if destination_failed(error) => Some(false),
+                _ => None,
+            },
+            Self::Shared(error) => error.routing_unavailable(),
+            _ => None,
+        }
+    }
+}
+
+fn destination_failed(error: &transport::Error) -> bool {
+    match error {
+        transport::Error::Native(_)
+        | transport::Error::Worker(_)
+        | transport::Error::Timeout(_)
+        | transport::Error::Closed => true,
+        transport::Error::CompoundSend { cause, .. } => destination_failed(cause),
+        _ => false,
+    }
+}
+
+struct UnavailableDestination {
+    key: transport::PortKey,
+    port: PortInfo,
+    error: Arc<midi::Error>,
+    backoff: RestartBackoff,
+}
+impl UnavailableDestination {
+    fn new(
+        key: transport::PortKey,
+        port: PortInfo,
+        error: Arc<midi::Error>,
+        mut backoff: RestartBackoff,
+    ) -> Self {
+        backoff.failed();
+        Self {
+            key,
+            port,
+            error,
+            backoff,
+        }
+    }
+}
 
 struct Destination {
     key: transport::PortKey,
@@ -9,8 +66,17 @@ struct Destination {
     connection: transport::OutputConnection,
     state: OutputState,
     mpe_touched: bool,
+    backoff: RestartBackoff,
 }
 impl Destination {
+    fn retire(self) {
+        if self.connection.worker_failure().is_none() {
+            if let Err(error) = self.close() {
+                super::report(&error);
+            }
+        }
+    }
+
     fn close(mut self) -> midi::Result<()> {
         let mut result = Ok(());
         for packet in std::mem::take(&mut self.state).cleanup() {
@@ -45,7 +111,7 @@ pub struct OutputGroup {
     reconciled_ports: Option<Arc<Vec<transport::PortKey>>>,
     backend: transport::Backend,
     destinations: Vec<Destination>,
-    unavailable: Option<(PortInfo, Arc<midi::Error>)>,
+    unavailable: Vec<UnavailableDestination>,
     selected_count: usize,
     pinned: bool,
     failure: Option<Arc<midi::Error>>,
@@ -74,7 +140,7 @@ impl OutputGroup {
             reconciled_ports: None,
             backend,
             destinations: Vec::new(),
-            unavailable: None,
+            unavailable: Vec::new(),
             selected_count: 0,
             pinned: false,
             failure: None,
@@ -95,12 +161,16 @@ impl OutputGroup {
             if let Err(error) = self.refresh() {
                 return Err(self.fail(error));
             }
-            if let Some((port, error)) = &self.unavailable {
-                return Err(self.broadcast_error(0, port, midi::Error::Shared(Arc::clone(error))));
+            if let Some(destination) = self.unavailable.first() {
+                return Err(self.broadcast_error(
+                    0,
+                    &destination.port,
+                    midi::Error::Shared(Arc::clone(&destination.error)),
+                ));
             }
             if self.destinations.is_empty() {
                 return Err(midi::Error::Connect(transport::Error::Invalid(
-                    "no matching MIDI outputs".into(),
+                    NO_MATCHING_OUTPUTS.into(),
                 )));
             }
             self.pinned = true;
@@ -113,6 +183,11 @@ impl OutputGroup {
 
     pub fn unpin(&mut self) {
         if self.pinned {
+            for destination in self.destinations.extract_if(.., |destination| {
+                self.unavailable.iter().any(|d| d.key == destination.key)
+            }) {
+                destination.retire();
+            }
             for destination in &mut self.destinations {
                 destination.mpe_touched = false;
             }
@@ -142,11 +217,19 @@ impl OutputGroup {
     }
     fn refresh(&mut self) -> midi::Result<()> {
         let snapshot = self.scanner.snapshot().map_err(midi::Error::Connect)?;
+        if self
+            .reconciled_ports
+            .as_ref()
+            .is_some_and(|ports| Arc::ptr_eq(ports, &snapshot.ports))
+        {
+            return Ok(());
+        }
+        let now = Instant::now();
         if self.revision == Some(snapshot.revision)
-            || self
-                .reconciled_ports
-                .as_ref()
-                .is_some_and(|ports| Arc::ptr_eq(ports, &snapshot.ports))
+            && self
+                .unavailable
+                .iter()
+                .all(|d| d.backoff.retry_at.is_some_and(|retry_at| retry_at > now))
         {
             return Ok(());
         }
@@ -163,7 +246,7 @@ impl OutputGroup {
             }
         }
         let total_ports = visible.len();
-        self.unavailable = None;
+        let mut unavailable = std::mem::take(&mut self.unavailable);
         self.selected_count = total_ports;
         let connected: std::collections::HashSet<_> = self
             .destinations
@@ -174,6 +257,16 @@ impl OutputGroup {
             if connected.contains(&key) {
                 continue;
             }
+            let backoff = if let Some(index) = unavailable.iter().position(|d| d.key == key) {
+                let destination = unavailable.swap_remove(index);
+                if destination.backoff.retry_at.is_some_and(|t| t > now) {
+                    self.unavailable.push(destination);
+                    continue;
+                }
+                destination.backoff
+            } else {
+                RestartBackoff::default()
+            };
             let info = PortInfo::new(key.name.clone(), self.backend, key.id)?;
             let options = transport::OutputOptions {
                 backend: Some(self.backend),
@@ -204,9 +297,15 @@ impl OutputGroup {
                     connection,
                     state: OutputState::default(),
                     mpe_touched: false,
+                    backoff,
                 }),
                 Err(error) => {
-                    self.unavailable.get_or_insert((info, Arc::new(error)));
+                    self.unavailable.push(UnavailableDestination::new(
+                        key,
+                        info,
+                        Arc::new(error),
+                        backoff,
+                    ));
                 }
             }
         }
@@ -233,23 +332,48 @@ impl OutputGroup {
         for i in 0..self.destinations.len() {
             self.destinations[i].mpe_touched |= self.pinned;
             if let Err(cause) = send(&mut self.destinations[i]) {
-                let error = self.broadcast_error(i, &self.destinations[i].port, cause);
-                return Err(self.fail(error));
+                return Err(self.handle_send_failure(i, cause));
             }
+            self.destinations[i].backoff = RestartBackoff::default();
         }
-        if let Some((port, error)) = &self.unavailable {
+        if let Some(destination) = self.unavailable.first() {
             return Err(self.broadcast_error(
                 self.destinations.len(),
-                port,
-                midi::Error::Shared(Arc::clone(error)),
+                &destination.port,
+                midi::Error::Shared(Arc::clone(&destination.error)),
             ));
         }
         if self.destinations.is_empty() {
             return Err(midi::Error::Connect(transport::Error::Invalid(
-                "no matching MIDI outputs".into(),
+                NO_MATCHING_OUTPUTS.into(),
             )));
         }
         Ok(())
+    }
+
+    fn handle_send_failure(&mut self, index: usize, cause: midi::Error) -> midi::Error {
+        let recoverable = match &cause {
+            midi::Error::Send(error) if destination_failed(error) => {
+                Some(Arc::new(midi::Error::Send(error.clone())))
+            }
+            _ => None,
+        };
+        let error = self.broadcast_error(index, &self.destinations[index].port, cause);
+        let Some(recoverable) = recoverable else {
+            return self.fail(error);
+        };
+        let destination = &mut self.destinations[index];
+        self.unavailable.push(UnavailableDestination::new(
+            destination.key.clone(),
+            destination.port.clone(),
+            recoverable,
+            std::mem::take(&mut destination.backoff),
+        ));
+        self.reconciled_ports = None;
+        if !self.pinned {
+            self.destinations.remove(index).retire();
+        }
+        error
     }
 
     fn fail(&mut self, error: midi::Error) -> midi::Error {

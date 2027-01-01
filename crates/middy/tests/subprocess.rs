@@ -52,6 +52,18 @@ fn output_fixture(names: &str) -> (PathBuf, PathBuf, SubprocessOptions) {
     ]);
     (topology, log, worker)
 }
+fn recovery_fixture(mode: &str, names: &str) -> (PathBuf, PathBuf, SubprocessOptions) {
+    let topology = fixture().with_extension("recovery-ports");
+    let fault = fixture().with_extension("recovery-fault");
+    write_ports(&topology, names);
+    write_ports(&fault, "");
+    let mut worker = options(mode);
+    worker.args.extend([
+        topology.clone().into_os_string(),
+        fault.clone().into_os_string(),
+    ]);
+    (topology, fault, worker)
+}
 fn write_ports(topology: &std::path::Path, names: &str) {
     let pending = topology.with_extension("pending");
     std::fs::write(&pending, names).unwrap();
@@ -390,6 +402,144 @@ fn shared_scan_failure_reaches_each_input_subscriber() {
         let _ = input.close();
     }
 }
+
+#[test]
+fn shared_scan_workers_recover_for_followers_in_both_directions() {
+    let _serial = SERIAL.lock().unwrap();
+    let (topology, fault, worker) = recovery_fixture("recover_scan", "Existing\n");
+    let mut inputs: Vec<_> = (0..2)
+        .map(|_| {
+            Input::new()
+                .with_subprocess(true)
+                .unwrap()
+                .with_subprocess_options(worker.clone())
+                .unwrap()
+                .with_port("Reappeared")
+                .unwrap()
+                .open()
+                .unwrap()
+        })
+        .collect();
+    let mut output = Output::new()
+        .with_subprocess(true)
+        .unwrap()
+        .with_subprocess_options(worker.clone())
+        .unwrap()
+        .with_port("Existing")
+        .unwrap()
+        .open()
+        .unwrap();
+    write_ports(&fault, "crash");
+    for input in [true, false] {
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while !midi::scan_status().iter().any(|status| {
+            status.input == input
+                && status.subprocess.as_ref() == Some(&worker)
+                && matches!(status.error, Some(transport::Error::Worker(_)))
+        }) {
+            assert!(
+                Instant::now() < deadline,
+                "scanner did not report worker loss"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+    output.send(middy::TimingClock::new().unwrap()).unwrap();
+    write_ports(&topology, "Existing\nReappeared\n");
+    write_ports(&fault, "");
+    for input in &mut inputs {
+        assert!(matches!(
+            input.receive(Some(Duration::from_secs(3)), None).unwrap(),
+            Some(middy::events::InputItem::Message(_))
+        ));
+        assert!(!input.closed());
+        input.close().unwrap();
+    }
+    output.close().unwrap();
+}
+
+#[test]
+fn followed_inputs_reopen_crashed_and_hung_workers_without_hotplug() {
+    use middy::events::{InputItem, StreamDiagnosticKind};
+    use transport::all::AllItem;
+    let _serial = SERIAL.lock().unwrap();
+    for (failure, raw) in [("crash", false), ("hang", true)] {
+        let (_, fault, worker) = recovery_fixture("recover_input", "Keyboard\n");
+        let input = transport::Input::new_subprocess(Default::default(), worker.clone()).unwrap();
+        let (send, receive) = std::sync::mpsc::channel();
+        let follower = input
+            .connect_all(
+                "source".into(),
+                1024,
+                raw,
+                Some(worker),
+                None,
+                move |item| {
+                    send.send(item).unwrap();
+                },
+            )
+            .unwrap();
+        let next = || receive.recv_timeout(Duration::from_secs(4)).unwrap();
+        let clock = match next() {
+            AllItem::Decoded(InputItem::Message(_)) if !raw => None,
+            AllItem::Raw(InputItem::Message(packet), clock) if raw => {
+                assert_eq!(packet.sequence, 0);
+                Some(clock)
+            }
+            _ => panic!("initial packet expected"),
+        };
+        write_ports(&fault, failure);
+        let diagnostic = match next() {
+            AllItem::Decoded(InputItem::Diagnostic(diagnostic)) if !raw => diagnostic,
+            AllItem::Raw(InputItem::Diagnostic(diagnostic), retiring_clock) if raw => {
+                assert_eq!(clock.as_ref(), Some(&retiring_clock));
+                diagnostic
+            }
+            _ => panic!("worker disconnect expected"),
+        };
+        assert_eq!(diagnostic.kind, StreamDiagnosticKind::ClockChange);
+        assert_eq!(diagnostic.reason, "MIDI input worker disconnected");
+        write_ports(&fault, "");
+        match next() {
+            AllItem::Decoded(InputItem::Message(_)) if !raw => (),
+            AllItem::Raw(InputItem::Message(packet), replacement_clock) if raw => {
+                assert_eq!(packet.sequence, 0);
+                assert_ne!(clock.as_ref(), Some(&replacement_clock));
+            }
+            _ => panic!("packet from replacement expected"),
+        }
+        assert!(follower.worker_failure().is_none());
+        follower.close().unwrap();
+    }
+}
+
+#[test]
+fn closing_a_follower_during_a_hung_worker_probe_is_bounded() {
+    let _serial = SERIAL.lock().unwrap();
+    let (_, fault, worker) = recovery_fixture("recover_input", "Keyboard\n");
+    let mut input = Input::new()
+        .with_subprocess(true)
+        .unwrap()
+        .with_subprocess_options(worker)
+        .unwrap()
+        .open()
+        .unwrap();
+    assert!(matches!(
+        input.receive(Some(Duration::from_secs(3)), None).unwrap(),
+        Some(middy::events::InputItem::Message(_))
+    ));
+    write_ports(&fault, "hang-once");
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while std::fs::read_to_string(&fault).unwrap() == "hang-once" {
+        assert!(Instant::now() < deadline, "input worker was never probed");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let closing = Instant::now();
+    input.close().unwrap();
+    assert!(closing.elapsed() < Duration::from_secs(3));
+    assert!(input.receive(Some(Duration::ZERO), None).is_err());
+}
+
 #[test]
 fn vanished_destination_is_reported_for_broadcast_and_pin() {
     let _serial = SERIAL.lock().unwrap();
@@ -432,12 +582,14 @@ fn vanished_destination_is_reported_for_broadcast_and_pin() {
     assert_eq!(sent_to(&log, "Good"), ["b:f8", "b:f8"]);
 }
 #[test]
-fn broadcast_failure_reports_destinations_and_partial_command_progress() {
+fn broadcast_recovers_after_reporting_device_and_command_progress() {
     use middy::events::PlaybackCause;
     let _serial = SERIAL.lock().unwrap();
     for compound in [false, true] {
         let (_, log, mut worker) = output_fixture("Good\nFail\nLater\n");
         worker.args[3] = if compound { "1" } else { "0" }.into();
+        let recovered = log.with_extension(format!("recovered-{compound}"));
+        worker.args.push(recovered.clone().into_os_string());
         let mut output = Output::new()
             .with_subprocess(true)
             .unwrap()
@@ -453,18 +605,15 @@ fn broadcast_failure_reports_destinations_and_partial_command_progress() {
             output.send(NoteOn::new(60).unwrap()).unwrap_err()
         };
         assert_eq!(failure.report.sent_events, 0);
-        let PlaybackCause::Send(midi::Error::Shared(error)) = failure.cause else {
-            panic!("broadcast error expected")
+        let PlaybackCause::Send(error) = failure.cause else {
+            panic!("send error expected")
         };
-        assert!(output.closed());
-        assert!(std::sync::Arc::ptr_eq(
-            &output.worker_failure().unwrap(),
-            &error
-        ));
-        let retained = std::sync::Arc::clone(&error);
-        let midi::Error::BroadcastSend(error) = error.as_ref() else {
+        assert_eq!(error.routing_unavailable(), Some(false));
+        let midi::Error::BroadcastSend(error) = error else {
             panic!("destination progress expected")
         };
+        assert!(!output.closed());
+        assert!(output.worker_failure().is_none());
         assert_eq!(
             error
                 .completed_ports
@@ -484,14 +633,82 @@ fn broadcast_failure_reports_destinations_and_partial_command_progress() {
                 })
             ));
         }
-        assert!(output.close().is_err());
-        assert!(std::sync::Arc::ptr_eq(
-            &output.worker_failure().unwrap(),
-            &retained
-        ));
         assert!(sent_to(&log, "Later").is_empty());
+        let mut failed_port_packets = sent_to(&log, "Fail");
+        let clock = middy::TimingClock::new().unwrap();
+        let failure = output.send(clock.clone()).unwrap_err();
+        let PlaybackCause::Send(midi::Error::BroadcastSend(progress)) = failure.cause else {
+            panic!("destination progress expected")
+        };
+        assert_eq!(
+            progress
+                .completed_ports
+                .iter()
+                .map(|p| p.name.as_str())
+                .collect::<Vec<_>>(),
+            ["Good", "Later"]
+        );
+        assert_eq!(sent_to(&log, "Later"), ["b:f8"]);
+        assert_eq!(sent_to(&log, "Fail"), failed_port_packets);
+
+        std::fs::write(&recovered, "ready").unwrap();
+        std::thread::sleep(Duration::from_millis(220));
+        assert_eq!(output.send(clock).unwrap().sent_events, 1);
+        output.close().unwrap();
+        assert_eq!(sent_to(&log, "Later"), ["b:f8", "b:f8"]);
+        failed_port_packets.push("b:f8".to_owned());
+        assert_eq!(sent_to(&log, "Fail"), failed_port_packets);
         assert!(sent_to(&log, "Good")
             .contains(&if compound { "b:b00100" } else { "b:803c00" }.to_owned()));
+    }
+}
+
+#[test]
+fn followed_output_reopens_a_crashed_or_timed_out_destination() {
+    let _serial = SERIAL.lock().unwrap();
+    for action in ["crash-once", "hang-once"] {
+        let (_, log, mut worker) = output_fixture("Good\nFail\nLater\n");
+        let fault = log.with_extension(action);
+        std::fs::write(&fault, "ready").unwrap();
+        worker.args.push(fault.clone().into_os_string());
+        let mut output = Output::new()
+            .with_subprocess(true)
+            .unwrap()
+            .with_subprocess_options(worker)
+            .unwrap()
+            .with_port("*")
+            .unwrap();
+        let clock = middy::TimingClock::new().unwrap();
+        output.send(clock.clone()).unwrap();
+
+        std::fs::write(&fault, action).unwrap();
+        let middy::events::PlaybackCause::Send(midi::Error::BroadcastSend(progress)) =
+            output.send(clock.clone()).unwrap_err().cause
+        else {
+            panic!("broadcast progress expected");
+        };
+        assert_eq!(progress.failed_port.name, "Fail");
+        assert_eq!(progress.completed_ports[0].name, "Good");
+        if action == "crash-once" {
+            assert!(matches!(
+                *progress.cause,
+                midi::Error::Send(transport::Error::Worker(_))
+            ));
+        } else {
+            assert!(matches!(
+                *progress.cause,
+                midi::Error::Send(transport::Error::Timeout(_))
+            ));
+        }
+        assert!(!output.closed());
+        assert!(output.worker_failure().is_none());
+        std::thread::sleep(Duration::from_millis(120));
+
+        assert_eq!(output.send(clock).unwrap().sent_events, 1);
+        output.close().unwrap();
+        assert_eq!(sent_to(&log, "Good"), ["b:f8", "b:f8", "b:f8"]);
+        assert_eq!(sent_to(&log, "Fail"), ["b:f8", "b:f8"]);
+        assert_eq!(sent_to(&log, "Later"), ["b:f8", "b:f8"]);
     }
 }
 
@@ -507,14 +724,30 @@ fn selected_output_survives_no_matches_and_failed_attachment() {
         .with_port(["Synth *", "OpenFail"])
         .unwrap();
     let clock = middy::TimingClock::new().unwrap();
+    let middy::events::PlaybackCause::Send(error) = output.send(clock.clone()).unwrap_err().cause
+    else {
+        panic!("no matches should fail the send")
+    };
     assert!(matches!(
-        output.send(clock.clone()).unwrap_err().cause,
-        middy::events::PlaybackCause::Send(midi::Error::Connect(transport::Error::Invalid(_)))
+        error,
+        midi::Error::Connect(transport::Error::Invalid(_))
     ));
+    assert_eq!(error.routing_unavailable(), Some(true));
+
+    change_outputs(&topology, &log, "OpenFail\n");
+    let middy::events::PlaybackCause::Send(error) = output.send(clock.clone()).unwrap_err().cause
+    else {
+        panic!("attachment should fail the send")
+    };
+    assert_eq!(error.routing_unavailable(), Some(true));
+
     change_outputs(&topology, &log, "Synth A\nOpenFail\n");
     let partial = output.send(clock.clone()).unwrap_err();
-    let middy::events::PlaybackCause::Send(midi::Error::BroadcastSend(progress)) = partial.cause
-    else {
+    let middy::events::PlaybackCause::Send(error) = partial.cause else {
+        panic!("expected an attachment error")
+    };
+    assert_eq!(error.routing_unavailable(), Some(false));
+    let midi::Error::BroadcastSend(progress) = error else {
         panic!("expected an attachment error with broadcast progress");
     };
     assert_eq!(progress.failed_port.name, "OpenFail");
@@ -625,7 +858,9 @@ fn failed_mpe_setup_preserves_send_and_cleanup_progress() {
         .iter()
         .any(|value| value == "b:b00600"));
     assert!(sent_to(&log, "Later").is_empty());
-    let _ = output.close();
+    assert!(!output.closed());
+    assert!(output.worker_failure().is_none());
+    output.close().unwrap();
 }
 #[test]
 fn a_second_indistinguishable_endpoint_stops_following_before_broadcast() {

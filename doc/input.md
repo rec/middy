@@ -31,6 +31,38 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
+## When a device goes offline
+
+To follow a keyboard or synth across disconnects, specify its name with
+`port="Synth"` in Python or `.with_port("Synth")?` in Rust. This selects
+every matching port, including ones that appear later. The default input
+follows all ports. The default output picks the first port once.
+Connections made with `connect(port)` and virtual ports also stay fixed.
+
+While forwarding, you can unplug the keyboard and plug it back in.
+If the synth disappears, middy keeps up to 500 ms of unsent channel
+messages and sends them in order when a match returns. To avoid a burst
+of late notes, set `reconnect_window=0` on `forward_to` or `routing.Router`.
+In Rust use `ForwardOptions { reconnect_window: Some(Duration::ZERO), ..Default::default() }`
+or `Router::with_reconnect_window(Duration::ZERO)`. Other routes keep running.
+
+Each destination has one buffer, even if its name matches several devices.
+Use separate destinations if each synth needs its own buffer. Check
+`report.dropped` for discarded deliveries and `report.replayed` for those
+sent after reconnecting. Replays are included in `report.confirmed`.
+System messages and uncertain sends are never replayed.
+
+Direct `send()` calls report failures without buffering. Subsequent calls
+try to reconnect a failed destination. Check partial progress before
+resending anything. A failed send may already have reached a synth.
+
+After startup, middy replaces crashed or unresponsive subprocess workers
+for followed ports. Retries start at 100 ms and back off to two seconds.
+The replay window limits message age when retrying. It does not shorten
+the worker timeout or guarantee that a device will return in time.
+If an input disappears while a note is held, its release can be lost.
+Use `output.silence()` if you need to stop all sound.
+
 ## Choose how to read input
 
 | Operation | What you receive | When to use it |

@@ -325,6 +325,8 @@ class Input[T = events.InputItem](_Client, frozen=True):
     def worker_failure(self) -> Exception | None:
         """Terminal worker or broadcast failure, if any, including after close."""
         state = self._input
+        if (connection := state.connection) is not None and connection._all:
+            return cast(Exception | None, connection.worker_failure)
         if (client := state.native_client) is not None and self.subprocess:
             return client.worker_failure
         return state.worker_failure
@@ -661,6 +663,7 @@ class Input[T = events.InputItem](_Client, frozen=True):
         group: int | None = None,
         remap_group: int | None = None,
         include_nonchannel: bool | None = None,
+        reconnect_window: float | str = 0.5,
         duration: float | str | None = None,
         cancel: events.Cancellation | None = None,
     ) -> routing.Report:
@@ -672,6 +675,10 @@ class Input[T = events.InputItem](_Client, frozen=True):
         explicitly to override this rule. Group selection still applies.
         Remapping happens after selection. Supply a duration or cancellation
         token to stop forwarding. For multiple destinations, use routing.run.
+
+        Following inputs resume when ports return. For followed outputs, keep
+        unsent channel messages for up to 500 ms by default. The report counts
+        replayed and dropped deliveries. Direct sends do not use this buffer.
 
         Keyword arguments
 
@@ -688,6 +695,9 @@ class Input[T = events.InputItem](_Client, frozen=True):
             include_nonchannel
                 Include messages without a channel. By default they pass unless
                 you select a channel.
+            reconnect_window
+                How long to keep unsent channel messages for a followed output.
+                Defaults to 0.5 seconds. Use zero to drop them immediately.
             duration
                 How long to run, in seconds or as a time expression. Omit to run
                 until stopped.
@@ -705,6 +715,7 @@ class Input[T = events.InputItem](_Client, frozen=True):
             group=group,
             remap_group=remap_group,
             include_nonchannel=include_nonchannel,
+            reconnect_window=reconnect_window,
             duration=duration,
             cancel=cancel,
         )
@@ -1506,6 +1517,7 @@ class Output(_Client, PlaybackOutput, frozen=True):
         if port is None and (patterns := self._patterns()) is not None:
             connection._native = client.connect_matching(patterns)
             connection._tracker = None
+            self._native_client = None
         else:
             if port is None:
                 port = _native.select_port(client.ports(), None, "output")
@@ -2399,6 +2411,7 @@ def _forward_to(
     group: int | None = None,
     remap_group: int | None = None,
     include_nonchannel: bool | None = None,
+    reconnect_window: float | str = 0.5,
     duration: float | str | None = None,
     cancel: events.Cancellation | None = None,
 ) -> routing.Report:
@@ -2418,7 +2431,7 @@ def _forward_to(
         include_nonchannel=include_nonchannel,
     )
     return routing.run(
-        routing.Router(routes=[route]),
+        routing.Router(routes=[route], reconnect_window=reconnect_window),
         source,
         {"output": output},
         duration=duration,

@@ -285,14 +285,16 @@ for report fields and options.
 
 ## Live routing with progress reports
 
-Forward ten seconds from one keyboard to one synth, remapping channel messages
-to channel 2. Keep the synth's returning MIDI traffic out of the input.
+Replace `Keyboard` and `Synth` with your port names. Forward for ten seconds,
+remapping channel messages to channel 2. Keep the synth's returning MIDI
+traffic out of the input.
 
 ```python
 import middy as md
 
-with md.Input() as source, md.Output() as destination:
-    print(source.forward_to(destination, remap_channel=2, duration=10))
+with md.Input(port='Keyboard') as source, md.Output(port='Synth') as destination:
+    report = source.forward_to(destination, remap_channel=2, duration=10)
+    print(report.confirmed, report.replayed, report.dropped)
 ```
 
 By default, MIDI Clock and SysEx pass through unchanged. Selecting a channel
@@ -310,7 +312,8 @@ with md.Input() as source, md.Output() as destination:
     print(md.routing.run(router, source, {'synth': destination}, duration=10))
 ```
 
-The driver stops all routes on known loss, overload or send failure. After an
+Followed ports can [reconnect during routing](input.md#when-a-device-goes-offline).
+Known input loss, overload or an unrecoverable send failure stops routing. After an
 exception, `router.snapshot()` retains confirmed sends and any uncertain delivery.
 It leaves connections open; the surrounding contexts close them using their normal
 cleanup policy.
@@ -972,8 +975,8 @@ md.Output(subprocess=True, subprocess_worker='rust').send(md.NoteOnOff('500 ms',
 `subprocess_executable` can select a particular interpreter or Rust executable.
 Both launchers use the same Rust IPC, deadlines and bounded input forwarding.
 Native operations default to a five-second deadline, configured by `timeout`;
-this is separate from an input's receive timeout. Child failure invalidates that
-client, without retries or automatic reconnection. A subprocess cannot isolate
+this is separate from an input's receive timeout. Followed ports can replace
+failed workers. Fixed connections require a new client. A subprocess cannot isolate
 an instrument's state from other applications, or cancel a running parent callback.
 
 ## Inspect connection settings

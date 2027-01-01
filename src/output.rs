@@ -159,7 +159,7 @@ impl Output {
     }
     fn connect(slf: Py<Self>, py: Python<'_>, port: &Port) -> PyResult<Py<OutputConnection>> {
         let port = port.native.clone();
-        OutputConnection::open(py, slf, move |native| match port {
+        OutputConnection::open(py, slf, false, move |native| match port {
             Some(port) => native
                 .connect(&port)
                 .map(SenderPort::Single)
@@ -175,7 +175,7 @@ impl Output {
         patterns: Vec<String>,
     ) -> PyResult<Py<OutputConnection>> {
         let subprocess = slf.get().subprocess.clone();
-        OutputConnection::open(py, slf, move |native| {
+        OutputConnection::open(py, slf, true, move |native| {
             middy::midi::OutputGroup::new(native, patterns, subprocess)
                 .map(|group| SenderPort::Group(Box::new(group)))
         })
@@ -185,7 +185,7 @@ impl Output {
         py: Python<'_>,
         name: String,
     ) -> PyResult<Py<OutputConnection>> {
-        OutputConnection::open(py, slf, move |native| {
+        OutputConnection::open(py, slf, false, move |native| {
             native
                 .create_virtual(&name)
                 .map(SenderPort::Single)
@@ -197,6 +197,7 @@ impl Output {
 pub struct OutputConnection {
     resource: Arc<Managed<transport::Output, Sender>>,
     client: Py<Output>,
+    diagnostics: Option<transport::WorkerDiagnostics>,
     encoding: Encoding,
     failure: std::sync::Mutex<Option<Arc<middy::midi::Error>>>,
 }
@@ -378,8 +379,9 @@ impl OutputConnection {
         if let Some(error) = failure {
             return Some(midi_error(&error).into_value(py).into_any());
         }
-        self.client.get().diagnostics.failure().map(|e| {
-            transport_error(e, &self.client.get().diagnostics.operation())
+        let diagnostics = self.diagnostics.as_ref()?;
+        diagnostics.failure().map(|e| {
+            transport_error(e, &diagnostics.operation())
                 .into_value(py)
                 .into_any()
         })
@@ -524,7 +526,11 @@ impl OutputConnection {
     }
     #[getter]
     fn closed(&self) -> bool {
-        self.resource.native.closed() || self.client.get().diagnostics.failure().is_some()
+        self.resource.native.closed()
+            || self
+                .diagnostics
+                .as_ref()
+                .is_some_and(|diagnostics| diagnostics.failure().is_some())
     }
     fn __enter__(slf: Py<Self>) -> PyResult<Py<Self>> {
         slf.get().resource.native.check_failed()?;
@@ -607,7 +613,17 @@ impl OutputConnection {
                     *self.failure.lock().unwrap_or_else(|p| p.into_inner()) =
                         Some(Arc::clone(&error));
                 }
-                Err(midi_error(&error))
+                let exception = midi_error(&error);
+                if !terminal && error.routing_unavailable().is_some() {
+                    // The Python playback layer wraps the exception. Retain the
+                    // original cause for the shared router without parsing text.
+                    Python::attach(|py| {
+                        exception
+                            .value(py)
+                            .setattr("_routing_failure", Py::new(py, RoutingFailure(error))?)
+                    })?;
+                }
+                Err(exception)
             }
             None => result,
         }
@@ -678,6 +694,7 @@ impl OutputConnection {
     fn open(
         py: Python<'_>,
         client: Py<Output>,
+        following: bool,
         operation: impl FnOnce(transport::Output) -> middy::midi::Result<SenderPort> + Send,
     ) -> PyResult<Py<Self>> {
         check_blocking_thread()?;
@@ -691,6 +708,7 @@ impl OutputConnection {
             py,
             Self {
                 resource: Arc::clone(&resource),
+                diagnostics: (!following).then(|| client.get().diagnostics.clone()),
                 client,
                 encoding,
                 failure: std::sync::Mutex::new(None),
@@ -715,6 +733,9 @@ impl OutputConnection {
         Ok(connection)
     }
 }
+#[pyclass(frozen, module = "middy._native")]
+pub(crate) struct RoutingFailure(pub(crate) Arc<middy::midi::Error>);
+
 fn wait_for_worker_send(py: Python<'_>, reply: transport::SendReply) -> transport::Result<()> {
     wait_for_send(
         py,

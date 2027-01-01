@@ -56,6 +56,17 @@ def live_input(
         yield source, inject
 
 
+@pytest.mark.parametrize("window", [-1, "-1 ms", 0.0000000001])
+def test_invalid_reconnect_window_is_rejected_before_forwarding(
+    window: float | str,
+) -> None:
+    with pytest.raises(ValueError):
+        routing.Router(routes=[route()], reconnect_window=window)
+    source = testing.Input(stream="s")
+    with pytest.raises(ValueError):
+        source.forward_to(testing.Output(), reconnect_window=window, duration=0)
+
+
 def test_idle_routing_allows_another_thread_to_cancel() -> None:
     source = testing.Input(stream="s")
     output = testing.Output()

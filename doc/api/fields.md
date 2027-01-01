@@ -92,6 +92,7 @@ These terms recur across modules. A class can describe a more specific use.
 - `argument.remap_channel` Replace the channel after filtering. Messages without a channel pass through unchanged when included.
 - `argument.remap_group` Replace the UMP group after filtering.
 - `argument.include_nonchannel` Include messages without a channel. By default they pass unless you select a channel.
+- `argument.reconnect_window` How long to keep unsent channel messages for a followed output. Defaults to 0.5 seconds. Use zero to drop them immediately.
 - `argument.cancel` Pass a Cancellation object. Call its cancel() method to stop the operation.
 - `argument.timeout` Maximum wait in seconds or a time expression such as '500 ms'.
 - `argument.now_ns` Current time in nanoseconds from the same monotonic clock on each call.

@@ -5,6 +5,13 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io::{self, Read};
 use std::time::Duration;
 
+#[path = "routing_recovery.rs"]
+mod recovery;
+use recovery::OfflineOutputs;
+
+const RECONNECT_WINDOW: Duration = Duration::from_millis(500);
+const ROUTING_POLL: Duration = Duration::from_millis(50);
+
 /// Selection, address changes and stopping conditions for a single forwarding route.
 #[derive(Clone, Copy, Default)]
 pub struct ForwardOptions<'a> {
@@ -22,6 +29,9 @@ pub struct ForwardOptions<'a> {
     pub duration: Option<Duration>,
     /// Allow the caller to stop forwarding between deliveries.
     pub cancel: Option<&'a events::Cancellation>,
+    /// Keep channel voice deliveries this long while a followed output is absent.
+    /// The default is 500 ms. Zero disables replay.
+    pub reconnect_window: Option<Duration>,
 }
 
 pub(crate) fn forward_to(
@@ -47,16 +57,22 @@ pub(crate) fn forward_to(
         options.remap_group,
         options.include_nonchannel,
     )?;
-    let mut router = Router::new(vec![route], 128, 8_388_608)?;
+    let mut router = Router::new(vec![route], 128, 8_388_608)?
+        .with_reconnect_window(options.reconnect_window.unwrap_or(RECONNECT_WINDOW));
     let limit = batch_limit(&router, input, options.cancel).min(output.routing_limit().max(1));
+    let recover_input = input.follows_ports();
     drive(
         &mut router,
         input,
         |items| output.send_routed(items),
         &mut events::MonotonicClock::default(),
-        options.duration,
-        options.cancel.unwrap_or(&events::Cancellation::default()),
-        limit,
+        DriveOptions {
+            duration: options.duration,
+            cancel: options.cancel.unwrap_or(&events::Cancellation::default()),
+            limit,
+            recover_input,
+            recover_output: true,
+        },
     )
 }
 
@@ -95,6 +111,7 @@ pub fn run(
         })?;
         limit = limit.min(output.routing_limit().max(1));
     }
+    let recover_input = receiver.follows_ports();
     drive(
         router,
         receiver,
@@ -105,9 +122,13 @@ pub fn run(
                 .send_routed(deliveries)
         },
         &mut events::MonotonicClock::default(),
-        duration,
-        cancel.unwrap_or(&events::Cancellation::default()),
-        limit,
+        DriveOptions {
+            duration,
+            cancel: cancel.unwrap_or(&events::Cancellation::default()),
+            limit,
+            recover_input,
+            recover_output: true,
+        },
     )
 }
 
@@ -125,10 +146,23 @@ pub fn run_with(
         receiver,
         |items| send(&items[0]).map_err(|e| (0, e)),
         clock,
-        duration,
-        cancel,
-        1,
+        DriveOptions {
+            duration,
+            cancel,
+            limit: 1,
+            recover_input: false,
+            recover_output: false,
+        },
     )
+}
+
+#[derive(Clone, Copy)]
+struct DriveOptions<'a> {
+    duration: Option<Duration>,
+    cancel: &'a events::Cancellation,
+    limit: usize,
+    recover_input: bool,
+    recover_output: bool,
 }
 
 fn drive(
@@ -136,21 +170,35 @@ fn drive(
     receiver: &mut impl crate::drivers::Receiver,
     mut send: impl FnMut(&[Delivery]) -> Result<(), (usize, crate::midi::Error)>,
     clock: &mut impl events::PlaybackClock,
-    duration: Option<Duration>,
-    cancel: &events::Cancellation,
-    limit: usize,
+    options: DriveOptions<'_>,
 ) -> crate::midi::Result<Report> {
+    let DriveOptions {
+        duration,
+        cancel,
+        limit,
+        recover_input,
+        recover_output,
+    } = options;
     let start = clock.now_ns();
     let mut elapsed = || Duration::from_nanos(clock.now_ns().saturating_sub(start));
     if duration.is_some_and(|d| elapsed() >= d) {
         return Ok(router.snapshot());
     }
+    let mut offline = OfflineOutputs::default();
     let result = (|| -> crate::midi::Result<()> {
         let mut diagnostic: Option<events::InputItem> = None;
         while !router.report.stopped {
+            if diagnostic.is_none()
+                && !offline.replay(router, receiver, &mut send, &mut elapsed, options)?
+            {
+                break;
+            }
             while router.peek().is_some() {
                 if !routing_ready(router, receiver, cancel)? {
                     return Ok(());
+                }
+                if offline.defer_if_waiting(router, &mut elapsed) {
+                    continue;
                 }
                 let pending = router.queue.make_contiguous();
                 let count = pending
@@ -159,6 +207,7 @@ fn drive(
                     .take_while(|d| d.destination == pending[0].destination && d.wire_bytes <= 3)
                     .count()
                     .max(1);
+                let dispatch_at = recover_output.then(&mut elapsed);
                 let result = send(&pending[..count]);
                 let completed = result
                     .as_ref()
@@ -167,6 +216,22 @@ fn drive(
                     router.confirm(router.queue[0].id)?;
                 }
                 if let Err((_, error)) = result {
+                    if let Some(started) = dispatch_at {
+                        match error.routing_unavailable() {
+                            Some(true) => {
+                                offline.defer_failed(router, count - completed, started, elapsed());
+                                continue;
+                            }
+                            Some(false) => {
+                                if completed < count {
+                                    let delivery = router.take_pending();
+                                    router.drop_uncertain(&delivery);
+                                }
+                                continue;
+                            }
+                            None => {}
+                        }
+                    }
                     if completed < count && !matches!(error, crate::midi::Error::Closed) {
                         router.fail(router.queue[0].id, &error.to_string())?;
                     }
@@ -174,6 +239,19 @@ fn drive(
                 }
             }
             if let Some(item) = diagnostic.take() {
+                if recover_input {
+                    if let events::InputItem::Diagnostic(d) = &item {
+                        if d.is_recoverable_disconnect() {
+                            offline.discard_source(router, &d.stream);
+                            if d.kind == events::StreamDiagnosticKind::ClockChange
+                                && router.routes_source(&d.stream)
+                            {
+                                router.report.disconnections += 1;
+                            }
+                            continue;
+                        }
+                    }
+                }
                 router.feed(&item)?;
                 continue;
             }
@@ -183,12 +261,12 @@ fn drive(
             }
             let wait = duration
                 .map(|d| d.saturating_sub(now))
-                .unwrap_or(Duration::from_millis(50))
-                .min(Duration::from_millis(50));
+                .unwrap_or(ROUTING_POLL)
+                .min(ROUTING_POLL);
             receiver.receive_routed(wait, limit, &mut |item| {
-                // A stream diagnostic stops its routes only after deliveries
-                // preceding it on the wire have been sent.
-                if !router.queue.is_empty() && matches!(item, events::InputItem::Diagnostic(_)) {
+                // Handle a disconnect or other diagnostic after the messages
+                // that preceded it on the wire.
+                if matches!(item, events::InputItem::Diagnostic(_)) {
                     diagnostic = Some(item);
                     return Ok(false);
                 }
@@ -211,6 +289,7 @@ fn drive(
         }
         Ok(())
     })();
+    offline.discard(router);
     if let Err(error) = result {
         if !crate::drivers::interrupted(&error) || router.report.pending != 0 {
             router.stop(&error.to_string());
@@ -351,6 +430,10 @@ pub struct RouteReport {
     pub confirmed: u64,
     #[doc = routing_doc!(RouteReport.capacity_rejections)]
     pub capacity_rejections: u64,
+    #[doc = routing_doc!(dropped)]
+    pub dropped: u64,
+    #[doc = routing_doc!(replayed)]
+    pub replayed: u64,
 }
 #[derive(Clone, Debug, Default)]
 #[doc = routing_doc!(Report)]
@@ -365,6 +448,12 @@ pub struct Report {
     pub confirmed: u64,
     #[doc = routing_doc!(Report.capacity_rejections)]
     pub capacity_rejections: u64,
+    #[doc = routing_doc!(dropped)]
+    pub dropped: u64,
+    #[doc = routing_doc!(replayed)]
+    pub replayed: u64,
+    #[doc = routing_doc!(disconnections)]
+    pub disconnections: u64,
     #[doc = routing_doc!(Report.pending)]
     pub pending: usize,
     #[doc = routing_doc!(Report.queued_bytes)]
@@ -389,6 +478,7 @@ pub struct Router {
     queue: VecDeque<Delivery>,
     event_limit: usize,
     byte_limit: usize,
+    reconnect_window: Duration,
     report: Report,
 }
 impl Router {
@@ -401,12 +491,14 @@ impl Router {
             .filter(move |destination| seen.insert(*destination))
     }
 
-    fn boundary(&mut self, source: &str, reason: &str) {
-        if self
-            .routes
+    fn routes_source(&self, source: &str) -> bool {
+        self.routes
             .iter()
             .any(|r| crate::events::source_matches(&r.source, Some(source)))
-        {
+    }
+
+    fn boundary(&mut self, source: &str, reason: &str) {
+        if self.routes_source(source) {
             self.stop(reason);
         }
     }
@@ -442,8 +534,16 @@ impl Router {
             queue: VecDeque::new(),
             event_limit,
             byte_limit,
+            reconnect_window: RECONNECT_WINDOW,
             report,
         })
+    }
+
+    /// Keep channel voice deliveries this long while a followed output is absent.
+    /// The default is 500 ms. Zero disables replay.
+    pub fn with_reconnect_window(mut self, reconnect_window: Duration) -> Self {
+        self.reconnect_window = reconnect_window;
+        self
     }
     #[doc = routing_doc!(Router.snapshot)]
     pub fn snapshot(&self) -> Report {
@@ -460,24 +560,62 @@ impl Router {
     #[doc = routing_doc!(Router.confirm)]
     pub fn confirm(&mut self, id: u64) -> io::Result<()> {
         self.check_head(id)?;
-        let d = self.queue.pop_front().expect("checked queue head");
+        let d = self.take_pending();
+        self.record_confirmation(&d, false);
+        Ok(())
+    }
+
+    fn take_pending(&mut self) -> Delivery {
+        let d = self.queue.pop_front().expect("pending delivery");
         self.report.pending -= 1;
         self.report.queued_bytes -= d.wire_bytes;
+        d
+    }
+
+    fn record_confirmation(&mut self, delivery: &Delivery, replayed: bool) {
         self.report.confirmed += 1;
+        let route = self
+            .report
+            .routes
+            .get_mut(&delivery.route)
+            .expect("configured route");
+        route.confirmed += 1;
+        if replayed {
+            self.report.replayed += 1;
+            route.replayed += 1;
+        }
+    }
+
+    fn record_drop(&mut self, delivery: &Delivery) {
+        self.report.dropped += 1;
         self.report
             .routes
-            .get_mut(&d.route)
+            .get_mut(&delivery.route)
             .expect("configured route")
-            .confirmed += 1;
-        Ok(())
+            .dropped += 1;
+    }
+
+    fn record_uncertainty(&mut self, id: u64, route: String, destination: String) {
+        self.report.uncertain_delivery = Some(id);
+        self.report.uncertain_route = Some(route);
+        self.report.uncertain_destination = Some(destination);
+    }
+
+    fn drop_uncertain(&mut self, delivery: &Delivery) {
+        if self.report.uncertain_delivery.is_none() {
+            self.record_uncertainty(
+                delivery.id,
+                delivery.route.clone(),
+                delivery.destination.clone(),
+            );
+        }
+        self.record_drop(delivery);
     }
     #[doc = routing_doc!(Router.fail)]
     pub fn fail(&mut self, id: u64, reason: &str) -> io::Result<()> {
         self.check_head(id)?;
         let d = self.queue.front().expect("checked queue head");
-        self.report.uncertain_route = Some(d.route.clone());
-        self.report.uncertain_destination = Some(d.destination.clone());
-        self.report.uncertain_delivery = Some(id);
+        self.record_uncertainty(id, d.route.clone(), d.destination.clone());
         self.stop(reason);
         Ok(())
     }

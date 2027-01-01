@@ -1,7 +1,12 @@
+use super::subprocess::{restartable, RestartBackoff};
 use super::*;
 use crate::{events, live};
+use std::collections::HashMap;
 use std::sync::{atomic::AtomicBool, mpsc};
 use std::thread::{self, JoinHandle};
+
+const PROBE_INTERVAL: Duration = Duration::from_secs(1);
+const STABLE_SOURCE: Duration = Duration::from_secs(10);
 
 #[doc = transport_doc!(AllItem)]
 pub enum AllItem {
@@ -70,16 +75,64 @@ struct Source {
     raw: bool,
     delivery: Delivery,
     ingress: Arc<super::ingress::Ingress>,
+    opened: Instant,
+    probe_after: Instant,
+    probe: Option<mpsc::Receiver<Result<()>>>,
 }
 struct SourceDecoder {
     decoder: live::Decoder,
     expected: u64,
     reported_loss: u64,
 }
+
+enum Retirement {
+    Close,
+    PortDisconnected,
+    WorkerDisconnected,
+}
+
 impl Source {
-    fn close(self, disconnected: bool) -> Result<()> {
+    fn check_health(&mut self, isolated: bool, now: Instant) -> Result<()> {
+        if !isolated {
+            return self.connection.check_health();
+        }
+        if let Some(error) = self.connection.worker_failure() {
+            return Err(error);
+        }
+        if let Some(reply) = self.probe.as_ref() {
+            match reply.try_recv() {
+                Ok(result) => {
+                    self.probe = None;
+                    result?;
+                }
+                Err(mpsc::TryRecvError::Empty) => return Ok(()),
+                Err(mpsc::TryRecvError::Disconnected) => return Err(Error::Closed),
+            }
+        }
+        if now >= self.probe_after {
+            match self.connection.probe_health() {
+                Ok(probe) => self.probe = Some(probe),
+                Err(Error::Busy) => return Ok(()),
+                Err(error) => return Err(error),
+            }
+            self.probe_after = now + PROBE_INTERVAL;
+        }
+        Ok(())
+    }
+
+    fn close(self, retirement: Retirement) -> Result<()> {
         let diagnostics = self.connection.diagnostics();
-        let result = self.connection.close().map(drop);
+        let worker = self.connection.worker_diagnostics();
+        let known_failure = worker.failure().as_ref().is_some_and(restartable);
+        let result = self.connection.close().map(drop).or_else(|error| {
+            if restartable(&error)
+                && (known_failure || (self.probe.is_some() && worker.operation() == "ping"))
+            {
+                Ok(())
+            } else {
+                Err(error)
+            }
+        });
         let mut reservation = self.ingress.reserve();
         reservation.wait();
         reservation.delivered();
@@ -105,18 +158,26 @@ impl Source {
                 deliver_one(&self.delivery, AllItem::Decoded(value));
             }
         }
+        let reason = match retirement {
+            Retirement::Close => None,
+            Retirement::PortDisconnected => Some(live::INPUT_PORT_DISCONNECTED),
+            Retirement::WorkerDisconnected => Some(live::INPUT_WORKER_DISCONNECTED),
+        };
         if !self.raw {
-            for item in decoder.decoder.finish() {
+            for mut item in decoder.decoder.finish() {
+                if let (Some(reason), live::Item::Diagnostic(diagnostic)) = (reason, &mut item) {
+                    diagnostic.reason = format!("{reason}: {}", diagnostic.reason);
+                }
                 deliver_one(&self.delivery, AllItem::Decoded(item));
             }
         }
-        if disconnected {
+        if let Some(reason) = reason {
             let diagnostic = live::Diagnostic {
                 stream: self.stream,
                 packet: 0,
                 kind: live::DiagnosticKind::ClockChange,
                 lost: 0,
-                reason: "MIDI input port disconnected".into(),
+                reason: reason.into(),
             };
             if self.raw {
                 deliver_one(
@@ -316,7 +377,7 @@ impl Input {
         let clock = self.clock;
         let scanner = scanner::Subscription::new(clock.backend, true, subprocess.clone())?;
         let discovery = scanner.clone();
-        let failure = Arc::clone(&self.failure);
+        let failure = Arc::new(FailureState::default());
         let thread_failure = Arc::clone(&failure);
         let stop = Arc::new(AtomicBool::new(false));
         let stopped = Arc::clone(&stop);
@@ -343,6 +404,8 @@ impl Input {
                 let mut initialized = false;
                 let mut previous_open_error = None;
                 let mut retired_loss = 0u64;
+                let mut restarts = HashMap::<PortKey, RestartBackoff>::new();
+                let isolated = subprocess.is_some();
                 let result = (|| {
                     let open = |key: &PortKey| {
                         let client = if let Some(subprocess) = &subprocess {
@@ -461,9 +524,19 @@ impl Input {
                             on_packet,
                         ) {
                             Ok(connection) => connection,
-                            Err(_) if !port_keys(&self.ports()?).contains(key) => return Ok(None),
-                            Err(error) => return Err(error),
+                            Err(error) => {
+                                let visible = if isolated {
+                                    discovery.snapshot()?.ports.contains(key)
+                                } else {
+                                    port_keys(&self.ports()?).contains(key)
+                                };
+                                if visible {
+                                    return Err(error);
+                                }
+                                return Ok(None);
+                            }
                         };
+                        let opened = Instant::now();
                         Ok(Some(Source {
                             pending: Arc::clone(&pending_sources),
                             connection,
@@ -473,6 +546,9 @@ impl Input {
                             raw,
                             delivery: Arc::clone(&delivery),
                             ingress: Arc::clone(&source_ingress),
+                            opened,
+                            probe_after: opened + PROBE_INTERVAL,
+                            probe: None,
                         }))
                     };
                     loop {
@@ -480,23 +556,73 @@ impl Input {
                             break;
                         }
                         let snapshot = discovery.snapshot()?;
+                        let now = Instant::now();
+                        let mut fatal = None;
+                        let mut retirement = Ok(());
+                        for (_, source) in topology.sources.extract_if(.., |(key, source)| {
+                            let Err(error) = source.check_health(isolated, now) else {
+                                return false;
+                            };
+                            if !isolated || !restartable(&error) {
+                                fatal.get_or_insert(error);
+                                return false;
+                            }
+                            let backoff = restarts.entry(key.clone()).or_default();
+                            if now.duration_since(source.opened) >= STABLE_SOURCE {
+                                *backoff = RestartBackoff::default();
+                            }
+                            backoff.failed();
+                            true
+                        }) {
+                            reconciled_ports = None;
+                            *current_source.lock().unwrap_or_else(|p| p.into_inner()) = None;
+                            let diagnostics = source.connection.diagnostics();
+                            retirement =
+                                retirement.and(source.close(Retirement::WorkerDisconnected));
+                            retired_loss =
+                                retired_loss.saturating_add(diagnostics.dropped_packets());
+                        }
+                        if let Some(error) = fatal {
+                            return Err(error);
+                        }
+                        retirement?;
                         if !reconciled_ports
                             .as_ref()
                             .is_some_and(|ports| Arc::ptr_eq(ports, &snapshot.ports))
                         {
                             let visible = snapshot.selected(patterns.as_deref())?;
                             let selected_count = visible.len();
+                            restarts.retain(|key, _| visible.contains(key));
                             *current_source.lock().unwrap_or_else(|p| p.into_inner()) = None;
                             let failure = topology.update(
                                 visible,
                                 |source| {
                                     let diagnostics = source.connection.diagnostics();
-                                    let result = source.close(true);
+                                    let result = source.close(Retirement::PortDisconnected);
                                     retired_loss =
                                         retired_loss.saturating_add(diagnostics.dropped_packets());
                                     result
                                 },
-                                open,
+                                |key| {
+                                    if stopped.load(Ordering::Acquire)
+                                        || restarts
+                                            .get(key)
+                                            .and_then(|b| b.retry_at)
+                                            .is_some_and(|retry_at| retry_at > Instant::now())
+                                    {
+                                        return Ok(None);
+                                    }
+                                    let result = open(key);
+                                    if let Err(error) = &result {
+                                        if initialized
+                                            && isolated
+                                            && (restartable(error) || restarts.contains_key(key))
+                                        {
+                                            restarts.entry(key.clone()).or_default().failed();
+                                        }
+                                    }
+                                    result
+                                },
                             )?;
                             if let Some(error) = &failure {
                                 if !initialized && topology.sources.is_empty() {
@@ -515,7 +641,9 @@ impl Input {
                         }
                         let mut count = retired_loss;
                         for (_, source) in &topology.sources {
-                            source.connection.check_health()?;
+                            if !initialized {
+                                source.connection.check_health()?;
+                            }
                             count = count.saturating_add(source.connection.dropped_packets());
                         }
                         loss.store(count, Ordering::Relaxed);
@@ -533,7 +661,7 @@ impl Input {
                 let mut result = result;
                 for (_, source) in topology.sources {
                     let diagnostics = source.connection.diagnostics();
-                    if let Err(error) = source.close(false) {
+                    if let Err(error) = source.close(Retirement::Close) {
                         if result.is_ok() {
                             result = Err(error);
                         }
