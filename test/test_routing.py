@@ -81,6 +81,68 @@ def test_routing_stops_on_known_loss_before_sending() -> None:
     assert output.snapshot().attempts == 0
 
 
+@pytest.mark.parametrize(
+    ("channel", "include", "expected"),
+    [(None, None, 4), (1, None, 2), (1, True, 4), (None, False, 2)],
+)
+def test_forward_to_selects_before_remapping(
+    channel: int | None, include: bool | None, expected: int
+) -> None:
+    source = testing.Input(stream="s")
+    output = testing.Output(sequence_byte_limit=6)
+    source.inject(
+        bytes.fromhex("90 3c 5a f8 f0 7d 01 02 f7 80 3c 00"),
+        clock=events.Clock(identity="keys"),
+    )
+    report = source.forward_to(
+        output,
+        channel=channel,
+        remap_channel=2,
+        include_nonchannel=include,
+        duration=0.05,
+    )
+    assert report.confirmed == expected
+    packets = [bytes.fromhex("91 3c 5a"), bytes.fromhex("81 3c 00")]
+    if expected == 4:
+        packets[1:1] = [b"\xf8", bytes.fromhex("f0 7d 01 02 f7")]
+    assert output.drain_packets() == packets
+    assert not source.closed and not output.closed
+
+
+def test_forward_to_selects_ump_clock_by_group_without_a_channel() -> None:
+    source = testing.Input(stream="s", encoding=midi.Encoding.Ump)
+    output = testing.Output(encoding=midi.Encoding.Ump)
+    clock = events.Clock(identity="keys")
+    for word in (0x10F80000, 0x11F80000):
+        source.inject(midi.UmpPacket(words=[word]), clock=clock)
+    report = source.forward_to(output, group=2, remap_group=16, duration=0.05)
+    assert report.filtered == report.confirmed == 1
+    assert output.drain_packets() == [midi.UmpPacket(words=[0x1FF80000])]
+
+
+def test_forward_to_rejects_mismatched_encoding_before_consuming() -> None:
+    source = testing.Input(stream="s")
+    source.inject(b"\xf8", clock=events.Clock(identity="keys"))
+    with pytest.raises(ValueError, match="matching"):
+        source.forward_to(testing.Output(encoding=midi.Encoding.Ump), duration=0.05)
+    assert source.receive() == messages.TimingClock()
+    with pytest.raises(ValueError, match="decoded"):
+        midi.Input(raw=True).forward_to(testing.Output(), duration=0.05)
+
+
+def test_forward_to_leaves_sysex_queued_when_preceding_batch_fails() -> None:
+    source = testing.Input(stream="s")
+    source.inject(
+        bytes.fromhex("90 3c 5a 3d 5a f0 7d 01 02 f7 f8"),
+        clock=events.Clock(identity="keys"),
+    )
+    with pytest.raises(events.PlaybackError) as failure:
+        source.forward_to(testing.Output(packet_limit=1), duration=1)
+    assert failure.value.report.sent_events == 1
+    assert source.receive() == messages.SysEx(bytes.fromhex("7d 01 02"))
+    assert source.receive() == messages.TimingClock()
+
+
 def test_routed_batch_failure_confirms_only_the_accepted_prefix() -> None:
     source = testing.Input(stream="s")
     output = testing.Output(packet_limit=1)
@@ -173,7 +235,7 @@ def route(
     *,
     source: str = "s",
     encoding: midi.Encoding = midi.Encoding.Midi1Bytes,
-    include_nonchannel: bool = False,
+    include_nonchannel: bool | None = None,
 ) -> routing.Route:
     return routing.Route(
         name="r",
@@ -243,11 +305,11 @@ def test_midi1_remap_retains_source_span_and_immutable_snapshot() -> None:
         delivery.destination = "elsewhere"  # ty: ignore[invalid-assignment]
 
 
-def test_nonchannel_opt_in_and_group_selection_are_explicit() -> None:
-    router = routing.Router(routes=[route()])
+def test_nonchannel_opt_out_and_group_selection_are_explicit() -> None:
+    router = routing.Router(routes=[route(include_nonchannel=False)])
     router.feed(event(messages.SystemReset()))
     assert router.peek() is None and router.snapshot().filtered == 1
-    opted = routing.Router(routes=[route(include_nonchannel=True)])
+    opted = routing.Router(routes=[route()])
     reset = event(messages.SystemReset())
     opted.feed(reset)
     delivery = opted.peek()

@@ -9,7 +9,7 @@ from pathlib import Path
 from types import TracebackType
 from typing import ClassVar, Literal, Self, overload
 
-from . import archive, events, messages, metrics
+from . import archive, events, messages, metrics, routing
 from ._resource import ResourceModel
 
 __version__: str
@@ -548,6 +548,49 @@ class Input[T = events.InputItem](ResourceModel):
     @property
     def recording_report(self) -> archive.RecordingReport | None:
         """Final status of the attached recording, when available."""
+    def forward_to(
+        self,
+        output: PlaybackOutput,
+        *,
+        channel: int | None = None,
+        remap_channel: int | None = None,
+        group: int | None = None,
+        remap_group: int | None = None,
+        include_nonchannel: bool | None = None,
+        duration: float | str | None = None,
+        cancel: events.Cancellation | None = None,
+    ) -> routing.Report:
+        """Forward decoded messages to one output with the same encoding and
+        return a routing report. Both connections remain yours to close.
+
+        By default, forward everything. Selecting a channel excludes messages
+        without a channel, such as MIDI Clock and SysEx. Set include_nonchannel
+        explicitly to override this rule. Group selection still applies.
+        Remapping happens after selection. Supply a duration or cancellation
+        token to stop forwarding. For multiple destinations, use routing.run.
+
+        Keyword arguments
+
+            channel
+                MIDI channel from 1 to 16 when assigned.
+            remap_channel
+                Replace the channel after filtering. Messages without a channel
+                pass through unchanged when included.
+            group
+                UMP group from 1 to 16 when present. Ungrouped MIDI has no
+                group.
+            remap_group
+                Replace the UMP group after filtering.
+            include_nonchannel
+                Include messages without a channel. By default they pass unless
+                you select a channel.
+            duration
+                How long to run, in seconds or as a time expression. Omit to run
+                until stopped.
+            cancel
+                Pass a Cancellation object. Call its cancel() method to stop the
+                operation.
+        """
     def receive(
         self,
         *,

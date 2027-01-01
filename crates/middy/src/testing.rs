@@ -110,6 +110,19 @@ pub struct Input {
     failure: Option<Error>,
 }
 impl Input {
+    #[doc = testing_doc!(Input.forward_to)]
+    pub fn forward_to(
+        &mut self,
+        output: &mut impl midi::PlaybackOutput,
+        options: crate::routing::ForwardOptions<'_>,
+    ) -> midi::Result<crate::routing::Report> {
+        crate::routing::forward_to(self, self.encoding, output, options)
+    }
+
+    /// Wire encoding of injected packets.
+    pub fn encoding(&self) -> Encoding {
+        self.encoding
+    }
     /// Simulate a MIDI 1 input with the same default capacities as live input.
     pub fn new(stream: impl Into<String>) -> Result<Self> {
         Self::with_limits(
@@ -240,7 +253,19 @@ impl Input {
         if self.closed {
             return Err(midi::Error::Closed);
         }
+        self.next_item(false)
+    }
+
+    fn next_item(&mut self, short_only: bool) -> midi::Result<Option<Item>> {
         loop {
+            if short_only
+                && self
+                    .items
+                    .front()
+                    .is_some_and(|item| decoded_size(item) > 3)
+            {
+                return Ok(None);
+            }
             if let Some(item) = self.items.pop_front() {
                 self.event_bytes -= decoded_size(&item);
                 return Ok(Some(item));
@@ -341,6 +366,9 @@ impl Input {
     }
 }
 impl crate::drivers::Receiver for Input {
+    fn receive_short(&mut self) -> midi::Result<Option<Item>> {
+        self.next_item(true)
+    }
     fn supports_routing_batches(&self) -> bool {
         true
     }

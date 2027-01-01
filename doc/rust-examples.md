@@ -45,19 +45,22 @@ fn main() -> Result<(), middy::messages::ValueError> {
 
 Replace `Keyboard` and `Synth` with the names of your input and output.
 Keep the synth's returning MIDI traffic out of the input to avoid feedback.
-The program forwards ten messages, then closes both connections. If a
+The program forwards for ten seconds, then closes both connections. If a
 receive or send fails, `?` reports the error and dropping the connections
 performs cleanup.
 
 ```rust,no_run
-use middy::{Input, Output};
+use middy::{routing::ForwardOptions, Input, Output};
+use std::time::Duration;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut source = Input::new().with_port("Keyboard")?.open()?;
     let mut destination = Output::new().with_port("Synth")?.open()?;
-    for message in (&mut source).into_iter().take(10) {
-        destination.send(message?)?;
-    }
+    let report = source.forward_to(&mut destination, ForwardOptions {
+        duration: Some(Duration::from_secs(10)),
+        ..Default::default()
+    })?;
+    println!("Forwarded {} messages", report.confirmed);
     let input_cleanup = source.close();
     destination.close()?;
     input_cleanup?;

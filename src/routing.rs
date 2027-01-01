@@ -15,7 +15,7 @@ struct Route {
 impl Route {
     #[new]
     #[allow(clippy::too_many_arguments)]
-    #[pyo3(signature=(*, name, source, destination, encoding, channel=None, group=None, remap_channel=None, remap_group=None, include_nonchannel=false))]
+    #[pyo3(signature=(*, name, source, destination, encoding, channel=None, group=None, remap_channel=None, remap_group=None, include_nonchannel=None))]
     fn new(
         name: String,
         source: String,
@@ -25,7 +25,7 @@ impl Route {
         group: Option<u8>,
         remap_channel: Option<u8>,
         remap_group: Option<u8>,
-        #[pyo3(from_py_with=crate::ump::boolean)] include_nonchannel: bool,
+        include_nonchannel: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
         Ok(Self {
             value: routing::Route::new(
@@ -37,7 +37,7 @@ impl Route {
                 group,
                 remap_channel,
                 remap_group,
-                include_nonchannel,
+                include_nonchannel.map(crate::ump::boolean).transpose()?,
             )
             .map_err(error)?,
         })

@@ -49,6 +49,7 @@ from ._transport import DEFAULT_RECEIVE_BYTE_LIMIT, ReceiveQueue
 from .events import Clock
 
 if TYPE_CHECKING:
+    from . import routing, testing
     from .testing import ManualClock, _PacketOutput
 
 
@@ -651,6 +652,63 @@ class Input[T = events.InputItem](_Client, frozen=True):
             raise InterruptedError("MIDI receive cancelled")
         return self._receive_connection().receive(timeout=seconds, cancel=cancel)
 
+    def forward_to(
+        self,
+        output: PlaybackOutput,
+        *,
+        channel: int | None = None,
+        remap_channel: int | None = None,
+        group: int | None = None,
+        remap_group: int | None = None,
+        include_nonchannel: bool | None = None,
+        duration: float | str | None = None,
+        cancel: events.Cancellation | None = None,
+    ) -> routing.Report:
+        """Forward decoded messages to one output with the same encoding and
+        return a routing report. Both connections remain yours to close.
+
+        By default, forward everything. Selecting a channel excludes messages
+        without a channel, such as MIDI Clock and SysEx. Set include_nonchannel
+        explicitly to override this rule. Group selection still applies.
+        Remapping happens after selection. Supply a duration or cancellation
+        token to stop forwarding. For multiple destinations, use routing.run.
+
+        Keyword arguments
+
+            channel
+                MIDI channel from 1 to 16 when assigned.
+            remap_channel
+                Replace the channel after filtering. Messages without a channel
+                pass through unchanged when included.
+            group
+                UMP group from 1 to 16 when present. Ungrouped MIDI has no
+                group.
+            remap_group
+                Replace the UMP group after filtering.
+            include_nonchannel
+                Include messages without a channel. By default they pass unless
+                you select a channel.
+            duration
+                How long to run, in seconds or as a time expression. Omit to run
+                until stopped.
+            cancel
+                Pass a Cancellation object. Call its cancel() method to stop the
+                operation.
+        """
+        if self.raw:
+            raise ValueError("forwarding requires decoded input")
+        return _forward_to(
+            cast(midi.Input, self),
+            cast(midi.PlaybackOutput, output),
+            channel=channel,
+            remap_channel=remap_channel,
+            group=group,
+            remap_group=remap_group,
+            include_nonchannel=include_nonchannel,
+            duration=duration,
+            cancel=cancel,
+        )
+
     def _routing_items(self, timeout: float) -> Generator[T]:
         connection = self._receive_connection()
         if (first := connection.receive(timeout=timeout)) is not None:
@@ -658,7 +716,7 @@ class Input[T = events.InputItem](_Client, frozen=True):
             # The router closes this iterator before sending. Consume only
             # items it requests, including diagnostics, without prefetching.
             with connection._lock:
-                yield from connection._ready()
+                yield from connection._ready(short_only=True)
 
     def _start_routing(self) -> _native.RoutingInput | None:
         if self.raw or self.subprocess or self.encoding != midi.Encoding.Midi1Bytes:
@@ -2008,8 +2066,12 @@ class _InputState[T = events.InputItem]:
                                 break
             yield batch
 
-    def _ready(self) -> Generator[T]:
+    def _ready(self, *, short_only: bool = False) -> Generator[T]:
         while True:
+            if short_only:
+                with self._queue.mutex:
+                    if not self._queue.queue or input_size(self._queue.queue[0]) > 3:
+                        return
             try:
                 item = self._queue.get_nowait()
             except Empty:
@@ -2326,6 +2388,42 @@ def validate_open(
         raise TypeError(
             "MIDI callback must accept one positional input item"
         ) from error
+
+
+def _forward_to(
+    source: midi.Input | testing.Input,
+    output: midi.PlaybackOutput,
+    *,
+    channel: int | None = None,
+    remap_channel: int | None = None,
+    group: int | None = None,
+    remap_group: int | None = None,
+    include_nonchannel: bool | None = None,
+    duration: float | str | None = None,
+    cancel: events.Cancellation | None = None,
+) -> routing.Report:
+    from . import routing
+
+    if source.encoding != output.encoding:
+        raise ValueError("forwarding requires matching input and output encodings")
+    route = routing.Route(
+        name="forward",
+        source=source.stream,
+        destination="output",
+        encoding=source.encoding,
+        channel=channel,
+        remap_channel=remap_channel,
+        group=group,
+        remap_group=remap_group,
+        include_nonchannel=include_nonchannel,
+    )
+    return routing.run(
+        routing.Router(routes=[route]),
+        source,
+        {"output": output},
+        duration=duration,
+        cancel=cancel,
+    )
 
 
 def input_size(item: object) -> int:

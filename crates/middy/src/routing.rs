@@ -5,6 +5,79 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io::{self, Read};
 use std::time::Duration;
 
+/// Selection, address changes and stopping conditions for a single forwarding route.
+#[derive(Clone, Copy, Default)]
+pub struct ForwardOptions<'a> {
+    /// Only forward messages on this channel (1 through 16).
+    pub channel: Option<u8>,
+    /// Only forward messages in this UMP group (1 through 16).
+    pub group: Option<u8>,
+    /// Change the channel after selection.
+    pub remap_channel: Option<u8>,
+    /// Change the UMP group after selection.
+    pub remap_group: Option<u8>,
+    /// Include messages without a channel. By default include them unless filtering by channel.
+    pub include_nonchannel: Option<bool>,
+    /// Stop after this much time, or run indefinitely if absent.
+    pub duration: Option<Duration>,
+    /// Allow the caller to stop forwarding between deliveries.
+    pub cancel: Option<&'a events::Cancellation>,
+}
+
+pub(crate) fn forward_to(
+    input: &mut impl crate::drivers::StreamReceiver,
+    encoding: Encoding,
+    output: &mut impl crate::midi::PlaybackOutput,
+    options: ForwardOptions<'_>,
+) -> crate::midi::Result<Report> {
+    use crate::drivers::Sender;
+    if encoding != output.encoding() {
+        return Err(crate::drivers::invalid(
+            "forwarding requires matching input and output encodings",
+        ));
+    }
+    let route = Route::new(
+        "forward".into(),
+        input.input_stream()?.into(),
+        "output".into(),
+        encoding,
+        options.channel,
+        options.group,
+        options.remap_channel,
+        options.remap_group,
+        options.include_nonchannel,
+    )?;
+    let mut router = Router::new(vec![route], 128, 8_388_608)?;
+    let limit = batch_limit(&router, input, options.cancel).min(output.routing_limit().max(1));
+    drive(
+        &mut router,
+        input,
+        |items| output.send_routed(items),
+        &mut events::MonotonicClock::default(),
+        options.duration,
+        options.cancel.unwrap_or(&events::Cancellation::default()),
+        limit,
+    )
+}
+
+fn batch_limit(
+    router: &Router,
+    receiver: &impl crate::drivers::Receiver,
+    cancel: Option<&events::Cancellation>,
+) -> usize {
+    if cancel.is_none()
+        && receiver.supports_routing_batches()
+        && router
+            .routes
+            .iter()
+            .all(|r| r.encoding == Encoding::Midi1Bytes)
+    {
+        128
+    } else {
+        1
+    }
+}
+
 #[doc = routing_doc!(run)]
 pub fn run(
     router: &mut Router,
@@ -13,11 +86,7 @@ pub fn run(
     duration: Option<Duration>,
     cancel: Option<&events::Cancellation>,
 ) -> crate::midi::Result<Report> {
-    let mut limit = if cancel.is_none() && receiver.supports_routing_batches() {
-        128
-    } else {
-        1
-    };
+    let mut limit = batch_limit(router, receiver, cancel);
     for destination in router.destinations() {
         let output = outputs.get(destination).ok_or_else(|| {
             crate::drivers::invalid(&format!(
@@ -25,15 +94,6 @@ pub fn run(
             ))
         })?;
         limit = limit.min(output.routing_limit().max(1));
-    }
-    // Only channel-only MIDI 1 routes have a known upper bound on the size
-    // of the next fan-out before removing an item from the input.
-    if router
-        .routes
-        .iter()
-        .any(|r| r.encoding != Encoding::Midi1Bytes || r.include_nonchannel)
-    {
-        limit = 1;
     }
     drive(
         router,
@@ -96,8 +156,9 @@ fn drive(
                 let count = pending
                     .iter()
                     .take(limit)
-                    .take_while(|d| d.destination == pending[0].destination)
-                    .count();
+                    .take_while(|d| d.destination == pending[0].destination && d.wire_bytes <= 3)
+                    .count()
+                    .max(1);
                 let result = send(&pending[..count]);
                 let completed = result
                     .as_ref()
@@ -141,6 +202,7 @@ fn drive(
                 // destination of the next message, even with tight limits.
                 let fanout = router.routes.len();
                 Ok(!router.report.stopped
+                    && router.queue.back().is_none_or(|d| d.wire_bytes <= 3)
                     && router.queue.len() + fanout <= limit.min(router.event_limit)
                     && router.byte_limit - router.report.queued_bytes >= 3 * fanout
                     && !cancel.cancelled()
@@ -237,7 +299,7 @@ impl Route {
         group: Option<u8>,
         remap_channel: Option<u8>,
         remap_group: Option<u8>,
-        include_nonchannel: bool,
+        include_nonchannel: Option<bool>,
     ) -> io::Result<Self> {
         if name.is_empty()
             || source.is_empty()
@@ -261,7 +323,7 @@ impl Route {
             group,
             remap_channel,
             remap_group,
-            include_nonchannel,
+            include_nonchannel: include_nonchannel.unwrap_or(channel.is_none()),
         })
     }
 }
@@ -692,7 +754,7 @@ fn remap(payload: &events::Payload, route: &Route, info: &Info) -> io::Result<ev
     match payload {
         events::Payload::Message(v) => {
             let mut v = v.clone();
-            if let Some(c) = route.remap_channel {
+            if let Some(c) = route.remap_channel.filter(|_| info.channel.is_some()) {
                 v = v.with_channel(c.into())?;
             }
             if let Some(g) = route.remap_group.filter(|_| info.group.is_some()) {

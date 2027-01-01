@@ -3147,6 +3147,43 @@ Keyword arguments
     callback
         Function called for each input item. Omit to read from the queue
         yourself."###) };
+    (Input.forward_to) => { api_text!(r###"Forward decoded messages to one output with the same encoding and
+return a routing report. Both connections remain yours to close.
+
+By default, forward everything. Selecting a channel excludes messages
+without a channel, such as MIDI Clock and SysEx. Set include_nonchannel
+explicitly to override this rule. Group selection still applies.
+Remapping happens after selection. Supply a duration or cancellation
+token to stop forwarding. For multiple destinations, use routing.run."###, r###"Forward decoded messages to one output with the same encoding and
+return a routing report. Both connections remain yours to close.
+
+By default, forward everything. Selecting a channel excludes messages
+without a channel, such as MIDI Clock and SysEx. Set include_nonchannel
+explicitly to override this rule. Group selection still applies.
+Remapping happens after selection. Supply a duration or cancellation
+token to stop forwarding. For multiple destinations, use routing.run.
+
+Keyword arguments
+
+    channel
+        MIDI channel from 1 to 16 when assigned.
+    remap_channel
+        Replace the channel after filtering. Messages without a channel
+        pass through unchanged when included.
+    group
+        UMP group from 1 to 16 when present. Ungrouped MIDI has no
+        group.
+    remap_group
+        Replace the UMP group after filtering.
+    include_nonchannel
+        Include messages without a channel. By default they pass unless
+        you select a channel.
+    duration
+        How long to run, in seconds or as a time expression. Omit to run
+        until stopped.
+    cancel
+        Pass a Cancellation object. Call its cancel() method to stop the
+        operation."###) };
     (Output.open) => { r###"Open the configured destination immediately.
 
 Open explicitly to detect connection errors before playback. Otherwise
@@ -4007,16 +4044,16 @@ destination, including those with no pending messages. If a name is missing,
 correct the mapping and retry with the same router. Deliveries already
 queued by Router.feed are sent before reading new input.
 
-With built-in inputs and outputs and only MIDI 1 channel routes, run
+With built-in inputs and outputs and only MIDI 1 routes, run
 takes up to 128 ready items at a time. It never waits to fill a batch.
 It sends consecutive deliveries to the same destination together, within
 the router and output limits. It checks for input loss before each send.
 If a send fails, the router confirms the successful prefix. Check the
 report for the first uncertain delivery and any further pending deliveries.
 
-Supplying a cancellation token keeps per-delivery checks. Custom endpoints,
-UMP routes and routes that include nonchannel messages also keep individual
-sends."###, r###"Forward input in arrival order. Loss, overload or a failed send stops
+Messages longer than three bytes travel individually, in order.
+Supplying a cancellation token keeps per-delivery checks. Custom endpoints
+and UMP routes also keep individual sends."###, r###"Forward input in arrival order. Loss, overload or a failed send stops
 all routes. The caller retains the connections and handles cleanup.
 
 Before sending anything or reading input, run looks up every configured
@@ -4024,16 +4061,16 @@ destination, including those with no pending messages. If a name is missing,
 correct the mapping and retry with the same router. Deliveries already
 queued by Router.feed are sent before reading new input.
 
-With built-in inputs and outputs and only MIDI 1 channel routes, run
+With built-in inputs and outputs and only MIDI 1 routes, run
 takes up to 128 ready items at a time. It never waits to fill a batch.
 It sends consecutive deliveries to the same destination together, within
 the router and output limits. It checks for input loss before each send.
 If a send fails, the router confirms the successful prefix. Check the
 report for the first uncertain delivery and any further pending deliveries.
 
-Supplying a cancellation token keeps per-delivery checks. Custom endpoints,
-UMP routes and routes that include nonchannel messages also keep individual
-sends.
+Messages longer than three bytes travel individually, in order.
+Supplying a cancellation token keeps per-delivery checks. Custom endpoints
+and UMP routes also keep individual sends.
 
 Pass a Router, its input and a dictionary mapping each route's
 destination name to an output. Use preview_file() to try the same
@@ -4080,7 +4117,10 @@ Keyword arguments
     remap_group
         Replacement UMP group to apply after matching, when configured.
     include_nonchannel
-        Whether to route messages with no channel."###) };
+        Forward messages without a channel, including MIDI Clock and
+        SysEx. The default is true unless a channel filter is set.
+        Remapping alone leaves them enabled. A group filter still
+        applies."###) };
     (Router) => { api_text!(r###"Apply routes in order and queue deliveries within an event and byte
 budget."###, r###"Apply routes in order and queue deliveries within an event and byte
 budget.
@@ -4136,7 +4176,9 @@ Keyword arguments
     (name) => { r###"Identifier used to attribute deliveries to this route."### };
     (source) => { r###"Input stream selected by the route."### };
     (destination) => { r###"Name of the output that should receive the message."### };
-    (include_nonchannel) => { r###"Whether to route messages with no channel."### };
+    (include_nonchannel) => { r###"Forward messages without a channel, including MIDI Clock and SysEx.
+The default is true unless a channel filter is set. Remapping alone
+leaves them enabled. A group filter still applies."### };
     (remap_channel) => { r###"Replacement channel to apply after matching, when configured."### };
     (remap_group) => { r###"Replacement UMP group to apply after matching, when configured."### };
     (feed) => { r###"Queue all matching deliveries for one input together. If they cannot
@@ -4181,7 +4223,7 @@ use middy::{events, routing, testing, transport::Encoding, Packet};
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let route = routing::Route::new(
         "piano".into(), "keys".into(), "synth".into(), Encoding::Midi1Bytes,
-        None, None, None, None, false,
+        None, None, None, None, None,
     )?;
     let mut router = routing::Router::new(vec![route], 8, 1024)?;
     assert_eq!(router.destinations().collect::<Vec<_>>(), ["synth"]);
@@ -4726,7 +4768,7 @@ Keyword arguments
     stream
         Identifier linking observations from the same source.
     encoding
-        Wire representation, either MIDI 1 bytes or UMP words.
+        Wire encoding of injected packets.
     packet_limit
         Maximum number of queued packets.
     event_limit
@@ -4735,6 +4777,34 @@ Keyword arguments
         Byte budget for the operation.
     sysex_limit
         Maximum size of an assembled System Exclusive message in bytes."###) };
+    (Input.encoding) => { r###"Wire encoding of injected packets."### };
+    (Input.forward_to) => { api_text!(r###"Forward queued messages using the same filters and defaults as a live
+input. Supply a duration or cancellation token. An empty queue keeps
+polling until the route stops."###, r###"Forward queued messages using the same filters and defaults as a live
+input. Supply a duration or cancellation token. An empty queue keeps
+polling until the route stops.
+
+Keyword arguments
+
+    channel
+        MIDI channel from 1 to 16 when assigned.
+    remap_channel
+        Replace the channel after filtering. Messages without a channel
+        pass through unchanged when included.
+    group
+        UMP group from 1 to 16 when present. Ungrouped MIDI has no
+        group.
+    remap_group
+        Replace the UMP group after filtering.
+    include_nonchannel
+        Include messages without a channel. By default they pass unless
+        you select a channel.
+    duration
+        How long to run, in seconds or as a time expression. Omit to run
+        until stopped.
+    cancel
+        Pass a Cancellation object. Call its cancel() method to stop the
+        operation."###) };
     (InputReport) => { r###"Current queue usage, loss counters and terminal state of a test input."### };
     (Output) => { api_text!(r###"Run normal playback with manual time and an in-memory packet sink."###, r###"Run normal playback with manual time and an in-memory packet sink.
 

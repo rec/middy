@@ -18,6 +18,13 @@ pub trait Receiver {
     /// A zero timeout polls immediately. Return `Ok(None)` when no item is available.
     fn receive(&mut self, timeout: Duration) -> midi::Result<Option<InputItem>>;
 
+    // Read-ahead must leave larger messages on the input until the current
+    // batch has been sent. A custom receiver never needs to look ahead.
+    #[doc(hidden)]
+    fn receive_short(&mut self) -> midi::Result<Option<InputItem>> {
+        Ok(None)
+    }
+
     // The router controls read-ahead based on queue space and fan-out.
     // Only the first receive may wait. Stop when the visitor declines more.
     #[doc(hidden)]
@@ -27,15 +34,18 @@ pub trait Receiver {
         limit: usize,
         visit: &mut dyn FnMut(InputItem) -> midi::Result<bool>,
     ) -> midi::Result<()> {
-        let mut wait = timeout;
-        for _ in 0..limit {
-            let Some(item) = self.receive(wait)? else {
+        for index in 0..limit {
+            let next = if index == 0 {
+                self.receive(timeout)?
+            } else {
+                self.receive_short()?
+            };
+            let Some(item) = next else {
                 break;
             };
             if !visit(item)? {
                 break;
             }
-            wait = Duration::ZERO;
         }
         Ok(())
     }
@@ -80,6 +90,9 @@ impl StreamReceiver for midi::Input {
     }
 }
 impl Receiver for midi::Input {
+    fn receive_short(&mut self) -> midi::Result<Option<InputItem>> {
+        self.receive_short_item()
+    }
     fn supports_routing_batches(&self) -> bool {
         true
     }
