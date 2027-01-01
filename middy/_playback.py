@@ -24,6 +24,7 @@ class Simultaneous(list[bytes]):
     """Same-deadline channel messages, with confirmed progress on failure."""
 
     completed: int = 0
+    dispatch: _native.BatchDispatch
 
 
 def timeline(

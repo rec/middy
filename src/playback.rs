@@ -6,6 +6,8 @@ use middy::events as model;
 use pyo3::exceptions::{PyBaseException, PyException};
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyTuple};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Instant;
 pyo3::create_exception!(
     middy.events,
     PlaybackError,
@@ -198,6 +200,38 @@ impl SourceTiming {
             .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))
     }
 }
+
+#[pyclass(frozen, module = "middy._native")]
+pub(crate) struct BatchDispatch {
+    realtime: model::MonotonicClock,
+    manual: Option<middy::testing::ManualClock>,
+    confirmed_ns: AtomicU64,
+}
+
+impl BatchDispatch {
+    fn at(&self, instant: Instant) -> u64 {
+        self.manual.as_ref().map_or_else(
+            || self.realtime.at_ns(instant),
+            middy::testing::ManualClock::now_ns,
+        )
+    }
+
+    pub(crate) fn confirm_at(&self, instant: Instant) {
+        self.confirm(self.at(instant));
+    }
+}
+
+#[pymethods]
+impl BatchDispatch {
+    pub(crate) fn start(&self) -> u64 {
+        self.at(Instant::now())
+    }
+
+    pub(crate) fn confirm(&self, dispatch_ns: u64) {
+        self.confirmed_ns.store(dispatch_ns, Ordering::Relaxed);
+    }
+}
+
 /// Execute scalar and recorded segments on one caller-thread clock.
 #[pyfunction]
 #[pyo3(signature=(send,prepare,*,cancel=None,metrics=false,finish=None,clock=None))]
@@ -226,6 +260,7 @@ fn output_sequence(
         let mut realtime = model::MonotonicClock::default();
         let origin = manual.as_mut().map_or(0, |c| c.now_ns());
         let mut iterator = timeline.try_iter()?;
+        let mut batch_dispatch: Option<Py<BatchDispatch>> = None;
         loop {
             if cancel.cancelled() {
                 report.cancelled = true;
@@ -280,11 +315,38 @@ fn output_sequence(
                 // Only a preflighted run of simultaneous channel messages uses
                 // a list. A compound MIDI command (tuple) remains one event.
                 let run = value.bind(py).is_instance_of::<pyo3::types::PyList>();
+                if run {
+                    if batch_dispatch.is_none() {
+                        batch_dispatch = Some(Py::new(
+                            py,
+                            BatchDispatch {
+                                realtime: realtime.clone(),
+                                manual: manual.clone(),
+                                confirmed_ns: AtomicU64::default(),
+                            },
+                        )?);
+                    }
+                    value
+                        .bind(py)
+                        .setattr("dispatch", batch_dispatch.as_ref().unwrap())?;
+                }
                 let sent = send.call1((&value,));
-                let count = if run {
-                    value.getattr(py, "completed")?.extract::<usize>(py)?
+                let (count, lateness) = if run {
+                    let dispatch = batch_dispatch.as_ref().unwrap().borrow(py);
+                    let deadline = if manual.is_some() {
+                        origin + deadline
+                    } else {
+                        deadline
+                    };
+                    (
+                        value.getattr(py, "completed")?.extract::<usize>(py)?,
+                        dispatch
+                            .confirmed_ns
+                            .load(Ordering::Relaxed)
+                            .saturating_sub(deadline),
+                    )
                 } else {
-                    usize::from(sent.is_ok())
+                    (usize::from(sent.is_ok()), lateness)
                 };
                 for _ in 0..count {
                     report
@@ -355,5 +417,6 @@ pub fn register_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(output_sequence, m)?)?;
     m.add_function(wrap_pyfunction!(output_immediate_report, m)?)?;
     m.add_class::<SourceTiming>()?;
+    m.add_class::<BatchDispatch>()?;
     Ok(())
 }

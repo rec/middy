@@ -276,7 +276,19 @@ impl PacketOutput {
             .send(extract_packet(packet)?)
             .map_err(error)
     }
-    fn send_byte_batch(&mut self, packets: Vec<Vec<u8>>) -> PyResult<()> {
+    #[pyo3(signature = (packets, *, dispatch=None))]
+    fn send_byte_batch(
+        &mut self,
+        packets: Vec<Vec<u8>>,
+        dispatch: Option<&crate::playback::BatchDispatch>,
+    ) -> PyResult<()> {
+        if let Some(dispatch) = dispatch {
+            return self
+                .sender
+                .test_sink()
+                .send_byte_batch_observed(&packets, || dispatch.start(), |at| dispatch.confirm(at))
+                .map_err(error);
+        }
         self.sender
             .test_sink()
             .send_byte_batch(&packets)

@@ -1,4 +1,6 @@
+use crate::events::Payload;
 use crate::messages::*;
+use std::borrow::Cow;
 
 #[doc = midi1_doc!(encode)]
 pub fn encode(message: &(impl PrimitiveMessage + ?Sized)) -> Result<Vec<u8>, ValueError> {
@@ -8,6 +10,57 @@ pub fn encode(message: &(impl PrimitiveMessage + ?Sized)) -> Result<Vec<u8>, Val
 #[doc = midi1_doc!(expand)]
 pub fn expand(command: &(impl Command + ?Sized)) -> Result<Vec<AnyMessage>, ValueError> {
     command.expand()
+}
+
+#[doc(hidden)]
+#[derive(Clone, Copy)]
+pub enum OutputChannel {
+    Preserve,
+    Resolve(Option<u8>),
+}
+
+#[doc(hidden)]
+pub enum PreparedOutput {
+    Message(Vec<u8>),
+    Command(Vec<Vec<u8>>),
+}
+
+/// Prepare typed MIDI 1 output for Rust playback and the Python binding.
+#[doc(hidden)]
+#[inline]
+pub fn prepare_output(
+    payload: Cow<'_, Payload>,
+    channel: OutputChannel,
+) -> Result<PreparedOutput, ValueError> {
+    payload.validate()?;
+    let payload = match channel {
+        OutputChannel::Preserve => payload,
+        OutputChannel::Resolve(channel) => {
+            if let Payload::Message(message) = payload.as_ref() {
+                if message
+                    .channel()
+                    .is_some_and(|assigned| channel.is_none_or(|channel| channel == assigned))
+                {
+                    return message.encode().map(PreparedOutput::Message);
+                }
+            }
+            Cow::Owned(payload.into_owned().resolve_channel(channel)?)
+        }
+    };
+    match payload.as_ref() {
+        Payload::Message(message) => message.encode().map(PreparedOutput::Message),
+        Payload::Command(command) => {
+            let packets = command
+                .expand()?
+                .iter()
+                .map(PrimitiveMessage::encode)
+                .collect::<Result<_, _>>()?;
+            Ok(PreparedOutput::Command(packets))
+        }
+        Payload::Ump(_) => Err(ValueError(
+            "message and output protocols differ; no automatic translation".into(),
+        )),
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

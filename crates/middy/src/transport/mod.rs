@@ -18,7 +18,7 @@ mod worker;
 use std::error::Error as StdError;
 use std::fmt;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
 use native::{Native, Receiver};
@@ -910,21 +910,22 @@ impl OutputConnection {
             .map(|message| crate::midi1::encode(message).map(Packet::Bytes))
             .collect::<std::result::Result<Vec<_>, _>>()
             .map_err(|_| Error::Invalid("message channel is unassigned".into()))?;
-        self.send_prepared_batch(packets, SendReply::recv)
+        self.send_prepared_batch(packets, SendReply::recv, None)
     }
 
     #[doc = transport_doc!(OutputConnection.send_byte_batch)]
     pub fn send_byte_batch(&self, packets: &[Vec<u8>]) -> Result<()> {
-        self.send_byte_batch_with_wait(packets, SendReply::recv)
+        self.send_byte_batch_with_timing(packets, SendReply::recv, None)
     }
 
     // Python can release the interpreter lock for a slow batch without
     // resubmitting any packets. Rust callers use send_byte_batch.
     #[doc(hidden)]
-    pub fn send_byte_batch_with_wait(
+    pub fn send_byte_batch_with_timing(
         &self,
         packets: &[Vec<u8>],
         wait: impl FnOnce(SendReply) -> Result<()>,
+        last_dispatch: Option<&mut Option<Instant>>,
     ) -> Result<()> {
         if self.encoding != Encoding::Midi1Bytes
             || packets.is_empty()
@@ -938,18 +939,34 @@ impl OutputConnection {
             .iter()
             .map(|bytes| native::copy(bytes).map(Packet::Bytes))
             .collect::<Result<Vec<_>>>()?;
-        self.send_prepared_batch(packets, wait)
+        // The worker publishes the last confirmed dispatch even on a partial
+        // failure. Routing and compound commands need no timing allocation.
+        let progress = last_dispatch.as_ref().map(|_| Arc::new(OnceLock::new()));
+        let result = self.send_prepared_batch(packets, wait, progress.clone());
+        if let (Some(at), Some(progress)) = (last_dispatch, progress) {
+            *at = progress.get().copied();
+        }
+        result
     }
 
     fn send_prepared_batch(
         &self,
         packets: Vec<Packet>,
         wait: impl FnOnce(SendReply) -> Result<()>,
+        progress: Option<Arc<OnceLock<Instant>>>,
     ) -> Result<()> {
         let total_messages = packets.len();
         let _pending = self.direct.as_ref().map(|d| d.reserve_worker());
         self.worker
-            .submit(move |native| native.send_packets(&packets))
+            .submit(move |native| {
+                let mut last_dispatch = None;
+                let result = native
+                    .send_packets_inner(&packets, progress.as_ref().map(|_| &mut last_dispatch));
+                if let (Some(progress), Some(at)) = (progress, last_dispatch) {
+                    let _ = progress.set(at);
+                }
+                result
+            })
             .and_then(|reply| wait(SendReply::channel(reply)))
             .map_err(|cause| {
                 if matches!(cause, Error::CompoundSend { .. }) {

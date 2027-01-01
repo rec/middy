@@ -215,6 +215,7 @@ pub trait PlaybackClock {
     fn wait_until(&mut self, deadline_ns: u64, cancel: &Cancellation) -> io::Result<bool>;
 }
 #[doc = events_doc!(MonotonicClock)]
+#[derive(Clone)]
 pub struct MonotonicClock {
     origin: Instant,
 }
@@ -225,9 +226,18 @@ impl Default for MonotonicClock {
         }
     }
 }
+impl MonotonicClock {
+    #[doc(hidden)]
+    pub fn at_ns(&self, instant: Instant) -> u64 {
+        instant
+            .saturating_duration_since(self.origin)
+            .as_nanos()
+            .min(u128::from(u64::MAX)) as u64
+    }
+}
 impl PlaybackClock for MonotonicClock {
     fn now_ns(&mut self) -> u64 {
-        self.origin.elapsed().as_nanos().min(u128::from(u64::MAX)) as u64
+        self.at_ns(Instant::now())
     }
     fn wait_until(&mut self, deadline: u64, cancel: &Cancellation) -> io::Result<bool> {
         let instant = self

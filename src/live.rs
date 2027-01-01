@@ -1,6 +1,7 @@
 //! Native pure packet decoder and typed-send preparation.
 use crate::files::{os_error, uint};
 use crate::packets::{Encoding, ReceivedPacket, UmpPacket};
+use middy::midi1::{self, OutputChannel, PreparedOutput};
 use middy::{events as model, events::Payload};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
@@ -231,19 +232,21 @@ pub(crate) fn prepare_bytes<'py>(
         return Ok(None);
     }
     // Immediate MIDI 1 sends can resolve primitive values without source metadata.
-    let Ok(Payload::Message(value)) = crate::messages::extract_message(message).map(Payload::from)
-    else {
+    let Ok(payload) = crate::messages::extract_message(message).map(Payload::from) else {
+        return Ok(None);
+    };
+    let Payload::Message(value) = &payload else {
         return Ok(None);
     };
     if value.version() != 1 || value.group().is_some() {
         return Ok(None);
     }
-    use middy::messages::PrimitiveMessage;
-    let channel = channel.or(value.channel()).unwrap_or(1);
-    let bytes = value
-        .with_channel(channel.into())
-        .and_then(|v| v.encode())
-        .map_err(|e| PyValueError::new_err(e.to_string()))?;
+    let PreparedOutput::Message(bytes) =
+        midi1::prepare_output(Cow::Owned(payload), OutputChannel::Resolve(channel))
+            .map_err(|e| PyValueError::new_err(e.to_string()))?
+    else {
+        unreachable!();
+    };
     Ok(Some(Cow::Owned(bytes)))
 }
 
@@ -291,15 +294,20 @@ fn prepare_message(
                     "message and transport encodings differ; translate or remove group explicitly",
                 ));
             }
-            (Encoding::Midi1Bytes, Payload::Message(v)) => {
-                use middy::messages::PrimitiveMessage;
-                return Ok(PyBytes::new(
-                    py,
-                    &v.encode()
-                        .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))?,
-                )
-                .into_any()
-                .unbind());
+            (Encoding::Midi1Bytes, payload @ (Payload::Message(_) | Payload::Command(_))) => {
+                let prepared = midi1::prepare_output(Cow::Owned(payload), OutputChannel::Preserve)
+                    .map_err(|e| PyValueError::new_err(e.to_string()))?;
+                return match prepared {
+                    PreparedOutput::Message(bytes) => {
+                        Ok(PyBytes::new(py, &bytes).into_any().unbind())
+                    }
+                    PreparedOutput::Command(packets) => Ok(PyTuple::new(
+                        py,
+                        packets.iter().map(|bytes| PyBytes::new(py, bytes)),
+                    )?
+                    .into_any()
+                    .unbind()),
+                };
             }
             (Encoding::Ump, Payload::Ump(middy::ump::PacketValue::Opaque(_))) => {
                 return Err(crate::errors::CapabilityError::new_err(
@@ -335,11 +343,6 @@ fn prepare_message(
                     },
                 )?
                 .into_any());
-            }
-            (Encoding::Midi1Bytes, Payload::Command(command)) => {
-                return Ok(crate::midi1::prepare_command(py, &command)?
-                    .into_any()
-                    .unbind());
             }
             _ => {
                 return Err(crate::errors::CapabilityError::new_err(

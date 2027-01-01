@@ -387,7 +387,13 @@ impl OutputConnection {
         })
     }
 
-    fn send_byte_batch(&self, py: Python<'_>, packets: Vec<Vec<u8>>) -> PyResult<()> {
+    #[pyo3(signature = (packets, *, dispatch=None))]
+    fn send_byte_batch(
+        &self,
+        py: Python<'_>,
+        packets: Vec<Vec<u8>>,
+        dispatch: Option<&crate::playback::BatchDispatch>,
+    ) -> PyResult<()> {
         check_blocking_thread()?;
         let bounded = self.encoding.native() == transport::Encoding::Midi1Bytes
             && self.client.get().subprocess.is_none()
@@ -397,12 +403,32 @@ impl OutputConnection {
                 .iter()
                 .all(|packet| (1..=3).contains(&packet.len()) && packet[0] != 0xf0);
         self.send_value(Some(py), &packets, bounded, |native, packets, token| {
-            if let (SenderPort::Single(port), Some(py)) = (&native.port, token) {
-                if !port.uses_direct_send() {
-                    return port
-                        .send_byte_batch_with_wait(packets, |reply| wait_for_worker_send(py, reply))
-                        .map_err(middy::midi::Error::Send);
+            if let SenderPort::Single(port) = &native.port {
+                let mut last_dispatch = None;
+                let timing = dispatch.map(|_| &mut last_dispatch);
+                let result = if let Some(py) = token.filter(|_| !port.uses_direct_send()) {
+                    port.send_byte_batch_with_timing(
+                        packets,
+                        |reply| wait_for_worker_send(py, reply),
+                        timing,
+                    )
+                } else {
+                    let send = || {
+                        port.send_byte_batch_with_timing(
+                            packets,
+                            transport::SendReply::recv,
+                            timing,
+                        )
+                    };
+                    match token {
+                        Some(py) => py.detach(send),
+                        None => send(),
+                    }
+                };
+                if let (Some(dispatch), Some(at)) = (dispatch, last_dispatch) {
+                    dispatch.confirm_at(at);
                 }
+                return result.map_err(middy::midi::Error::Send);
             }
             let mut send = || native.port.send_byte_batch(packets);
             match token {

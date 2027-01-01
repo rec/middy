@@ -2,12 +2,13 @@
 use crate::events::{Payload, PlaybackError, PlaybackReport, Rational};
 #[cfg(test)]
 use crate::messages::Beats;
-use crate::messages::{self, AnyCommand, AnyMessage, Command, Message, PrimitiveMessage};
+use crate::messages::{self, AnyCommand, AnyMessage, Message, PrimitiveMessage};
 use crate::messages::{Chord, NoteOnOff, Rest};
 use crate::midi;
-use crate::midi1::{DecodeItem, Decoder};
+use crate::midi1::{self, DecodeItem, Decoder, OutputChannel, PreparedOutput};
 use crate::playback::{Cancellation, MonotonicClock, PlaybackClock};
 use crate::transport::{self, Encoding, Packet, Port};
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::io::{self, Write};
 use std::sync::{Arc, Mutex};
@@ -215,6 +216,7 @@ pub struct Output {
     client: Option<transport::Output>,
     connection: Option<Connection>,
     clock: Box<dyn PlaybackClock>,
+    realtime_clock: MonotonicClock,
     state: OutputState,
     mpe: Option<crate::mpe::PlaybackState>,
     worker_failure: Option<Arc<crate::midi::Error>>,
@@ -450,6 +452,7 @@ impl Output {
 
     /// Construction opens no ports and creates no transport workers.
     pub fn new() -> Self {
+        let realtime_clock = MonotonicClock::default();
         Self {
             options: transport::OutputOptions::default(),
             run_in_subprocess: false,
@@ -461,7 +464,8 @@ impl Output {
             sequence_byte_limit: DEFAULT_SEQUENCE_BYTE_LIMIT,
             client: None,
             connection: None,
-            clock: Box::new(MonotonicClock::default()),
+            clock: Box::new(realtime_clock.clone()),
+            realtime_clock,
             state: OutputState::default(),
             mpe: None,
             worker_failure: None,
@@ -1099,35 +1103,32 @@ impl Output {
         Ok(())
     }
     fn prepare_message(&self, message: Payload) -> io::Result<Prepared> {
+        if self.options.encoding == Encoding::Midi1Bytes {
+            let prepared =
+                midi1::prepare_output(Cow::Owned(message), OutputChannel::Resolve(self.channel))?;
+            return Ok(match prepared {
+                PreparedOutput::Message(bytes) => Prepared::Packet(Packet::Bytes(bytes)),
+                PreparedOutput::Command(packets) => Prepared::Command(packets),
+            });
+        }
         message.validate()?;
         let message = message.resolve_channel(self.channel)?;
         match message {
-            Payload::Message(message) if self.options.encoding == Encoding::Midi1Bytes => {
-                Ok(Prepared::Packet(Packet::Bytes(message.encode()?)))
-            }
-            Payload::Message(message) if self.options.encoding == Encoding::Ump => {
+            Payload::Message(message) => {
                 use crate::ump::UmpValue;
                 let packet = Packet::Ump(message.encode_words()?);
                 transport::validate_packet(self.options.encoding, &packet)
                     .map_err(transport_error)?;
                 Ok(Prepared::Packet(packet))
             }
-            Payload::Command(command) if self.options.encoding == Encoding::Ump => {
+            Payload::Command(command) => {
                 use crate::ump::UmpValue;
                 let packet = Packet::Ump(Payload::Command(command).encode_words()?);
                 transport::validate_packet(self.options.encoding, &packet)
                     .map_err(transport_error)?;
                 Ok(Prepared::Packet(packet))
             }
-            Payload::Command(command) if self.options.encoding == Encoding::Midi1Bytes => {
-                let packets = command
-                    .expand()?
-                    .iter()
-                    .map(PrimitiveMessage::encode)
-                    .collect::<Result<Vec<_>, _>>()?;
-                Ok(Prepared::Command(packets))
-            }
-            Payload::Ump(message) if self.options.encoding == Encoding::Ump => {
+            Payload::Ump(message) => {
                 use crate::ump::{PacketValue, UmpValue};
                 if matches!(
                     message,
@@ -1146,9 +1147,6 @@ impl Output {
                     .map_err(transport_error)?;
                 Ok(Prepared::Packet(packet))
             }
-            _ => Err(invalid(
-                "message and output protocols differ; no automatic translation",
-            )),
         }
     }
     fn take_batch(
@@ -1200,9 +1198,10 @@ impl Output {
         report: &mut PlaybackReport,
     ) -> Result<bool, crate::playback::Cause<midi::Error>> {
         use crate::playback::Cause;
-        let Some(lateness) = self.wait(start, offset, cancel, report)? else {
+        let Some(_) = self.wait(start, offset, cancel, report)? else {
             return Ok(false);
         };
+        let deadline = start + offset;
         // If a limit could be exceeded, send individually up to the exact failure.
         if self
             .state
@@ -1210,24 +1209,49 @@ impl Output {
             .is_err()
         {
             for bytes in packets {
+                let dispatch = self.clock.now_ns();
                 self.transmit(Prepared::Packet(Packet::Bytes(bytes)))
                     .map_err(|e| Cause::Send(e.into()))?;
                 report
-                    .sent(lateness, false, &mut None)
+                    .sent(dispatch.saturating_sub(deadline), false, &mut None)
                     .map_err(Cause::Source)?;
             }
             return Ok(true);
         }
-        let result = self
-            .connection
-            .as_mut()
-            .expect("connected")
-            .send_byte_batch(&packets);
+        let mut dispatch_ns = None;
+        let result = match self.connection.as_mut().expect("connected") {
+            Connection::Native(connection) => {
+                let mut dispatch = None;
+                let result = connection.send_byte_batch_with_timing(
+                    &packets,
+                    transport::SendReply::recv,
+                    Some(&mut dispatch),
+                );
+                dispatch_ns = dispatch.map(|at| self.realtime_clock.at_ns(at));
+                result.map_err(midi::Error::Send)
+            }
+            Connection::Test(connection) => connection
+                .lock()
+                .unwrap()
+                .send_byte_batch_observed(
+                    &packets,
+                    || self.clock.now_ns(),
+                    |at| {
+                        dispatch_ns = Some(at);
+                    },
+                )
+                .map_err(midi::Error::Send),
+            Connection::Group(_) => unreachable!("groups do not batch playback"),
+        };
         let completed = byte_batch_completed(packets.len(), &result);
         for bytes in packets.iter().take(completed) {
             self.state.feed(bytes).map_err(|e| Cause::Send(e.into()))?;
             report
-                .sent(lateness, false, &mut None)
+                .sent(
+                    dispatch_ns.unwrap_or(deadline).saturating_sub(deadline),
+                    false,
+                    &mut None,
+                )
                 .map_err(Cause::Source)?;
         }
         result
@@ -1445,17 +1469,14 @@ impl RoutedBytes {
             {
                 return None;
             }
-            delivery.event.validate().ok()?;
-            let resolved = channel.or(message.channel()).unwrap_or(1);
-            let bytes = if message.channel() == Some(resolved) {
-                message.encode()
-            } else {
-                message
-                    .clone()
-                    .with_channel(resolved.into())
-                    .and_then(|m| m.encode())
-            }
-            .ok()?;
+            let PreparedOutput::Message(bytes) = midi1::prepare_output(
+                Cow::Borrowed(&delivery.event),
+                OutputChannel::Resolve(channel),
+            )
+            .ok()?
+            else {
+                return None;
+            };
             if !(1..=3).contains(&bytes.len()) {
                 return None;
             }
@@ -1920,6 +1941,21 @@ mod tests {
             Ok(true)
         }
     }
+    struct SteppingClock {
+        deadlines: Clock,
+        now: u64,
+    }
+    impl PlaybackClock for SteppingClock {
+        fn now_ns(&mut self) -> u64 {
+            let now = self.now;
+            self.now += 7;
+            now
+        }
+        fn wait_until(&mut self, deadline: u64, cancel: &Cancellation) -> io::Result<bool> {
+            self.now = deadline;
+            self.deadlines.wait_until(deadline, cancel)
+        }
+    }
     struct Fixture {
         output: Output,
         sink: Arc<Mutex<crate::testing::PacketOutput>>,
@@ -1953,7 +1989,7 @@ mod tests {
     }
 
     #[test]
-    fn routed_bytes_resolve_channels_and_bound_mixed_short_messages() {
+    fn routed_bytes_match_playback_and_bound_mixed_short_messages() {
         let note = messages::NoteOn::new(60).unwrap().with_channel(2).unwrap();
         let program = messages::ProgramChange::new(5).unwrap();
         let clock = messages::TimingClock::new().unwrap();
@@ -1970,15 +2006,50 @@ mod tests {
             delivery(program.into(), 2),
         ];
 
-        let default = RoutedBytes::prepare(&items, None, 3, 6).unwrap();
-        assert_eq!(default.0, [vec![0x91, 60, 90], vec![0xf8], vec![0xc0, 4]]);
-        let override_channel = RoutedBytes::prepare(&items, Some(4), 3, 6).unwrap();
-        assert_eq!(
-            override_channel.0,
-            [vec![0x93, 60, 90], vec![0xf8], vec![0xc3, 4]]
-        );
+        for (channel, note_status, program_status) in [(None, 0x91, 0xc0), (Some(4), 0x93, 0xc3)] {
+            let routed = RoutedBytes::prepare(&items, channel, 3, 6).unwrap();
+            let mut fixture = Fixture::new();
+            if let Some(channel) = channel {
+                fixture.output = fixture.output.with_channel(channel.into()).unwrap();
+            }
+            fixture
+                .output
+                .send(items.iter().map(|delivery| delivery.event.clone()))
+                .unwrap();
+            let expected = bytes(&[&[note_status, 60, 90], &[0xf8], &[program_status, 4]]);
+            assert_eq!(fixture.packets(), expected);
+            assert_eq!(bytes(&routed.packets().collect::<Vec<_>>()), expected);
+        }
         assert!(RoutedBytes::prepare(&items, None, 2, 6).is_none());
         assert!(RoutedBytes::prepare(&items, None, 3, 5).is_none());
+    }
+
+    #[test]
+    fn routed_bytes_defer_commands_and_invalid_messages_to_playback() {
+        let banked = messages::ProgramChange::new(5)
+            .unwrap()
+            .with_bank(0, 1)
+            .unwrap();
+        let mut delivery = crate::routing::Delivery {
+            id: 0,
+            route: "forward".into(),
+            destination: "output".into(),
+            event: banked.clone().into(),
+            wire_bytes: 8,
+        };
+        let mut fixture = Fixture::new();
+        assert!(RoutedBytes::prepare(std::slice::from_ref(&delivery), None, 1, 8).is_none());
+        fixture.output.send(delivery.event.clone()).unwrap();
+        assert_eq!(
+            fixture.packets(),
+            bytes(&[&[0xb0, 0, 0], &[0xb0, 32, 1], &[0xc0, 4]])
+        );
+
+        delivery.event = Payload::Message(AnyMessage::ProgramChange(banked));
+        delivery.wire_bytes = 3;
+        assert!(RoutedBytes::prepare(std::slice::from_ref(&delivery), None, 1, 8).is_none());
+        assert!(fixture.output.send(delivery.event).is_err());
+        assert!(fixture.packets().is_empty());
     }
 
     #[test]
@@ -2700,6 +2771,10 @@ mod tests {
     #[test]
     fn mixed_channel_batch_reports_only_the_accepted_prefix() {
         let mut f = Fixture::new();
+        f.output.clock = Box::new(SteppingClock {
+            deadlines: Clock(f.deadlines.clone()),
+            now: 0,
+        });
         f.sink = Arc::new(Mutex::new(
             crate::testing::PacketOutput::new(Encoding::Midi1Bytes, 2, 6).unwrap(),
         ));
@@ -2740,7 +2815,7 @@ mod tests {
         ));
         assert_eq!(*f.deadlines.borrow(), [30]);
         assert_eq!(report.sent_events, 2);
-        assert_eq!(report.max_lateness_ns, 0);
+        assert_eq!(report.max_lateness_ns, 14);
         assert_eq!(f.packets(), bytes(&[&[0x90, 60, 90], &[0xb1, 64, 100]]));
         f.output.close().unwrap();
         assert_eq!(f.packets(), bytes(&[&[0x80, 60, 0], &[0xb1, 64, 0]]));
@@ -2775,6 +2850,10 @@ mod tests {
     #[test]
     fn mixed_channel_batch_checks_the_held_note_limit_at_its_deadline() {
         let mut f = Fixture::new();
+        f.output.clock = Box::new(SteppingClock {
+            deadlines: Clock(f.deadlines.clone()),
+            now: 0,
+        });
         for _ in 1..OutputState::HELD_LIMIT {
             f.output.state.feed(&[0x90, 60, 100]).unwrap();
         }
@@ -2793,7 +2872,7 @@ mod tests {
         assert!(failure.to_string().contains("held note limit"));
         assert_eq!(*f.deadlines.borrow(), [30]);
         assert_eq!(report.sent_events, 2);
-        assert_eq!(report.max_lateness_ns, 0);
+        assert_eq!(report.max_lateness_ns, 14);
         assert_eq!(f.packets(), bytes(&[&[0xc2, 4], &[0x90, 62, 90]]));
         f.output.state.feed(&[0xb0, 123, 0]).unwrap();
     }
