@@ -3,7 +3,7 @@
 //! and close hand the unread tail back to the ordinary Python queue.
 use super::{Calls, Input, Output};
 use crate::input::{AllInputConnection, InputConnection};
-#[cfg(feature = "inline-forward")]
+#[cfg(any(target_os = "macos", feature = "inline-forward"))]
 use crate::output::InlineFailure;
 use crate::output::{OutputConnection, OutputState};
 use middy::drivers::{Receiver, RoutedBytes, RoutingInbox, RoutingRead, Sender, RECEIVE_OVERFLOW};
@@ -96,7 +96,7 @@ impl RoutingInput {
             .map(|error| error.clone_ref(py))
     }
 
-    #[cfg(feature = "inline-forward")]
+    #[cfg(any(target_os = "macos", feature = "inline-forward"))]
     #[getter]
     fn _inline_active(&self, py: Python<'_>) -> bool {
         py.detach(|| self.inbox.queue.inline().active())
@@ -181,7 +181,7 @@ struct Failure(Arc<Mutex<Option<RoutingError>>>);
 
 enum RoutingError {
     Python(PyErr),
-    #[cfg(feature = "inline-forward")]
+    #[cfg(any(target_os = "macos", feature = "inline-forward"))]
     Inline(InlineFailure),
 }
 
@@ -189,7 +189,7 @@ impl RoutingError {
     fn into_python(self, _py: Python<'_>) -> PyErr {
         match self {
             Self::Python(error) => error,
-            #[cfg(feature = "inline-forward")]
+            #[cfg(any(target_os = "macos", feature = "inline-forward"))]
             Self::Inline(failure) => {
                 let (error, completed) = match failure {
                     InlineFailure::Send(error, completed) => {
@@ -228,7 +228,7 @@ struct LiveInput {
     object: Py<PyAny>,
     failure: Failure,
     signals: mpsc::Receiver<midi::Error>,
-    #[cfg(feature = "inline-forward")]
+    #[cfg(any(target_os = "macos", feature = "inline-forward"))]
     inline: bool,
 }
 impl LiveInput {
@@ -249,7 +249,7 @@ impl LiveInput {
 }
 
 impl Receiver for LiveInput {
-    #[cfg(feature = "inline-forward")]
+    #[cfg(any(target_os = "macos", feature = "inline-forward"))]
     fn inline_inbox(&self) -> Option<&middy::drivers::InlineInbox> {
         if !self.inline {
             return None;
@@ -338,7 +338,7 @@ struct LiveOutput {
     limit: usize,
     bytes: usize,
     channel: Option<u8>,
-    #[cfg(feature = "inline-forward")]
+    #[cfg(any(target_os = "macos", feature = "inline-forward"))]
     inline: Option<middy::routing::InlineSend>,
 }
 impl LiveOutput {
@@ -354,7 +354,7 @@ impl LiveOutput {
         Ok(Some((native.extract()?, tracker.extract()?)))
     }
 
-    #[cfg(feature = "inline-forward")]
+    #[cfg(any(target_os = "macos", feature = "inline-forward"))]
     fn prepare_inline(&mut self, py: Python<'_>) {
         let Some((connection, state)) = &self.connection else {
             return;
@@ -387,7 +387,7 @@ impl LiveOutput {
     }
 }
 impl Sender for LiveOutput {
-    #[cfg(feature = "inline-forward")]
+    #[cfg(any(target_os = "macos", feature = "inline-forward"))]
     fn inline_send(&mut self) -> Option<middy::routing::InlineSend> {
         self.inline.take()
     }
@@ -477,7 +477,7 @@ pub(super) fn run(
     outputs: &BTreeMap<String, Output<'_, '_>>,
     duration: Option<Duration>,
     cancel: Option<&events::Cancellation>,
-    #[cfg(feature = "inline-forward")] inline: bool,
+    #[cfg(any(target_os = "macos", feature = "inline-forward"))] inline: bool,
 ) -> PyResult<Option<Report>> {
     if duration == Some(Duration::ZERO)
         || cancel.is_some_and(|c| c.cancelled())
@@ -512,10 +512,10 @@ pub(super) fn run(
                 .unwrap_or(usize::MAX),
             channel: object.getattr("channel")?.extract()?,
             failure: failure.clone(),
-            #[cfg(feature = "inline-forward")]
+            #[cfg(any(target_os = "macos", feature = "inline-forward"))]
             inline: None,
         };
-        #[cfg(feature = "inline-forward")]
+        #[cfg(any(target_os = "macos", feature = "inline-forward"))]
         let output = {
             let mut output = output;
             if inline {
@@ -539,7 +539,7 @@ pub(super) fn run(
         object: receiver.object.clone().unbind(),
         failure: failure.clone(),
         signals,
-        #[cfg(feature = "inline-forward")]
+        #[cfg(any(target_os = "macos", feature = "inline-forward"))]
         inline,
     };
     // Keep signal handling on the calling thread. Waiting to reacquire the

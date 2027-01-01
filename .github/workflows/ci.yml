@@ -137,7 +137,7 @@ jobs:
           # Embedded Python tests share interpreter and tracing state.
           cargo test --locked -p middy-python -- --test-threads=1
       - name: Exercise opt-in forwarding without MIDI devices
-        if: matrix.python == '3.13'
+        if: runner.os != 'macOS' && matrix.python == '3.13'
         run: |
           cargo check --locked -p middy-python --features inline-forward
           cargo test --locked -p middy --features inline-forward --lib --test coremidi_boundary

@@ -44,7 +44,6 @@ fn benchmark_clock_stages() {
     measure("clock-precise", "routing", 1440, 20_833_333);
 }
 
-#[cfg(feature = "inline-forward")]
 #[test]
 #[ignore = "requires disposable CoreMIDI endpoints"]
 fn benchmark_inline_forwarding_clock_pair() {
@@ -246,7 +245,6 @@ fn measure(workload: &'static str, path: &str, count: usize, interval_ns: u64) {
         assert_eq!(report.confirmed, count as u64, "routing report: {report:?}");
         let (batches, max_batch, peak) = report.batch_stats;
         batch_details = format!("; {batches} batches, max batch {max_batch}, peak pending {peak}");
-        #[cfg(feature = "inline-forward")]
         if matches!(path, "ordinary" | "inline") {
             let expected = if path == "inline" { count as u64 } else { 0 };
             assert_eq!(report.inline_count, expected, "routing report: {report:?}");

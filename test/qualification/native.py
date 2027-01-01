@@ -276,8 +276,8 @@ def test_routing_preserves_clock_and_sysex_between_channel_messages(
 def test_forward_to_matches_ordinary_delivery_and_cleanup(
     inline: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    if platform != "darwin" or not hasattr(routing.Report, "_inline_count"):
-        pytest.skip("requires a CoreMIDI build with inline forwarding")
+    if platform != "darwin":
+        pytest.skip("requires CoreMIDI")
     monkeypatch.delenv("MIDDY_EXPERIMENTAL_DIRECT_SEND", raising=False)
     if inline:
         monkeypatch.delenv("MIDDY_DISABLE_INLINE_FORWARD", raising=False)
@@ -334,8 +334,8 @@ def test_forward_to_matches_ordinary_delivery_and_cleanup(
     "stop", ["cancel", "input-close", "output-close", "disconnect"]
 )
 def test_forward_to_lifecycle_stress(mode: str, stop: str) -> None:
-    if platform != "darwin" or not hasattr(routing.Report, "_inline_count"):
-        pytest.skip("requires a CoreMIDI build with inline forwarding")
+    if platform != "darwin":
+        pytest.skip("requires CoreMIDI")
     env = os.environ.copy()
     env.pop("MIDDY_EXPERIMENTAL_DIRECT_SEND", None)
     if mode == "inline":

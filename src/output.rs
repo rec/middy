@@ -222,7 +222,7 @@ enum SenderPort {
     Group(Box<middy::midi::OutputGroup>),
     Test(middy::testing::PacketOutput),
 }
-#[cfg(feature = "inline-forward")]
+#[cfg(any(target_os = "macos", feature = "inline-forward"))]
 pub(crate) enum InlineFailure {
     Send(Arc<middy::midi::Error>, usize),
     Track(std::io::Error, usize),
@@ -719,7 +719,7 @@ impl OutputConnection {
         Some(result.map_err(|error| (completed, error)))
     }
 
-    #[cfg(feature = "inline-forward")]
+    #[cfg(any(target_os = "macos", feature = "inline-forward"))]
     pub(crate) fn supports_inline_relay(&self) -> bool {
         self.encoding.native() == transport::Encoding::Midi1Bytes
             && self.client.get().subprocess.is_none()
@@ -728,7 +728,7 @@ impl OutputConnection {
             }) == Some(true)
     }
 
-    #[cfg(feature = "inline-forward")]
+    #[cfg(any(target_os = "macos", feature = "inline-forward"))]
     pub(crate) fn route_inline(
         &self,
         state: &OutputState,

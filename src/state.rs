@@ -136,7 +136,7 @@ impl<T> Connection<T> {
         self.closed.load(Ordering::Acquire)
     }
 
-    #[cfg(feature = "inline-forward")]
+    #[cfg(any(target_os = "macos", feature = "inline-forward"))]
     pub(crate) fn try_with_available<C, R>(
         &self,
         client: &Client<C>,

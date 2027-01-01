@@ -469,7 +469,7 @@ mod tests {
             let report = routing::drive(
                 &mut router,
                 &mut receiver,
-                #[cfg(feature = "inline-forward")]
+                #[cfg(any(target_os = "macos", feature = "inline-forward"))]
                 None,
                 |items| {
                     if items[0].id == 0 {
@@ -565,7 +565,7 @@ mod tests {
         let report = routing::drive(
             &mut router,
             &mut receiver,
-            #[cfg(feature = "inline-forward")]
+            #[cfg(any(target_os = "macos", feature = "inline-forward"))]
             None,
             |items| {
                 let now_ms = playback_clock.now_ns() / 1_000_000;
@@ -646,7 +646,7 @@ mod tests {
         let report = routing::drive(
             &mut router,
             &mut receiver,
-            #[cfg(feature = "inline-forward")]
+            #[cfg(any(target_os = "macos", feature = "inline-forward"))]
             None,
             |items| {
                 if items[0].id == 0 {
@@ -711,7 +711,7 @@ mod tests {
             let report = routing::drive(
                 &mut router,
                 &mut receiver,
-                #[cfg(feature = "inline-forward")]
+                #[cfg(any(target_os = "macos", feature = "inline-forward"))]
                 None,
                 |items| {
                     if playback_clock.now_ns() < 50_000_000 {

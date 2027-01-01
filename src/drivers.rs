@@ -686,7 +686,7 @@ fn run_routes(
         &bindings,
         duration,
         cancel.as_ref().map(|c| &c.value),
-        #[cfg(feature = "inline-forward")]
+        #[cfg(any(target_os = "macos", feature = "inline-forward"))]
         _inline,
     )? {
         return Ok(crate::routing::Report { value: report });

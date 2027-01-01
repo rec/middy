@@ -431,7 +431,7 @@ In `target/benchmark/callback.json`, compare four paths.
 | Path | How the message reaches the destination |
 |---|---|
 | `coremidi` | The instrument relays the original packet list with `MIDISend`. |
-| `routing` | Middy's `forward_to` uses the router and output worker. |
+| `ordinary` | Middy's `forward_to` uses the router and output worker. |
 | `routing-direct` | The router can send short messages itself. |
 | `callback` | Middy's native input callback decodes each message, encodes it again and sends it directly. |
 
@@ -480,13 +480,14 @@ do not establish callback safety for arbitrary drivers or feedback loops.
 
 ### Comparing the two implementations of `forward_to`
 
-The `inline-forward` Cargo feature is off by default. With the native
-instrument built, run these comparisons on macOS from the repository root.
+CoreMIDI uses inline forwarding by default for eligible MIDI 1 connections.
+With the native instrument built, run these comparisons on macOS from the
+repository root.
 
 ```sh
-.venv/bin/maturin build --locked --release --features inline-forward --interpreter benchmark/.venv/bin/python --out target/inline-wheel
+.venv/bin/maturin build --locked --release --interpreter benchmark/.venv/bin/python --out target/inline-wheel
 uv run --project benchmark --frozen --no-sync --with target/inline-wheel/middy-*.whl python -B benchmark/forwarding.py --workload inline --trials 2
-cargo test --release --locked --manifest-path benchmark/native/Cargo.toml --target-dir target/benchmark-native --features inline-forward --test public_forwarding benchmark_inline_forwarding_clock_pair -- --ignored --nocapture
+cargo test --release --locked --manifest-path benchmark/native/Cargo.toml --target-dir target/benchmark-native --test public_forwarding benchmark_inline_forwarding_clock_pair -- --ignored --nocapture
 ```
 
 Both comparisons call the public API with connected MIDI 1 ports. The
@@ -496,7 +497,8 @@ same streams and clock workloads described above to
 `target/benchmark/inline.json`. Rust prints two pairs of idle clock trials
 in opposite orders.
 
-CoreMIDI and ALSA Sequencer can send short messages from the input callback.
+On Linux and Windows the optimization requires the `inline-forward` Cargo
+feature. ALSA Sequencer can send short messages from the input callback.
 WinMM keeps the handoff to the routing thread. A SysEx message or a busy
 sender returns the rest of the session to ordinary routing. An attempted
 send that fails is never retried. Use isolated virtual ports without
@@ -528,8 +530,8 @@ checks their count and contents but cannot detect a missing tick replaced
 by a duplicate. With 72 ticks, p99 is the worst sample in a trial.
 
 The routing trials use local, decoded MIDI 1 inputs and outputs. Python's
-`Input.forward_to` uses `routing.run`, which can run the Rust router on a dedicated thread for these
-connections. The calling thread checks Python signals and waits for the
+`Input.forward_to` can send short messages directly from the CoreMIDI
+input callback. The calling thread checks Python signals and waits for the
 router to finish. Short messages, including MIDI Clock, can travel from
 input to output without waiting for the interpreter. This also applies
 to channel selection and remapping.
