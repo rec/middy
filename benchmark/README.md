@@ -194,6 +194,10 @@ before opening an output to try synchronous caller-thread sends in Rust or
 Python. This experiment uses the existing libremidi output on CoreMIDI,
 ALSA sequencer, ALSA raw MIDI and WinMM. It applies to individual local
 MIDI 1 byte packets of length 1–3, except packets starting with `0xf0`.
+For a single local destination, automatic routing can also send a whole
+batch of eligible packets under one lock. If any packet is ineligible,
+the entire batch goes to the worker. After submission, a failure reports
+the confirmed prefix without resending the batch.
 Longer packets, compound command batches, UMP and subprocess outputs use
 the worker. The setting is experimental and may change.
 
@@ -378,10 +382,12 @@ the load, use a 1 ms interval, run native CPU work that releases the GIL,
 connect a fixed input, disable batching, or raise the scheduling priority
 of the router, the output worker or both. Even trials reverse the order.
 
-Compound sends always use the worker. Compare `routing-single` with
-`routing-direct` for the cost of the worker handoff. Both set
-`sequence_limit=1`. The harness checks that `direct_count` is 8,000
-for direct sending and zero for every other case.
+Compare `routing` with `routing-direct-batch` for automatic batching.
+The benchmark pairs these paths for each CPU load and switch interval.
+Compare `routing-single` with `routing-direct` for individual sends.
+Both set `sequence_limit=1`. The harness checks that `direct_count`
+is 8,000 for the direct paths and zero for the worker. It also checks
+that the direct batch case actually sent multiple messages together.
 
 The instrument runs the same comparisons with ordinary sleeps and with
 the precise clock wait. Its 6 ms spin window exceeds the packet interval,
@@ -396,6 +402,29 @@ messages taking over 1 ms and 5 ms respectively. Messages in a packet
 share a send timestamp, so a single stall can affect many messages.
 `input_fallbacks` and `output_fallbacks` count calls back into Python
 on the routing path. The calling thread's signal checks are separate.
+
+For each message, `inbox_components` splits the queue wait into time
+overlapping earlier synchronous sends (`send_overlap`) and time outside
+those calls (`remainder`). The overlap includes preparation, driver work
+and waiting for a worker reply. The remainder can include scheduling
+delays, bookkeeping and time spent routing other messages.
+
+`tail_inbox_totals_us` sums those times for the slowest 1% of messages.
+`over_5ms_inbox_totals_us` covers messages taking over 5 ms end to end.
+Divide `send_overlap` by `inbox` within each group to get the share of
+queue time spent inside previous sends. These totals count each waiting
+message separately, even when several wait through the same send.
+
+For a separate throughput check without tracing, run
+
+```sh
+uv run --project benchmark --locked --no-editable benchmark/forwarding.py --workload batch-rate --trials 4
+```
+
+Both paths use a fixed input with inline forwarding disabled and automatic
+batching enabled. Each forwards 200,000 messages at 100,000 per second.
+Compare `ordinary` (worker) with `routing-direct-batch` (direct requested)
+in `batch-rate.json`. Only the traced comparison counts actual direct sends.
 
 ### Routing thread priority on macOS
 

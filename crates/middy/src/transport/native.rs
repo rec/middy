@@ -539,6 +539,16 @@ impl DirectSender {
     // Contended calls can still use the bounded worker queue. Once the driver
     // has been entered the result is final, even on failure.
     pub(super) fn try_send(&self, bytes: &[u8]) -> Option<Result<()>> {
+        self.try_with_handle(|handle| self.send_locked(handle, bytes))
+    }
+
+    pub(super) fn try_send_batch(&self, packets: &[Vec<u8>]) -> Option<Result<()>> {
+        self.try_with_handle(|handle| {
+            send_prefix(packets, None, |bytes| self.send_locked(handle, bytes))
+        })
+    }
+
+    fn try_with_handle(&self, send: impl FnOnce(&SendHandle) -> Result<()>) -> Option<Result<()>> {
         let guard = match self.handle.try_lock() {
             Ok(guard) => guard,
             Err(std::sync::TryLockError::WouldBlock) => return None,
@@ -548,7 +558,7 @@ impl DirectSender {
             return None;
         }
         Some(match guard.as_ref() {
-            Some(handle) => self.send_locked(handle, bytes),
+            Some(handle) => send(handle),
             None => Err(Error::Closed),
         })
     }
@@ -966,25 +976,13 @@ impl Native {
     pub(super) fn send_packets_inner(
         &mut self,
         packets: &[Packet],
-        mut last_dispatch: Option<&mut Option<std::time::Instant>>,
+        last_dispatch: Option<&mut Option<Instant>>,
     ) -> Result<()> {
         if let Some(remote) = &self.remote {
             return remote.send(packets, true);
         }
         let _guard = self.output_guard()?;
-        for (completed_messages, packet) in packets.iter().enumerate() {
-            let dispatch = last_dispatch.as_ref().map(|_| std::time::Instant::now());
-            self.send_local(packet)
-                .map_err(|cause| Error::CompoundSend {
-                    completed_messages: Some(completed_messages),
-                    total_messages: packets.len(),
-                    cause: Box::new(cause),
-                })?;
-            if let Some(last_dispatch) = last_dispatch.as_deref_mut() {
-                *last_dispatch = dispatch;
-            }
-        }
-        Ok(())
+        send_prefix(packets, last_dispatch, |packet| self.send_local(packet))
     }
     pub fn send(&mut self, packet: &Packet) -> Result<()> {
         if let Some(remote) = &self.remote {
@@ -1078,6 +1076,25 @@ impl Native {
     fn is_coremidi(&self) -> bool {
         matches!(self.backend, Backend::CoreMidi | Backend::CoreMidiUmp)
     }
+}
+
+fn send_prefix<T>(
+    packets: &[T],
+    mut last_dispatch: Option<&mut Option<Instant>>,
+    mut send: impl FnMut(&T) -> Result<()>,
+) -> Result<()> {
+    for (completed_messages, packet) in packets.iter().enumerate() {
+        let dispatch = last_dispatch.as_ref().map(|_| Instant::now());
+        send(packet).map_err(|cause| Error::CompoundSend {
+            completed_messages: Some(completed_messages),
+            total_messages: packets.len(),
+            cause: Box::new(cause),
+        })?;
+        if let Some(last_dispatch) = last_dispatch.as_deref_mut() {
+            *last_dispatch = dispatch;
+        }
+    }
+    Ok(())
 }
 
 impl Drop for Native {

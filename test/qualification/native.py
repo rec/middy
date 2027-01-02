@@ -92,6 +92,41 @@ def test_routing_remaps_tracks_cleanup_and_returns_the_input(
         assert source.receive(timeout=1) == messages.NoteOff(60, channel=2)
 
 
+@pytest.mark.parametrize("direct", [False, True])
+def test_routing_batch_tracks_the_effective_output_channel(
+    direct: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("MIDDY_DISABLE_INLINE_FORWARD", "1")
+    if direct:
+        monkeypatch.setenv("MIDDY_EXPERIMENTAL_DIRECT_SEND", "1")
+    else:
+        monkeypatch.delenv("MIDDY_EXPERIMENTAL_DIRECT_SEND", raising=False)
+    origin, destination = (f"middy-route-{uuid4().hex}" for _ in range(2))
+    with (
+        midi.Input(subprocess=False).create_virtual(origin) as source,
+        midi.Input(subprocess=False).create_virtual(destination) as sink,
+        _connect(origin) as sender,
+        _connect(destination, channel=5) as output,
+    ):
+        # Queue both notes before the routing handoff to guarantee a batch.
+        sender.send(messages.NoteOn(60, channel=2), messages.NoteOn(62, channel=3))
+        connection = cast(_clients.Input, source)._input.connection
+        assert connection is not None
+        deadline = perf_counter_ns() + 2_000_000_000
+        while connection._queue.qsize() != 2:
+            assert perf_counter_ns() < deadline
+            sleep(0.001)
+        report = source.forward_to(output, remap_channel=4, duration=0.25)
+        assert report._batch_stats[1] == report.confirmed == 2
+        assert report._inline_count == 0
+        for note in (60, 62):
+            assert sink.receive(timeout=1) == messages.NoteOn(note, channel=5)
+        output.close()
+        for note in (60, 62):
+            assert sink.receive(timeout=1) == messages.NoteOff(note, channel=5)
+        assert sink.receive(timeout=0) is None
+
+
 @pytest.mark.skipif(platform != "darwin", reason="requires CoreMIDI virtual sources")
 def test_native_routing_releases_only_notes_from_the_disconnected_source() -> None:
     first, second, destination = (f"middy-route-{uuid4().hex}" for _ in range(3))

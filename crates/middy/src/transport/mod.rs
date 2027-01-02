@@ -824,7 +824,7 @@ pub struct InlineSender(Arc<native::DirectSender>);
 #[cfg(any(target_os = "macos", feature = "inline-forward"))]
 impl InlineSender {
     pub fn try_send(&self, bytes: &[u8]) -> Option<Result<()>> {
-        if !(1..=3).contains(&bytes.len()) || bytes[0] == 0xf0 {
+        if !is_direct_short(bytes) {
             return None;
         }
         native::relay_send(|| self.0.try_send(bytes))
@@ -1005,6 +1005,20 @@ impl OutputConnection {
         wait: impl FnOnce(SendReply) -> Result<()>,
         last_dispatch: Option<&mut Option<Instant>>,
     ) -> Result<()> {
+        self.send_byte_batch_inner(packets, wait, last_dispatch, None)
+    }
+
+    pub(crate) fn send_routing_byte_batch(&self, packets: &[Vec<u8>]) -> Result<()> {
+        self.send_byte_batch_inner(packets, SendReply::recv, None, self.direct.as_deref())
+    }
+
+    fn send_byte_batch_inner(
+        &self,
+        packets: &[Vec<u8>],
+        wait: impl FnOnce(SendReply) -> Result<()>,
+        last_dispatch: Option<&mut Option<Instant>>,
+        direct: Option<&native::DirectSender>,
+    ) -> Result<()> {
         if self.encoding != Encoding::Midi1Bytes
             || packets.is_empty()
             || packets
@@ -1012,6 +1026,14 @@ impl OutputConnection {
                 .any(|packet| packet.is_empty() || packet.len() > i32::MAX as usize)
         {
             return Err(Error::Invalid("invalid prepared MIDI byte command".into()));
+        }
+        if let Some(direct) = direct.filter(|_| packets.iter().all(|p| is_direct_short(p))) {
+            self.worker
+                .check_caller()
+                .map_err(|error| batch_error(packets.len(), error))?;
+            if let Some(result) = direct.try_send_batch(packets) {
+                return result.map_err(|error| batch_error(packets.len(), error));
+            }
         }
         let packets = packets
             .iter()
@@ -1046,18 +1068,7 @@ impl OutputConnection {
                 result
             })
             .and_then(|reply| wait(SendReply::channel(reply)))
-            .map_err(|cause| {
-                if matches!(cause, Error::CompoundSend { .. }) {
-                    return cause;
-                }
-                let completed_messages =
-                    matches!(cause, Error::Busy | Error::CallbackThread).then_some(0);
-                Error::CompoundSend {
-                    completed_messages,
-                    total_messages,
-                    cause: Box::new(cause),
-                }
-            })
+            .map_err(|cause| batch_error(total_messages, cause))
     }
 
     /// Backend acceptance, not physical delivery. A multi-packet UMP send can
@@ -1095,7 +1106,7 @@ impl OutputConnection {
         }
         if let Some(direct) = &self.direct {
             self.worker.check_caller()?;
-            if bytes[0] != 0xf0 {
+            if is_direct_short(bytes) {
                 if let Some(result) = direct.try_send(bytes) {
                     return result;
                 }
@@ -1117,6 +1128,22 @@ impl OutputConnection {
             encoding: self.encoding,
             backend: self.backend,
         })
+    }
+}
+
+fn is_direct_short(bytes: &[u8]) -> bool {
+    (1..=3).contains(&bytes.len()) && bytes[0] != 0xf0
+}
+
+fn batch_error(total_messages: usize, cause: Error) -> Error {
+    if matches!(cause, Error::CompoundSend { .. }) {
+        return cause;
+    }
+    let completed_messages = matches!(cause, Error::Busy | Error::CallbackThread).then_some(0);
+    Error::CompoundSend {
+        completed_messages,
+        total_messages,
+        cause: Box::new(cause),
     }
 }
 
