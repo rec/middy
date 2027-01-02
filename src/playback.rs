@@ -145,6 +145,21 @@ impl PlaybackReport {
         self.value.sent_events
     }
     #[getter]
+    #[doc = events_doc!(PlaybackReport.buffered_events)]
+    fn buffered_events(&self) -> u64 {
+        self.value.buffered_events
+    }
+    #[getter]
+    #[doc = events_doc!(PlaybackReport.dropped_events)]
+    fn dropped_events(&self) -> u64 {
+        self.value.dropped_events
+    }
+    #[getter]
+    #[doc = events_doc!(PlaybackReport.uncertain_events)]
+    fn uncertain_events(&self) -> u64 {
+        self.value.uncertain_events
+    }
+    #[getter]
     #[doc = events_doc!(PlaybackReport.cancelled)]
     fn cancelled(&self) -> bool {
         self.value.cancelled
@@ -376,16 +391,28 @@ fn output_sequence(
 }
 
 #[pyfunction]
-#[pyo3(signature=(lateness_ns=0, *, error=None))]
+#[pyo3(signature=(lateness_ns=0, *, outcome=None, cancelled=false, metrics=false, error=None))]
 pub(crate) fn output_immediate_report(
     py: Python<'_>,
     lateness_ns: u64,
+    outcome: Option<crate::output::DeliveryOutcome>,
+    cancelled: bool,
+    metrics: bool,
     error: Option<Bound<'_, PyBaseException>>,
 ) -> PyResult<PlaybackReport> {
-    let mut report = model::PlaybackReport::default();
+    let mut histogram = metrics.then(middy::metrics::Histogram::default);
+    let mut report = model::PlaybackReport {
+        cancelled,
+        lateness: histogram.as_ref().map(|h| Box::new(h.snapshot())),
+        ..Default::default()
+    };
     let result = match error {
         Some(error) => Err(PyErr::from_value(error.into_any())),
-        None => report.sent(lateness_ns, false, &mut None).map_err(os_error),
+        None => outcome.map_or(Ok(()), |outcome| {
+            report
+                .delivery(outcome.into(), lateness_ns, &mut histogram)
+                .map_err(os_error)
+        }),
     };
     playback_result(py, result, report)
 }

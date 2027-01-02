@@ -2,6 +2,7 @@
 
 from collections.abc import Callable, Iterable, Mapping
 from fractions import Fraction
+from typing import ClassVar
 
 from . import events, messages, midi, routing, testing
 
@@ -107,7 +108,9 @@ class Input:
     ) -> InputConnection: ...
 
 class Output:
-    def connect_matching(self, patterns: list[str]) -> OutputConnection: ...
+    def connect_matching(
+        self, patterns: list[str] | None, *, reconnect_window: float | str | None = None
+    ) -> OutputConnection: ...
     @property
     def worker_failure(self) -> Exception | None: ...
     def __init__(self, **settings: object) -> None: ...
@@ -138,6 +141,12 @@ class BatchDispatch:
     def start(self) -> int: ...
     def confirm(self, dispatch_ns: int) -> None: ...
 
+class DeliveryOutcome:
+    Sent: ClassVar[DeliveryOutcome]
+    Buffered: ClassVar[DeliveryOutcome]
+    Dropped: ClassVar[DeliveryOutcome]
+    Uncertain: ClassVar[DeliveryOutcome]
+
 class OutputConnection:
     def try_send_immediate(
         self, message: object, channel: int | None, byte_limit: int, state: OutputState
@@ -145,7 +154,18 @@ class OutputConnection:
     def send_cleanup(self, packet: bytes | midi.UmpWords) -> None: ...
     @property
     def worker_failure(self) -> BaseException | None: ...
+    @property
+    def recovery(self) -> midi.RecoveryReport: ...
     def send(self, packet: bytes | midi.UmpWords) -> None: ...
+    def send_immediate(
+        self,
+        packet: bytes | midi.UmpWords,
+        *,
+        cancel: events.Cancellation | None = None,
+    ) -> DeliveryOutcome | None: ...
+    def try_send_simultaneous(
+        self, packets: tuple[bytes, ...], dispatch: BatchDispatch
+    ) -> bool: ...
     def send_byte_batch(
         self, packets: tuple[bytes, ...], *, dispatch: BatchDispatch | None = None
     ) -> None: ...
@@ -205,5 +225,10 @@ def output_sequence(
     clock: testing.ManualClock | None = None,
 ) -> events.PlaybackReport: ...
 def output_immediate_report(
-    lateness_ns: int = 0, *, error: BaseException | None = None
+    lateness_ns: int = 0,
+    *,
+    outcome: DeliveryOutcome | None = None,
+    cancelled: bool = False,
+    metrics: bool = False,
+    error: BaseException | None = None,
 ) -> events.PlaybackReport: ...

@@ -52,8 +52,35 @@ Use `connect(port)` to choose one from a scan.
 Only `*` is a wildcard. It matches zero or more characters, so `Synth*`
 selects both `Synth` and `Synth 2`. A pattern follows every match, including
 ports that appear later. Outputs send to all of them. The default input
-follows all ports. The default output picks the first port once.
-Connections made with `connect(port)` and virtual ports also stay fixed.
+follows all ports. The default output takes the first available port and
+remembers its ID and exact name. If that ID disappears, a single port
+with the same name can take its place. A different synth moving to the
+top of the list won't get your notes. Connections made with `connect(port)`
+and virtual ports stay fixed.
+
+### In your own loop
+
+When you call `output.send(message)` with one complete channel message,
+middy can keep it for up to 500 ms while the synth is offline. It sends
+waiting messages in order when the synth returns, even if your loop is
+waiting for the next key. The buffer holds the latest 128 messages.
+Before replay, middy releases notes and sustain and sostenuto pedals
+known to be held on the returning synth. Those releases outlast the
+buffer. Closing the output discards queued messages.
+
+Check `report.sent_events` for confirmed sends, `report.buffered_events`
+for messages queued by that call, `report.dropped_events` for immediate
+loss and `report.uncertain_events` for unknown or partial delivery.
+Read `output.recovery` in Python or `output.recovery()` in Rust for
+cumulative counts, including later replays and losses.
+
+Set `reconnect_window=0` on Output to discard missed messages immediately.
+Use `recover=False` to get an error instead. The Rust equivalents are
+`.with_reconnect_window(Duration::ZERO)?` and `.with_recover(false)?`.
+Timed notes, chords, sequences, compound sends, SysEx and system messages
+always report send failures. Check partial progress before resending.
+
+### In forwarding and routing
 
 If the synth disappears while forwarding, middy keeps up to 500 ms of
 unsent channel messages and sends them in order when a match returns.
@@ -67,10 +94,6 @@ Use separate destinations if each synth needs its own buffer. Check
 `report.dropped` for discarded deliveries and `report.replayed` for those
 sent after reconnecting. Replays are included in `report.confirmed`.
 System messages and uncertain sends are never replayed.
-
-Direct `send()` calls report failures without buffering. Subsequent calls
-try to reconnect a failed destination. Check partial progress before
-resending anything. A failed send may already have reached a synth.
 
 After startup, middy replaces crashed or unresponsive subprocess workers
 for followed ports. Retries start at 100 ms and back off to two seconds.

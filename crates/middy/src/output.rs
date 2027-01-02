@@ -12,12 +12,11 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::io::{self, Write};
 use std::sync::{Arc, Mutex};
-#[cfg(test)]
 use std::time::Duration;
 #[path = "output_group.rs"]
 mod group;
 #[doc(hidden)]
-pub use group::OutputGroup;
+pub use group::{DeliveryOutcome, OutputGroup, RecoveryReport};
 
 static BPM: Mutex<Option<Rational>> = Mutex::new(None);
 
@@ -233,6 +232,9 @@ pub struct Output {
     run_in_subprocess: bool,
     subprocess_options: transport::subprocess::SubprocessOptions,
     port: Option<Vec<String>>,
+    recover: bool,
+    reconnect_window: Duration,
+    recovery: RecoveryReport,
     channel: Option<u8>,
     bpm: Option<Rational>,
     sequence_event_limit: usize,
@@ -279,6 +281,11 @@ type OutputSegment<'a> = (bool, Box<dyn Iterator<Item = OutputStep> + 'a>);
 /// Material accepted by Output::send: a scalar, an iterator, an array, a Vec,
 /// a Recording, or a tuple of these. Option and io::Result wrap single items.
 pub trait OutputSource<Kind> {
+    #[doc(hidden)]
+    fn is_scalar(&self) -> bool {
+        false
+    }
+
     // The trait accepts several forms of send arguments. Its segments and
     // batch boundaries are private to the playback loop.
     #[doc(hidden)]
@@ -297,6 +304,10 @@ pub struct Sequence;
 #[doc(hidden)]
 pub struct Sources<K>(std::marker::PhantomData<K>);
 impl<T: OutputItem> OutputSource<Single> for T {
+    fn is_scalar(&self) -> bool {
+        true
+    }
+
     fn into_output<'a>(self) -> impl Iterator<Item = OutputSegment<'a>>
     where
         Self: 'a,
@@ -485,6 +496,9 @@ impl Output {
             run_in_subprocess: false,
             subprocess_options: Default::default(),
             port: None,
+            recover: true,
+            reconnect_window: Duration::from_millis(500),
+            recovery: RecoveryReport::default(),
             channel: None,
             bpm: None,
             sequence_event_limit: DEFAULT_SEQUENCE_EVENT_LIMIT,
@@ -590,6 +604,35 @@ impl Output {
         self.port = Some(patterns);
         Ok(self)
     }
+
+    #[doc = midi_doc!(Output.with_recover)]
+    pub fn with_recover(mut self, recover: bool) -> midi::Result<Self> {
+        if self.connection.is_some() || self.closed {
+            return Err(invalid("output is already connected or closed").into());
+        }
+        self.recover = recover;
+        Ok(self)
+    }
+
+    #[doc = midi_doc!(Output.with_reconnect_window)]
+    pub fn with_reconnect_window(mut self, window: Duration) -> midi::Result<Self> {
+        if self.connection.is_some() || self.closed {
+            return Err(invalid("output is already connected or closed").into());
+        }
+        crate::input::checked_deadline(window, "reconnect window")?;
+        self.reconnect_window = window;
+        Ok(self)
+    }
+
+    #[doc = midi_doc!(Output.recovery)]
+    pub fn recovery(&self) -> RecoveryReport {
+        if let Some(Connection::Group(group)) = &self.connection {
+            group.recovery()
+        } else {
+            self.recovery
+        }
+    }
+
     #[doc = fields_doc!(with_subprocess)]
     pub fn with_subprocess(mut self, enabled: bool) -> crate::midi::Result<Self> {
         if self.client.is_some() || self.connection.is_some() || self.closed {
@@ -775,6 +818,7 @@ impl Output {
         #[cfg(any(target_os = "macos", feature = "inline-forward"))]
         self.finish_inline();
         let bpm = self.bpm();
+        let recover = self.recover && source.is_scalar();
         let mut histogram = options.metrics.then(crate::metrics::Histogram::default);
         let mut report = Report {
             lateness: histogram.as_ref().map(|h| Box::new(h.snapshot())),
@@ -907,11 +951,37 @@ impl Output {
                     start
                         .checked_add(end)
                         .ok_or_else(|| Cause::Source(invalid("sequence deadline overflow")))?;
+                    if let (
+                        true,
+                        Some(Connection::Group(group)),
+                        [(0, Some(Prepared::Packet(packet)), false), (0, None, false)],
+                    ) = (recover, &mut self.connection, plan.as_slice())
+                    {
+                        if let Some(lateness) = report
+                            .wait(
+                                &mut *self.clock,
+                                start,
+                                cancel,
+                                |clock, deadline, cancel| clock.wait_until(deadline, cancel),
+                            )
+                            .map_err(Cause::Source)?
+                        {
+                            let outcome = group.send_immediate(packet).map_err(Cause::Send)?;
+                            report
+                                .delivery(outcome, lateness, &mut histogram)
+                                .map_err(Cause::Source)?;
+                        }
+                        report.cancelled |= cancel.cancelled();
+                        break;
+                    }
                     // Only default live sends have no external cancellation,
                     // clock observers or per-event histogram to service.
                     let batch = batch
                         && !self.run_in_subprocess
-                        && matches!(self.connection, Some(Connection::Native(_)));
+                        && matches!(
+                            self.connection,
+                            Some(Connection::Native(_) | Connection::Group(_))
+                        );
                     let mut events = plan.into_iter();
                     while !events.as_slice().is_empty() {
                         if batch {
@@ -1025,7 +1095,9 @@ impl Output {
         self.worker_failure = self.worker_failure();
         self.client = None;
         if let Some(connection) = self.connection.take() {
-            let closed = connection.close().map_err(io::Error::from);
+            let closed = connection
+                .close(&mut self.recovery)
+                .map_err(io::Error::from);
             if result.is_ok() {
                 result = closed;
             } else if let Err(error) = closed {
@@ -1061,17 +1133,23 @@ impl Output {
             ));
         }
         if self.connection.is_none() {
-            if let Some(patterns) = &self.port {
-                let patterns = patterns.clone();
+            if self.recover || self.port.is_some() {
+                let patterns = self.port.clone();
                 self.client()?;
                 let client = self.client.take().expect("initialized output client");
                 let diagnostics = client.worker_diagnostics();
-                let group = OutputGroup::new(
-                    client,
-                    patterns,
-                    self.run_in_subprocess
-                        .then(|| self.subprocess_options.clone()),
-                )
+                let subprocess = self
+                    .run_in_subprocess
+                    .then(|| self.subprocess_options.clone());
+                let group = if self.recover {
+                    OutputGroup::recovering(client, patterns, subprocess, self.reconnect_window)
+                } else {
+                    OutputGroup::new(
+                        client,
+                        patterns.expect("configured output patterns"),
+                        subprocess,
+                    )
+                }
                 .inspect_err(|_| self.retain_open_failure(&diagnostics))?;
                 self.connection = Some(Connection::Group(Box::new(group)));
                 return Ok(());
@@ -1289,11 +1367,35 @@ impl Output {
             return Ok(false);
         };
         let deadline = start + offset;
+        if let Some(Connection::Group(group)) = &mut self.connection {
+            let mut dispatch = None;
+            if let Some(result) = group.try_send_simultaneous(&packets, &mut dispatch) {
+                let completed = match &result {
+                    Ok(()) => packets.len(),
+                    Err(midi::Error::BroadcastSend(progress)) => match &*progress.cause {
+                        midi::Error::Send(transport::Error::CompoundSend {
+                            completed_messages,
+                            ..
+                        }) => completed_messages.unwrap_or(0).min(packets.len()),
+                        _ => 0,
+                    },
+                    Err(_) => 0,
+                };
+                let at = dispatch.map_or(deadline, |at| self.realtime_clock.at_ns(at));
+                for _ in 0..completed {
+                    report
+                        .sent(at.saturating_sub(deadline), false, &mut None)
+                        .map_err(Cause::Source)?;
+                }
+                return result.map(|()| true).map_err(Cause::Send);
+            }
+        }
         // If a limit could be exceeded, send individually up to the exact failure.
-        if self
-            .state
-            .check_packets(packets.iter().map(Vec::as_slice))
-            .is_err()
+        if matches!(self.connection, Some(Connection::Group(_)))
+            || self
+                .state
+                .check_packets(packets.iter().map(Vec::as_slice))
+                .is_err()
         {
             for bytes in packets {
                 let dispatch = self.clock.now_ns();
@@ -1328,7 +1430,7 @@ impl Output {
                     },
                 )
                 .map_err(midi::Error::Send),
-            Connection::Group(_) => unreachable!("groups do not batch playback"),
+            Connection::Group(_) => unreachable!("handled above"),
         };
         let completed = byte_batch_completed(packets.len(), &result);
         for bytes in packets.iter().take(completed) {
@@ -1656,13 +1758,17 @@ impl Connection {
                 .map_err(crate::midi::Error::Send),
         }
     }
-    fn close(self) -> crate::midi::Result<()> {
+    fn close(self, recovery: &mut RecoveryReport) -> crate::midi::Result<()> {
         match self {
             Self::Native(connection) => connection
                 .close()
                 .map(drop)
                 .map_err(crate::midi::Error::Transport),
-            Self::Group(group) => group.close().map(drop),
+            Self::Group(group) => {
+                let (result, report) = group.close_with_report();
+                *recovery = report;
+                result.map(drop)
+            }
             Self::Test(connection) => {
                 connection.lock().unwrap().close();
                 Ok(())
@@ -2573,6 +2679,7 @@ mod tests {
             .unwrap();
         assert!(report.cancelled);
         assert_eq!(report.sent_events, 0);
+        assert_eq!(report.buffered_events, 0);
         let report = f.output.send([Ok(recorded(300, 60))]).unwrap();
         assert!(!report.cancelled && report.lateness.is_none());
         assert_eq!(f.packets().len(), 2);
@@ -3061,6 +3168,7 @@ mod tests {
             .output
             .send(messages::ControlChange::new_with(1, 128, 14).unwrap())
             .unwrap_err();
+        assert_eq!(error.report, PlaybackReport::default());
         assert!(matches!(
             error.cause,
             crate::playback::Cause::Send(crate::midi::Error::Send(

@@ -257,6 +257,12 @@ impl PlaybackClock for MonotonicClock {
 pub struct Report {
     #[doc = events_doc!(sent_events)]
     pub sent_events: u64,
+    #[doc = events_doc!(buffered_events)]
+    pub buffered_events: u64,
+    #[doc = events_doc!(dropped_events)]
+    pub dropped_events: u64,
+    #[doc = events_doc!(uncertain_events)]
+    pub uncertain_events: u64,
     #[doc = fields_doc!(cancelled)]
     pub cancelled: bool,
     #[doc = events_doc!(max_lateness_ns)]
@@ -267,6 +273,26 @@ pub struct Report {
     pub lateness: Option<Box<crate::metrics::Distribution>>,
 }
 impl Report {
+    #[doc(hidden)]
+    pub fn delivery(
+        &mut self,
+        outcome: crate::output::DeliveryOutcome,
+        lateness: u64,
+        histogram: &mut Option<crate::metrics::Histogram>,
+    ) -> io::Result<()> {
+        use crate::output::DeliveryOutcome;
+        let count = match outcome {
+            DeliveryOutcome::Sent => return self.sent(lateness, false, histogram),
+            DeliveryOutcome::Buffered => &mut self.buffered_events,
+            DeliveryOutcome::Dropped => &mut self.dropped_events,
+            DeliveryOutcome::Uncertain => &mut self.uncertain_events,
+        };
+        *count = count
+            .checked_add(1)
+            .ok_or_else(|| invalid(0, "playback event count exhausted"))?;
+        Ok(())
+    }
+
     // The Python binding supplies an interruptible wait for signal handling.
     // Playback owns cancellation and lateness accounting for Rust callers.
     #[doc(hidden)]
@@ -425,5 +451,37 @@ pub fn play<E>(
                 report: report.clone(),
                 cause: Cause::Source(error),
             })?;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::output::DeliveryOutcome;
+
+    #[test]
+    fn recovery_outcomes_exclude_unconfirmed_events_from_lateness() {
+        let mut report = Report::default();
+        let mut histogram = Some(crate::metrics::Histogram::default());
+        for outcome in [
+            DeliveryOutcome::Buffered,
+            DeliveryOutcome::Dropped,
+            DeliveryOutcome::Uncertain,
+        ] {
+            report.delivery(outcome, 100, &mut histogram).unwrap();
+        }
+        assert_eq!(report.sent_events, 0);
+        assert_eq!(report.buffered_events, 1);
+        assert_eq!(report.dropped_events, 1);
+        assert_eq!(report.uncertain_events, 1);
+        assert_eq!(report.max_lateness_ns, 0);
+        assert_eq!(histogram.as_ref().unwrap().snapshot().count(), 0);
+
+        report
+            .delivery(DeliveryOutcome::Sent, 10, &mut histogram)
+            .unwrap();
+        assert_eq!(report.sent_events, 1);
+        assert_eq!(report.max_lateness_ns, 10);
+        assert_eq!(report.lateness.unwrap().count(), 1);
     }
 }

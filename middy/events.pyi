@@ -456,6 +456,21 @@ class PlaybackReport:
     def sent_events(self) -> int:
         """Number of events successfully sent."""
     @property
+    def buffered_events(self) -> int:
+        """Immediate messages queued by this call for later delivery. Excluded
+        from sent_events.
+        """
+    @property
+    def dropped_events(self) -> int:
+        """Immediate messages discarded by this call because their replay window
+        was zero or expired.
+        """
+    @property
+    def uncertain_events(self) -> int:
+        """Immediate messages with unknown or partial delivery. Middy never
+        replays them.
+        """
+    @property
     def cancelled(self) -> bool:
         """Whether cancellation has been requested."""
     @property

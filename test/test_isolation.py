@@ -90,6 +90,9 @@ def test_defaults_select_in_process_transport_and_five_second_deadlines() -> Non
     )
     assert inspect.signature(midi.Input).parameters["packet_limit"].default == 128
     assert inspect.signature(midi.Input).parameters["event_limit"].default == 128
+    output_parameters = inspect.signature(midi.Output).parameters
+    assert output_parameters["recover"].default is True
+    assert output_parameters["reconnect_window"].default == 0.5
 
 
 def test_receive_budget_recovers_after_dequeue_and_rejects_oversized_messages() -> None:
@@ -898,6 +901,13 @@ def output_packets(log: Path) -> list[tuple[str, str]]:
     ]
 
 
+def wait_for_output(predicate: Callable[[], bool], description: str) -> None:
+    deadline = monotonic() + 3
+    while not predicate():
+        assert monotonic() < deadline, description
+        sleep(0.005)
+
+
 @pytest.mark.parametrize("group", [False, True])
 def test_cleanup_reaches_sustain_after_recoverable_release_failure(
     output_topology: tuple[Path, Path], group: bool
@@ -957,7 +967,7 @@ def test_output_broadcast_follows_new_matches_and_cleans_only_what_each_port_rec
     output_topology: tuple[Path, Path], port: str | list[str]
 ) -> None:
     topology, log = output_topology
-    with midi.Output(port=port, subprocess=True) as output:
+    with midi.Output(port=port, subprocess=True, recover=False) as output:
         assert output.send(messages.NoteOn(60)).sent_events == 1
         change_outputs(topology, log, "Synth A\nSynth B\nSynth C\nOther\n")
         output.send(messages.NoteOn(61))
@@ -1199,6 +1209,281 @@ def test_default_output_still_selects_the_first_device(
     assert output_packets(log) == [("Synth A", "b:f8")]
 
 
+def test_default_output_releases_holds_before_replaying_to_a_returned_device(
+    output_topology: tuple[Path, Path],
+) -> None:
+    topology, log = output_topology
+    write_ports(topology, "41:Synth\n99:Other\n")
+    with midi.Output(subprocess=True, reconnect_window="2 s") as output:
+        confirmed = output.send(messages.NoteOn(60))
+        assert confirmed.sent_events == 1 and confirmed.buffered_events == 0
+        write_ports(topology, "99:Other\n")
+        wait_for_output(
+            lambda: output.recovery.disconnections == 1, "output did not disconnect"
+        )
+        for message in (messages.NoteOn(61), messages.NoteOff(61)):
+            report = output.send(message)
+            assert (
+                report.sent_events
+                == report.dropped_events
+                == report.uncertain_events
+                == 0
+            )
+            assert report.buffered_events == 1
+        assert output.recovery.pending == 2
+        write_ports(topology, "99:Other\n42:Synth\n")
+        wait_for_output(
+            lambda: len(output_packets(log)) >= 4, "idle output did not replay"
+        )
+        wait_for_output(
+            lambda: output.recovery.replayed == 2, "replay was not confirmed"
+        )
+        recovery = output.recovery
+        assert recovery.buffered == 2 and recovery.pending == 0
+        assert (
+            recovery.disconnections
+            == recovery.reconnections
+            == recovery.recovery_sent
+            == 1
+        )
+        assert recovery.dropped == recovery.uncertain == 0
+    assert output_packets(log) == [
+        ("Synth", "b:903c5a"),
+        ("Synth", "b:803c00"),
+        ("Synth", "b:903d5a"),
+        ("Synth", "b:803d00"),
+    ]
+
+
+@pytest.mark.parametrize("window", [0, "250 ms"])
+def test_default_output_keeps_cleanup_after_the_replay_window(
+    output_topology: tuple[Path, Path], window: int | str
+) -> None:
+    topology, log = output_topology
+    write_ports(topology, "41:Synth\n99:Other\n")
+    with midi.Output(subprocess=True, reconnect_window=window) as output:
+        output.send(messages.NoteOn(60), messages.ControlChange(64, 127))
+        write_ports(topology, "99:Other\n")
+        wait_for_output(
+            lambda: output.recovery.disconnections == 1, "output did not disconnect"
+        )
+        report = output.send(messages.NoteOn(61))
+        assert report.sent_events == 0
+        if window == 0:
+            assert report.dropped_events == 1 and report.buffered_events == 0
+        else:
+            assert report.dropped_events == 0 and report.buffered_events == 1
+        wait_for_output(
+            lambda: output.recovery.dropped == 1, "pending event did not expire"
+        )
+        assert output.recovery.pending == 0
+
+        change_outputs(topology, log, "99:Other\n42:Synth\n43:Synth\n")
+        assert output.recovery.reconnections == 0
+        assert len(output_packets(log)) == 2
+        write_ports(topology, "99:Other\n42:Synth\n")
+        wait_for_output(
+            lambda: output.recovery.recovery_sent == 2,
+            "confirmed holds were not released",
+        )
+        assert output.recovery.reconnections == 1 and output.recovery.replayed == 0
+    assert output_packets(log) == [
+        ("Synth", "b:903c5a"),
+        ("Synth", "b:b0407f"),
+        ("Synth", "b:803c00"),
+        ("Synth", "b:b04000"),
+    ]
+
+
+def test_waiting_default_output_buffers_only_single_immediate_channel_messages(
+    output_topology: tuple[Path, Path],
+) -> None:
+    topology, log = output_topology
+    write_ports(topology, "")
+    with midi.Output(subprocess=True, reconnect_window="2 s") as output:
+        for payload in (
+            (messages.TimingClock(),),
+            (messages.SysEx(b"\x7d"),),
+            (b"\x90\x3e",),
+            (messages.TimedNote("1 ms", 62),),
+            (messages.ControlChange(1, 10000, resolution=14),),
+            (messages.NoteOn(62), messages.NoteOff(62)),
+        ):
+            with pytest.raises(events.PlaybackError) as error:
+                output.send(*payload)
+            report = error.value.report
+            assert (
+                report.sent_events
+                == report.buffered_events
+                == report.uncertain_events
+                == 0
+            )
+        assert output.recovery.pending == 0
+        report = output.send(messages.ControlChange(7, 85))
+        assert report.sent_events == 0 and report.buffered_events == 1
+        write_ports(topology, "42:Synth\n99:Other\n")
+        wait_for_output(
+            lambda: output.recovery.replayed == 1, "waiting output did not replay"
+        )
+    assert output_packets(log) == [("Synth", "b:b00755")]
+
+
+def test_offline_queue_is_bounded_and_close_reports_loss(
+    output_topology: tuple[Path, Path],
+) -> None:
+    topology, log = output_topology
+    write_ports(topology, "")
+    with midi.Output(subprocess=True, reconnect_window=30) as output:
+        for index in range(129):
+            report = output.send(messages.ControlChange(7, index % 128))
+            assert report.buffered_events == 1
+        assert output.recovery.pending == 128
+        assert output.recovery.dropped == 1
+    assert output.recovery.pending == 0
+    assert output.recovery.buffered == output.recovery.dropped == 129
+    assert output_packets(log) == []
+
+
+def test_replay_preserves_ump_group_and_effective_channel(
+    output_topology: tuple[Path, Path],
+) -> None:
+    topology, log = output_topology
+    write_ports(topology, "")
+    with midi.Output(
+        encoding=midi.Encoding.Ump, channel=3, subprocess=True, reconnect_window=3
+    ) as output:
+        with pytest.raises(events.PlaybackError):
+            output.send(midi.UmpWords(words=[0x20903C64, 0x20803C00]))
+        note = messages.NoteOn(60, 65535, version=2, group=5)
+        assert output.send(note).buffered_events == 1
+        write_ports(topology, "Synth\n")
+        wait_for_output(lambda: output.recovery.replayed == 1, "UMP not replayed")
+    assert output_packets(log) == [
+        ("Synth", "u:44923c00ffff0000"),
+        ("Synth", "u:44823c0000000000"),
+    ]
+
+
+def test_disappearing_twin_does_not_release_the_surviving_synth(
+    output_topology: tuple[Path, Path],
+) -> None:
+    topology, log = output_topology
+    write_ports(topology, "41:Synth\n42:Synth\n")
+    with midi.Output(subprocess=True, port="Synth*") as output:
+        output.send(messages.NoteOn(60))
+        change_outputs(topology, log, "41:Synth\n")
+        output.send(messages.TimingClock())
+        assert output.recovery.recovery_sent == 0
+        write_ports(topology, "41:Synth\n42:Synth\n")
+        wait_for_output(lambda: output.recovery.recovery_sent == 1, "missing release")
+    assert [packet for _, packet in output_packets(log)] == [
+        "b:903c5a",
+        "b:903c5a",
+        "b:f8",
+        "b:803c00",
+        "b:803c00",
+    ]
+
+
+def test_uncertain_note_off_is_never_repeated_on_reconnection(
+    output_topology: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    topology, log = output_topology
+    write_ports(topology, "41:Fail\n")
+    fault = topology.with_suffix(".fault")
+    write_ports(fault, "ready")
+    monkeypatch.setenv("MIDDY_TEST_OUTPUT_FAULT_STATE", str(fault))
+    with midi.Output(subprocess=True) as output:
+        output.send(messages.NoteOn(60))
+        write_ports(fault, "accept-crash-once")
+        assert output.send(messages.NoteOff(60)).uncertain_events == 1
+        wait_for_output(lambda: output.recovery.reconnections == 1, "no reconnection")
+        assert output.recovery.recovery_sent == 0
+    assert len(output_packets(log)) == 2
+
+
+def test_default_output_does_not_repeat_a_send_after_worker_loses_its_reply(
+    output_topology: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    topology, log = output_topology
+    write_ports(topology, "41:Fail\n99:Other\n")
+    fault = topology.with_suffix(".fault")
+    write_ports(fault, "ready")
+    monkeypatch.setenv("MIDDY_TEST_OUTPUT_FAULT_STATE", str(fault))
+    with midi.Output(subprocess=True, reconnect_window="2 s") as output:
+        output.send(messages.NoteOn(60))
+        write_ports(fault, "accept-crash-once")
+        report = output.send(messages.ControlChange(7, 85))
+        assert (
+            report.sent_events == report.buffered_events == report.dropped_events == 0
+        )
+        assert report.uncertain_events == 1
+        wait_for_output(
+            lambda: output.recovery.reconnections == 1, "worker was not replaced"
+        )
+        recovery = output.recovery
+        assert recovery.pending == recovery.replayed == 0 and recovery.uncertain == 1
+    assert output_packets(log) == [
+        ("Fail", "b:903c5a"),
+        ("Fail", "b:b00755"),
+        ("Fail", "b:803c00"),
+    ]
+
+
+def test_routing_to_default_output_selects_one_destination_and_owns_replay(
+    output_topology: tuple[Path, Path],
+) -> None:
+    topology, log = output_topology
+    write_ports(topology, "41:Synth\n99:Other\n")
+    source = testing.Input(stream="keys")
+    clock = Clock(identity="keys")
+    with midi.Output(subprocess=True) as output:
+        source.inject(bytes.fromhex("b0 07 55"), clock=clock)
+        report = source.forward_to(output, duration=0.1, reconnect_window=0)
+        assert report.confirmed == 1
+        write_ports(topology, "99:Other\n")
+        wait_for_output(
+            lambda: output.recovery.disconnections == 1, "output did not disconnect"
+        )
+        source.inject(bytes.fromhex("b0 07 56"), clock=clock)
+        report = source.forward_to(output, duration=0.1, reconnect_window=0)
+        assert report.dropped == 1 and report.confirmed == 0
+        assert output.recovery.pending == output.recovery.buffered == 0
+        write_ports(topology, "99:Other\n42:Synth\n")
+        wait_for_output(
+            lambda: output.recovery.reconnections == 1, "output did not reconnect"
+        )
+        source.inject(bytes.fromhex("b0 07 57"), clock=clock)
+        report = source.forward_to(output, duration=0.1, reconnect_window=0)
+        assert report.confirmed == 1
+    assert output_packets(log) == [("Synth", "b:b00755"), ("Synth", "b:b00757")]
+
+
+@pytest.mark.parametrize("virtual", [False, True])
+def test_fixed_output_does_not_replace_a_dead_worker(
+    output_topology: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, virtual: bool
+) -> None:
+    topology, log = output_topology
+    write_ports(topology, "41:Fail\n99:Other\n")
+    fault = topology.with_suffix(".fault")
+    write_ports(fault, "ready")
+    monkeypatch.setenv("MIDDY_TEST_OUTPUT_FAULT_STATE", str(fault))
+    output = midi.Output(subprocess=True)
+    if virtual:
+        output.create_virtual("Fail")
+    else:
+        output.connect(output.ports()[0])
+    write_ports(fault, "accept-crash-once")
+    with pytest.raises(events.PlaybackError) as failure:
+        output.send(messages.ControlChange(7, 85))
+    playback_cause(failure.value, midi.WorkerError)
+    assert output.closed and output.recovery.buffered == output.recovery.replayed == 0
+    with pytest.raises(events.PlaybackError) as retry:
+        output.send(messages.ControlChange(7, 86))
+    assert retry.value.report.sent_events == retry.value.report.buffered_events == 0
+    assert output_packets(log) == [("Fail", "b:b00755")]
+
+
 def test_followed_output_survives_dormant_client_failure(
     output_topology: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1258,7 +1543,7 @@ def test_broadcast_recovers_after_reporting_device_and_command_progress(
     monkeypatch.setenv("MIDDY_TEST_FAIL_AFTER", "1" if compound else "0")
     fault = topology.with_suffix(".fault")
     monkeypatch.setenv("MIDDY_TEST_OUTPUT_FAULT_STATE", str(fault))
-    output = midi.Output(port="*", subprocess=True)
+    output = midi.Output(port="*", subprocess=True, recover=False)
     with pytest.raises(events.PlaybackError) as caught:
         output.send(
             messages.ControlChange(1, 10000, resolution=14)
@@ -1290,6 +1575,36 @@ def test_broadcast_recovers_after_reporting_device_and_command_progress(
     assert ("Good", "b:b00100" if compound else "b:803c00") in packets
     assert [v for n, v in packets if n == "Later"] == ["b:f8", "b:f8"]
     assert [v for n, v in packets if n == "Fail"] == [*failed_port_packets, "b:f8"]
+
+
+def test_recovering_broadcast_never_replays_a_partially_delivered_message(
+    output_topology: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    topology, log = output_topology
+    write_ports(topology, "Good\nFail\nLater\n")
+    fault = topology.with_suffix(".fault")
+    write_ports(fault, "blocked")
+    monkeypatch.setenv("MIDDY_TEST_OUTPUT_FAULT_STATE", str(fault))
+    with midi.Output(port="*", subprocess=True) as output:
+        report = output.send(messages.ControlChange(7, 85))
+        assert report.sent_events == report.buffered_events == 0
+        assert report.uncertain_events == 1
+        assert output_packets(log) == [("Good", "b:b00755")]
+
+        write_ports(fault, "ready")
+        wait_for_output(
+            lambda: output.recovery.reconnections == 1,
+            "broadcast did not restore its failed destination",
+        )
+        recovery = output.recovery
+        assert recovery.pending == recovery.replayed == 0 and recovery.uncertain == 1
+        assert output.send(messages.ControlChange(7, 86)).sent_events == 1
+    assert Counter(output_packets(log)) == {
+        ("Good", "b:b00755"): 1,
+        ("Good", "b:b00756"): 1,
+        ("Fail", "b:b00756"): 1,
+        ("Later", "b:b00756"): 1,
+    }
 
 
 def test_exact_output_name_ignores_similar_names_on_rescan(
@@ -1838,7 +2153,7 @@ def test_terminal_subprocess_failures_preserve_categories_and_prevent_reuse(
 
 
 def test_implicit_open_retains_the_terminal_worker_failure() -> None:
-    output = output_client("failed_open")
+    output = output_client("failed_open", recover=False)
     with pytest.raises(
         events.PlaybackError, match="device vanished during connect"
     ) as failure:

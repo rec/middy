@@ -27,9 +27,10 @@ handling specific platforms and hardware, so cross-platform compatibility is goo
 How does it compare with `mido` and `python-rtmidi` for speed and memory?
 That depends on what you're doing. See the [benchmarks](https://github.com/rec/middy/blob/main/benchmark/README.md).
 
-If you wobble the USB port a little by mistake, `middy` reconnects to ports
-you follow by name or pattern. Routing and forwarding can buffer recent messages
-while a port is offline. Fixed connections stay fixed, and a direct send can fail.
+If you wobble the USB port a little by mistake, `middy` can reconnect and
+play the last half second of channel messages. This works in your own
+send loop as well as in [routing and forwarding](doc/input.md#when-a-device-goes-offline).
+Scheduled playback still reports an error if it can't send on time.
 
 And it has a lot more features than `mido`:
 

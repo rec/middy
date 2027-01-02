@@ -123,6 +123,11 @@ fn scan_log(input: bool, names: &str) {
     )
     .unwrap();
 }
+fn port_entry(line: &str) -> (&str, u64) {
+    line.split_once(':')
+        .and_then(|(id, name)| id.parse().ok().map(|id| (name, id)))
+        .unwrap_or((line, 0))
+}
 fn main() {
     let mode = std::env::args()
         .nth(1)
@@ -196,13 +201,19 @@ fn main() {
                         error("native", "device enumeration failed", true, 0);
                         return;
                     }
-                    port_names = ports.lines().map(str::to_owned).collect();
+                    port_names = ports
+                        .lines()
+                        .map(|line| port_entry(line).0.to_owned())
+                        .collect();
                     ok(
                         "ok",
                         Value::List(
                             ports
                                 .lines()
-                                .map(|name| Value::Tuple(vec![text(name), i(0)]))
+                                .map(|line| {
+                                    let (name, id) = port_entry(line);
+                                    Value::Tuple(vec![text(name), i(id)])
+                                })
                                 .collect(),
                         ),
                         dropped,
@@ -238,8 +249,13 @@ fn main() {
             }
             "open" => {
                 if mode == "broadcast" || mode == "retire_fault" {
-                    opened_index = n(&args[0]);
-                    opened_port = port_names[opened_index as usize].clone();
+                    if args[0] == Value::Null {
+                        opened_index = -1;
+                        opened_port = s(&args[1]).to_owned();
+                    } else {
+                        opened_index = n(&args[0]);
+                        opened_port = port_names[opened_index as usize].clone();
+                    }
                 }
                 if mode == "failed_open" || opened_port == "OpenFail" {
                     error("native", "device vanished during connect", true, 0);
@@ -394,6 +410,8 @@ fn main() {
                     let fault = fault_path
                         .as_ref()
                         .and_then(|path| std::fs::read_to_string(path).ok());
+                    let accept_then_crash =
+                        opened_port == "Fail" && fault.as_deref() == Some("accept-crash-once");
                     if opened_port == "Fail" {
                         if let Some(action @ ("crash-once" | "hang-once")) = fault.as_deref() {
                             std::fs::write(fault_path.as_ref().unwrap(), "ready").unwrap();
@@ -405,6 +423,7 @@ fn main() {
                     }
                     for (index, packet) in packets.iter().enumerate() {
                         if opened_port == "Fail"
+                            && !accept_then_crash
                             && fault.as_deref() != Some("ready")
                             && (accepted >= fail_after || fault.as_deref() == Some("blocked"))
                         {
@@ -448,6 +467,10 @@ fn main() {
                         };
                         output_log(&opened_port, opened_index, &value);
                         accepted += 1;
+                    }
+                    if accept_then_crash {
+                        std::fs::write(fault_path.as_ref().unwrap(), "ready").unwrap();
+                        std::process::exit(19);
                     }
                     ok("ok", Value::Null, 0);
                     continue;

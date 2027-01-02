@@ -590,7 +590,8 @@ class Input[T = events.InputItem](ResourceModel):
         possible, then resume receiving from matching ports when they return.
         For followed outputs, keep unsent channel messages for up to 500 ms by
         default. The report counts replayed and dropped deliveries and the
-        outcomes of synthesized releases. Direct sends do not use this buffer.
+        outcomes of synthesized releases. Forwarding uses its own window and
+        report, independent of the output's immediate send buffer.
 
         Keyword arguments
 
@@ -894,6 +895,11 @@ class PlaybackOutput(ResourceModel, frozen=False):
         before waiting for its first packet. It stays open for later calls.
         Empty sequences and rests alone open no ports.
 
+        For one immediate channel message, check sent_events for confirmed
+        delivery, buffered_events for queued messages, dropped_events for loss
+        and uncertain_events for unknown or partial delivery. Read the output's
+        recovery report for subsequent replays and losses.
+
         Keyword arguments
 
             origin
@@ -953,12 +959,57 @@ class PlaybackOutput(ResourceModel, frozen=False):
         transport even if cleanup fails.
         """
 
+class RecoveryReport:
+    """Snapshot of recovery activity for one output. Forwarding and routing
+    report their own deliveries separately.
+    """
+
+    def __init__(self) -> None: ...
+    @property
+    def buffered(self) -> int:
+        """Messages accepted for later delivery."""
+    @property
+    def pending(self) -> int:
+        """Messages still waiting for delivery."""
+    @property
+    def replayed(self) -> int:
+        """Buffered messages subsequently sent."""
+    @property
+    def dropped(self) -> int:
+        """Messages discarded on expiry, overflow or close, or with a zero
+        window.
+        """
+    @property
+    def uncertain(self) -> int:
+        """Sends with unknown or partial delivery, including recovery releases."""
+    @property
+    def disconnections(self) -> int:
+        """Transitions to an unavailable output, including opening without a
+        match.
+        """
+    @property
+    def reconnections(self) -> int:
+        """Transitions back to an available output."""
+    @property
+    def recovery_sent(self) -> int:
+        """Confirmed note and pedal releases on returning destinations."""
+
 class Output(PlaybackOutput):
-    """Open the first output by default. Names match exactly, including case.
+    """Follow the first available output by default. Remember its ID and exact
+    name across disconnects. If the ID changes, only a unique match for the
+    same name can replace it. Names match exactly, including case.
     Only * is a wildcard. It matches zero or more characters. A literal
     name must identify at most one port. A pattern sends to every match.
-    An empty list selects none. Sending fails while no endpoint matches.
-    Empty strings are invalid. Use connect for one endpoint from ports.
+    An empty list selects none. Empty strings are invalid. Connections made
+    with connect or create_virtual stay fixed.
+
+    When no destination is available, a single immediate channel message
+    can wait in the background for up to 500 ms. Keep at most the newest
+    128 messages. On return, release confirmed held notes and sustain and
+    sostenuto pedals first, even after the window expires. Then send recent
+    messages in order. Never replay a partial or uncertain send. Timed notes,
+    chords, sequences, compound sends and system messages report failures
+    immediately. Closing discards pending messages.
 
     An explicit output channel overrides MIDI 1 message channels. Otherwise
     assigned channels survive and unassigned channels use channel 1. Raw
@@ -1003,6 +1054,12 @@ class Output(PlaybackOutput):
             Explicit worker executable, if configured.
         timeout
             Worker operation timeout in seconds.
+        recover
+            Whether to recover individual sends when the destination becomes
+            unavailable.
+        reconnect_window
+            Maximum age of queued messages in seconds. Zero discards missed
+            messages immediately.
     """
     @property
     def port(self) -> str | tuple[str, ...] | None:
@@ -1022,6 +1079,16 @@ class Output(PlaybackOutput):
     @property
     def timeout(self) -> float:
         """Worker operation timeout in seconds."""
+    @property
+    def recover(self) -> bool:
+        """Whether to recover individual sends when the destination becomes
+        unavailable.
+        """
+    @property
+    def reconnect_window(self) -> float | str:
+        """Maximum age of queued messages in seconds. Zero discards missed
+        messages immediately.
+        """
     def __init__(
         self,
         *,
@@ -1036,6 +1103,8 @@ class Output(PlaybackOutput):
         subprocess_worker: Literal["python", "rust"] = "python",
         subprocess_executable: str | PathLike[str] | None = None,
         timeout: float | str = 5.0,
+        recover: bool = True,
+        reconnect_window: float | str = 0.5,
     ) -> None: ...
     def _connection_locked(self) -> object: ...
     def ports(self) -> list[Port]:
@@ -1048,6 +1117,11 @@ class Output(PlaybackOutput):
     @property
     def worker_failure(self) -> Exception | None:
         """Terminal worker or broadcast failure, if any, including after close."""
+    @property
+    def recovery(self) -> RecoveryReport:
+        """Read cumulative recovery counts, including background replays and
+        losses. Available after close.
+        """
     def connect(self, port: Port) -> Output:
         """Open one endpoint from the client's port snapshot.
 
@@ -1057,8 +1131,8 @@ class Output(PlaybackOutput):
     def open(self) -> Output:
         """Open the configured destination immediately.
 
-        Open explicitly to detect connection errors before playback. Otherwise
-        send() opens the destination when it has something to send.
+        An output with recovery enabled can open before a device is available.
+        Otherwise send() opens the destination when it has something to send.
         """
     def create_virtual(self, name: str) -> Output:
         """Create a named virtual endpoint on a backend that supports it."""

@@ -681,7 +681,8 @@ class Input[T = events.InputItem](_Client, frozen=True):
         possible, then resume receiving from matching ports when they return.
         For followed outputs, keep unsent channel messages for up to 500 ms by
         default. The report counts replayed and dropped deliveries and the
-        outcomes of synthesized releases. Direct sends do not use this buffer.
+        outcomes of synthesized releases. Forwarding uses its own window and
+        report, independent of the output's immediate send buffer.
 
         Keyword arguments
 
@@ -1148,6 +1149,11 @@ class PlaybackOutput(ResourceModel, frozen=True):
         before waiting for its first packet. It stays open for later calls.
         Empty sequences and rests alone open no ports.
 
+        For one immediate channel message, check sent_events for confirmed
+        delivery, buffered_events for queued messages, dropped_events for loss
+        and uncertain_events for unknown or partial delivery. Read the output's
+        recovery report for subsequent replays and losses.
+
         Keyword arguments
 
             origin
@@ -1184,12 +1190,12 @@ class PlaybackOutput(ResourceModel, frozen=True):
         )
         if (
             immediate
-            and cancel is None
-            and metrics is False
             and type(self) is Output
             and self._playback_clock is None
+            and type(metrics) is bool
+            and (cancel is None or isinstance(cancel, events.Cancellation))
         ):
-            return self._send_immediate(values[0])
+            return self._send_immediate(values[0], cancel=cancel, metrics=metrics)
         if not immediate:
             with self._tempo_lock:
                 if self.bpm_override is None:
@@ -1231,7 +1237,6 @@ class PlaybackOutput(ResourceModel, frozen=True):
                         cancel is None
                         and not metrics
                         and type(self) is Output
-                        and self.port is None
                         and not self.subprocess
                     ),
                 )
@@ -1263,7 +1268,14 @@ class PlaybackOutput(ResourceModel, frozen=True):
             if sending:
                 send_lock.release()
 
-    def _send_immediate(self, value: object) -> events.PlaybackReport:
+    def _send_immediate(
+        self,
+        value: object,
+        *,
+        cancel: events.Cancellation | None = None,
+        metrics: bool = False,
+        recover: bool = True,
+    ) -> events.PlaybackReport:
         output = self._output
         send_lock = output.send_lock
         sending = False
@@ -1274,7 +1286,9 @@ class PlaybackOutput(ResourceModel, frozen=True):
             if not send_lock.try_begin():
                 raise midi.StateError("output is already sending")
             sending = True
-            if output._native is not None:
+            if cancel is not None and cancel.cancelled:
+                return _native.output_immediate_report(cancelled=True, metrics=metrics)
+            if output._native is not None and cancel is None and not metrics:
                 with output.connection_lock:
                     if output.closed:
                         raise midi.StateError("output is closed")
@@ -1290,16 +1304,37 @@ class PlaybackOutput(ResourceModel, frozen=True):
                             return report
             prepared = self._prepare_immediate(value)
             with output.connection_lock:
+                if cancel is not None and cancel.cancelled:
+                    return _native.output_immediate_report(
+                        cancelled=True, metrics=metrics
+                    )
                 connection = self._open_locked()
+                if cancel is not None and cancel.cancelled:
+                    return _native.output_immediate_report(
+                        cancelled=True, metrics=metrics
+                    )
                 # The immediate deadline starts once the destination is ready.
                 deadline = monotonic_ns()
-                transmit = connection._send
                 lateness = monotonic_ns() - deadline
-                transmit(prepared)
+                if (
+                    recover
+                    and connection._recovering
+                    and isinstance(prepared, (bytes, midi.UmpWords))
+                ):
+                    native = cast(_native.OutputConnection, connection._native)
+                    outcome = native.send_immediate(prepared, cancel=cancel)
+                else:
+                    connection._send(prepared)
+                    outcome = _native.DeliveryOutcome.Sent
         except BaseException as error:
-            return _native.output_immediate_report(error=error)
+            return _native.output_immediate_report(metrics=metrics, error=error)
         else:
-            return _native.output_immediate_report(lateness)
+            return _native.output_immediate_report(
+                lateness,
+                outcome=outcome,
+                cancelled=cancel is not None and cancel.cancelled,
+                metrics=metrics,
+            )
         finally:
             if sending:
                 send_lock.release()
@@ -1415,11 +1450,21 @@ class PlaybackOutput(ResourceModel, frozen=True):
 
 @_help.public_class
 class Output(_Client, PlaybackOutput, frozen=True):
-    """Open the first output by default. Names match exactly, including case.
+    """Follow the first available output by default. Remember its ID and exact
+    name across disconnects. If the ID changes, only a unique match for the
+    same name can replace it. Names match exactly, including case.
     Only * is a wildcard. It matches zero or more characters. A literal
     name must identify at most one port. A pattern sends to every match.
-    An empty list selects none. Sending fails while no endpoint matches.
-    Empty strings are invalid. Use connect for one endpoint from ports.
+    An empty list selects none. Empty strings are invalid. Connections made
+    with connect or create_virtual stay fixed.
+
+    When no destination is available, a single immediate channel message
+    can wait in the background for up to 500 ms. Keep at most the newest
+    128 messages. On return, release confirmed held notes and sustain and
+    sostenuto pedals first, even after the window expires. Then send recent
+    messages in order. Never replay a partial or uncertain send. Timed notes,
+    chords, sequences, compound sends and system messages report failures
+    immediately. Closing discards pending messages.
 
     An explicit output channel overrides MIDI 1 message channels. Otherwise
     assigned channels survive and unassigned channels use channel 1. Raw
@@ -1464,9 +1509,30 @@ class Output(_Client, PlaybackOutput, frozen=True):
             Explicit worker executable, if configured.
         timeout
             Worker operation timeout in seconds.
+        recover
+            Whether to recover individual sends when the destination becomes
+            unavailable.
+        reconnect_window
+            Maximum age of queued messages in seconds. Zero discards missed
+            messages immediately.
     """
 
     _native_client: _native.Output | None = PrivateAttr(default=None)
+
+    recover: bool = Field(default=True, strict=True)
+    reconnect_window: float | str = 0.5
+
+    @field_validator("reconnect_window", mode="before")
+    @classmethod
+    def _check_reconnect_window(cls, value: object) -> object:
+        if type(value) not in (int, float, str):
+            raise ValueError("reconnect window must be seconds or a time expression")
+        nanoseconds = _units.duration(cast(float | str, value))
+        if not 0 <= nanoseconds <= 2**64 - 1:
+            raise ValueError(
+                "reconnect window must fit an unsigned nanosecond duration"
+            )
+        return value
 
     def model_post_init(self, context: object) -> None:
         # _Client's Pydantic initializer precedes PlaybackOutput in the MRO.
@@ -1500,6 +1566,20 @@ class Output(_Client, PlaybackOutput, frozen=True):
         """Terminal worker or broadcast failure, if any, including after close."""
         return self._worker_failure()
 
+    @property
+    def recovery(self) -> midi.RecoveryReport:
+        """Read cumulative recovery counts, including background replays and
+        losses. Available after close.
+        """
+        output = self._output
+        native = output._native
+        if output._recovering and native is not None:
+            return cast(_native.OutputConnection, native).recovery
+        return output._recovery_report or midi.RecoveryReport()
+
+    def _send_strict(self, value: object) -> events.PlaybackReport:
+        return self._send_immediate(value, recover=False)
+
     def _worker_failure(self) -> Exception | None:
         if (failure := super()._worker_failure()) is not None:
             return failure
@@ -1523,8 +1603,8 @@ class Output(_Client, PlaybackOutput, frozen=True):
     def open(self) -> Self:
         """Open the configured destination immediately.
 
-        Open explicitly to detect connection errors before playback. Otherwise
-        send() opens the destination when it has something to send.
+        An output with recovery enabled can open before a device is available.
+        Otherwise send() opens the destination when it has something to send.
         """
         return self.__enter__()
 
@@ -1536,8 +1616,13 @@ class Output(_Client, PlaybackOutput, frozen=True):
     def _connect_locked(self, port: midi.Port | None) -> None:
         client = self._client_locked()
         connection = self._output
-        if port is None and (patterns := self._patterns()) is not None:
-            connection._native = client.connect_matching(patterns)
+        patterns = self._patterns() if port is None else None
+        if port is None and (self.recover or patterns is not None):
+            connection._native = client.connect_matching(
+                patterns,
+                reconnect_window=self.reconnect_window if self.recover else None,
+            )
+            connection._recovering = self.recover
             connection._tracker = None
             self._native_client = None
         else:
@@ -1651,6 +1736,8 @@ class _OutputState:
         "_tracker",
         "_encoding",
         "_failure",
+        "_recovering",
+        "_recovery_report",
         "_mpe_pending",
     )
 
@@ -1661,6 +1748,8 @@ class _OutputState:
         self.connection_lock = Lock()
         self.closed = False
         self._failure: BaseException | None = None
+        self._recovering = False
+        self._recovery_report: midi.RecoveryReport | None = None
         self._tracker: _native.OutputState | None = self.send_lock
         self._encoding = encoding
         self._native: _native.OutputConnection | _PacketOutput | None = None
@@ -1676,28 +1765,41 @@ class _OutputState:
             self._tracker.feed(value)
             return
         if isinstance(value, _playback.Simultaneous):
-            assert self._tracker is not None
             packets = tuple(value)
-            try:
-                self._tracker.check_packets(packets)
-            except OSError:
-                # Preserve the accepted prefix when reaching the held-note limit.
-                for packet in packets:
-                    dispatch = value.dispatch.start()
-                    self._send(packet)
-                    value.dispatch.confirm(dispatch)
-                    value.completed += 1
-                return
-            try:
-                native.send_byte_batch(packets, dispatch=value.dispatch)
-            except CompoundSendError as error:
-                value.completed = error.completed_messages or 0
-                for packet in packets[: value.completed]:
-                    self._tracker.feed(packet)
-                raise error.__cause__ or midi.SendError(str(error)) from None
+            if self._tracker is None:
+                try:
+                    if cast(_native.OutputConnection, native).try_send_simultaneous(
+                        packets, value.dispatch
+                    ):
+                        value.completed = len(packets)
+                        return
+                except midi.BroadcastSendError as error:
+                    if isinstance(error.__cause__, CompoundSendError):
+                        value.completed = error.__cause__.completed_messages or 0
+                    raise
+            else:
+                try:
+                    self._tracker.check_packets(packets)
+                except OSError:
+                    pass
+                else:
+                    try:
+                        native.send_byte_batch(packets, dispatch=value.dispatch)
+                    except CompoundSendError as error:
+                        value.completed = error.completed_messages or 0
+                        for packet in packets[: value.completed]:
+                            self._tracker.feed(packet)
+                        raise error.__cause__ or midi.SendError(str(error)) from None
+                    for packet in packets:
+                        self._tracker.feed(packet)
+                    value.completed = len(packets)
+                    return
+            # Preserve the confirmed prefix on broadcasts or a held-note limit.
             for packet in packets:
-                self._tracker.feed(packet)
-            value.completed = len(packets)
+                dispatch = value.dispatch.start()
+                self._send(packet)
+                value.dispatch.confirm(dispatch)
+                value.completed += 1
             return
         mpe = value if isinstance(value, _playback.MpeStep) else None
         if mpe is not None:
@@ -1785,11 +1887,15 @@ class _OutputState:
         self._close_transport()
 
     def _close_transport(self) -> None:
-        if self._native is not None:
+        if (native := self._native) is not None:
             try:
-                self._native.close()
+                native.close()
             finally:
                 self._failure = self.worker_failure
+                if self._recovering:
+                    self._recovery_report = cast(
+                        _native.OutputConnection, native
+                    ).recovery
                 self._native = None
 
 

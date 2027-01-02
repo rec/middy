@@ -2,6 +2,7 @@
 
 from collections.abc import Callable, Iterable
 from contextlib import ExitStack
+from os import getenv
 from time import monotonic_ns
 from typing import Protocol, cast
 
@@ -27,6 +28,12 @@ def open_output(
     stack: ExitStack, library: str, name: str, *, isolated: bool = False
 ) -> Output:
     if library == "Middy":
+        if getenv("MIDDY_BENCH_FOLLOW_OUTPUT") == "1":
+            return stack.enter_context(
+                midi.Output(
+                    port=name, backend=midi.Backend.CoreMidi, subprocess=isolated
+                )
+            )
         output = midi.Output(backend=midi.Backend.CoreMidi, subprocess=isolated)
         port = _unique(name, output.ports(), lambda p: p.name)
         return stack.enter_context(output.connect(port))

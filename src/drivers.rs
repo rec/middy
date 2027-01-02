@@ -343,9 +343,16 @@ impl Output<'_, '_> {
     }
 
     fn send_python(&self, message: Py<PyAny>) -> midi::Result<()> {
+        let live = self
+            .calls
+            .py
+            .import("middy._clients")
+            .and_then(|module| module.getattr("Output"))
+            .is_ok_and(|class| self.object.get_type().is(class));
+        let method = if live { "_send_strict" } else { "send" };
         let report = self
             .calls
-            .convert(self.object.call_method1("send", (message,)))?;
+            .convert(self.object.call_method1(method, (message,)))?;
         if report
             .extract::<PyRef<'_, crate::playback::PlaybackReport>>()
             .is_ok_and(|report| report.value.cancelled)

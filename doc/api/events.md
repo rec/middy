@@ -129,6 +129,9 @@ assert plan.deadline(attack).delay_ns == 250_000_000
 - `max_lateness_ns` Largest delay past a scheduled deadline in nanoseconds.
 - `rounded_events` Number of deadlines rounded to whole nanoseconds.
 - `sent_events` Number of events successfully sent.
+- `buffered_events` Immediate messages queued by this call for later delivery. Excluded from sent_events.
+- `dropped_events` Immediate messages discarded by this call because their replay window was zero or expired.
+- `uncertain_events` Immediate messages with unknown or partial delivery. Middy never replays them.
 
 ## Rust API
 

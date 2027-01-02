@@ -5,6 +5,11 @@ use crate::{events::PortInfo, midi, transport};
 use std::sync::Arc;
 use std::time::Instant;
 
+#[path = "output_recovery.rs"]
+mod recovery;
+use recovery::Recovery;
+pub use recovery::{DeliveryOutcome, OutputGroup, RecoveryReport};
+
 const NO_MATCHING_OUTPUTS: &str = "no matching MIDI outputs";
 
 impl midi::Error {
@@ -69,6 +74,22 @@ struct Destination {
     backoff: RestartBackoff,
 }
 impl Destination {
+    fn transmit(
+        &mut self,
+        packet: &transport::Packet,
+        send: impl FnOnce(&transport::OutputConnection) -> transport::Result<()>,
+    ) -> midi::Result<()> {
+        if let Err(error) = send(&self.connection) {
+            if destination_failed(&error) {
+                recovery::forget_uncertain_release(&mut self.state, packet);
+            }
+            return Err(midi::Error::Send(error));
+        }
+        self.state.feed_packet(packet)?;
+        self.backoff = RestartBackoff::default();
+        Ok(())
+    }
+
     fn retire(self) {
         if self.connection.worker_failure().is_none() {
             if let Err(error) = self.close() {
@@ -101,10 +122,12 @@ impl Destination {
 // Rust and Python Output share port discovery and per-device cleanup here.
 // Pinning the destinations for a phrase is internal to playback.
 #[doc(hidden)]
-pub struct OutputGroup {
+struct Group {
     encoding: transport::Encoding,
     client: Option<transport::Output>,
-    patterns: Vec<String>,
+    patterns: Option<Vec<String>>,
+    first: Option<transport::PortKey>,
+    recovery: Recovery,
     subprocess: Option<transport::subprocess::SubprocessOptions>,
     scanner: transport::scanner::Subscription,
     revision: Option<u64>,
@@ -114,15 +137,16 @@ pub struct OutputGroup {
     unavailable: Vec<UnavailableDestination>,
     selected_count: usize,
     pinned: bool,
-    failure: Option<Arc<midi::Error>>,
+    failure: Arc<std::sync::OnceLock<Arc<midi::Error>>>,
 }
-impl OutputGroup {
+impl Group {
     pub fn new(
         client: transport::Output,
-        patterns: Vec<String>,
+        patterns: Option<Vec<String>>,
         subprocess: Option<transport::subprocess::SubprocessOptions>,
+        window: Option<std::time::Duration>,
     ) -> midi::Result<Self> {
-        if patterns.iter().any(String::is_empty) {
+        if patterns.iter().flatten().any(String::is_empty) {
             return Err(midi::Error::Connect(transport::Error::Invalid(
                 "port pattern must not be empty".into(),
             )));
@@ -134,6 +158,8 @@ impl OutputGroup {
             encoding: client.encoding,
             client: Some(client),
             patterns,
+            first: None,
+            recovery: Recovery::new(window),
             subprocess,
             scanner,
             revision: None,
@@ -143,24 +169,15 @@ impl OutputGroup {
             unavailable: Vec::new(),
             selected_count: 0,
             pinned: false,
-            failure: None,
+            failure: Arc::default(),
         };
         group.refresh()?;
         Ok(group)
     }
-    pub fn failure(&self) -> Option<Arc<midi::Error>> {
-        self.failure.clone()
-    }
 
     /// Snapshot the complete destination set before the first MPE setup write.
     pub fn pin(&mut self) -> midi::Result<()> {
-        if let Some(error) = &self.failure {
-            return Err(midi::Error::Shared(Arc::clone(error)));
-        }
         if !self.pinned {
-            if let Err(error) = self.refresh() {
-                return Err(self.fail(error));
-            }
             if let Some(destination) = self.unavailable.first() {
                 return Err(self.broadcast_error(
                     0,
@@ -186,7 +203,7 @@ impl OutputGroup {
             for destination in self.destinations.extract_if(.., |destination| {
                 self.unavailable.iter().any(|d| d.key == destination.key)
             }) {
-                destination.retire();
+                self.recovery.retire(destination);
             }
             for destination in &mut self.destinations {
                 destination.mpe_touched = false;
@@ -200,14 +217,7 @@ impl OutputGroup {
         let mut failure = None;
         for destination in self.destinations.iter_mut().filter(|d| d.mpe_touched) {
             for packet in packets {
-                let result = destination
-                    .connection
-                    .send(packet)
-                    .map_err(midi::Error::Send)
-                    .and_then(|()| {
-                        destination.state.feed_packet(packet)?;
-                        Ok(())
-                    });
+                let result = destination.transmit(packet, |connection| connection.send(packet));
                 if let Err(error) = result {
                     failure.get_or_insert(error);
                 }
@@ -233,17 +243,28 @@ impl OutputGroup {
         {
             return Ok(());
         }
-        let visible = snapshot
-            .selected(Some(&self.patterns))
-            .map_err(midi::Error::Connect)?;
+        let initial = self.patterns.is_none() && self.first.is_none();
+        let visible = match &self.patterns {
+            Some(patterns) => snapshot
+                .selected(Some(patterns))
+                .map_err(midi::Error::Connect)?,
+            None if self
+                .destinations
+                .first()
+                .is_some_and(|dest| snapshot.ports.contains(&dest.key)) =>
+            {
+                vec![self.destinations[0].key.clone()]
+            }
+            None => recovery::first_port(&mut self.first, &snapshot.ports)
+                .into_iter()
+                .collect(),
+        };
         let visible_keys: std::collections::HashSet<_> = visible.iter().collect();
         for removed in self
             .destinations
             .extract_if(.., |dest| !visible_keys.contains(&dest.key))
         {
-            if let Err(error) = removed.close() {
-                super::report(&error);
-            }
+            self.recovery.retire(removed);
         }
         let total_ports = visible.len();
         let mut unavailable = std::mem::take(&mut self.unavailable);
@@ -280,15 +301,21 @@ impl OutputGroup {
                 }
                 .map_err(midi::Error::Init)?;
                 let snapshots = child.ports().map_err(midi::Error::Connect)?;
-                let selected = key
-                    .resolve(&snapshots)
-                    .map_err(midi::Error::Connect)?
-                    .ok_or_else(|| {
-                        midi::Error::Connect(transport::Error::Invalid(
-                            "selected MIDI output disappeared before connection".into(),
-                        ))
-                    })?;
-                child.connect(selected).map_err(midi::Error::Connect)
+                let selected = if initial {
+                    snapshots
+                        .first()
+                        .filter(|port| port.name() == key.name && port.backend_id() == key.id)
+                } else {
+                    key.resolve(&snapshots).map_err(midi::Error::Connect)?
+                }
+                .ok_or_else(|| {
+                    midi::Error::Connect(transport::Error::Invalid(
+                        "selected MIDI output disappeared before connection".into(),
+                    ))
+                })?;
+                let connection = child.connect(selected).map_err(midi::Error::Connect)?;
+                self.recovery.restore(&key, &connection, &snapshot.ports)?;
+                Ok::<_, midi::Error>(connection)
             })();
             match opened {
                 Ok(connection) => self.destinations.push(Destination {
@@ -311,6 +338,8 @@ impl OutputGroup {
         }
         self.reconciled_ports = (self.destinations.len() == total_ports).then_some(snapshot.ports);
         self.revision = Some(snapshot.revision);
+        self.recovery
+            .availability(self.destinations.is_empty() || !self.unavailable.is_empty());
         Ok(())
     }
     fn broadcast(
@@ -318,14 +347,6 @@ impl OutputGroup {
         check: impl Fn(&OutputState) -> std::io::Result<()>,
         mut send: impl FnMut(&mut Destination) -> midi::Result<()>,
     ) -> midi::Result<()> {
-        if let Some(error) = &self.failure {
-            return Err(midi::Error::Shared(Arc::clone(error)));
-        }
-        if !self.pinned {
-            if let Err(error) = self.refresh() {
-                return Err(self.fail(error));
-            }
-        }
         for destination in &self.destinations {
             check(&destination.state)?;
         }
@@ -334,7 +355,6 @@ impl OutputGroup {
             if let Err(cause) = send(&mut self.destinations[i]) {
                 return Err(self.handle_send_failure(i, cause));
             }
-            self.destinations[i].backoff = RestartBackoff::default();
         }
         if let Some(destination) = self.unavailable.first() {
             return Err(self.broadcast_error(
@@ -371,15 +391,14 @@ impl OutputGroup {
         ));
         self.reconciled_ports = None;
         if !self.pinned {
-            self.destinations.remove(index).retire();
+            self.recovery.retire(self.destinations.remove(index));
+            self.recovery.availability(true);
         }
         error
     }
 
     fn fail(&mut self, error: midi::Error) -> midi::Error {
-        let error = Arc::new(error);
-        self.failure = Some(Arc::clone(&error));
-        midi::Error::Shared(error)
+        midi::Error::Shared(Arc::clone(self.failure.get_or_init(|| Arc::new(error))))
     }
 
     fn broadcast_error(
@@ -398,25 +417,26 @@ impl OutputGroup {
             cause: Box::new(cause),
         }))
     }
-    pub fn send(&mut self, packet: &transport::Packet) -> midi::Result<()> {
+    fn send(&mut self, packet: &transport::Packet) -> midi::Result<()> {
         transport::validate_packet(self.encoding, packet).map_err(midi::Error::Send)?;
         self.broadcast(
             |state| state.check_packet(packet),
-            |destination| {
-                destination
-                    .connection
-                    .send(packet)
-                    .map_err(midi::Error::Send)?;
-                destination.state.feed_packet(packet)?;
-                Ok(())
-            },
+            |destination| destination.transmit(packet, |connection| connection.send(packet)),
         )
     }
-    pub fn send_byte_batch(&mut self, packets: &[Vec<u8>]) -> midi::Result<()> {
+    fn send_byte_batch(
+        &mut self,
+        packets: &[Vec<u8>],
+        mut dispatch: Option<&mut Option<Instant>>,
+    ) -> midi::Result<()> {
         self.broadcast(
             |state| state.check_packets(packets.iter().map(Vec::as_slice)),
             |destination| {
-                let result = destination.connection.send_byte_batch(packets);
+                let result = destination.connection.send_byte_batch_with_timing(
+                    packets,
+                    transport::SendReply::recv,
+                    dispatch.as_deref_mut(),
+                );
                 let completed = match &result {
                     Ok(()) => packets.len(),
                     Err(transport::Error::CompoundSend {
@@ -426,6 +446,14 @@ impl OutputGroup {
                 };
                 for bytes in packets.iter().take(completed) {
                     destination.state.feed(bytes)?;
+                }
+                if result.is_ok() {
+                    destination.backoff = RestartBackoff::default();
+                } else if let Some(bytes) = packets.get(completed) {
+                    recovery::forget_uncertain_release(
+                        &mut destination.state,
+                        &transport::Packet::Bytes(bytes.clone()),
+                    );
                 }
                 result.map_err(midi::Error::Send)
             },
@@ -450,7 +478,7 @@ impl OutputGroup {
         result.map(|_| client)
     }
 }
-impl Drop for OutputGroup {
+impl Drop for Group {
     fn drop(&mut self) {
         if let Err(error) = self.close_destinations() {
             super::report(&error);

@@ -7,6 +7,15 @@ is a Python competitor.
 
 ## Sustained forwarding
 
+Add `--follow-output` to `just benchmark-native` to measure Middy's
+named output with automatic recovery. The default uses a fixed connection
+to the benchmark's virtual port.
+
+Run `uv run --project benchmark --locked --no-editable benchmark/reconnect.py`
+on macOS to time ten virtual port replacements. The test checks that the
+returning synth receives a Note Off before the buffered controller change.
+Times include closing and creating CoreMIDI endpoints.
+
 On an Apple M1 Max with macOS 14.5 and CPython 3.13.12, we sent 200,000
 different controller messages through virtual CoreMIDI ports in two seconds.
 The consumer either forwarded each message immediately or sent up to 128

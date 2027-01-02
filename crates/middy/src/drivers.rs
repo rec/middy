@@ -1,5 +1,6 @@
 use crate::{
     events::{InputItem, Payload},
+    messages::Message,
     midi,
     playback::PlaybackClock,
 };
@@ -213,7 +214,6 @@ impl<T: midi::PlaybackOutput> Sender for T {
         &mut self,
         deliveries: &[crate::routing::Delivery],
     ) -> Result<(), (usize, midi::Error)> {
-        use crate::messages::Message;
         if let Some(result) = self.try_send_routed(deliveries) {
             return result;
         }
@@ -234,7 +234,12 @@ impl<T: midi::PlaybackOutput> Sender for T {
     }
 
     fn send(&mut self, message: Payload) -> midi::Result<()> {
-        sent(midi::PlaybackOutput::send(self, message))
+        // A workflow needs confirmation and owns any retries. A one-item
+        // sequence uses strict delivery even for a single channel message.
+        sent(midi::PlaybackOutput::send(
+            self,
+            [message.without_metadata()],
+        ))
     }
 }
 

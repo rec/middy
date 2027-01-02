@@ -1,6 +1,7 @@
 """Compare live Python MIDI workloads with an independent CoreMIDI instrument."""
 
 import json
+import os
 import platform
 import random
 import subprocess
@@ -22,6 +23,7 @@ DESTINATION = ROOT / "target/benchmark/live.json"
 
 
 class Options(BaseModel, frozen=True):
+    follow_output: bool = False  # Exercise Middy's named output and reconnection.
     quick: bool = False  # Use shorter trials for the same set of workloads.
     seed: int = 20261222  # Seed for the randomized trial order.
     only: str = "*"  # Match library/workload/mode/condition with a shell glob.
@@ -232,6 +234,7 @@ def main(options: Options) -> None:
     failures = 0
     preset = "quick" if options.quick else "full"
     metadata = {
+        "follow_output": options.follow_output,
         "platform": platform.platform(),
         "python": platform.python_version(),
         "versions": {
@@ -253,6 +256,10 @@ def main(options: Options) -> None:
                     preset,
                 ],
                 cwd=ROOT,
+                env={
+                    **os.environ,
+                    "MIDDY_BENCH_FOLLOW_OUTPUT": str(int(options.follow_output)),
+                },
                 capture_output=True,
                 text=True,
                 timeout=40,

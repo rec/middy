@@ -97,6 +97,20 @@ fn sent_to(log: &std::path::Path, name: &str) -> Vec<String> {
         })
         .collect()
 }
+fn default_output(worker: SubprocessOptions) -> Output {
+    Output::new()
+        .with_subprocess(true)
+        .unwrap()
+        .with_subprocess_options(worker)
+        .unwrap()
+}
+fn wait_for_output(mut predicate: impl FnMut() -> bool, description: &str) {
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while !predicate() {
+        assert!(Instant::now() < deadline, "{description}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
 #[test]
 fn discovery_poller_defaults_to_the_configured_worker() {
     let _serial = SERIAL.lock().unwrap();
@@ -211,6 +225,8 @@ fn selected_outputs_follow_new_matches_and_keep_independent_cleanup_state() {
     for collection in [false, true] {
         let (topology, log, worker) = output_fixture("Synth A\nSynth B\nOther\n");
         let output = Output::new()
+            .with_recover(false)
+            .unwrap()
             .with_subprocess(true)
             .unwrap()
             .with_subprocess_options(worker)
@@ -591,6 +607,8 @@ fn broadcast_recovers_after_reporting_device_and_command_progress() {
         let recovered = log.with_extension(format!("recovered-{compound}"));
         worker.args.push(recovered.clone().into_os_string());
         let mut output = Output::new()
+            .with_recover(false)
+            .unwrap()
             .with_subprocess(true)
             .unwrap()
             .with_subprocess_options(worker)
@@ -661,6 +679,42 @@ fn broadcast_recovers_after_reporting_device_and_command_progress() {
         assert!(sent_to(&log, "Good")
             .contains(&if compound { "b:b00100" } else { "b:803c00" }.to_owned()));
     }
+}
+
+#[test]
+fn recovering_broadcast_never_replays_a_partially_delivered_message() {
+    let _serial = SERIAL.lock().unwrap();
+    let (_, log, mut worker) = output_fixture("Good\nFail\nLater\n");
+    let fault = log.with_extension("partial-broadcast");
+    write_ports(&fault, "blocked");
+    worker.args.push(fault.clone().into_os_string());
+    let mut output = default_output(worker).with_port("*").unwrap();
+    let report = output
+        .send(middy::ControlChange::new(7, 85).unwrap())
+        .unwrap();
+    assert_eq!(report.sent_events, 0);
+    assert_eq!((report.buffered_events, report.uncertain_events), (0, 1));
+    assert_eq!(sent_to(&log, "Good"), ["b:b00755"]);
+    assert!(sent_to(&log, "Fail").is_empty() && sent_to(&log, "Later").is_empty());
+
+    write_ports(&fault, "ready");
+    wait_for_output(
+        || output.recovery().reconnections == 1,
+        "broadcast did not restore its failed destination",
+    );
+    let recovery = output.recovery();
+    assert_eq!(
+        (recovery.pending, recovery.replayed, recovery.uncertain),
+        (0, 0, 1)
+    );
+    let report = output
+        .send(middy::ControlChange::new(7, 86).unwrap())
+        .unwrap();
+    assert_eq!(report.sent_events, 1);
+    output.close().unwrap();
+    assert_eq!(sent_to(&log, "Good"), ["b:b00755", "b:b00756"]);
+    assert_eq!(sent_to(&log, "Fail"), ["b:b00756"]);
+    assert_eq!(sent_to(&log, "Later"), ["b:b00756"]);
 }
 
 #[test]
@@ -1061,6 +1115,297 @@ fn default_output_stays_single_and_each_selected_ump_output_releases_its_notes()
     assert_eq!(sent_to(&log, "Synth B"), ["u:20903c64", "u:20803c00"]);
     assert!(sent_to(&log, "Other").is_empty());
 }
+
+#[test]
+fn default_output_releases_holds_before_replaying_to_a_returned_device() {
+    let _serial = SERIAL.lock().unwrap();
+    let (topology, log, worker) = output_fixture("41:Synth\n99:Other\n");
+    let mut output = default_output(worker)
+        .with_reconnect_window(Duration::from_secs(2))
+        .unwrap();
+    let first = output.send(NoteOn::new(60).unwrap()).unwrap();
+    assert_eq!((first.sent_events, first.buffered_events), (1, 0));
+    write_ports(&topology, "99:Other\n");
+    wait_for_output(
+        || output.recovery().disconnections == 1,
+        "output did not disconnect",
+    );
+
+    let attack = output.send(NoteOn::new(61).unwrap()).unwrap();
+    let release = output.send(middy::NoteOff::new(61).unwrap()).unwrap();
+    for report in [attack, release] {
+        assert_eq!(report.sent_events, 0);
+        assert_eq!(report.buffered_events, 1);
+        assert_eq!((report.dropped_events, report.uncertain_events), (0, 0));
+    }
+    assert_eq!(output.recovery().pending, 2);
+    write_ports(&topology, "99:Other\n42:Synth\n");
+    wait_for_output(
+        || sent_to(&log, "Synth").len() >= 4,
+        "idle output did not replay",
+    );
+    wait_for_output(
+        || output.recovery().replayed == 2,
+        "replay was not confirmed",
+    );
+    let recovery = output.recovery();
+    assert_eq!((recovery.buffered, recovery.pending), (2, 0));
+    assert_eq!(
+        (
+            recovery.disconnections,
+            recovery.reconnections,
+            recovery.recovery_sent
+        ),
+        (1, 1, 1)
+    );
+    assert_eq!((recovery.dropped, recovery.uncertain), (0, 0));
+    output.close().unwrap();
+    assert_eq!(
+        sent_to(&log, "Synth"),
+        ["b:903c5a", "b:803c00", "b:903d5a", "b:803d00"]
+    );
+    assert!(sent_to(&log, "Other").is_empty());
+}
+
+#[test]
+fn default_output_keeps_cleanup_after_the_replay_window() {
+    let _serial = SERIAL.lock().unwrap();
+    for window in [Duration::ZERO, Duration::from_millis(250)] {
+        let (topology, log, worker) = output_fixture("41:Synth\n99:Other\n");
+        let mut output = default_output(worker)
+            .with_reconnect_window(window)
+            .unwrap();
+        output
+            .send((
+                NoteOn::new(60).unwrap(),
+                middy::ControlChange::new(64, 127).unwrap(),
+            ))
+            .unwrap();
+        write_ports(&topology, "99:Other\n");
+        wait_for_output(
+            || output.recovery().disconnections == 1,
+            "output did not disconnect",
+        );
+        let report = output.send(NoteOn::new(61).unwrap()).unwrap();
+        assert_eq!(report.sent_events, 0);
+        assert_eq!(report.dropped_events, u64::from(window.is_zero()));
+        assert_eq!(report.buffered_events, u64::from(!window.is_zero()));
+        wait_for_output(
+            || output.recovery().dropped == 1,
+            "pending event did not expire",
+        );
+        assert_eq!(output.recovery().pending, 0);
+
+        change_outputs(&topology, &log, "99:Other\n42:Synth\n43:Synth\n");
+        assert_eq!(output.recovery().reconnections, 0);
+        assert_eq!(sent_to(&log, "Synth").len(), 2);
+        write_ports(&topology, "99:Other\n42:Synth\n");
+        wait_for_output(
+            || output.recovery().recovery_sent == 2,
+            "confirmed holds were not released",
+        );
+        let recovery = output.recovery();
+        assert_eq!((recovery.reconnections, recovery.replayed), (1, 0));
+        output.close().unwrap();
+        assert_eq!(
+            sent_to(&log, "Synth"),
+            ["b:903c5a", "b:b0407f", "b:803c00", "b:b04000"]
+        );
+        assert!(sent_to(&log, "Other").is_empty());
+    }
+}
+
+#[test]
+fn waiting_default_output_buffers_only_single_immediate_channel_messages() {
+    let _serial = SERIAL.lock().unwrap();
+    let (topology, log, worker) = output_fixture("");
+    let mut output = default_output(worker)
+        .with_reconnect_window(Duration::from_secs(2))
+        .unwrap()
+        .open()
+        .unwrap();
+    let workflow_message = NoteOn::new(60).unwrap().into();
+    assert!(middy::drivers::Sender::send(&mut output, workflow_message).is_err());
+    assert_eq!(output.recovery().buffered, 0);
+    for failure in [
+        output.send(middy::TimingClock::new().unwrap()).unwrap_err(),
+        output
+            .send(middy::SysEx::new(vec![125]).unwrap())
+            .unwrap_err(),
+        output
+            .send(transport::Packet::Bytes(vec![0x90, 62]))
+            .unwrap_err(),
+        output
+            .send(middy::TimedNote::new(Duration::from_millis(1), 62).unwrap())
+            .unwrap_err(),
+        output
+            .send(middy::ControlChange::new_with(1, 10000, 14).unwrap())
+            .unwrap_err(),
+        output
+            .send((NoteOn::new(62).unwrap(), middy::NoteOff::new(62).unwrap()))
+            .unwrap_err(),
+    ] {
+        assert_eq!(failure.report.sent_events, 0);
+        assert_eq!(
+            (
+                failure.report.buffered_events,
+                failure.report.uncertain_events
+            ),
+            (0, 0)
+        );
+    }
+    assert_eq!(output.recovery().pending, 0);
+    let report = output
+        .send(middy::ControlChange::new(7, 85).unwrap())
+        .unwrap();
+    assert_eq!((report.sent_events, report.buffered_events), (0, 1));
+    write_ports(&topology, "42:Synth\n99:Other\n");
+    wait_for_output(
+        || output.recovery().replayed == 1,
+        "waiting output did not replay",
+    );
+    output.close().unwrap();
+    assert_eq!(sent_to(&log, "Synth"), ["b:b00755"]);
+    assert!(sent_to(&log, "Other").is_empty());
+}
+
+#[test]
+fn default_output_does_not_repeat_a_send_after_worker_loses_its_reply() {
+    let _serial = SERIAL.lock().unwrap();
+    let (_, log, mut worker) = output_fixture("41:Fail\n99:Other\n");
+    let fault = log.with_extension("accept-crash");
+    write_ports(&fault, "ready");
+    worker.args.push(fault.clone().into_os_string());
+    let mut output = default_output(worker)
+        .with_reconnect_window(Duration::from_secs(2))
+        .unwrap();
+    output.send(NoteOn::new(60).unwrap()).unwrap();
+    write_ports(&fault, "accept-crash-once");
+    let report = output
+        .send(middy::ControlChange::new(7, 85).unwrap())
+        .unwrap();
+    assert_eq!(
+        (
+            report.sent_events,
+            report.buffered_events,
+            report.dropped_events,
+            report.uncertain_events
+        ),
+        (0, 0, 0, 1)
+    );
+    wait_for_output(
+        || output.recovery().reconnections == 1,
+        "worker was not replaced",
+    );
+    let recovery = output.recovery();
+    assert_eq!(
+        (recovery.pending, recovery.replayed, recovery.uncertain),
+        (0, 0, 1)
+    );
+    output.close().unwrap();
+    assert_eq!(sent_to(&log, "Fail"), ["b:903c5a", "b:b00755", "b:803c00"]);
+    assert!(sent_to(&log, "Other").is_empty());
+}
+
+#[test]
+fn routing_to_default_output_selects_one_destination_and_owns_replay() {
+    let _serial = SERIAL.lock().unwrap();
+    let (topology, log, worker) = output_fixture("41:Synth\n99:Other\n");
+    let mut output = default_output(worker);
+    let mut source = middy::testing::Input::new("keys").unwrap();
+    let clock =
+        middy::events::Clock::new("test".into(), 1, 1_000_000_000, "test".into(), None).unwrap();
+    let options = || middy::routing::ForwardOptions {
+        duration: Some(Duration::from_millis(100)),
+        reconnect_window: Some(Duration::ZERO),
+        ..Default::default()
+    };
+    source
+        .inject(
+            transport::Packet::Bytes(vec![0xb0, 7, 85]),
+            clock.clone(),
+            None,
+        )
+        .unwrap();
+    assert_eq!(
+        source.forward_to(&mut output, options()).unwrap().confirmed,
+        1
+    );
+    write_ports(&topology, "99:Other\n");
+    wait_for_output(
+        || output.recovery().disconnections == 1,
+        "output did not disconnect",
+    );
+    source
+        .inject(
+            transport::Packet::Bytes(vec![0xb0, 7, 86]),
+            clock.clone(),
+            None,
+        )
+        .unwrap();
+    let report = source.forward_to(&mut output, options()).unwrap();
+    assert_eq!((report.dropped, report.confirmed), (1, 0));
+    assert_eq!(
+        (output.recovery().pending, output.recovery().buffered),
+        (0, 0)
+    );
+    write_ports(&topology, "99:Other\n42:Synth\n");
+    wait_for_output(
+        || output.recovery().reconnections == 1,
+        "output did not reconnect",
+    );
+    source
+        .inject(transport::Packet::Bytes(vec![0xb0, 7, 87]), clock, None)
+        .unwrap();
+    assert_eq!(
+        source.forward_to(&mut output, options()).unwrap().confirmed,
+        1
+    );
+    output.close().unwrap();
+    assert_eq!(sent_to(&log, "Synth"), ["b:b00755", "b:b00757"]);
+    assert!(sent_to(&log, "Other").is_empty());
+}
+
+#[test]
+fn fixed_output_does_not_replace_a_dead_worker() {
+    let _serial = SERIAL.lock().unwrap();
+    for virtual_port in [false, true] {
+        let (_, log, mut worker) = output_fixture("41:Fail\n99:Other\n");
+        let fault = log.with_extension("accept-fixed-crash");
+        write_ports(&fault, "ready");
+        worker.args.push(fault.clone().into_os_string());
+        let mut output = default_output(worker);
+        let mut output = if virtual_port {
+            output.create_virtual("Fail").unwrap()
+        } else {
+            let ports = output.ports().unwrap();
+            output.connect(&ports[0]).unwrap()
+        };
+        write_ports(&fault, "accept-crash-once");
+        let failure = output
+            .send(middy::ControlChange::new(7, 85).unwrap())
+            .unwrap_err();
+        assert!(matches!(
+            failure.cause,
+            middy::events::PlaybackCause::Send(midi::Error::Send(transport::Error::Worker(_)))
+        ));
+        assert!(output.closed());
+        assert_eq!(
+            (output.recovery().buffered, output.recovery().replayed),
+            (0, 0)
+        );
+        let failure = output
+            .send(middy::ControlChange::new(7, 86).unwrap())
+            .unwrap_err();
+        assert_eq!(
+            (failure.report.sent_events, failure.report.buffered_events),
+            (0, 0)
+        );
+        assert_eq!(sent_to(&log, "Fail"), ["b:b00755"]);
+        assert!(sent_to(&log, "Other").is_empty());
+    }
+}
+
 #[test]
 fn selected_inputs_follow_the_union_of_patterns_without_duplicate_connections() {
     use middy::{events::InputItem, messages::Message};
@@ -1383,6 +1728,8 @@ fn high_level_input_and_output_use_the_shared_worker_without_python() {
 fn implicit_open_retains_the_terminal_worker_failure() {
     let _serial = SERIAL.lock().unwrap();
     let mut output = Output::new()
+        .with_recover(false)
+        .unwrap()
         .with_subprocess(true)
         .unwrap()
         .with_subprocess_options(options("failed_open"))

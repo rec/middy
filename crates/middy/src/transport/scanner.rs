@@ -248,17 +248,34 @@ impl Subscription {
             .clone()
     }
     pub fn wait(&self, ports: &Arc<Vec<PortKey>>, stopped: &AtomicBool) {
+        self.wait_for_change(ports, stopped, Some(Duration::from_millis(100)));
+    }
+    pub fn wait_for_change(
+        &self,
+        ports: &Arc<Vec<PortKey>>,
+        interrupted: &AtomicBool,
+        timeout: Option<Duration>,
+    ) {
         let shared = &self.0.shared;
         let state = shared.state.lock().unwrap_or_else(|p| p.into_inner());
         if matches!(&*state, Some(Ok(s)) if Arc::ptr_eq(&s.ports, ports))
-            && !stopped.load(Ordering::Acquire)
+            && !interrupted.load(Ordering::Acquire)
         {
-            drop(
-                shared
-                    .changed
-                    .wait_timeout(state, Duration::from_millis(100))
-                    .unwrap_or_else(|p| p.into_inner()),
-            );
+            if let Some(timeout) = timeout {
+                drop(
+                    shared
+                        .changed
+                        .wait_timeout(state, timeout)
+                        .unwrap_or_else(|p| p.into_inner()),
+                );
+            } else {
+                drop(
+                    shared
+                        .changed
+                        .wait(state)
+                        .unwrap_or_else(|p| p.into_inner()),
+                );
+            }
         }
     }
     pub fn wake(&self) {

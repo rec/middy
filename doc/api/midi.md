@@ -75,11 +75,21 @@ fn main() {
 
 ## Output
 
-Open the first output by default. Names match exactly, including case.
+Follow the first available output by default. Remember its ID and exact
+name across disconnects. If the ID changes, only a unique match for the
+same name can replace it. Names match exactly, including case.
 Only * is a wildcard. It matches zero or more characters. A literal
 name must identify at most one port. A pattern sends to every match.
-An empty list selects none. Sending fails while no endpoint matches.
-Empty strings are invalid. Use connect for one endpoint from ports.
+An empty list selects none. Empty strings are invalid. Connections made
+with connect or create_virtual stay fixed.
+
+When no destination is available, a single immediate channel message
+can wait in the background for up to 500 ms. Keep at most the newest
+128 messages. On return, release confirmed held notes and sustain and
+sostenuto pedals first, even after the window expires. Then send recent
+messages in order. Never replay a partial or uncertain send. Timed notes,
+chords, sequences, compound sends and system messages report failures
+immediately. Closing discards pending messages.
 
 An explicit output channel overrides MIDI 1 message channels. Otherwise
 assigned channels survive and unassigned channels use channel 1. Raw
@@ -242,6 +252,11 @@ Live Output opens when the first sequence containing packets is prepared,
 before waiting for its first packet. It stays open for later calls.
 Empty sequences and rests alone open no ports.
 
+For one immediate channel message, check sent_events for confirmed
+delivery, buffered_events for queued messages, dropped_events for loss
+and uncertain_events for unknown or partial delivery. Read the output's
+recovery report for subsequent replays and losses.
+
 <!-- python -->
 Keyword arguments
 
@@ -335,12 +350,29 @@ On a followed input disconnect, release its held notes and pedals where
 possible, then resume receiving from matching ports when they return.
 For followed outputs, keep unsent channel messages for up to 500 ms by
 default. The report counts replayed and dropped deliveries and the
-outcomes of synthesized releases. Direct sends do not use this buffer.
+outcomes of synthesized releases. Forwarding uses its own window and
+report, independent of the output's immediate send buffer.
 
 - `Output.open` Open the configured destination immediately.
 
-Open explicitly to detect connection errors before playback. Otherwise
-send() opens the destination when it has something to send.
+An output with recovery enabled can open before a device is available.
+Otherwise send() opens the destination when it has something to send.
+
+- `argument.recover` Automatically reconnect and buffer individual channel messages by default. Set to False to report send failures immediately.
+- `Output.recover` Whether to recover individual sends when the destination becomes unavailable.
+- `Output.with_recover` Enable or disable automatic recovery of immediate sends before opening. Enabled by default. With recovery disabled the default output selects the first port once.
+- `Output.reconnect_window` Maximum age of queued messages in seconds. Zero discards missed messages immediately.
+- `Output.with_reconnect_window` Set the maximum age of queued channel messages before opening. Defaults to 500 ms. Zero disables replay while keeping reconnection active.
+- `Output.recovery` Read cumulative recovery counts, including background replays and losses. Available after close.
+- `RecoveryReport` Snapshot of recovery activity for one output. Forwarding and routing report their own deliveries separately.
+- `RecoveryReport.buffered` Messages accepted for later delivery.
+- `RecoveryReport.pending` Messages still waiting for delivery.
+- `RecoveryReport.replayed` Buffered messages subsequently sent.
+- `RecoveryReport.dropped` Messages discarded on expiry, overflow or close, or with a zero window.
+- `RecoveryReport.uncertain` Sends with unknown or partial delivery, including recovery releases.
+- `RecoveryReport.disconnections` Transitions to an unavailable output, including opening without a match.
+- `RecoveryReport.reconnections` Transitions back to an available output.
+- `RecoveryReport.recovery_sent` Confirmed note and pedal releases on returning destinations.
 
 - `create_virtual` Create a named virtual endpoint on a backend that supports it.
 - `close` Close the connection and release its transport resources.

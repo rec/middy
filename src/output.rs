@@ -4,13 +4,14 @@ use crate::lifecycle::{self, Managed, Resource};
 use crate::packets::{extract_packet, Backend, Encoding};
 use crate::ports::Port;
 use crate::state::Client;
+use middy::midi;
 use middy::{drivers::RoutedBytes, transport};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyTuple};
 use pyo3::{PyTraverseError, PyVisit};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 
 /// Binding to the same confirmed-output tracker used by Rust's Output.
@@ -170,7 +171,7 @@ impl Output {
     }
     fn connect(slf: Py<Self>, py: Python<'_>, port: &Port) -> PyResult<Py<OutputConnection>> {
         let port = port.native.clone();
-        OutputConnection::open(py, slf, false, move |native| match port {
+        OutputConnection::open(py, slf, false, false, move |native| match port {
             Some(port) => native
                 .connect(&port)
                 .map(SenderPort::Single)
@@ -180,15 +181,27 @@ impl Output {
             ))),
         })
     }
+    #[pyo3(signature=(patterns, *, reconnect_window=None))]
     fn connect_matching(
         slf: Py<Self>,
         py: Python<'_>,
-        patterns: Vec<String>,
+        patterns: Option<Vec<String>>,
+        reconnect_window: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Py<OutputConnection>> {
+        let reconnect_window = reconnect_window.map(crate::units::duration).transpose()?;
         let subprocess = slf.get().subprocess.clone();
-        OutputConnection::open(py, slf, true, move |native| {
-            middy::midi::OutputGroup::new(native, patterns, subprocess)
-                .map(|group| SenderPort::Group(Box::new(group)))
+        OutputConnection::open(py, slf, true, reconnect_window.is_some(), move |native| {
+            let group = if let Some(window) = reconnect_window {
+                midi::OutputGroup::recovering(
+                    native,
+                    patterns,
+                    subprocess,
+                    Duration::from_nanos(window),
+                )
+            } else {
+                midi::OutputGroup::new(native, patterns.unwrap_or_default(), subprocess)
+            }?;
+            Ok(SenderPort::Group(Box::new(group)))
         })
     }
     fn create_virtual(
@@ -196,7 +209,7 @@ impl Output {
         py: Python<'_>,
         name: String,
     ) -> PyResult<Py<OutputConnection>> {
-        OutputConnection::open(py, slf, false, move |native| {
+        OutputConnection::open(py, slf, false, false, move |native| {
             native
                 .create_virtual(&name)
                 .map(SenderPort::Single)
@@ -211,10 +224,16 @@ pub struct OutputConnection {
     diagnostics: Option<transport::WorkerDiagnostics>,
     encoding: Encoding,
     failure: std::sync::Mutex<Option<Arc<middy::midi::Error>>>,
+    group_failure: OnceLock<Arc<OnceLock<Arc<midi::Error>>>>,
+    recovery: Option<RecoverySnapshot>,
 }
+
+type RecoverySnapshot = Arc<Mutex<midi::RecoveryReport>>;
+
 pub(crate) struct Sender {
     port: SenderPort,
     mpe: Option<middy::mpe::PlaybackState>,
+    recovery: Option<RecoverySnapshot>,
 }
 
 enum SenderPort {
@@ -258,10 +277,18 @@ impl SenderPort {
                 .map_err(middy::midi::Error::Send),
         }
     }
-    fn close(self) -> middy::midi::Result<transport::Output> {
+    fn close(self, recovery: Option<&RecoverySnapshot>) -> middy::midi::Result<transport::Output> {
         match self {
             Self::Single(c) => c.close().map_err(middy::midi::Error::Transport),
-            Self::Group(c) => c.close(),
+            Self::Group(c) => {
+                if let Some(recovery) = recovery {
+                    let (closed, report) = c.close_with_report();
+                    *recovery.lock().unwrap_or_else(|p| p.into_inner()) = report;
+                    closed
+                } else {
+                    c.close()
+                }
+            }
             Self::Test(_) => unreachable!("test outputs have no native client"),
         }
     }
@@ -271,6 +298,7 @@ impl Sender {
         Self {
             port: SenderPort::Test(sink),
             mpe: None,
+            recovery: None,
         }
     }
 
@@ -354,7 +382,7 @@ impl Sender {
 
     fn close(mut self) -> middy::midi::Result<transport::Output> {
         let result = self.finish_mpe(None);
-        let closed = self.port.close();
+        let closed = self.port.close(self.recovery.as_ref());
         result.and(closed)
     }
 }
@@ -388,7 +416,33 @@ pub(crate) fn silence_packets<'py>(
 #[pymethods]
 impl OutputConnection {
     #[getter]
+    fn recovery(&self, py: Python<'_>) -> PyResult<RecoveryReport> {
+        let Some(snapshot) = &self.recovery else {
+            return Ok(RecoveryReport::new());
+        };
+        let mut current = None;
+        self.resource
+            .native
+            .cleanup(&self.resource.client, py, |native| {
+                if let SenderPort::Group(group) = &native.port {
+                    current = Some(group.recovery());
+                }
+            })?;
+        Ok(RecoveryReport {
+            value: current.unwrap_or_else(|| {
+                snapshot
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .to_owned()
+            }),
+        })
+    }
+
+    #[getter]
     fn worker_failure(&self, py: Python<'_>) -> Option<Py<PyAny>> {
+        if let Some(error) = self.group_failure.get().and_then(|failure| failure.get()) {
+            return Some(midi_error(error).into_value(py).into_any());
+        }
         let failure = self
             .failure
             .lock()
@@ -403,6 +457,30 @@ impl OutputConnection {
                 .into_value(py)
                 .into_any()
         })
+    }
+
+    fn try_send_simultaneous(
+        &self,
+        py: Python<'_>,
+        packets: Vec<Vec<u8>>,
+        dispatch: &crate::playback::BatchDispatch,
+    ) -> PyResult<bool> {
+        let mut submitted = false;
+        self.send_value(Some(py), &packets, false, |native, packets, _| {
+            let SenderPort::Group(group) = &mut native.port else {
+                return Ok(());
+            };
+            let mut last = None;
+            let Some(result) = group.try_send_simultaneous(packets, &mut last) else {
+                return Ok(());
+            };
+            submitted = true;
+            if let Some(at) = last {
+                dispatch.confirm_at(at);
+            }
+            result
+        })?;
+        Ok(submitted)
     }
 
     #[pyo3(signature = (packets, *, dispatch=None))]
@@ -494,7 +572,15 @@ impl OutputConnection {
             .map_err(crate::files::os_error)?;
         self.send_short(py, &bytes)?;
         state.feed(&bytes)?;
-        crate::playback::output_immediate_report(py, lateness, None).map(Some)
+        crate::playback::output_immediate_report(
+            py,
+            lateness,
+            Some(DeliveryOutcome::Sent),
+            false,
+            false,
+            None,
+        )
+        .map(Some)
     }
 
     fn send(&self, py: Python<'_>, packet: &Bound<'_, PyAny>) -> PyResult<()> {
@@ -522,6 +608,47 @@ impl OutputConnection {
         self.send_value(Some(py), &packet, false, |native, packet, _| {
             native.send(packet)
         })
+    }
+
+    #[pyo3(signature=(packet, *, cancel=None))]
+    fn send_immediate(
+        &self,
+        py: Python<'_>,
+        packet: &Bound<'_, PyAny>,
+        cancel: Option<&crate::playback::Cancellation>,
+    ) -> PyResult<Option<DeliveryOutcome>> {
+        check_blocking_thread()?;
+        let packet = extract_packet(packet)?;
+        transport::validate_packet(self.encoding.native(), &packet)
+            .map_err(|e| transport_error(e, "send"))?;
+        let mut outcome = None;
+        self.send_value(Some(py), &packet, true, |native, packet, token| {
+            if cancel.is_some_and(|cancel| cancel.value.cancelled()) {
+                return Ok(());
+            }
+            if let (Some(py), SenderPort::Group(group)) = (token, &mut native.port) {
+                if let Some(result) = group
+                    .try_send_immediate_with_wait(packet, |reply| wait_for_worker_send(py, reply))
+                {
+                    outcome = Some(result?.into());
+                    return Ok(());
+                }
+            }
+            let mut send = || match &mut native.port {
+                SenderPort::Group(group) => group.send_immediate(packet),
+                _ => {
+                    native.send(packet)?;
+                    Ok(midi::DeliveryOutcome::Sent)
+                }
+            };
+            let result = match token {
+                Some(py) => py.detach(send),
+                None => send(),
+            }?;
+            outcome = Some(result.into());
+            Ok(())
+        })?;
+        Ok(outcome)
     }
     fn send_mpe(
         &self,
@@ -571,6 +698,10 @@ impl OutputConnection {
     #[getter]
     fn closed(&self) -> bool {
         self.resource.native.closed()
+            || self
+                .group_failure
+                .get()
+                .is_some_and(|failure| failure.get().is_some())
             || self
                 .diagnostics
                 .as_ref()
@@ -776,6 +907,7 @@ impl OutputConnection {
         py: Python<'_>,
         client: Py<Output>,
         following: bool,
+        recovering: bool,
         operation: impl FnOnce(transport::Output) -> middy::midi::Result<SenderPort> + Send,
     ) -> PyResult<Py<Self>> {
         check_blocking_thread()?;
@@ -793,14 +925,27 @@ impl OutputConnection {
                 client,
                 encoding,
                 failure: std::sync::Mutex::new(None),
+                group_failure: OnceLock::new(),
+                recovery: recovering.then(|| Arc::new(Mutex::new(Default::default()))),
             },
         )?;
         lifecycle::register(resource.clone())?;
+        let recovery = connection.get().recovery.clone();
+        let group_failure = &connection.get().group_failure;
         let mut failure = None;
         let result = py.detach(|| {
             resource.connect(|native| {
                 operation(native)
-                    .map(|port| Sender { port, mpe: None })
+                    .map(|port| {
+                        if let SenderPort::Group(group) = &port {
+                            let _ = group_failure.set(group.failure_monitor());
+                        }
+                        Sender {
+                            port,
+                            mpe: None,
+                            recovery,
+                        }
+                    })
                     .map_err(|error| {
                         failure = Some(error);
                         crate::errors::ConnectError::new_err("MIDI output open failed")
@@ -816,6 +961,74 @@ impl OutputConnection {
 }
 #[pyclass(frozen, module = "middy._native")]
 pub(crate) struct RoutingFailure(pub(crate) Arc<middy::midi::Error>);
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[pyclass(eq, frozen, from_py_object, module = "middy._native")]
+pub(crate) enum DeliveryOutcome {
+    Sent,
+    Buffered,
+    Dropped,
+    Uncertain,
+}
+
+impl From<midi::DeliveryOutcome> for DeliveryOutcome {
+    fn from(outcome: midi::DeliveryOutcome) -> Self {
+        match outcome {
+            midi::DeliveryOutcome::Sent => Self::Sent,
+            midi::DeliveryOutcome::Buffered => Self::Buffered,
+            midi::DeliveryOutcome::Dropped => Self::Dropped,
+            midi::DeliveryOutcome::Uncertain => Self::Uncertain,
+        }
+    }
+}
+
+impl From<DeliveryOutcome> for midi::DeliveryOutcome {
+    fn from(outcome: DeliveryOutcome) -> Self {
+        match outcome {
+            DeliveryOutcome::Sent => Self::Sent,
+            DeliveryOutcome::Buffered => Self::Buffered,
+            DeliveryOutcome::Dropped => Self::Dropped,
+            DeliveryOutcome::Uncertain => Self::Uncertain,
+        }
+    }
+}
+
+#[doc = midi_doc!(RecoveryReport)]
+#[pyclass(frozen, module = "middy.midi")]
+pub(crate) struct RecoveryReport {
+    value: midi::RecoveryReport,
+}
+
+macro_rules! recovery_getters {
+    ($($field:ident),* $(,)?) => {
+        #[pymethods]
+        impl RecoveryReport {
+            #[new]
+            fn new() -> Self {
+                Self { value: midi::RecoveryReport::default() }
+            }
+
+            $(
+                #[getter]
+                #[doc = midi_doc!(RecoveryReport.$field)]
+                fn $field(&self) -> u64 {
+                    self.value.$field
+                }
+            )*
+        }
+    };
+}
+
+recovery_getters!(
+    buffered,
+    pending,
+    replayed,
+    dropped,
+    uncertain,
+    disconnections,
+    reconnections,
+    recovery_sent,
+);
 
 fn wait_for_worker_send(py: Python<'_>, reply: transport::SendReply) -> transport::Result<()> {
     wait_for_send(

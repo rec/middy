@@ -50,6 +50,7 @@ def test_diagnostic_rejects_the_whole_untimed_sequence(as_list: bool) -> None:
 
 class NativeConnection:
     worker_failure = None
+    recovery = midi.RecoveryReport()
 
     def __init__(self) -> None:
         self.sink = testing._PacketOutput(encoding=midi.Encoding.Midi1Bytes)
@@ -58,13 +59,44 @@ class NativeConnection:
         self.partial: int | None = None
         self.group_state: _native.OutputState | None = None
         self.before_open: Callable[[], None] | None = None
+        self.followed: tuple[list[str] | None, float | str | None] | None = None
+        self.immediate: list[bytes | midi.UmpWords] = []
+        self.outcome = _native.DeliveryOutcome.Sent
 
-    def send(self, packet: bytes) -> None:
-        if self.fail_release and packet[0] & 0xF0 == 0x80:
+    def send(self, packet: bytes | midi.UmpWords) -> None:
+        if self.fail_release and isinstance(packet, bytes) and packet[0] & 0xF0 == 0x80:
             raise midi.SendError("release failed")
         self.sink.send(packet)
         if self.group_state is not None:
-            self.group_state.feed(packet)
+            if isinstance(packet, bytes):
+                self.group_state.feed(packet)
+            else:
+                self.group_state.feed_ump(packet)
+
+    def send_immediate(
+        self,
+        packet: bytes | midi.UmpWords,
+        *,
+        cancel: events.Cancellation | None = None,
+    ) -> _native.DeliveryOutcome | None:
+        if cancel is not None and cancel.cancelled:
+            return None
+        self.immediate.append(packet)
+        if self.outcome == _native.DeliveryOutcome.Sent:
+            self.send(packet)
+        return self.outcome
+
+    def try_send_simultaneous(
+        self, packets: tuple[bytes, ...], dispatch: _native.BatchDispatch
+    ) -> bool:
+        try:
+            self.send_byte_batch(packets, dispatch=dispatch)
+        except midi.CompoundSendError as error:
+            port = events.PortInfo(
+                name="Synth", backend=midi.Backend.CoreMidi, backend_id=1
+            )
+            raise midi.BroadcastSendError("partial", [], port, 1) from error
+        return True
 
     def send_byte_batch(
         self,
@@ -104,12 +136,13 @@ class NativeConnection:
         pass
 
     def close(self) -> None:
-        if self.group_state is not None:
-            state, self.group_state = self.group_state, None
-            for packet in state.cleanup():
-                assert isinstance(packet, bytes)
-                self.send(packet)
-        self.closed = True
+        try:
+            if self.group_state is not None:
+                state, self.group_state = self.group_state, None
+                for packet in state.cleanup():
+                    self.send(packet)
+        finally:
+            self.closed = True
 
     def __enter__(self) -> NativeConnection:
         return self
@@ -140,7 +173,13 @@ def transport(monkeypatch: pytest.MonkeyPatch) -> Iterator[NativeConnection]:
                 connection.before_open()
             return connection
 
-        def connect_matching(self, patterns: list[str]) -> NativeConnection:
+        def connect_matching(
+            self,
+            patterns: list[str] | None,
+            *,
+            reconnect_window: float | str | None = None,
+        ) -> NativeConnection:
+            connection.followed = (patterns, reconnect_window)
             connection.group_state = _native.OutputState()
             return self.connect(self.ports()[0])
 
@@ -629,12 +668,91 @@ def test_empty_port_patterns_are_rejected_before_discovery() -> None:
         midi.Output(port="")
 
 
+@pytest.mark.parametrize(
+    "window", [True, -0.5, float("inf"), "1 beat", "0.5 ns", 2**64]
+)
+def test_invalid_output_reconnect_window_fails_before_discovery(
+    window: float | str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def unexpected(**settings: object) -> None:
+        pytest.fail("invalid output settings opened a transport")
+
+    monkeypatch.setattr(_native, "Output", unexpected)
+    with pytest.raises(ValueError, match="reconnect_window"):
+        midi.Output(reconnect_window=window)
+
+
+@pytest.mark.parametrize("window", [0, "750 ms"])
+def test_output_recovery_settings_round_trip_without_opening(
+    window: float | str,
+) -> None:
+    output = midi.Output(reconnect_window=window)
+    copy = midi.Output(**output.model_dump())
+    assert copy.recover and copy.reconnect_window == window
+    snapshot = copy.recovery
+    assert snapshot.buffered == snapshot.pending == snapshot.dropped == 0
+    copy.close()
+    assert copy.recovery.uncertain == 0
+
+
+@pytest.mark.parametrize(
+    ("outcome", "expected"),
+    [
+        (_native.DeliveryOutcome.Sent, (1, 0, 0, 0)),
+        (_native.DeliveryOutcome.Buffered, (0, 1, 0, 0)),
+        (_native.DeliveryOutcome.Dropped, (0, 0, 1, 0)),
+        (_native.DeliveryOutcome.Uncertain, (0, 0, 0, 1)),
+    ],
+)
+def test_immediate_recovery_counts_match_the_delivery_outcome(
+    transport: NativeConnection,
+    outcome: _native.DeliveryOutcome,
+    expected: tuple[int, int, int, int],
+) -> None:
+    transport.outcome = outcome
+    with midi.Output() as output:
+        report = output.send(messages.NoteOn(60), metrics=True)
+        assert transport.followed == (None, 0.5)
+        assert transport.immediate == [b"\x90\x3c\x5a"]
+        assert (
+            report.sent_events,
+            report.buffered_events,
+            report.dropped_events,
+            report.uncertain_events,
+        ) == expected
+        assert report.lateness is not None
+        assert report.lateness.count == report.sent_events
+        assert transport.packets() == ([b"\x90\x3c\x5a"] if expected[0] else [])
+
+
+def test_compound_scheduled_and_forwarded_sends_use_strict_delivery(
+    transport: NativeConnection,
+) -> None:
+    transport.outcome = _native.DeliveryOutcome.Buffered
+    source = testing.Input(stream="keys")
+    source.inject(b"\x80\x3d\x00\xf4", clock=events.Clock(identity="keys"))
+    with midi.Output() as output:
+        command = messages.ControlChange(7, 129, resolution=14)
+        assert output.send(command).sent_events == 1
+        assert output.send([messages.ProgramChange(4)]).sent_events == 1
+        assert source.forward_to(output, duration=0.1).confirmed == 1
+        assert transport.followed == (None, 0.5)
+        assert transport.immediate == []
+        assert transport.packets() == [
+            b"\xb0\x07\x01",
+            b"\xb0\x27\x01",
+            b"\xc0\x03",
+            b"\x80\x3d\x00",
+        ]
+
+
 def test_two_stage_connection_and_close_are_idempotent(
     transport: NativeConnection,
 ) -> None:
     client = midi.Output(channel=4)
     with client.connect(client.ports()[0]) as out:
         out.send(messages.NoteOn(60))
+        assert transport.immediate == [] and transport.followed is None
     out.close()
     assert transport.packets() == [b"\x93\x3c\x5a", b"\x83\x3c\x00"]
     with pytest.raises(events.PlaybackError):
@@ -1128,10 +1246,12 @@ def test_scalar_note_report_counts_rounded_deadlines(
         assert report.rounded_events == 1
 
 
+@pytest.mark.parametrize("recover", [True, False])
 def test_simultaneous_notes_retain_progress_and_cleanup(
     transport: NativeConnection,
+    recover: bool,
 ) -> None:
-    output = midi.Output(channel=1)
+    output = midi.Output(channel=1, recover=recover)
     transport.partial = 1
     with pytest.raises(events.PlaybackError) as failure:
         output.send(messages.NoteOn(60), messages.NoteOn(64), messages.NoteOn(67))
@@ -1150,7 +1270,7 @@ def test_batch_and_individual_dispatch_agree_on_progress_lateness_and_cleanup(
     metrics: bool,
     fail: bool,
 ) -> None:
-    output = midi.Output()
+    output = midi.Output(recover=False)
     clock = testing.ManualClock(now_ns=100)
     monkeypatch.setattr(output, "_playback_clock", clock)
     send = transport.send
@@ -1193,7 +1313,7 @@ def test_batch_and_individual_dispatch_agree_on_progress_lateness_and_cleanup(
 def test_mixed_channel_batches_follow_deadlines_and_stop_at_128_packets(
     transport: NativeConnection, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    output = midi.Output()
+    output = midi.Output(recover=False)
     clock = testing.ManualClock()
     monkeypatch.setattr(output, "_playback_clock", clock)
     transport.sink = testing._PacketOutput(packet_limit=132)
@@ -1221,7 +1341,7 @@ def test_mixed_channel_batches_follow_deadlines_and_stop_at_128_packets(
 def test_tracker_limit_reports_lateness_of_last_sent_packet(
     transport: NativeConnection, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    output = midi.Output()
+    output = midi.Output(recover=False)
     clock = testing.ManualClock()
     monkeypatch.setattr(output, "_playback_clock", clock)
     tracker = cast(_clients.Output, output)._output.send_lock

@@ -1433,6 +1433,12 @@ the failure."### };
     (max_lateness_ns) => { r###"Largest delay past a scheduled deadline in nanoseconds."### };
     (rounded_events) => { r###"Number of deadlines rounded to whole nanoseconds."### };
     (sent_events) => { r###"Number of events successfully sent."### };
+    (buffered_events) => { r###"Immediate messages queued by this call for later delivery. Excluded
+from sent_events."### };
+    (dropped_events) => { r###"Immediate messages discarded by this call because their replay window
+was zero or expired."### };
+    (uncertain_events) => { r###"Immediate messages with unknown or partial delivery. Middy never
+replays them."### };
     (ObservationValue) => { r###"A typed interpretation or a break in observation history."### };
     (Control) => { r###"Interpreted controller or parameter activity."### };
     (Velocity) => { r###"Interpreted note velocity."### };
@@ -2913,11 +2919,21 @@ Keyword arguments
         Maximum queued events after decoding and filtering.
     sysex_limit
         Maximum SysEx payload size in bytes."###) };
-    (Output) => { api_text!(r###"Open the first output by default. Names match exactly, including case.
+    (Output) => { api_text!(r###"Follow the first available output by default. Remember its ID and exact
+name across disconnects. If the ID changes, only a unique match for the
+same name can replace it. Names match exactly, including case.
 Only * is a wildcard. It matches zero or more characters. A literal
 name must identify at most one port. A pattern sends to every match.
-An empty list selects none. Sending fails while no endpoint matches.
-Empty strings are invalid. Use connect for one endpoint from ports.
+An empty list selects none. Empty strings are invalid. Connections made
+with connect or create_virtual stay fixed.
+
+When no destination is available, a single immediate channel message
+can wait in the background for up to 500 ms. Keep at most the newest
+128 messages. On return, release confirmed held notes and sustain and
+sostenuto pedals first, even after the window expires. Then send recent
+messages in order. Never replay a partial or uncertain send. Timed notes,
+chords, sequences, compound sends and system messages report failures
+immediately. Closing discards pending messages.
 
 An explicit output channel overrides MIDI 1 message channels. Otherwise
 assigned channels survive and unassigned channels use channel 1. Raw
@@ -2940,11 +2956,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     output.close()?;
     Ok(())
 }
-```"###, r###"Open the first output by default. Names match exactly, including case.
+```"###, r###"Follow the first available output by default. Remember its ID and exact
+name across disconnects. If the ID changes, only a unique match for the
+same name can replace it. Names match exactly, including case.
 Only * is a wildcard. It matches zero or more characters. A literal
 name must identify at most one port. A pattern sends to every match.
-An empty list selects none. Sending fails while no endpoint matches.
-Empty strings are invalid. Use connect for one endpoint from ports.
+An empty list selects none. Empty strings are invalid. Connections made
+with connect or create_virtual stay fixed.
+
+When no destination is available, a single immediate channel message
+can wait in the background for up to 500 ms. Keep at most the newest
+128 messages. On return, release confirmed held notes and sustain and
+sostenuto pedals first, even after the window expires. Then send recent
+messages in order. Never replay a partial or uncertain send. Timed notes,
+chords, sequences, compound sends and system messages report failures
+immediately. Closing discards pending messages.
 
 An explicit output channel overrides MIDI 1 message channels. Otherwise
 assigned channels survive and unassigned channels use channel 1. Raw
@@ -2988,7 +3014,13 @@ Keyword arguments
     subprocess_executable
         Explicit worker executable, if configured.
     timeout
-        Worker operation timeout in seconds."###) };
+        Worker operation timeout in seconds.
+    recover
+        Whether to recover individual sends when the destination becomes
+        unavailable.
+    reconnect_window
+        Maximum age of queued messages in seconds. Zero discards missed
+        messages immediately."###) };
     (Playback tempo) => { r###"Each send takes its tempo from the output, then the global setting,
 then 120 BPM. Changing either setting affects the next send, including
 on outputs already open. Only durations and offsets in beats follow
@@ -3086,6 +3118,11 @@ Live Output opens when the first sequence containing packets is prepared,
 before waiting for its first packet. It stays open for later calls.
 Empty sequences and rests alone open no ports.
 
+For one immediate channel message, check sent_events for confirmed
+delivery, buffered_events for queued messages, dropped_events for loss
+and uncertain_events for unknown or partial delivery. Read the output's
+recovery report for subsequent replays and losses.
+
 Use Duration for elapsed time and Beats for musical time.
 Pass a single value, an iterator, an array, a Vec or a Recording directly.
 For other collections, call `.into_iter()` first.
@@ -3147,6 +3184,11 @@ archive records stop playback with an error.
 Live Output opens when the first sequence containing packets is prepared,
 before waiting for its first packet. It stays open for later calls.
 Empty sequences and rests alone open no ports.
+
+For one immediate channel message, check sent_events for confirmed
+delivery, buffered_events for queued messages, dropped_events for loss
+and uncertain_events for unknown or partial delivery. Read the output's
+recovery report for subsequent replays and losses.
 
 Keyword arguments
 
@@ -3224,7 +3266,8 @@ On a followed input disconnect, release its held notes and pedals where
 possible, then resume receiving from matching ports when they return.
 For followed outputs, keep unsent channel messages for up to 500 ms by
 default. The report counts replayed and dropped deliveries and the
-outcomes of synthesized releases. Direct sends do not use this buffer."###, r###"Forward decoded messages to one output with the same encoding and
+outcomes of synthesized releases. Forwarding uses its own window and
+report, independent of the output's immediate send buffer."###, r###"Forward decoded messages to one output with the same encoding and
 return a routing report. Both connections remain yours to close.
 
 By default, forward everything. Selecting a channel excludes messages
@@ -3237,7 +3280,8 @@ On a followed input disconnect, release its held notes and pedals where
 possible, then resume receiving from matching ports when they return.
 For followed outputs, keep unsent channel messages for up to 500 ms by
 default. The report counts replayed and dropped deliveries and the
-outcomes of synthesized releases. Direct sends do not use this buffer.
+outcomes of synthesized releases. Forwarding uses its own window and
+report, independent of the output's immediate send buffer.
 
 Keyword arguments
 
@@ -3265,8 +3309,32 @@ Keyword arguments
         operation."###) };
     (Output.open) => { r###"Open the configured destination immediately.
 
-Open explicitly to detect connection errors before playback. Otherwise
-send() opens the destination when it has something to send."### };
+An output with recovery enabled can open before a device is available.
+Otherwise send() opens the destination when it has something to send."### };
+    (Output.recover) => { r###"Whether to recover individual sends when the destination becomes
+unavailable."### };
+    (Output.with_recover) => { r###"Enable or disable automatic recovery of immediate sends before
+opening. Enabled by default. With recovery disabled the default output
+selects the first port once."### };
+    (Output.reconnect_window) => { r###"Maximum age of queued messages in seconds. Zero discards missed
+messages immediately."### };
+    (Output.with_reconnect_window) => { r###"Set the maximum age of queued channel messages before opening.
+Defaults to 500 ms. Zero disables replay while keeping reconnection
+active."### };
+    (Output.recovery) => { r###"Read cumulative recovery counts, including background replays and
+losses. Available after close."### };
+    (RecoveryReport) => { r###"Snapshot of recovery activity for one output. Forwarding and routing
+report their own deliveries separately."### };
+    (RecoveryReport.buffered) => { r###"Messages accepted for later delivery."### };
+    (RecoveryReport.pending) => { r###"Messages still waiting for delivery."### };
+    (RecoveryReport.replayed) => { r###"Buffered messages subsequently sent."### };
+    (RecoveryReport.dropped) => { r###"Messages discarded on expiry, overflow or close, or with a zero
+window."### };
+    (RecoveryReport.uncertain) => { r###"Sends with unknown or partial delivery, including recovery releases."### };
+    (RecoveryReport.disconnections) => { r###"Transitions to an unavailable output, including opening without a
+match."### };
+    (RecoveryReport.reconnections) => { r###"Transitions back to an available output."### };
+    (RecoveryReport.recovery_sent) => { r###"Confirmed note and pedal releases on returning destinations."### };
     (create_virtual) => { r###"Create a named virtual endpoint on a backend that supports it."### };
     (close) => { r###"Close the connection and release its transport resources."### };
     (items) => { r###"Yield messages or raw packets and stream diagnostics, raising on

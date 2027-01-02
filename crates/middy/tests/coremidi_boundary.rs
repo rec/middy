@@ -516,6 +516,42 @@ fn compound_send_stops_at_each_failed_boundary_and_reports_known_progress() {
 }
 
 #[test]
+fn followed_batch_confirms_only_the_sent_prefix_and_releases_it_on_return() {
+    let _fixture = enable_fixture();
+    let name = "followed-batch-progress";
+    let (send, received) = mpsc::channel();
+    let input = Input::new(Default::default())
+        .unwrap()
+        .create_virtual(name, move |p| send.send(p.packet).unwrap())
+        .unwrap();
+    let mut output = middy::Output::new()
+        .with_port(name)
+        .unwrap()
+        .with_channel(3)
+        .unwrap();
+    let ports = output.ports().unwrap();
+    let port = ports.iter().find(|p| p.name() == name).unwrap();
+    fail_send_after(port.backend_id().try_into().unwrap(), 1);
+    let failure = output
+        .send([60, 61, 62].map(|n| middy::NoteOn::new(n).unwrap()))
+        .unwrap_err();
+    fail_send_after(port.backend_id().try_into().unwrap(), -1);
+    assert_eq!(failure.report.sent_events, 1);
+    assert_eq!(failure.report.buffered_events, 0);
+    for status in [0x92, 0x82] {
+        let packet = received.recv_timeout(Duration::from_secs(3)).unwrap();
+        let Packet::Bytes(bytes) = packet else {
+            panic!("expected MIDI 1")
+        };
+        assert_eq!(&bytes[..2], &[status, 60]);
+    }
+    assert_eq!(output.recovery().recovery_sent, 1);
+    output.close().unwrap();
+    assert!(received.try_recv().is_err());
+    input.close().unwrap();
+}
+
+#[test]
 fn prepared_routing_batch_preserves_worker_delivery_progress_and_cleanup() {
     use middy::{drivers::RoutedBytes, midi, routing::Delivery, NoteOn};
     use std::thread;
