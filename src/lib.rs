@@ -118,6 +118,14 @@ fn _finish_clock_trace() -> Option<Vec<Vec<u64>>> {
 
 #[cfg(all(feature = "routing-trace", target_os = "macos"))]
 #[pyfunction]
+fn _routing_send_intervals() -> PyResult<Vec<(u64, u64)>> {
+    middy::routing_trace::send_intervals().ok_or_else(|| {
+        pyo3::exceptions::PyRuntimeError::new_err("routing send intervals are unavailable")
+    })
+}
+
+#[cfg(all(feature = "routing-trace", target_os = "macos"))]
+#[pyfunction]
 fn _routing_fallbacks() -> (usize, usize) {
     drivers::native_routing::fallback_counts()
 }
@@ -137,6 +145,7 @@ fn _core(module: &Bound<'_, PyModule>) -> PyResult<()> {
         module.add_function(wrap_pyfunction!(_start_clock_trace, module)?)?;
         module.add_function(wrap_pyfunction!(_benchmark_callback_relay, module)?)?;
         module.add_function(wrap_pyfunction!(_finish_clock_trace, module)?)?;
+        module.add_function(wrap_pyfunction!(_routing_send_intervals, module)?)?;
         module.add_function(wrap_pyfunction!(_routing_fallbacks, module)?)?;
         module.add_function(wrap_pyfunction!(_routing_direct_count, module)?)?;
         module.add("_clock_qos", true)?;

@@ -116,3 +116,61 @@ def test_summarize_rejects_swapped_packed_messages_with_equal_timestamps() -> No
 
     with pytest.raises(ValueError, match="unexpected payload"):
         summarize(sent, arrivals, [[1, 1]] * 7, expected=expected)
+
+
+def test_summarize_splits_inbox_time_across_synchronous_sends() -> None:
+    expected = [bytes((0x90, n, 127)) for n in range(4)]
+    sent = [(0, 0, 0), (1, 0, 0), (2, 0, 0), (3, 8_000_000, 8_000_000)]
+    arrivals = [
+        (t * 1_000_000, p) for t, p in zip((4, 8, 11, 11), expected, strict=True)
+    ]
+    columns = [
+        [t * 1_000_000 for t in values]
+        for values in (
+            (0, 2, 3, 8),
+            (0, 2, 3, 8),
+            (0, 2, 3, 8),
+            (0, 4, 8, 8),
+            (0, 4, 8, 8),
+            (1, 5, 9, 9),
+            (1, 5, 9, 9),
+        )
+    ]
+    intervals = [
+        (1_000_000, 3_000_000),
+        (5_000_000, 7_000_000),
+        (9_000_000, 10_000_000),
+    ]
+
+    row = summarize(
+        sent, arrivals, columns, expected=expected, send_intervals=intervals
+    )
+
+    assert row["inbox_components"] == {
+        "send_overlap": dict(samples=4, p50=500, p95=2000, p99=2000, max=2000),
+        "remainder": dict(samples=4, p50=500, p95=3000, p99=3000, max=3000),
+    }
+    assert row["tail_inbox_totals_us"] == dict(
+        events=1, inbox=5000, send_overlap=2000, remainder=3000
+    )
+    assert row["over_5ms_inbox_totals_us"] == dict(
+        events=2, inbox=7000, send_overlap=3000, remainder=4000
+    )
+    worst = row["worst_event"]
+    assert isinstance(worst, dict)
+    assert worst["index"] == 2
+    assert worst["inbox_components_us"] == dict(send_overlap=2000, remainder=3000)
+
+
+@pytest.mark.parametrize("intervals", [[(2, 1)], [(1, 4), (3, 5)], [(4, 5), (1, 2)]])
+def test_summarize_rejects_invalid_send_intervals(
+    intervals: list[tuple[int, int]],
+) -> None:
+    with pytest.raises(ValueError, match="ordered and disjoint"):
+        summarize(
+            [(0, 0, 0)],
+            [(9, b"\x90\x17\x7f")],
+            [[1]] * 7,
+            expected=[b"\x90\x17\x7f"],
+            send_intervals=intervals,
+        )

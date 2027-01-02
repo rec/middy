@@ -37,7 +37,7 @@ def test_packed_stages_vary_one_factor_from_the_busy_followed_input(
     precise: bool,
 ) -> None:
     trials = [t for t in forwarding.cases("packed-stages") if t.precise == precise]
-    assert len(trials) == 10
+    assert len(trials) == 14
     assert all(
         t.trace
         and t.workload == "packed"
@@ -50,6 +50,10 @@ def test_packed_stages_vary_one_factor_from_the_busy_followed_input(
         ("python_cpu", 5, "routing", "control"),
         ("python_cpu", 1, "routing", "control"),
         ("native_cpu", 5, "routing", "control"),
+        ("idle", 5, "routing-direct-batch", "control"),
+        ("python_cpu", 5, "routing-direct-batch", "control"),
+        ("python_cpu", 1, "routing-direct-batch", "control"),
+        ("native_cpu", 5, "routing-direct-batch", "control"),
         ("python_cpu", 5, "ordinary", "control"),
         ("python_cpu", 5, "routing-single", "control"),
         ("python_cpu", 5, "routing-direct", "control"),
@@ -68,6 +72,14 @@ def test_routing_comparison_uses_the_same_four_streams_as_rust() -> None:
         ("packed", 8_000, 125_000),
         ("clock", 72, 20_833_333),
     ]
+
+
+def test_batch_rate_compares_the_same_sustained_stream_without_probes() -> None:
+    worker, direct = forwarding.cases("batch-rate")
+    assert worker == forwarding.Trial(
+        workload="sustained", path="ordinary", count=200_000, interval_ns=10_000
+    )
+    assert direct == worker.model_copy(update={"path": "routing-direct-batch"})
 
 
 def test_audio_trials_keep_the_midi_workers_and_clock_source_fixed() -> None:
@@ -211,6 +223,10 @@ def test_clock_qos_compares_worker_threads_in_forward_and_reverse_order(
     ]
     forwarding._trial(next(forwarding.cases("routing")))
     assert launches[-1] == (None, None, None)
+    worker, direct = list(forwarding.cases("packed-stages"))[:2]
+    forwarding._trial(worker)
+    forwarding._trial(direct)
+    assert launches[-2:] == [(None, None, "1"), (None, "1", "1")]
 
 
 def test_contention_trials_isolate_switch_intervals_and_validate_clock_counts(

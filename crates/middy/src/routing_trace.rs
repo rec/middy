@@ -27,15 +27,17 @@ pub fn finish() -> Option<Vec<Vec<u64>>> {
     if !trace.active.swap(false, Ordering::AcqRel) {
         return None;
     }
-    let mut timebase = Timebase { numer: 0, denom: 0 };
-    // SAFETY: the OS writes to an initialized two-field structure.
-    if unsafe { mach_timebase_info(&mut timebase) } != 0
-        || timebase.numer == 0
-        || timebase.denom == 0
-    {
+    trace.samples(&Timebase::current()?)
+}
+
+/// Return the completed routing dispatch intervals in host nanoseconds.
+#[doc(hidden)]
+pub fn send_intervals() -> Option<Vec<(u64, u64)>> {
+    let trace = TRACE.get()?;
+    if trace.active.load(Ordering::Acquire) {
         return None;
     }
-    trace.samples(&timebase)
+    trace.send_intervals(&Timebase::current()?)
 }
 
 pub(crate) struct Callback(u64);
@@ -67,8 +69,28 @@ pub(crate) fn dequeued() {
     record(3, 1);
 }
 
-pub(crate) fn dispatch(count: usize) {
-    record(4, count);
+pub(crate) struct Dispatch {
+    tick: u64,
+    interval: &'static (AtomicU64, AtomicU64),
+}
+
+impl Drop for Dispatch {
+    fn drop(&mut self) {
+        let end = now();
+        self.interval.0.store(self.tick, Ordering::Release);
+        self.interval.1.store(end, Ordering::Release);
+    }
+}
+
+pub(crate) fn dispatch(count: usize) -> Option<Dispatch> {
+    let trace = active()?;
+    trace.columns[4].record(now(), count);
+    let index = trace.next_dispatch.fetch_add(1, Ordering::Relaxed);
+    let interval = trace.dispatches.get(index)?;
+    Some(Dispatch {
+        tick: now(),
+        interval,
+    })
 }
 
 pub(crate) fn submit(count: usize) {
@@ -119,6 +141,8 @@ struct Trace {
     active: AtomicBool,
     direct: AtomicUsize,
     columns: [Column; STAGES],
+    next_dispatch: AtomicUsize,
+    dispatches: Box<[(AtomicU64, AtomicU64)]>,
     count: usize,
 }
 
@@ -131,6 +155,10 @@ impl Trace {
                 next: AtomicUsize::new(0),
                 ticks: (0..count).map(|_| AtomicU64::new(0)).collect(),
             }),
+            next_dispatch: AtomicUsize::new(0),
+            dispatches: (0..count)
+                .map(|_| (AtomicU64::new(0), AtomicU64::new(0)))
+                .collect(),
             count,
         }
     }
@@ -157,11 +185,27 @@ impl Trace {
                             return None;
                         }
                         *previous = ticks;
-                        let ns = u128::from(ticks) * u128::from(timebase.numer)
-                            / u128::from(timebase.denom);
-                        ns.try_into().ok()
+                        timebase.ns(ticks)
                     })
                     .collect()
+            })
+            .collect()
+    }
+
+    fn send_intervals(&self, timebase: &Timebase) -> Option<Vec<(u64, u64)>> {
+        let count = self.next_dispatch.load(Ordering::Acquire);
+        let mut previous_end = 0;
+        self.dispatches
+            .get(..count)?
+            .iter()
+            .map(|(start, end)| {
+                let start = start.load(Ordering::Acquire);
+                let end = end.load(Ordering::Acquire);
+                if start == 0 || start < previous_end || end < start {
+                    return None;
+                }
+                previous_end = end;
+                Some((timebase.ns(start)?, timebase.ns(end)?))
             })
             .collect()
     }
@@ -188,6 +232,20 @@ impl Column {
 struct Timebase {
     numer: u32,
     denom: u32,
+}
+
+impl Timebase {
+    fn current() -> Option<Self> {
+        let mut timebase = Self { numer: 0, denom: 0 };
+        // SAFETY: the OS writes to an initialized two-field structure.
+        let status = unsafe { mach_timebase_info(&mut timebase) };
+        (status == 0 && timebase.numer != 0 && timebase.denom != 0).then_some(timebase)
+    }
+
+    fn ns(&self, ticks: u64) -> Option<u64> {
+        let ns = u128::from(ticks) * u128::from(self.numer) / u128::from(self.denom);
+        ns.try_into().ok()
+    }
 }
 
 extern "C" {
@@ -228,5 +286,25 @@ mod tests {
         assert!(trace.samples(&TIMEBASE).is_some());
         trace.columns[0].record(4, 1);
         assert_eq!(trace.samples(&TIMEBASE), None);
+    }
+
+    #[test]
+    fn dispatch_intervals_require_completion_and_do_not_overlap() {
+        let trace = Trace::new(4);
+        assert_eq!(trace.send_intervals(&TIMEBASE), Some(vec![]));
+        trace.next_dispatch.store(2, Ordering::Relaxed);
+        trace.dispatches[0].0.store(2, Ordering::Relaxed);
+        trace.dispatches[0].1.store(4, Ordering::Relaxed);
+        trace.dispatches[1].0.store(4, Ordering::Relaxed);
+        assert_eq!(trace.send_intervals(&TIMEBASE), None);
+        trace.dispatches[1].1.store(8, Ordering::Relaxed);
+        assert_eq!(
+            trace.send_intervals(&TIMEBASE),
+            Some(vec![(5, 10), (10, 20)])
+        );
+        trace.dispatches[1].0.store(3, Ordering::Relaxed);
+        assert_eq!(trace.send_intervals(&TIMEBASE), None);
+        trace.next_dispatch.store(5, Ordering::Relaxed);
+        assert_eq!(trace.send_intervals(&TIMEBASE), None);
     }
 }

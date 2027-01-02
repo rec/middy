@@ -1592,7 +1592,7 @@ impl RoutedBytes {
         let result = if let [one] = self.0.as_slice() {
             port.send_short_with_wait(one, transport::SendReply::recv)
         } else {
-            port.send_byte_batch(&self.0)
+            port.send_routing_byte_batch(&self.0)
         };
         result.map_err(midi::Error::Send)
     }

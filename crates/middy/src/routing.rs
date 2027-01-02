@@ -321,7 +321,7 @@ fn drive_on_platform(
                 stats.1 = stats.1.max(count);
                 stats.2 = stats.2.max(pending.len());
                 #[cfg(all(feature = "routing-trace", target_os = "macos"))]
-                crate::routing_trace::dispatch(count);
+                let dispatch = crate::routing_trace::dispatch(count);
                 #[cfg(any(target_os = "macos", feature = "inline-forward"))]
                 let result = if let Some(error) = submitted.take() {
                     Err((0, error))
@@ -338,6 +338,8 @@ fn drive_on_platform(
                 };
                 #[cfg(not(any(target_os = "macos", feature = "inline-forward")))]
                 let result = send(&pending[..count]);
+                #[cfg(all(feature = "routing-trace", target_os = "macos"))]
+                drop(dispatch);
                 let completed = result
                     .as_ref()
                     .map_or_else(|(n, _)| (*n).min(count), |_| count);

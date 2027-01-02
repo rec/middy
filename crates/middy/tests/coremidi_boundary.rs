@@ -516,6 +516,109 @@ fn compound_send_stops_at_each_failed_boundary_and_reports_known_progress() {
 }
 
 #[test]
+fn prepared_routing_batch_preserves_worker_delivery_progress_and_cleanup() {
+    use middy::{drivers::RoutedBytes, midi, routing::Delivery, NoteOn};
+    use std::thread;
+
+    const FLAG: &str = "MIDDY_EXPERIMENTAL_DIRECT_SEND";
+    const CHILD: &str = "MIDDY_TEST_ROUTING_BATCH_CHILD";
+    let Some(mode) = std::env::var_os(CHILD) else {
+        for mode in ["worker", "direct"] {
+            let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+            child.env(CHILD, mode).env_remove(FLAG).args([
+                "--exact",
+                "prepared_routing_batch_preserves_worker_delivery_progress_and_cleanup",
+            ]);
+            if mode == "direct" {
+                child.env(FLAG, "1");
+            }
+            assert!(child.status().unwrap().success(), "{mode}");
+        }
+        return;
+    };
+    let direct = mode == "direct";
+    let _fixture = enable_fixture();
+    let deliveries = [60, 61, 62].map(|note| Delivery {
+        id: 0,
+        route: "forward".into(),
+        destination: "output".into(),
+        event: NoteOn::new(note).unwrap().into(),
+        wire_bytes: 3,
+    });
+    let packets = Arc::new(RoutedBytes::prepare(&deliveries, Some(2), 3, 9).unwrap());
+    for completed in 0..=3 {
+        let name = format!("prepared-routing-batch-{completed}");
+        let (send, received) = mpsc::channel();
+        let target = Arc::new(Mutex::new(std::sync::Weak::<
+            middy::transport::OutputConnection,
+        >::new()));
+        let callback_target = Arc::clone(&target);
+        let nested = Arc::clone(&packets);
+        let input = Input::new(Default::default())
+            .unwrap()
+            .create_virtual(&name, move |p| {
+                let port = callback_target.lock().unwrap().upgrade().unwrap();
+                let result = nested.send(&port);
+                send.send((thread::current().id(), p.packet, result))
+                    .unwrap();
+            })
+            .unwrap();
+        let output = Output::new(Default::default()).unwrap();
+        let port = output
+            .ports()
+            .unwrap()
+            .into_iter()
+            .find(|p| p.name() == name)
+            .unwrap();
+        let output = Arc::new(output.connect(&port).unwrap());
+        *target.lock().unwrap() = Arc::downgrade(&output);
+        assert_eq!(output.uses_direct_send(), direct);
+        if completed < 3 {
+            fail_send_after(port.backend_id().try_into().unwrap(), completed as i32);
+        }
+        let mut tracker = midi::OutputState::default();
+        assert!(packets.preflight(&tracker));
+        let result = packets.send(&output);
+        assert_eq!(packets.completed(&result), completed);
+        if completed < 3 {
+            assert!(matches!(result, Err(midi::Error::Send(Error::CompoundSend {
+                completed_messages: Some(n), total_messages: 3, cause,
+            })) if n == completed && matches!(*cause, Error::Native(_))));
+        } else {
+            result.unwrap();
+        }
+        let mut delivered = Vec::new();
+        for (sender, packet, nested) in received.try_iter() {
+            assert_eq!(sender == thread::current().id(), direct);
+            assert!(matches!(nested, Err(midi::Error::Send(Error::CompoundSend {
+                completed_messages: Some(0), total_messages: 3, cause,
+            })) if *cause == Error::CallbackThread));
+            delivered.push(packet);
+        }
+        assert_eq!(
+            delivered,
+            [60, 61, 62][..completed]
+                .iter()
+                .map(|note| Packet::Bytes(vec![0x91, *note, 90]))
+                .collect::<Vec<_>>()
+        );
+        packets.confirm(&mut tracker, completed).unwrap();
+        assert_eq!(
+            tracker.cleanup().collect::<Vec<_>>(),
+            [60, 61, 62][..completed]
+                .iter()
+                .map(|note| Packet::Bytes(vec![0x81, *note, 0]))
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(
+            Arc::into_inner(output).unwrap().close().is_err(),
+            completed < 3
+        );
+        input.close().unwrap();
+    }
+}
+
+#[test]
 fn direct_short_sends_use_the_caller_and_preserve_worker_boundaries() {
     // Set the experiment only in a fresh process, never in the parallel test runner.
     const FLAG: &str = "MIDDY_EXPERIMENTAL_DIRECT_SEND";

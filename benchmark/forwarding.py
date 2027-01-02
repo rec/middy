@@ -35,6 +35,7 @@ class Options(BaseModel, frozen=True):
         "contention",
         "packed",
         "packed-stages",
+        "batch-rate",
         "routing",
         "clock",
         "clock-stages",
@@ -63,6 +64,13 @@ class Trial(BaseModel, frozen=True):
 
 
 def cases(workload: str) -> Iterator[Trial]:
+    if workload == "batch-rate":
+        count, interval = WORKLOADS["sustained"]
+        for path in ("ordinary", "routing-direct-batch"):
+            yield Trial(
+                workload="sustained", path=path, count=count, interval_ns=interval
+            )
+        return
     if workload == "packed-stages":
         count, interval = ROUTING_WORKLOADS["packed"]
         for precise in (False, True):
@@ -77,10 +85,14 @@ def cases(workload: str) -> Iterator[Trial]:
                 trace=True,
                 qos="control",
             )
-            yield control.model_copy(update={"condition": "idle"})
-            yield control
-            yield control.model_copy(update={"switch_ms": 1})
-            yield control.model_copy(update={"condition": "native_cpu"})
+            for worker in (
+                control.model_copy(update={"condition": "idle"}),
+                control,
+                control.model_copy(update={"switch_ms": 1}),
+                control.model_copy(update={"condition": "native_cpu"}),
+            ):
+                yield worker
+                yield worker.model_copy(update={"path": "routing-direct-batch"})
             # Keep the 5 ms workload unchanged while varying one factor at a time.
             yield control.model_copy(update={"path": "ordinary"})
             yield control.model_copy(update={"path": "routing-single"})
@@ -249,7 +261,7 @@ def main(options: Options) -> None:
     if any(c.qos for c in selected) and not getattr(_core, "_clock_qos", False):
         sys.exit("Rebuild the routing-trace wheel with QoS support")
     if options.workload == "packed-stages" and (
-        FALLBACKS is None or DIRECT_COUNT is None
+        FALLBACKS is None or DIRECT_COUNT is None or SEND_INTERVALS is None
     ):
         sys.exit("Rebuild the routing-trace wheel with dispatch counters")
     for trial in range(1, options.trials + 1):
@@ -304,11 +316,11 @@ def _trial(case: Trial) -> dict[str, object]:
     env = os.environ.copy()
     env.pop(DIRECT_ENV, None)
     env.pop(QOS_ENV, None)
-    if case.path in {"ordinary", "routing-direct"} or case.trace:
+    if case.path in {"ordinary", *DIRECT_ROUTES} or case.trace:
         env["MIDDY_DISABLE_INLINE_FORWARD"] = "1"
     else:
         env.pop("MIDDY_DISABLE_INLINE_FORWARD", None)
-    if case.path in {"direct", "routing-direct"}:
+    if case.path in {"direct", *DIRECT_ROUTES}:
         env[DIRECT_ENV] = "1"
     if case.qos is not None and case.qos != "control":
         env[QOS_ENV] = case.qos
@@ -380,8 +392,7 @@ def _measure(case: Trial) -> dict[str, object]:
             and mode == "packed"
             and path in {"routing-single", "routing-direct"}
         ):
-            # Compound sends always use the worker. Compare both dispatch
-            # paths with one message per submission and the same packet input.
+            # Compare unbatched sends with the same packet input.
             sender = midi.Output(
                 backend=midi.Backend.CoreMidi, subprocess=False, sequence_limit=1
             )
@@ -408,7 +419,7 @@ def _measure(case: Trial) -> dict[str, object]:
         if path in {
             "routing",
             "routing-single",
-            "routing-direct",
+            *DIRECT_ROUTES,
             "ordinary",
             "inline",
         }:
@@ -422,13 +433,15 @@ def _measure(case: Trial) -> dict[str, object]:
             details["inline_count"] = inline
             if (path == "inline" and inline != count) or (
                 inline
-                and (path in {"ordinary", "routing-direct"} or case.trace or follow)
+                and (path in {"ordinary", *DIRECT_ROUTES} or case.trace or follow)
             ):
                 raise RuntimeError(
                     f"Unexpected inline count for {path}: {inline}/{count}"
                 )
             batches, largest, peak = report._batch_stats
             details.update(batch_count=batches, max_batch=largest, peak_pending=peak)
+            if path == "routing-direct-batch" and largest <= 1:
+                details["error"] = "No direct batch was dispatched"
             if report.confirmed != count or report.uncertain_delivery is not None:
                 details["error"] = (
                     f"Routing confirmed {report.confirmed}/{count}: {report.reason}"
@@ -451,8 +464,9 @@ def _measure(case: Trial) -> dict[str, object]:
         expected = _expected(case, mode)
         if case.trace:
             columns = FINISH_TRACE() if FINISH_TRACE else None
+            intervals = None
             if mode == "packed":
-                if FALLBACKS is None or DIRECT_COUNT is None:
+                if FALLBACKS is None or DIRECT_COUNT is None or SEND_INTERVALS is None:
                     raise RuntimeError("Missing routing dispatch counters")
                 inputs, outputs = FALLBACKS()
                 direct = DIRECT_COUNT()
@@ -461,10 +475,14 @@ def _measure(case: Trial) -> dict[str, object]:
                     output_fallbacks=outputs,
                     direct_count=direct,
                 )
-                if direct != (count if path == "routing-direct" else 0):
+                if direct != (count if path in DIRECT_ROUTES else 0):
                     details["error"] = (
                         f"Unexpected direct send count for {path}: {direct}/{count}"
                     )
+                if columns is not None:
+                    intervals = SEND_INTERVALS()
+                    if len(intervals) != details["batch_count"]:
+                        raise RuntimeError("Missing or extra output dispatch intervals")
             if columns is None:
                 details["error"] = "Incomplete or inconsistent routing trace"
             else:
@@ -474,6 +492,7 @@ def _measure(case: Trial) -> dict[str, object]:
                         arrivals,
                         columns,
                         expected=expected if mode == "packed" else None,
+                        send_intervals=intervals,
                     )
                 )
         if source.dropped_packets:
@@ -623,6 +642,8 @@ def _print_row(workload: str, path: str, row: dict[str, object]) -> None:
 START_TRACE = getattr(_core, "_start_clock_trace", None)
 FALLBACKS = getattr(_core, "_routing_fallbacks", None)
 DIRECT_COUNT = getattr(_core, "_routing_direct_count", None)
+SEND_INTERVALS = getattr(_core, "_routing_send_intervals", None)
+DIRECT_ROUTES = {"routing-direct", "routing-direct-batch"}
 CALLBACK_RELAY = getattr(_core, "_benchmark_callback_relay", None)
 FINISH_TRACE = getattr(_core, "_finish_clock_trace", None)
 QOS_ENV = "MIDDY_EXPERIMENTAL_QOS"
