@@ -79,6 +79,20 @@ pub(crate) fn native() {
     record(6, 1);
 }
 
+pub(crate) fn native_direct() {
+    if let Some(trace) = active() {
+        trace.direct.fetch_add(1, Ordering::Relaxed);
+        trace.columns[6].record(now(), 1);
+    }
+}
+
+#[doc(hidden)]
+pub fn direct_count() -> usize {
+    TRACE
+        .get()
+        .map_or(0, |trace| trace.direct.load(Ordering::Acquire))
+}
+
 fn record(stage: usize, count: usize) {
     if count != 0 {
         if let Some(trace) = active() {
@@ -87,7 +101,8 @@ fn record(stage: usize, count: usize) {
     }
 }
 
-pub(crate) fn tracing() -> bool {
+#[doc(hidden)]
+pub fn tracing() -> bool {
     active().is_some()
 }
 
@@ -102,6 +117,7 @@ fn now() -> u64 {
 
 struct Trace {
     active: AtomicBool,
+    direct: AtomicUsize,
     columns: [Column; STAGES],
     count: usize,
 }
@@ -110,6 +126,7 @@ impl Trace {
     fn new(count: usize) -> Self {
         Self {
             active: AtomicBool::new(true),
+            direct: AtomicUsize::new(0),
             columns: std::array::from_fn(|_| Column {
                 next: AtomicUsize::new(0),
                 ticks: (0..count).map(|_| AtomicU64::new(0)).collect(),
@@ -185,12 +202,16 @@ mod tests {
     const TIMEBASE: Timebase = Timebase { numer: 5, denom: 2 };
 
     #[test]
-    fn batches_repeat_one_tick_per_message_and_convert_to_host_nanoseconds() {
-        let trace = Trace::new(2);
-        for (stage, column) in trace.columns.iter().enumerate() {
-            column.record(2 * (stage as u64 + 1), 2);
+    fn packed_callback_and_batch_submission_preserve_per_message_native_times() {
+        let trace = Trace::new(16);
+        for (stage, column) in trace.columns[..6].iter().enumerate() {
+            column.record(2 * (stage as u64 + 1), 16);
         }
-        let columns: Vec<Vec<u64>> = (1..=7).map(|stage| vec![5 * stage; 2]).collect();
+        for index in 0..16 {
+            trace.columns[6].record(14 + 2 * index, 1);
+        }
+        let mut columns: Vec<Vec<u64>> = (1..=6).map(|stage| vec![5 * stage; 16]).collect();
+        columns.push((0..16).map(|index| 35 + 5 * index).collect());
         assert_eq!(trace.samples(&TIMEBASE), Some(columns));
     }
 

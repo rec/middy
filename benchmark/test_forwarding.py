@@ -32,6 +32,33 @@ def test_stage_traces_compare_worker_and_direct_for_the_same_streams() -> None:
         ]
 
 
+@pytest.mark.parametrize("precise", [False, True])
+def test_packed_stages_vary_one_factor_from_the_busy_followed_input(
+    precise: bool,
+) -> None:
+    trials = [t for t in forwarding.cases("packed-stages") if t.precise == precise]
+    assert len(trials) == 10
+    assert all(
+        t.trace
+        and t.workload == "packed"
+        and t.count == 8000
+        and t.interval_ns == 125_000
+        for t in trials
+    )
+    assert {(t.condition, t.switch_ms, t.path, t.qos) for t in trials} == {
+        ("idle", 5, "routing", "control"),
+        ("python_cpu", 5, "routing", "control"),
+        ("python_cpu", 1, "routing", "control"),
+        ("native_cpu", 5, "routing", "control"),
+        ("python_cpu", 5, "ordinary", "control"),
+        ("python_cpu", 5, "routing-single", "control"),
+        ("python_cpu", 5, "routing-direct", "control"),
+        ("python_cpu", 5, "routing", "router"),
+        ("python_cpu", 5, "routing", "output"),
+        ("python_cpu", 5, "routing", "both"),
+    }
+
+
 def test_routing_comparison_uses_the_same_four_streams_as_rust() -> None:
     trials = list(forwarding.cases("routing"))
     assert all(t.path == "routing" and t.condition == "idle" for t in trials)

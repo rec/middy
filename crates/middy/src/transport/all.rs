@@ -492,6 +492,15 @@ impl Input {
                                     packet.timestamp_ns,
                                     Some(packet.sequence),
                                 );
+                                #[cfg(all(feature = "routing-trace", target_os = "macos"))]
+                                if let Ok(items) = &values {
+                                    crate::routing_trace::decoded(
+                                        items
+                                            .iter()
+                                            .filter(|item| matches!(item, live::Item::Message(_)))
+                                            .count(),
+                                    );
+                                }
                                 let mut callback =
                                     deliver.lock().unwrap_or_else(|p| p.into_inner());
                                 let after = decoder.decoder.pending();

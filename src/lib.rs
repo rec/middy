@@ -116,6 +116,18 @@ fn _finish_clock_trace() -> Option<Vec<Vec<u64>>> {
     middy::routing_trace::finish()
 }
 
+#[cfg(all(feature = "routing-trace", target_os = "macos"))]
+#[pyfunction]
+fn _routing_fallbacks() -> (usize, usize) {
+    drivers::native_routing::fallback_counts()
+}
+
+#[cfg(all(feature = "routing-trace", target_os = "macos"))]
+#[pyfunction]
+fn _routing_direct_count() -> usize {
+    middy::routing_trace::direct_count()
+}
+
 /// One private binary. Public loaders select which definitions to register.
 #[pymodule]
 fn _core(module: &Bound<'_, PyModule>) -> PyResult<()> {
@@ -125,6 +137,8 @@ fn _core(module: &Bound<'_, PyModule>) -> PyResult<()> {
         module.add_function(wrap_pyfunction!(_start_clock_trace, module)?)?;
         module.add_function(wrap_pyfunction!(_benchmark_callback_relay, module)?)?;
         module.add_function(wrap_pyfunction!(_finish_clock_trace, module)?)?;
+        module.add_function(wrap_pyfunction!(_routing_fallbacks, module)?)?;
+        module.add_function(wrap_pyfunction!(_routing_direct_count, module)?)?;
         module.add("_clock_qos", true)?;
     }
     module.add_function(wrap_pyfunction!(run_subprocess_worker, module)?)?;

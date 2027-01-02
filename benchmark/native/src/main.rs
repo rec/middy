@@ -87,6 +87,7 @@ enum Mode {
     ClockPrecise,
     Mixed,
     Packed,
+    PackedPrecise,
 }
 
 #[cfg(any(target_os = "macos", test))]
@@ -96,7 +97,7 @@ impl Mode {
             Self::Note => 128 * 127,
             Self::Control => 16 * 128 * 128,
             Self::Clock | Self::ClockPrecise => 128 * 128,
-            Self::Mixed | Self::Packed => mixed::MAX_COUNT as u64,
+            Self::Mixed | Self::Packed | Self::PackedPrecise => mixed::MAX_COUNT as u64,
         }
     }
 
@@ -107,8 +108,21 @@ impl Mode {
             Self::Control => ([0xb0 | (sequence >> 14) as u8, low, high], 3),
             Self::Note => ([0x90, low, high + 1], 3),
             Self::Clock | Self::ClockPrecise => ([0xf8, 0, 0], 1),
-            Self::Mixed | Self::Packed => (mixed::message(sequence as usize), 3),
+            Self::Mixed | Self::Packed | Self::PackedPrecise => {
+                (mixed::message(sequence as usize), 3)
+            }
         }
+    }
+
+    fn packet_width(self) -> usize {
+        match self {
+            Self::Packed | Self::PackedPrecise => 16,
+            _ => 1,
+        }
+    }
+
+    fn precise_wait(self) -> bool {
+        matches!(self, Self::ClockPrecise | Self::PackedPrecise)
     }
 }
 
@@ -140,11 +154,11 @@ impl Run {
             .and_then(|span| start.checked_add(span))
             .ok_or("send schedule exceeds the nanosecond clock range")?;
         clock.check_deadline(span)?;
-        let width = if self.mode == Mode::Packed { 16 } else { 1 };
+        let width = self.mode.packet_width();
         for sequence in (0..self.count).step_by(width) {
             let scheduled = start + sequence * self.interval_ns;
             let end = (sequence + width as u64).min(self.count);
-            if self.mode == Mode::Packed {
+            if width > 1 {
                 let mut data = [0; 48];
                 for (chunk, n) in data.chunks_exact_mut(3).zip(sequence..end) {
                     chunk.copy_from_slice(&mixed::message(n as usize));
@@ -155,7 +169,7 @@ impl Run {
                 packet.set_data(&bytes[..usize::from(len)]);
             }
             if self.interval_ns != 0 || (sequence == 0 && self.start_ns != 0) {
-                if self.mode == Mode::ClockPrecise {
+                if self.mode.precise_wait() {
                     clock.wait_until_precise(scheduled)?;
                 } else {
                     clock.wait_until(scheduled)?;
@@ -198,9 +212,10 @@ impl std::str::FromStr for Command {
                     ["clock-precise"] => Mode::ClockPrecise,
                     ["mixed"] => Mode::Mixed,
                     ["packed"] => Mode::Packed,
+                    ["packed-precise"] => Mode::PackedPrecise,
                     _ => {
                         return Err(
-                            "send mode must be cc, note, clock, clock-precise, mixed or packed"
+                            "send mode must be cc, note, clock, clock-precise, mixed, packed or packed-precise"
                                 .into(),
                         )
                     }
@@ -287,6 +302,36 @@ mod tests {
             .parse::<Command>()
             .is_err());
         assert_eq!(Mode::ClockPrecise.message(16_383), ([0xf8, 0, 0], 1));
+    }
+
+    #[test]
+    fn precise_packed_mode_reuses_the_packed_sequence_and_width() {
+        assert_eq!(
+            "schedule 17 125000 300 packed-precise".parse(),
+            Ok(Command::Schedule(Run {
+                count: 17,
+                interval_ns: 125_000,
+                start_ns: 300,
+                mode: Mode::PackedPrecise,
+            }))
+        );
+        assert!("send 262145 125000 300 packed-precise"
+            .parse::<Command>()
+            .is_err());
+        assert_eq!(Mode::PackedPrecise.max_count(), Mode::Packed.max_count());
+        assert_eq!(Mode::Packed.packet_width(), 16);
+        assert_eq!(
+            Mode::PackedPrecise.packet_width(),
+            Mode::Packed.packet_width()
+        );
+        assert!(!Mode::Packed.precise_wait());
+        assert!(Mode::PackedPrecise.precise_wait());
+        for sequence in [0, 15, 16, 262_143] {
+            assert_eq!(
+                Mode::PackedPrecise.message(sequence),
+                Mode::Packed.message(sequence)
+            );
+        }
     }
 
     #[test]

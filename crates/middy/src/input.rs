@@ -140,6 +140,10 @@ impl Core {
                         queue.1.notify_all();
                         return;
                     }
+                    #[cfg(all(feature = "routing-trace", target_os = "macos"))]
+                    if matches!(&item, AllItem::Decoded(Item::Message(_))) {
+                        crate::routing_trace::queued(1);
+                    }
                     state.bytes += size;
                     state.items.push_back(item);
                     queue.1.notify_all();
@@ -178,6 +182,10 @@ impl Core {
             {
                 let mut state = self.all_queue.0.lock().unwrap_or_else(|p| p.into_inner());
                 if let Some(item) = state.items.pop_front() {
+                    #[cfg(all(feature = "routing-trace", target_os = "macos"))]
+                    if matches!(&item, AllItem::Decoded(Item::Message(_))) {
+                        crate::routing_trace::dequeued();
+                    }
                     state.bytes -= all_size(&item);
                     return Some(Ok(item));
                 }
