@@ -1,9 +1,5 @@
-mod length;
-mod pitch_bend;
-
 use crate::events::Payload;
 use crate::messages::*;
-use length::data_length;
 use std::borrow::Cow;
 
 #[doc = midi1_doc!(encode)]
@@ -342,6 +338,13 @@ enum SysExState {
     Discarding,
 }
 
+fn data_length(status: u8) -> usize {
+    match status {
+        0xc0..=0xdf | 0xf1 | 0xf3 => 1,
+        _ => 2,
+    }
+}
+
 fn short_message(status: u8, data: [u8; 2]) -> AnyMessage {
     let channel = i64::from((status & 15) + 1);
     let [a, b] = data.map(i64::from);
@@ -384,7 +387,7 @@ fn short_message(status: u8, data: [u8; 2]) -> AnyMessage {
         ),
         0xe0..=0xef => AnyMessage::PitchBend(
             PitchBend::new()
-                .and_then(|m| m.with_value(i64::from(pitch_bend::decode(data[0], data[1]))))
+                .and_then(|m| m.with_value(a + (b << 7) - 8192))
                 .and_then(|m| m.with_channel(channel))
                 .unwrap(),
         ),
@@ -569,8 +572,8 @@ encode_short! {
     ChannelPressure(self) => vec![0xd0 | (self.midi1_channel()? - 1), self.pressure() as u8];
     PitchBend(self) => {
         let channel = self.midi1_channel()?;
-        let value = self.value();
-        vec![0xe0 | (channel - 1), pitch_bend::low(value), pitch_bend::high(value)]
+        let wire = (self.value() + 8192) as u16;
+        vec![0xe0 | (channel - 1), (wire & 127) as u8, (wire >> 7) as u8]
     };
     QuarterFrame(self) => vec![0xf1, (self.message_type() << 4) | self.value()];
     SongPosition(self) => vec![0xf2, (self.position() & 127) as u8, (self.position() >> 7) as u8];
