@@ -13,6 +13,9 @@ def payload(sequence: int, mode: str) -> bytes:
         return b"\xf8"
     if mode == "note":
         return bytes((0x90, sequence % 128, sequence // 128 + 1))
+    if mode == "note-pairs":
+        pair, release = divmod(sequence, 2)
+        return bytes((0x80 if release else 0x90, 36 + pair % 3, 1 + pair // 3))
     if mode == "mixed":
         group, kind = divmod(sequence, 4)
         channel = group // 4096
@@ -104,11 +107,22 @@ def timing_row(
     *,
     interval_ns: int | None = None,
     throughput: bool = False,
+    source_indices: list[int] | None = None,
 ) -> dict[str, object]:
-    if [n for n, _, _ in sent] != list(range(len(expected))):
+    source_count = len(expected) if source_indices is None else len(sent)
+    if [n for n, _, _ in sent] != list(range(source_count)):
         raise ValueError("Send trace does not cover the expected sequence")
+    if source_indices is not None and (
+        interval_ns is not None
+        or len(source_indices) != len(expected)
+        or any(n < 0 or n >= source_count for n in source_indices)
+    ):
+        raise ValueError("Expected output does not map to the send trace")
     counts, matched = compare(expected, arrivals)
-    latencies = [stamp - sent[n][2] for n, stamp in matched.items()]
+    latencies = [
+        stamp - sent[n if source_indices is None else source_indices[n]][2]
+        for n, stamp in matched.items()
+    ]
     if any(n < 0 for n in latencies):
         raise ValueError("A receive timestamp preceded its matching send")
     latency = distribution(latencies)

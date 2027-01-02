@@ -185,6 +185,15 @@ pub trait Sender {
         Ok(())
     }
 
+    #[doc(hidden)]
+    fn send_routed_stamped(
+        &mut self,
+        deliveries: &[crate::routing::Delivery],
+        _dispatch: crate::routing::Dispatch<'_>,
+    ) -> Result<bool, (usize, midi::Error)> {
+        self.send_routed(deliveries).map(|()| true)
+    }
+
     /// Send a single payload and report any failure or cancellation.
     fn send(&mut self, message: Payload) -> midi::Result<()>;
 
@@ -196,6 +205,17 @@ pub trait Sender {
     }
 }
 impl<T: midi::PlaybackOutput> Sender for T {
+    fn send_routed_stamped(
+        &mut self,
+        deliveries: &[crate::routing::Delivery],
+        dispatch: crate::routing::Dispatch<'_>,
+    ) -> Result<bool, (usize, midi::Error)> {
+        if let Some(result) = self.try_send_routed_stamped(deliveries, dispatch) {
+            return result;
+        }
+        self.send_routed(deliveries).map(|()| true)
+    }
+
     fn routing_channel(&self) -> Option<u8> {
         self.channel()
     }

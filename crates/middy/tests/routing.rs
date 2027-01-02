@@ -105,6 +105,147 @@ fn forward_to_filters_before_remapping_and_keeps_mixed_messages_in_order() {
 }
 
 #[test]
+fn transformed_forwarding_pairs_repeated_keys_and_filtered_presses_in_order() {
+    use middy::transport::Packet;
+    let mut keys = middy::testing::Input::new("keys").unwrap();
+    let mut synth = middy::testing::Output::new().with_channel(5).unwrap();
+    keys.inject(
+        Packet::Bytes(vec![
+            0x91, 60, 101, 0x90, 60, 100, 60, 90, 60, 80, 60, 0, 0x80, 60, 11, 60, 12, 60, 13,
+        ]),
+        events::Clock::new("c".into(), 1, 1_000_000_000, "test".into(), None).unwrap(),
+        None,
+    )
+    .unwrap();
+    let mut calls = 0;
+    let report = keys
+        .forward_to_with(
+            &mut synth,
+            routing::ForwardOptions {
+                channel: Some(1),
+                to_channel: Some(3),
+                duration: Some(std::time::Duration::from_millis(50)),
+                ..Default::default()
+            },
+            |m| {
+                calls += 1;
+                Ok(match calls {
+                    1 => vec![m.clone(), m.transpose(7).unwrap()],
+                    2 => vec![],
+                    3 => vec![m.transpose(12).unwrap()],
+                    _ => vec![m],
+                })
+            },
+        )
+        .unwrap();
+    assert_eq!(calls, 4);
+    assert_eq!(
+        (
+            report.received,
+            report.filtered,
+            report.admitted,
+            report.confirmed
+        ),
+        (8, 3, 7, 7)
+    );
+    assert_eq!(
+        synth.drain_packets(),
+        [
+            [0x94, 60, 100],
+            [0x94, 67, 100],
+            [0x94, 72, 80],
+            [0x84, 60, 0],
+            [0x84, 67, 0],
+            [0x84, 72, 12],
+            [0x84, 60, 13],
+        ]
+        .map(|v| Packet::Bytes(v.into()))
+    );
+}
+
+#[test]
+fn transformed_midi2_preserves_release_velocity_and_zero_velocity_attack() {
+    use middy::transport::Packet;
+    let mut keys =
+        middy::testing::Input::with_limits("keys".into(), Encoding::Ump, 32, 32, 1024, 1024)
+            .unwrap();
+    let mut synth = middy::testing::Output::with_limits(Encoding::Ump, 32, 1024).unwrap();
+    let clock = events::Clock::new("c".into(), 1, 1_000_000_000, "test".into(), None).unwrap();
+    for words in [[0x42903c00, 0], [0x42803c00, 0xabcd0000]] {
+        keys.inject(Packet::Ump(words.into()), clock.clone(), None)
+            .unwrap();
+    }
+    let mut calls = 0;
+    let report = keys
+        .forward_to_with(
+            &mut synth,
+            routing::ForwardOptions {
+                group: Some(3),
+                to_group: Some(6),
+                to_channel: Some(9),
+                duration: Some(std::time::Duration::from_millis(50)),
+                ..Default::default()
+            },
+            |m| {
+                calls += 1;
+                Ok(m.transpose(12))
+            },
+        )
+        .unwrap();
+    assert_eq!(calls, 1);
+    assert_eq!(report.confirmed, 2);
+    assert_eq!(
+        synth.drain_packets(),
+        [
+            Packet::Ump(vec![0x45984800, 0]),
+            Packet::Ump(vec![0x45884800, 0xabcd0000])
+        ]
+    );
+}
+
+#[test]
+fn invalid_transform_releases_confirmed_notes_and_pedals_without_sending_a_prefix() {
+    use middy::transport::Packet;
+    let mut keys = middy::testing::Input::new("keys").unwrap();
+    let mut synth = middy::testing::Output::new();
+    keys.inject(
+        Packet::Bytes(vec![0x90, 60, 100, 0xb0, 64, 127, 0xf8]),
+        events::Clock::new("c".into(), 1, 1_000_000_000, "test".into(), None).unwrap(),
+        None,
+    )
+    .unwrap();
+    let error = keys
+        .forward_to_with(
+            &mut synth,
+            routing::ForwardOptions {
+                duration: Some(std::time::Duration::from_secs(1)),
+                ..Default::default()
+            },
+            |m| {
+                if matches!(
+                    m,
+                    events::Payload::Message(messages::AnyMessage::TimingClock(_))
+                ) {
+                    return Ok(vec![m, messages::NoteOn::new_midi2(67)?.into()]);
+                }
+                Ok(vec![m])
+            },
+        )
+        .unwrap_err();
+    assert_eq!((error.report.confirmed, error.report.recovery_sent), (2, 2));
+    assert_eq!(
+        synth.drain_packets(),
+        [
+            [0x90, 60, 100],
+            [0xb0, 64, 127],
+            [0x80, 60, 0],
+            [0xb0, 64, 0],
+        ]
+        .map(|v| Packet::Bytes(v.into()))
+    );
+}
+
+#[test]
 fn forwarding_checks_options_before_opening_live_input() {
     use middy::transport::{Backend, InputOptions};
     use middy::{midi, testing, Input};

@@ -3267,7 +3267,9 @@ possible, then resume receiving from matching ports when they return.
 For followed outputs, keep unsent channel messages for up to 500 ms by
 default. The report counts replayed and dropped deliveries and the
 outcomes of synthesized releases. Forwarding uses its own window and
-report, independent of the output's immediate send buffer."###, r###"Forward decoded messages to one output with the same encoding and
+report, independent of the output's immediate send buffer.
+
+Use forward_to_with for a custom transform."###, r###"Forward decoded messages to one output with the same encoding and
 return a routing report. Both connections remain yours to close.
 
 By default, forward everything. Selecting a channel excludes messages
@@ -3282,6 +3284,12 @@ For followed outputs, keep unsent channel messages for up to 500 ms by
 default. The report counts replayed and dropped deliveries and the
 outcomes of synthesized releases. Forwarding uses its own window and
 report, independent of the output's immediate send buffer.
+
+With a transform, matched releases bypass the callback. A filtered
+press has no release. Unmatched releases go through the callback.
+If the callback fails or returns invalid data, forwarding attempts to
+release this run's notes and pedals and raises RoutingError with the
+original cause and a partial report.
 
 Keyword arguments
 
@@ -3306,7 +3314,15 @@ Keyword arguments
         until stopped.
     cancel
         Pass a Cancellation object. Call its cancel() method to stop the
-        operation."###) };
+        operation.
+    transform
+        Called with each selected message before remapping. Return one
+        decoded message, None to skip it, or up to 128 messages and None
+        values in an iterable.
+    pair_notes
+        Remember the notes produced by each key press and release them
+        automatically, oldest press first. Set False to handle releases
+        in the transform."###) };
     (Output.open) => { r###"Open the configured destination immediately.
 
 An output with recovery enabled can open before a device is available.
@@ -4408,7 +4424,8 @@ confirmed."### };
     (recovery_uncertain) => { r###"Synthesized note and pedal releases whose delivery could not be
 confirmed or ruled out."### };
     (capacity_rejections) => { r###"Rejections caused by the event or byte limit."### };
-    (filtered) => { r###"Input excluded by route filters."### };
+    (filtered) => { r###"Input messages excluded by route filters or producing no messages
+after transformation."### };
     (received) => { r###"Number of input items received."### };
     (pending) => { r###"Deliveries waiting for confirmation."### };
     (queued_bytes) => { r###"Wire size of the pending deliveries in bytes."### };
@@ -5040,7 +5057,15 @@ Keyword arguments
         until stopped.
     cancel
         Pass a Cancellation object. Call its cancel() method to stop the
-        operation."###) };
+        operation.
+    transform
+        Called with each selected message before remapping. Return one
+        decoded message, None to skip it, or up to 128 messages and None
+        values in an iterable.
+    pair_notes
+        Remember the notes produced by each key press and release them
+        automatically, oldest press first. Set False to handle releases
+        in the transform."###) };
     (InputReport) => { r###"Current queue usage, loss counters and terminal state of a test input."### };
     (Output) => { api_text!(r###"Run normal playback with manual time and an in-memory packet sink."###, r###"Run normal playback with manual time and an in-memory packet sink.
 

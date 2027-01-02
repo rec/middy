@@ -1168,6 +1168,78 @@ fn default_output_releases_holds_before_replaying_to_a_returned_device() {
 }
 
 #[test]
+fn routed_recovery_releases_only_surviving_output_generations() {
+    use middy::drivers::Sender;
+    use middy::routing::{Delivery, Dispatch, RouteGenerations};
+
+    let _serial = SERIAL.lock().unwrap();
+    let (topology, log, worker) = output_fixture("41:Synth A\n51:Synth B\n");
+    let mut output = default_output(worker).with_port("Synth *").unwrap();
+    let delivery = |message| Delivery {
+        id: 0,
+        route: "keys".into(),
+        destination: "synths".into(),
+        message,
+        wire_bytes: 3,
+    };
+    let attack = delivery(NoteOn::new(60).unwrap().into());
+    let pedal = delivery(middy::ControlChange::new(64, 127).unwrap().into());
+    let note_off = delivery(middy::NoteOff::new(60).unwrap().into());
+    let pedal_off = delivery(middy::ControlChange::new(64, 0).unwrap().into());
+    let old = RouteGenerations::default();
+    assert!(output
+        .send_routed_stamped(&[attack.clone(), pedal], Dispatch::Routed(&old))
+        .unwrap());
+    let old = old.current();
+    assert_ne!(old, 0);
+
+    write_ports(&topology, "51:Synth B\n");
+    wait_for_output(
+        || {
+            std::fs::read_to_string(&log)
+                .unwrap()
+                .lines()
+                .any(|line| line.starts_with("Synth A\t") && line.ends_with("\tclose"))
+        },
+        "departing connection did not retire",
+    );
+    assert!(output
+        .send_routed_stamped(&[pedal_off], Dispatch::Release(old))
+        .unwrap());
+
+    write_ports(&topology, "42:Synth A\n51:Synth B\n");
+    wait_for_output(
+        || output.recovery().recovery_sent == 2,
+        "returning connection did not release its old note and pedal",
+    );
+    // Both instruments now hold the same note, but the reconnected one only
+    // holds the new attack. The old source's release must go to B alone.
+    let new = RouteGenerations::default();
+    assert!(output
+        .send_routed_stamped(&[attack], Dispatch::Routed(&new))
+        .unwrap());
+    assert!(output
+        .send_routed_stamped(std::slice::from_ref(&note_off), Dispatch::Release(old))
+        .unwrap());
+    assert_eq!(
+        sent_to(&log, "Synth A"),
+        ["b:903c5a", "b:b0407f", "b:803c00", "b:b04000", "b:903c5a"]
+    );
+    assert!(output
+        .send_routed_stamped(&[note_off], Dispatch::Release(new.current()))
+        .unwrap());
+    output.close().unwrap();
+    assert_eq!(
+        sent_to(&log, "Synth B"),
+        ["b:903c5a", "b:b0407f", "b:b04000", "b:903c5a", "b:803c00", "b:803c00"]
+    );
+    assert_eq!(
+        sent_to(&log, "Synth A"),
+        ["b:903c5a", "b:b0407f", "b:803c00", "b:b04000", "b:903c5a", "b:803c00"]
+    );
+}
+
+#[test]
 fn default_output_keeps_cleanup_after_the_replay_window() {
     let _serial = SERIAL.lock().unwrap();
     for window in [Duration::ZERO, Duration::from_millis(250)] {

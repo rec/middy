@@ -1,5 +1,5 @@
 use super::notes::{classify, ChannelKey, ChannelMode, NoteAction, NoteFormat, NoteKey, Pedal};
-use super::{Delivery, Encoding};
+use super::{Delivery, Dispatch, Encoding};
 use crate::{drivers::Sender, events, messages::Message};
 use std::collections::{BTreeMap, VecDeque};
 
@@ -22,22 +22,24 @@ struct Address {
 struct Owner {
     source: String,
     format: NoteFormat,
+    stamp: u64,
     count: usize,
 }
 
 #[derive(Default)]
 struct Hold {
     owners: Vec<Owner>,
-    deferred: Vec<(NoteFormat, usize)>,
+    deferred: Vec<(NoteFormat, u64, usize)>,
 }
 
 #[derive(Default)]
 pub(super) struct Held {
     bindings: BTreeMap<String, (usize, Option<u8>)>,
     destinations: Vec<String>,
+    oldest: Vec<u64>,
     holds: BTreeMap<Address, Hold>,
     pub(super) sharing: bool,
-    pub(super) ready: VecDeque<(Delivery, usize)>,
+    pub(super) ready: VecDeque<(Delivery, usize, u64)>,
 }
 
 impl Held {
@@ -59,6 +61,7 @@ impl Held {
             .map_or(next, |id| *aliases.entry(id).or_insert(next));
         if output == next {
             self.destinations.push(name.to_owned());
+            self.oldest.push(0);
         }
         self.bindings
             .insert(name.to_owned(), (output, sender.routing_channel()));
@@ -70,10 +73,30 @@ impl Held {
             .map_or(name, |(id, _)| &self.destinations[*id])
     }
 
-    pub(super) fn observe(&mut self, d: &Delivery, confirmed: bool) {
+    pub(super) fn observe(&mut self, d: &Delivery, confirmed: bool, dispatch: Dispatch<'_>) {
         let Some(&(output, channel)) = self.bindings.get(&d.destination) else {
             return;
         };
+        let oldest = dispatch.oldest();
+        if oldest > self.oldest[output] {
+            self.oldest[output] = oldest;
+            self.holds.retain(|address, hold| {
+                if address.output != output {
+                    return true;
+                }
+                hold.owners
+                    .retain(|owner| owner.stamp == 0 || owner.stamp >= oldest);
+                hold.deferred
+                    .retain(|(_, stamp, _)| *stamp == 0 || *stamp >= oldest);
+                if hold.owners.is_empty() {
+                    Self::release(&self.destinations[output], *address, hold, &mut self.ready);
+                    return false;
+                }
+                true
+            });
+            self.refresh_sharing();
+        }
+        let stamp = dispatch.stamp();
         let events::Payload::Message(message) = &d.message else {
             return;
         };
@@ -127,30 +150,33 @@ impl Held {
                 return;
             }
             let hold = self.holds.entry(address).or_default();
-            if let Some(owner) = hold
-                .owners
-                .iter_mut()
-                .find(|o| o.source == source && o.format == key.format)
-            {
+            if let Some(owner) = hold.owners.iter_mut().find(|o| {
+                o.source == source
+                    && o.format == key.format
+                    && (o.stamp == stamp || matches!(control, Control::Pedal(_)))
+            }) {
                 if matches!(control, Control::Note(_)) {
                     owner.count += 1;
+                } else {
+                    owner.stamp = stamp;
                 }
             } else {
                 hold.owners.push(Owner {
                     source: source.into(),
                     format: key.format,
+                    stamp,
                     count: 1,
                 });
             }
         } else if let Some(hold) = self.holds.get_mut(&address) {
-            if let Some(i) = hold
-                .owners
-                .iter()
-                .position(|o| o.source == source && o.format == key.format)
-            {
+            if let Some(i) = hold.owners.iter().position(|o| {
+                o.source == source
+                    && o.format == key.format
+                    && (!matches!(dispatch, Dispatch::Release(_)) || o.stamp == stamp)
+            }) {
                 hold.owners[i].count -= 1;
                 if hold.owners[i].count == 0 {
-                    hold.owners.swap_remove(i);
+                    hold.owners.remove(i);
                 }
             }
             if hold.owners.is_empty() {
@@ -169,17 +195,17 @@ impl Held {
             let mut i = 0;
             while i < hold.owners.len() {
                 if events::source_matches(stream, Some(&hold.owners[i].source)) {
-                    let owner = hold.owners.swap_remove(i);
+                    let owner = hold.owners.remove(i);
                     // A shared pedal is a switch. Its remaining owner will lift it.
                     if matches!(address.control, Control::Note(_)) || hold.owners.is_empty() {
-                        if let Some((_, count)) = hold
-                            .deferred
-                            .iter_mut()
-                            .find(|(format, _)| *format == owner.format)
+                        if let Some((_, _, count)) =
+                            hold.deferred.iter_mut().find(|(format, stamp, _)| {
+                                *format == owner.format && *stamp == owner.stamp
+                            })
                         {
                             *count += owner.count;
                         } else {
-                            hold.deferred.push((owner.format, owner.count));
+                            hold.deferred.push((owner.format, owner.stamp, owner.count));
                         }
                     }
                 } else {
@@ -208,9 +234,9 @@ impl Held {
         destination: &str,
         address: Address,
         hold: &mut Hold,
-        ready: &mut VecDeque<(Delivery, usize)>,
+        ready: &mut VecDeque<(Delivery, usize, u64)>,
     ) {
-        for (format, count) in hold.deferred.drain(..) {
+        for (format, stamp, count) in hold.deferred.drain(..) {
             let channel = ChannelKey {
                 format,
                 channel: address.channel,
@@ -233,6 +259,7 @@ impl Held {
                     wire_bytes,
                 },
                 count,
+                stamp,
             ));
         }
     }

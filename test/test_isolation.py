@@ -1459,6 +1459,40 @@ def test_routing_to_default_output_selects_one_destination_and_owns_replay(
     assert output_packets(log) == [("Synth", "b:b00755"), ("Synth", "b:b00757")]
 
 
+def test_transformed_release_does_not_repeat_output_reconnect_cleanup(
+    output_topology: tuple[Path, Path],
+) -> None:
+    topology, log = output_topology
+    write_ports(topology, "41:Synth\n99:Other\n")
+    source = testing.Input(stream="keys")
+    clock = Clock(identity="keys")
+    for packet in ("90 3c 5a", "b0 07 55", "80 3c 00"):
+        source.inject(bytes.fromhex(packet), clock=clock)
+
+    with midi.Output(subprocess=True) as output:
+
+        def transform(message: messages.Message) -> messages.Message | None:
+            if isinstance(message, messages.NoteOn):
+                return message.transpose(12)
+            assert isinstance(message, messages.ControlChange)
+            write_ports(topology, "99:Other\n")
+            wait_for_output(
+                lambda: output.recovery.disconnections == 1, "output did not disconnect"
+            )
+            write_ports(topology, "99:Other\n42:Synth\n")
+            wait_for_output(
+                lambda: output.recovery.recovery_sent == 1,
+                "returning output did not release its held note",
+            )
+            return None
+
+        report = source.forward_to(output, transform=transform, duration=2)
+        assert report.confirmed == 1 and report.dropped == 1
+        assert report.recovery_sent == 0
+
+    assert output_packets(log) == [("Synth", "b:90485a"), ("Synth", "b:804800")]
+
+
 @pytest.mark.parametrize("virtual", [False, True])
 def test_fixed_output_does_not_replace_a_dead_worker(
     output_topology: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, virtual: bool

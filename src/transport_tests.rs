@@ -249,7 +249,7 @@ fn detached_routing_tracks_only_the_accepted_prefix() {
         let packets = RoutedBytes::prepare(&deliveries, Some(2), 3, 7).unwrap();
         middy_coremidi_fixture::fail_send_after(endpoint, 2);
         let (completed, error) = py
-            .detach(|| output.get().route(state.get(), &packets))
+            .detach(|| output.get().route(None, state.get(), &packets))
             .unwrap()
             .unwrap_err();
         assert_eq!(completed, 2);

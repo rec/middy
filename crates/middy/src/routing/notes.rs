@@ -4,39 +4,39 @@ use crate::messages::{AnyMessage, ControlChange, NoteOff};
 use crate::transport::Encoding;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(super) enum NoteFormat {
+pub(crate) enum NoteFormat {
     Midi1,
     UmpMidi1(u8),
     Midi2(u8),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(super) struct ChannelKey {
-    pub(super) format: NoteFormat,
-    pub(super) channel: u8,
+pub(crate) struct ChannelKey {
+    pub(crate) format: NoteFormat,
+    pub(crate) channel: u8,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(super) struct NoteKey {
-    pub(super) channel: ChannelKey,
-    pub(super) note: u8,
+pub(crate) struct NoteKey {
+    pub(crate) channel: ChannelKey,
+    pub(crate) note: u8,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(super) enum Pedal {
+pub(crate) enum Pedal {
     Sustain,
     Sostenuto,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum ChannelMode {
+pub(crate) enum ChannelMode {
     AllSoundOff,
     ResetAllControllers,
     AllNotesOff,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum NoteAction {
+pub(crate) enum NoteAction {
     On(NoteKey),
     Off(NoteKey),
     Pedal(ChannelKey, Pedal, bool),
@@ -45,7 +45,7 @@ pub(super) enum NoteAction {
 }
 
 impl NoteFormat {
-    pub(super) fn group(self) -> Option<u8> {
+    pub(crate) fn group(self) -> Option<u8> {
         match self {
             Self::Midi1 => None,
             Self::UmpMidi1(group) | Self::Midi2(group) => Some(group),
@@ -81,10 +81,7 @@ impl NoteKey {
 
 impl ChannelKey {
     pub(super) fn pedal_off(self, pedal: Pedal) -> Payload {
-        let controller = match pedal {
-            Pedal::Sustain => Controller::Hold1,
-            Pedal::Sostenuto => Controller::Sostenuto,
-        } as i64;
+        let controller = i64::from(pedal.controller());
         let mut release = match self.format {
             NoteFormat::Midi2(_) => ControlChange::new_midi2(controller, 0),
             _ => ControlChange::new(controller, 0),
@@ -98,7 +95,16 @@ impl ChannelKey {
     }
 }
 
-pub(super) fn classify(
+impl Pedal {
+    pub(crate) fn controller(self) -> u8 {
+        match self {
+            Self::Sustain => Controller::Hold1 as u8,
+            Self::Sostenuto => Controller::Sostenuto as u8,
+        }
+    }
+}
+
+pub(crate) fn classify(
     payload: &Payload,
     output_channel: Option<u8>,
     encoding: Encoding,
@@ -109,7 +115,7 @@ pub(super) fn classify(
     }
 }
 
-fn classify_message(
+pub(crate) fn classify_message(
     message: &AnyMessage,
     output_channel: Option<u8>,
     encoding: Encoding,

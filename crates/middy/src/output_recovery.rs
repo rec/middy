@@ -1,6 +1,8 @@
 //! Immediate sends share the selected output and its ordering lock with replay.
 //! No Python callbacks or interpreter state are needed on the recovery thread.
 use super::{Destination, Group, OutputState};
+use crate::output::{Output, Prepared};
+use crate::routing::{Delivery, Dispatch};
 use crate::transport::{self, subprocess::SubprocessOptions, Packet, PortKey};
 use crate::{midi, ump};
 use std::collections::{HashMap, VecDeque};
@@ -315,6 +317,7 @@ pub struct OutputGroup {
     failure: Arc<std::sync::OnceLock<Arc<midi::Error>>>,
     shared: Arc<Shared>,
     worker: Option<JoinHandle<()>>,
+    encoding: transport::Encoding,
 }
 impl OutputGroup {
     pub fn new(
@@ -335,6 +338,7 @@ impl OutputGroup {
     fn start(group: Group) -> midi::Result<Self> {
         let scanner = group.recovery.window.map(|_| group.scanner.clone());
         let failure = Arc::clone(&group.failure);
+        let encoding = group.encoding;
         let shared = Arc::new(Shared {
             group: Mutex::new(Some(group)),
             interrupted: AtomicBool::new(false),
@@ -353,6 +357,7 @@ impl OutputGroup {
             shared,
             worker,
             failure,
+            encoding,
         })
     }
     fn wake(&self, group: &Group) {
@@ -397,6 +402,94 @@ impl OutputGroup {
     }
     pub fn send(&mut self, packet: &Packet) -> midi::Result<()> {
         self.operate(|group| group.send(packet))
+    }
+
+    pub fn route(
+        &mut self,
+        deliveries: &[Delivery],
+        channel: Option<u8>,
+        byte_limit: usize,
+        dispatch: Dispatch<'_>,
+    ) -> Option<Result<bool, (usize, midi::Error)>> {
+        let mut remaining = byte_limit;
+        let mut packets = Vec::with_capacity(deliveries.len());
+        for delivery in deliveries {
+            let Prepared::Packet(packet) =
+                Output::prepare_message_for(delivery.message.clone(), self.encoding, channel)
+                    .ok()?
+            else {
+                return None;
+            };
+            let bytes = match &packet {
+                Packet::Bytes(bytes) => bytes.len(),
+                Packet::Ump(words) => words.len() * 4,
+            };
+            remaining = remaining.checked_sub(bytes)?;
+            let action = if matches!(dispatch, Dispatch::Release(_)) {
+                crate::routing::notes::classify(&delivery.message, channel, self.encoding)
+            } else {
+                None
+            };
+            packets.push((packet, action));
+        }
+        let batch = (packets.len() > 1 && matches!(dispatch, Dispatch::Routed(_)))
+            .then(|| {
+                packets
+                    .iter()
+                    .map(|(packet, _)| match packet {
+                        Packet::Bytes(bytes) if eligible(packet) => Some(bytes.clone()),
+                        _ => None,
+                    })
+                    .collect::<Option<Vec<_>>>()
+            })
+            .flatten();
+        let mut completed = 0;
+        let result = self.operate(|group| {
+            if let Dispatch::Routed(generations) = dispatch {
+                if group.recovery.window.is_some() {
+                    let oldest = group
+                        .destinations
+                        .iter()
+                        .map(|destination| destination.first_route)
+                        .min()
+                        .unwrap_or(0);
+                    generations.record(group.generation, oldest);
+                }
+            }
+            if let Some(batch) = &batch {
+                if group.ready_single().is_some_and(|dest| {
+                    dest.state
+                        .check_packets(batch.iter().map(Vec::as_slice))
+                        .is_ok()
+                }) {
+                    let result = group.send_byte_batch(batch, None);
+                    completed = match &result {
+                        Ok(()) => batch.len(),
+                        Err(midi::Error::BroadcastSend(progress)) => match &*progress.cause {
+                            midi::Error::Send(transport::Error::CompoundSend {
+                                completed_messages,
+                                ..
+                            }) => completed_messages.unwrap_or(0).min(batch.len()),
+                            _ => 0,
+                        },
+                        Err(_) => 0,
+                    };
+                    return result.map(|()| true);
+                }
+            }
+            let mut sent = false;
+            for (packet, action) in &packets {
+                if group.recovery.window.is_some() {
+                    sent |= group.send_routed(packet, dispatch, *action)?;
+                } else {
+                    group.send(packet)?;
+                    sent = true;
+                }
+                completed += 1;
+            }
+            Ok(sent)
+        });
+        Some(result.map_err(|error| (completed, error)))
     }
     pub fn send_byte_batch(&mut self, packets: &[Vec<u8>]) -> midi::Result<()> {
         self.operate(|group| group.send_byte_batch(packets, None))

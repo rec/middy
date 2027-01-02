@@ -4,10 +4,11 @@ use middy::{
     drivers::{Receiver, Sender},
     events::{Cancellation, InputItem, Payload, PlaybackClock},
     midi,
+    routing::{Delivery, Dispatch},
 };
-use pyo3::exceptions::{PyKeyboardInterrupt, PyOSError, PyValueError};
+use pyo3::exceptions::{PyKeyboardInterrupt, PyOSError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::PyDict;
+use pyo3::types::{PyByteArray, PyBytes, PyDict, PyMemoryView, PyString};
 use std::{cell::RefCell, collections::BTreeMap, io, time::Duration};
 
 struct Calls<'py> {
@@ -251,10 +252,7 @@ impl Sender for Output<'_, '_> {
             .clamp(1, 128)
     }
 
-    fn send_routed(
-        &mut self,
-        deliveries: &[middy::routing::Delivery],
-    ) -> Result<(), (usize, midi::Error)> {
+    fn send_routed(&mut self, deliveries: &[Delivery]) -> Result<(), (usize, midi::Error)> {
         let mut completed = 0;
         let mut closed = false;
         let result = (|| {
@@ -310,6 +308,15 @@ impl Sender for Output<'_, '_> {
         })
     }
 
+    fn send_routed_stamped(
+        &mut self,
+        deliveries: &[Delivery],
+        dispatch: Dispatch<'_>,
+    ) -> Result<bool, (usize, midi::Error)> {
+        self.try_send_group(deliveries, dispatch)
+            .unwrap_or_else(|| self.send_routed(deliveries).map(|()| true))
+    }
+
     fn send_management(&mut self, message: middy::ci::Management) -> midi::Result<()> {
         self.calls.check()?;
         let message = self
@@ -332,6 +339,82 @@ fn routing_failure(py: Python<'_>, error: &PyErr) -> Option<midi::Error> {
 }
 
 impl Output<'_, '_> {
+    fn is_live(&self) -> bool {
+        self.calls
+            .py
+            .import("middy._clients")
+            .and_then(|module| module.getattr("Output"))
+            .is_ok_and(|class| self.object.get_type().is(class))
+    }
+
+    fn try_send_group(
+        &self,
+        deliveries: &[Delivery],
+        dispatch: Dispatch<'_>,
+    ) -> Option<Result<bool, (usize, midi::Error)>> {
+        if !self.is_live() {
+            return None;
+        }
+        if let Err(error) = self.calls.check() {
+            return Some(Err((0, error)));
+        }
+        let py = self.calls.py;
+        let result = (|| {
+            let state = self.object.getattr("_output")?;
+            if state.getattr("closed")?.is_truthy()? {
+                return Ok(None);
+            }
+            let mut connection = state.getattr("_native")?;
+            if connection.is_none()
+                && (self.object.getattr("recover")?.is_truthy()?
+                    || !self.object.getattr("port")?.is_none())
+            {
+                self.object.call_method0("open")?;
+                connection = state.getattr("_native")?;
+            }
+            let Ok(connection) = connection.cast::<crate::output::OutputConnection>() else {
+                return Ok(None);
+            };
+            let tracker = state
+                .getattr("send_lock")?
+                .cast_into::<crate::output::OutputState>()?;
+            Ok(connection.get().route_group(
+                Some(py),
+                tracker.get(),
+                deliveries,
+                self.object.getattr("channel")?.extract()?,
+                self.object
+                    .getattr("sequence_byte_limit")?
+                    .extract()
+                    .unwrap_or(usize::MAX),
+                dispatch,
+            ))
+        })();
+        match result {
+            Ok(result) => result.map(|result| {
+                result.map_err(|(completed, error)| self.group_failure(completed, error))
+            }),
+            Err(error) => Some(Err(self.group_failure(0, error))),
+        }
+    }
+
+    fn group_failure(&self, completed: usize, error: PyErr) -> (usize, midi::Error) {
+        let py = self.calls.py;
+        if let Some(cause) = routing_failure(py, &error) {
+            return (completed, cause);
+        }
+        let report = middy::events::PlaybackReport {
+            sent_events: completed as u64,
+            ..Default::default()
+        };
+        let cause = self
+            .calls
+            .convert(crate::playback::playback_result(py, Err(error), report))
+            .err()
+            .expect("failed group send");
+        (completed, cause)
+    }
+
     fn is_builtin(&self) -> bool {
         ["middy._clients", "middy.testing"].iter().any(|module| {
             self.calls
@@ -343,13 +426,11 @@ impl Output<'_, '_> {
     }
 
     fn send_python(&self, message: Py<PyAny>) -> midi::Result<()> {
-        let live = self
-            .calls
-            .py
-            .import("middy._clients")
-            .and_then(|module| module.getattr("Output"))
-            .is_ok_and(|class| self.object.get_type().is(class));
-        let method = if live { "_send_strict" } else { "send" };
+        let method = if self.is_live() {
+            "_send_strict"
+        } else {
+            "send"
+        };
         let report = self
             .calls
             .convert(self.object.call_method1(method, (message,)))?;
@@ -651,11 +732,20 @@ pub(crate) fn run_routing(
     duration: Option<&Bound<'_, PyAny>>,
     cancel: Option<PyRef<'_, crate::playback::Cancellation>>,
 ) -> PyResult<crate::routing::Report> {
-    run_routes(py, router, receiver, outputs, duration, cancel, false)
+    run_routes(
+        py,
+        router,
+        receiver,
+        outputs,
+        (duration, cancel),
+        false,
+        None,
+    )
 }
 
 #[pyfunction]
-#[pyo3(signature=(router, receiver, outputs, *, duration=None, cancel=None))]
+#[pyo3(signature=(router, receiver, outputs, *, duration=None, cancel=None, transform=None, pair_notes=true))]
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn _run_forward(
     py: Python<'_>,
     router: PyRefMut<'_, crate::routing::Router>,
@@ -663,8 +753,18 @@ pub(crate) fn _run_forward(
     outputs: Bound<'_, PyAny>,
     duration: Option<&Bound<'_, PyAny>>,
     cancel: Option<PyRef<'_, crate::playback::Cancellation>>,
+    transform: Option<&Bound<'_, PyAny>>,
+    #[pyo3(from_py_with=crate::ump::boolean)] pair_notes: bool,
 ) -> PyResult<crate::routing::Report> {
-    run_routes(py, router, receiver, outputs, duration, cancel, true)
+    run_routes(
+        py,
+        router,
+        receiver,
+        outputs,
+        (duration, cancel),
+        true,
+        transform.map(|callback| (callback, pair_notes)),
+    )
 }
 
 fn run_routes(
@@ -672,9 +772,12 @@ fn run_routes(
     mut router: PyRefMut<'_, crate::routing::Router>,
     receiver: Bound<'_, PyAny>,
     outputs: Bound<'_, PyAny>,
-    duration: Option<&Bound<'_, PyAny>>,
-    cancel: Option<PyRef<'_, crate::playback::Cancellation>>,
+    (duration, cancel): (
+        Option<&Bound<'_, PyAny>>,
+        Option<PyRef<'_, crate::playback::Cancellation>>,
+    ),
     _inline: bool,
+    transform: Option<(&Bound<'_, PyAny>, bool)>,
 ) -> PyResult<crate::routing::Report> {
     let duration = duration
         .map(crate::units::duration)
@@ -699,25 +802,50 @@ fn run_routes(
             calls: &calls,
             object: receiver,
         };
+        let cancel = cancel.as_ref().map(|c| &c.value);
+        if transform.is_some_and(|(callback, _)| !callback.is_callable()) {
+            return Err(PyTypeError::new_err(
+                "forwarding transform must be callable",
+            ));
+        }
         if let Some(report) = native_routing::run(
             py,
             &mut router.value,
             &receiver,
             &bindings,
-            duration,
-            cancel.as_ref().map(|c| &c.value),
+            (duration, cancel),
+            transform,
             #[cfg(any(target_os = "macos", feature = "inline-forward"))]
             _inline,
         )? {
             return Ok(crate::routing::Report { value: report });
         }
-        let result = middy::routing::run(
-            &mut router.value,
-            &mut receiver,
-            &mut bindings,
-            duration,
-            cancel.as_ref().map(|c| &c.value),
-        );
+        let result = if let Some((callback, pair_notes)) = transform {
+            // A callback failure must stay available as the Python cause
+            // without preventing the driver from sending cleanup releases.
+            let transform_calls = Calls::new(py);
+            let result = middy::routing::run_transformed(
+                &mut router.value,
+                &mut receiver,
+                &mut bindings,
+                duration,
+                cancel,
+                pair_notes,
+                &mut |message| transform_calls.convert(transform_message(callback, message)),
+            );
+            if let Some(error) = transform_calls.failure.into_inner() {
+                return Err(error);
+            }
+            result
+        } else {
+            middy::routing::run(
+                &mut router.value,
+                &mut receiver,
+                &mut bindings,
+                duration,
+                cancel,
+            )
+        };
         if let Some(error) = calls.failure.borrow_mut().take() {
             return Err(error);
         }
@@ -728,6 +856,51 @@ fn run_routes(
     match result {
         Ok(report) => Ok(report),
         Err(cause) => Err(crate::routing::failure(py, cause, router.value.snapshot())?),
+    }
+}
+
+fn transform_message(callback: &Bound<'_, PyAny>, message: Payload) -> PyResult<Vec<Payload>> {
+    let value = callback.call1((crate::event_values::to_python(callback.py(), message)?,))?;
+    if value.is_none() {
+        return Ok(Vec::new());
+    }
+    if value.is_instance_of::<crate::messages::Message>() {
+        return Ok(vec![transform_payload(&value)?]);
+    }
+    if value.is_instance_of::<PyBytes>()
+        || value.is_instance_of::<PyByteArray>()
+        || value.is_instance_of::<PyMemoryView>()
+        || value.is_instance_of::<PyString>()
+        || value.is_instance_of::<crate::packets::UmpWords>()
+    {
+        return Err(PyTypeError::new_err(
+            "forwarding transform requires decoded messages",
+        ));
+    }
+    let mut messages = Vec::new();
+    for (index, item) in value.try_iter()?.enumerate() {
+        let item = item?;
+        // The default single-output router has room for 128 deliveries.
+        // Count None entries as well, so even an iterable of discarded
+        // entries cannot keep a route busy indefinitely.
+        if index == 128 {
+            return Err(PyValueError::new_err(
+                "forwarding transform exceeds 128 returned items",
+            ));
+        }
+        if !item.is_none() {
+            messages.push(transform_payload(&item)?);
+        }
+    }
+    Ok(messages)
+}
+
+fn transform_payload(value: &Bound<'_, PyAny>) -> PyResult<Payload> {
+    match crate::event_values::extract(value)? {
+        Payload::Command(_) => Err(PyTypeError::new_err(
+            "forwarding transform requires decoded messages",
+        )),
+        message => Ok(message),
     }
 }
 

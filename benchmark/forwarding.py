@@ -16,6 +16,7 @@ from typing import Literal
 
 import tyro
 from middy import _core, midi
+from middy.messages import Message, NoteOn
 from pydantic import BaseModel, Field
 
 from clock_stages import summarize
@@ -45,6 +46,8 @@ class Options(BaseModel, frozen=True):
         "callback",
         "relay",
         "inline",
+        "transform",
+        "transform-baseline",
     ] = "all"
     output_directory: Path = ROOT / "target/benchmark"
 
@@ -63,9 +66,25 @@ class Trial(BaseModel, frozen=True):
     qos: Literal["control", "router", "output", "both"] | None = None
     channel: int | None = None
     target: int | None = None
+    transform: Literal["identity", "transpose", "filter", "harmony"] | None = None
 
 
 def cases(workload: str) -> Iterator[Trial]:
+    if workload in {"transform", "transform-baseline"}:
+        for condition in ("idle", "python_cpu"):
+            trial = Trial(
+                workload="note-pairs",
+                path="routing",
+                count=256,
+                interval_ns=2_000_000,
+                condition=condition,
+                switch_ms=5,
+            )
+            yield trial
+            if workload == "transform":
+                for transform in TRANSFORMS:
+                    yield trial.model_copy(update={"transform": transform})
+        return
     if workload == "packed-cpu":
         # Hold input selection, thread priority and the wall probes constant.
         for case in cases("packed-stages"):
@@ -278,7 +297,14 @@ def main(options: Options) -> None:
     for trial in range(1, options.trials + 1):
         for case in selected if trial % 2 else reversed(selected):
             row = _trial(case)
-            error = sequence_error(row, case.count, repeated=case.workload == "clock")
+            expected_count = (
+                len(_routed_notes(case)[0])
+                if case.workload == "note-pairs"
+                else case.count
+            )
+            error = sequence_error(
+                row, expected_count, repeated=case.workload == "clock"
+            )
             failures += error is not None
             rows.append(
                 {
@@ -293,6 +319,8 @@ def main(options: Options) -> None:
                 }
             )
             label = case.workload
+            if case.transform:
+                label += f"/{case.transform}"
             if case.channel:
                 label += f"/ch{case.channel}"
             if case.target:
@@ -386,7 +414,9 @@ def _audio_load(frames: int, realtime: bool) -> Generator[dict[str, object]]:
 
 def _measure(case: Trial) -> dict[str, object]:
     path, count, interval_ns = case.path, case.count, case.interval_ns
-    mode = case.workload if case.workload in {"packed", "clock"} else "mixed"
+    mode = (
+        case.workload if case.workload in {"packed", "clock", "note-pairs"} else "mixed"
+    )
     if path in {"coremidi", "callback", "relay-worker"}:
         return _relay_trial(case, mode)
     with ExitStack() as stack:
@@ -417,6 +447,10 @@ def _measure(case: Trial) -> dict[str, object]:
             output = open_output(stack, "Middy", instrument.destination)
         assert isinstance(output, midi.Output)
         executor = stack.enter_context(ThreadPoolExecutor(max_workers=1))
+        expected, source_indices = (
+            _routed_notes(case) if mode == "note-pairs" else ([], None)
+        )
+        expected_count = len(expected) if source_indices is not None else count
         details: dict[str, object] = {}
         if case.condition in AUDIO_LOADS:
             details["audio"] = stack.enter_context(
@@ -431,7 +465,7 @@ def _measure(case: Trial) -> dict[str, object]:
             ):
                 raise RuntimeError("Could not start routing trace")
         capture = executor.submit(
-            _capture, instrument, count, interval_ns, mode, case.precise
+            _capture, instrument, count, interval_ns, mode, case.precise, expected_count
         )
 
         if path in {
@@ -441,12 +475,28 @@ def _measure(case: Trial) -> dict[str, object]:
             "ordinary",
             "inline",
         }:
-            report = source.forward_to(
-                output,
-                channel=case.channel,
-                to_channel=case.target,
-                duration=count * interval_ns / 1e9 + 0.5,
-            )
+            duration = count * interval_ns / 1e9 + 0.5
+            if case.transform is None:
+                report = source.forward_to(
+                    output,
+                    channel=case.channel,
+                    to_channel=case.target,
+                    duration=duration,
+                )
+            else:
+                report = source.forward_to(
+                    output,
+                    duration=duration,
+                    transform=TRANSFORMS[case.transform],
+                    pair_notes=True,
+                )
+                if report.received != count or report.filtered != (
+                    count - expected_count if case.transform == "filter" else 0
+                ):
+                    details["error"] = (
+                        f"Unexpected routing counts: {report.received} received, "
+                        f"{report.filtered} filtered"
+                    )
             inline = report._inline_count
             details["inline_count"] = inline
             if (path == "inline" and inline != count) or (
@@ -460,9 +510,13 @@ def _measure(case: Trial) -> dict[str, object]:
             details.update(batch_count=batches, max_batch=largest, peak_pending=peak)
             if path == "routing-direct-batch" and largest <= 1:
                 details["error"] = "No direct batch was dispatched"
-            if report.confirmed != count or report.uncertain_delivery is not None:
+            if (
+                report.confirmed != expected_count
+                or report.uncertain_delivery is not None
+            ):
                 details["error"] = (
-                    f"Routing confirmed {report.confirmed}/{count}: {report.reason}"
+                    f"Routing confirmed {report.confirmed}/{expected_count}: "
+                    f"{report.reason}"
                 )
         elif path.startswith("batch-"):
             forwarded = batches = max_batch = 0
@@ -479,7 +533,13 @@ def _measure(case: Trial) -> dict[str, object]:
                 output.send(message)
 
         sent, arrivals = capture.result()
-        expected = _expected(case, mode)
+        if mode == "note-pairs":
+            # Collect anything delivered after the expected-count threshold.
+            arrivals.extend(instrument.drain())
+            if len(sent) != count:
+                raise RuntimeError(f"Source sent {len(sent)}/{count} events")
+        else:
+            expected = _expected(case, mode)
         if case.trace:
             columns = FINISH_TRACE() if FINISH_TRACE else None
             intervals = None
@@ -526,7 +586,8 @@ def _measure(case: Trial) -> dict[str, object]:
         if source.dropped_packets:
             details["error"] = f"Input dropped {source.dropped_packets} packets"
     if case.condition == "python_light" or (
-        case.qos is not None and case.condition == "python_cpu"
+        case.condition == "python_cpu"
+        and (mode == "note-pairs" or case.qos is not None)
     ):
         details["python_cpu_iterations"] = iterations[0]
     row = timing_row(
@@ -535,6 +596,7 @@ def _measure(case: Trial) -> dict[str, object]:
         sent,
         throughput=True,
         interval_ns=interval_ns if mode == "clock" else None,
+        source_indices=source_indices,
     )
     return {**row, **details}
 
@@ -602,12 +664,47 @@ def _expected(case: Trial, mode: str) -> list[bytes]:
     ]
 
 
+def _routed_notes(case: Trial) -> tuple[list[bytes], list[int]]:
+    expected = []
+    source_indices = []
+    for sequence in range(case.count):
+        status, note, velocity = payload(sequence, "note-pairs")
+        if case.transform == "filter" and note == 37:
+            continue
+        if case.transform == "transpose":
+            note += 12
+        for interval in (0, 4, 7) if case.transform == "harmony" else (0,):
+            expected.append(bytes((status, note + interval, velocity)))
+            source_indices.append(sequence)
+    return expected, source_indices
+
+
+def _identity(message: Message) -> Message:
+    return message
+
+
+def _transpose(message: Message) -> Message | None:
+    return message.transpose(12)
+
+
+def _filter(message: Message) -> Message | None:
+    return None if isinstance(message, NoteOn) and message.note == 37 else message
+
+
+def _harmony(message: Message) -> Message | tuple[Message, ...]:
+    if not isinstance(message, NoteOn):
+        return message
+    note = message.note.number
+    return message, message.replace(note=note + 4), message.replace(note=note + 7)
+
+
 def _capture(
     instrument: Instrument,
     count: int,
     interval_ns: int,
     mode: str,
     precise: bool,
+    expected_count: int | None = None,
 ) -> tuple[list[Transmission], list[Arrival]]:
     instrument.schedule(
         count,
@@ -616,7 +713,7 @@ def _capture(
         f"{mode}-precise" if precise else mode,
         defer_trace=True,
     )
-    instrument.wait(count, timeout=8)
+    instrument.wait(count if expected_count is None else expected_count, timeout=8)
     return instrument.sent(deferred=True), instrument.drain()
 
 
@@ -676,6 +773,12 @@ DIRECT_ROUTES = {"routing-direct", "routing-direct-batch"}
 CALLBACK_RELAY = getattr(_core, "_benchmark_callback_relay", None)
 FINISH_TRACE = getattr(_core, "_finish_clock_trace", None)
 QOS_ENV = "MIDDY_EXPERIMENTAL_QOS"
+TRANSFORMS = {
+    "identity": _identity,
+    "transpose": _transpose,
+    "filter": _filter,
+    "harmony": _harmony,
+}
 AUDIO_LOADS = {
     "audio_64": (64, False),
     "realtime_64": (64, True),
@@ -706,7 +809,7 @@ if __name__ == "__main__":
             sys.setswitchinterval(case.switch_ms / 1000)
         cpu = process_time_ns()
         row = _measure(case)
-        if case.bpm is not None or case.trace:
+        if case.bpm is not None or case.trace or case.workload == "note-pairs":
             row["cpu_ns"] = process_time_ns() - cpu
         print(json.dumps(row, allow_nan=False))
     else:

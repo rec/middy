@@ -646,6 +646,30 @@ route returns queued items to the Python input in order. Opening an output
 on its first send and handling larger messages such as SysEx can also
 require Python. Open both endpoints before measuring steady-state latency.
 
+## Python transforms
+
+On macOS, build the native benchmark instrument and run the transform trials
+using the current Middy wheel in the benchmark environment.
+
+```sh
+cargo build --manifest-path benchmark/native/Cargo.toml --target-dir target/benchmark-native --release --locked
+uv run --project benchmark --no-sync benchmark/forwarding.py --workload transform --trials 3
+```
+
+Each trial sends 256 alternating Note On and Note Off messages at 500 events/s
+through virtual CoreMIDI ports. The same source drives plain forwarding and
+four transforms with note pairing enabled. The transforms return the original
+message, transpose it up an octave, filter one of three pitches, or build a
+major triad. Each runs both idle and with a competing Python thread at the
+5 ms switch interval.
+
+The harness checks the exact output sequence, including the release of each
+forwarded attack. Latency runs from the original source send to each matching
+destination arrival, including each note of a triad. Offered rate counts
+source events and delivered rate counts destination events. The results are
+written to `target/benchmark/transform.json`. Use `--workload transform-baseline`
+to run the two plain forwarding trials with a wheel predating transform support.
+
 ## How to read the measurements
 
 ### CPU, files and memory

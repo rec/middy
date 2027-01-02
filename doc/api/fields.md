@@ -92,6 +92,8 @@ These terms recur across modules. A class can describe a more specific use.
 - `argument.to_channel` Replace the channel after filtering. Messages without a channel pass through unchanged when included.
 - `argument.to_group` Replace the UMP group after filtering.
 - `argument.include_system` Include messages without a channel. By default they pass unless you select a channel.
+- `argument.transform` Called with each selected message before remapping. Return one decoded message, None to skip it, or up to 128 messages and None values in an iterable.
+- `argument.pair_notes` Remember the notes produced by each key press and release them automatically, oldest press first. Set False to handle releases in the transform.
 - `argument.reconnect_window` How long to keep unsent channel messages for a followed output. Defaults to 0.5 seconds. Use zero to drop them immediately.
 - `argument.cancel` Pass a Cancellation object. Call its cancel() method to stop the operation.
 - `argument.timeout` Maximum wait in seconds or a time expression such as '500 ms'.

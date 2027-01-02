@@ -9,7 +9,7 @@ use crate::output::{OutputConnection, OutputState};
 use middy::drivers::{Receiver, RoutedBytes, RoutingInbox, RoutingRead, Sender, RECEIVE_OVERFLOW};
 use middy::events::{self, InputItem, Payload};
 use middy::messages::Message;
-use middy::routing::{Delivery, Report, Router};
+use middy::routing::{Delivery, Dispatch, Report, Router};
 use middy::{midi, transport};
 use pyo3::prelude::*;
 use std::collections::{BTreeMap, HashSet};
@@ -254,6 +254,7 @@ impl Failure {
 }
 
 struct LiveInput {
+    on_caller: bool,
     session: Py<RoutingInput>,
     object: Py<PyAny>,
     failure: Failure,
@@ -344,10 +345,23 @@ impl Receiver for LiveInput {
         visit: &mut dyn FnMut(InputItem) -> midi::Result<bool>,
     ) -> midi::Result<()> {
         let queue = &self.session.get().inbox.queue;
+        if self.on_caller {
+            self.attached(|input| input.calls.check())?;
+        }
         for index in 0..limit {
             let first = index == 0;
             let wait = if first { timeout } else { Duration::ZERO };
-            match queue.next(wait, !first) {
+            let next = if self.on_caller && !wait.is_zero() {
+                match queue.next(Duration::ZERO, false) {
+                    RoutingRead::Empty => {
+                        Python::attach(|py| py.detach(|| queue.next(wait, false)))
+                    }
+                    item => item,
+                }
+            } else {
+                queue.next(wait, !first)
+            };
+            match next {
                 RoutingRead::Item(item) => {
                     if !visit(item)? {
                         break;
@@ -366,6 +380,7 @@ impl Receiver for LiveInput {
 }
 
 struct LiveOutput {
+    on_caller: bool,
     object: Py<PyAny>,
     connection: Option<(Py<OutputConnection>, Py<OutputState>)>,
     failure: Failure,
@@ -386,6 +401,36 @@ impl LiveOutput {
             return Ok(None);
         }
         Ok(Some((native.extract()?, tracker.extract()?)))
+    }
+
+    fn send_error(&self, count: usize, completed: usize, error: PyErr) -> (usize, midi::Error) {
+        Python::attach(|py| {
+            if let Some(cause) = super::routing_failure(py, &error) {
+                return (completed, cause);
+            }
+            let calls = Calls::new(py);
+            // Expose the driver cause after accounting for a compound send's prefix.
+            let error = if count > 1
+                && error
+                    .value(py)
+                    .hasattr("completed_messages")
+                    .unwrap_or(false)
+            {
+                error.cause(py).unwrap_or(error)
+            } else {
+                error
+            };
+            let report = events::PlaybackReport {
+                sent_events: completed as u64,
+                ..Default::default()
+            };
+            let err = calls
+                .convert(crate::playback::playback_result(py, Err(error), report))
+                .err()
+                .expect("failed send");
+            self.failure.remember(&calls);
+            (completed, err)
+        })
     }
 
     #[cfg(any(target_os = "macos", feature = "inline-forward"))]
@@ -437,41 +482,65 @@ impl Sender for LiveOutput {
     fn routing_limit(&self) -> usize {
         self.limit
     }
+
+    fn send_routed_stamped(
+        &mut self,
+        deliveries: &[Delivery],
+        dispatch: Dispatch<'_>,
+    ) -> Result<bool, (usize, midi::Error)> {
+        if let Some((connection, state)) = &self.connection {
+            let route = |py: Option<Python<'_>>| {
+                connection.get().route_group(
+                    py,
+                    state.get(),
+                    deliveries,
+                    self.channel,
+                    self.bytes,
+                    dispatch,
+                )
+            };
+            let result = if self.on_caller {
+                Python::attach(|py| route(Some(py)))
+            } else {
+                route(None)
+            };
+            if let Some(result) = result {
+                return result.map_err(|(completed, error)| {
+                    self.send_error(deliveries.len(), completed, error)
+                });
+            }
+            return self.send_routed(deliveries).map(|()| true);
+        }
+        #[cfg(all(feature = "routing-trace", target_os = "macos"))]
+        trace::output();
+        Python::attach(|py| {
+            let calls = Calls::new(py);
+            let object = self.object.bind(py);
+            let result = Output {
+                calls: &calls,
+                object: object.clone(),
+            }
+            .send_routed_stamped(deliveries, dispatch);
+            if result.is_ok() {
+                self.connection = Self::connected(object).ok().flatten();
+            }
+            self.failure.remember(&calls);
+            result
+        })
+    }
+
     fn send_routed(&mut self, deliveries: &[Delivery]) -> Result<(), (usize, midi::Error)> {
         if let Some((connection, state)) = &self.connection {
             let packets = RoutedBytes::prepare(deliveries, self.channel, self.limit, self.bytes);
-            if let Some(result) =
-                packets.and_then(|packets| connection.get().route(state.get(), &packets))
-            {
+            if let Some(result) = packets.and_then(|packets| {
+                if self.on_caller {
+                    Python::attach(|py| connection.get().route(Some(py), state.get(), &packets))
+                } else {
+                    connection.get().route(None, state.get(), &packets)
+                }
+            }) {
                 return result.map_err(|(completed, error)| {
-                    Python::attach(|py| {
-                        if let Some(cause) = super::routing_failure(py, &error) {
-                            return (completed, cause);
-                        }
-                        let calls = Calls::new(py);
-                        // Simultaneous playback exposes the driver cause after
-                        // applying the accepted prefix of a compound send.
-                        let error = if deliveries.len() > 1
-                            && error
-                                .value(py)
-                                .hasattr("completed_messages")
-                                .unwrap_or(false)
-                        {
-                            error.cause(py).unwrap_or(error)
-                        } else {
-                            error
-                        };
-                        let report = events::PlaybackReport {
-                            sent_events: completed as u64,
-                            ..Default::default()
-                        };
-                        let err = calls
-                            .convert(crate::playback::playback_result(py, Err(error), report))
-                            .err()
-                            .expect("failed send");
-                        self.failure.remember(&calls);
-                        (completed, err)
-                    })
+                    self.send_error(deliveries.len(), completed, error)
                 });
             }
         }
@@ -513,8 +582,8 @@ pub(super) fn run(
     router: &mut Router,
     receiver: &Input<'_, '_>,
     outputs: &BTreeMap<String, Output<'_, '_>>,
-    duration: Option<Duration>,
-    cancel: Option<&events::Cancellation>,
+    (duration, cancel): (Option<Duration>, Option<&events::Cancellation>),
+    transform: Option<(&Bound<'_, PyAny>, bool)>,
     #[cfg(any(target_os = "macos", feature = "inline-forward"))] inline: bool,
 ) -> PyResult<Option<Report>> {
     if duration == Some(Duration::ZERO)
@@ -541,6 +610,7 @@ pub(super) fn run(
             return Ok(None);
         }
         let output = LiveOutput {
+            on_caller: transform.is_some(),
             connection: LiveOutput::connected(object)?,
             object: object.clone().unbind(),
             limit: output.routing_limit(),
@@ -556,7 +626,7 @@ pub(super) fn run(
         #[cfg(any(target_os = "macos", feature = "inline-forward"))]
         let output = {
             let mut output = output;
-            if inline {
+            if inline && transform.is_none() {
                 output.prepare_inline(py);
             }
             output
@@ -573,6 +643,7 @@ pub(super) fn run(
     };
     let (interrupt, signals) = mpsc::channel();
     let mut input = LiveInput {
+        on_caller: transform.is_some(),
         session,
         object: receiver.object.clone().unbind(),
         failure: failure.clone(),
@@ -580,40 +651,61 @@ pub(super) fn run(
         #[cfg(any(target_os = "macos", feature = "inline-forward"))]
         inline,
     };
-    // Keep signal handling on the calling thread. Waiting to reacquire the
-    // GIL here must not stall MIDI dispatch when another Python thread is busy.
-    let result = py.detach(|| {
-        std::thread::scope(|scope| {
-            let (done, wait) = mpsc::channel::<()>();
-            let worker = std::thread::Builder::new()
-                .name("middy-routing".into())
-                .spawn_scoped(scope, || {
-                    let _completion = done;
-                    middy::routing::run(router, &mut input, &mut bindings, duration, cancel)
-                })
-                .map_err(crate::files::os_error)?;
-            while let Err(mpsc::RecvTimeoutError::Timeout) =
-                wait.recv_timeout(Duration::from_millis(50))
-            {
-                let check = Python::attach(|py| {
-                    let calls = Calls::new(py);
-                    let result = calls.check();
-                    failure.remember(&calls);
-                    result
-                });
-                if let Err(error) = check {
-                    let _ = interrupt.send(error);
-                    break;
+    // Keep the interpreter while draining queued input. Detaching for
+    // every callback can lose a full interpreter time slice on each key.
+    let mut callback_error = None;
+    let result = if let Some((callback, pair_notes)) = transform {
+        let calls = Calls::new(py);
+        let result = middy::routing::run_transformed(
+            router,
+            &mut input,
+            &mut bindings,
+            duration,
+            cancel,
+            pair_notes,
+            &mut |message| calls.convert(super::transform_message(callback, message)),
+        );
+        callback_error = calls.failure.take();
+        Ok(result)
+    } else {
+        py.detach(|| {
+            // Plain forwarding can dispatch on a worker even while the caller
+            // waits for the interpreter to check signals.
+            std::thread::scope(|scope| {
+                let (done, wait) = mpsc::channel::<()>();
+                let worker = std::thread::Builder::new()
+                    .name("middy-routing".into())
+                    .spawn_scoped(scope, || {
+                        let _completion = done;
+                        middy::routing::run(router, &mut input, &mut bindings, duration, cancel)
+                    })
+                    .map_err(crate::files::os_error)?;
+                while let Err(mpsc::RecvTimeoutError::Timeout) =
+                    wait.recv_timeout(Duration::from_millis(50))
+                {
+                    let check = Python::attach(|py| {
+                        let calls = Calls::new(py);
+                        let result = calls.check();
+                        failure.remember(&calls);
+                        result
+                    });
+                    if let Err(error) = check {
+                        let _ = interrupt.send(error);
+                        break;
+                    }
                 }
-            }
-            worker.join().map_err(|_| {
-                crate::errors::NativePanicError::new_err("native MIDI routing panicked")
+                worker.join().map_err(|_| {
+                    crate::errors::NativePanicError::new_err("native MIDI routing panicked")
+                })
             })
         })
-    });
+    };
     receiver
         .object
         .call_method1("_end_routing", (&input.session,))?;
+    if let Some(error) = callback_error {
+        return Err(error);
+    }
     let error = failure.0.lock().unwrap().take();
     if let Some(error) = error {
         return Err(error.into_python(py));

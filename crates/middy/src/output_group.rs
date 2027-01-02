@@ -72,6 +72,7 @@ struct Destination {
     state: OutputState,
     mpe_touched: bool,
     backoff: RestartBackoff,
+    first_route: u64,
 }
 impl Destination {
     fn transmit(
@@ -138,6 +139,7 @@ struct Group {
     selected_count: usize,
     pinned: bool,
     failure: Arc<std::sync::OnceLock<Arc<midi::Error>>>,
+    generation: u64,
 }
 impl Group {
     pub fn new(
@@ -170,6 +172,7 @@ impl Group {
             selected_count: 0,
             pinned: false,
             failure: Arc::default(),
+            generation: 0,
         };
         group.refresh()?;
         Ok(group)
@@ -318,14 +321,18 @@ impl Group {
                 Ok::<_, midi::Error>(connection)
             })();
             match opened {
-                Ok(connection) => self.destinations.push(Destination {
-                    key,
-                    port: info,
-                    connection,
-                    state: OutputState::default(),
-                    mpe_touched: false,
-                    backoff,
-                }),
+                Ok(connection) => {
+                    self.generation += 1;
+                    self.destinations.push(Destination {
+                        key,
+                        port: info,
+                        connection,
+                        state: OutputState::default(),
+                        mpe_touched: false,
+                        backoff,
+                        first_route: self.generation,
+                    });
+                }
                 Err(error) => {
                     self.unavailable.push(UnavailableDestination::new(
                         key,
@@ -423,6 +430,38 @@ impl Group {
             |state| state.check_packet(packet),
             |destination| destination.transmit(packet, |connection| connection.send(packet)),
         )
+    }
+
+    fn send_routed(
+        &mut self,
+        packet: &transport::Packet,
+        dispatch: crate::routing::Dispatch<'_>,
+        action: Option<crate::routing::notes::NoteAction>,
+    ) -> midi::Result<bool> {
+        use crate::routing::Dispatch;
+        let stamp = match dispatch {
+            Dispatch::Routed(_) => return self.send(packet).map(|()| true),
+            Dispatch::Release(0) => return self.send(packet).map(|()| true),
+            Dispatch::Release(stamp) => stamp,
+        };
+        let Some(action) = action else {
+            return self.send(packet).map(|()| true);
+        };
+        transport::validate_packet(self.encoding, packet).map_err(midi::Error::Send)?;
+        let mut sent = false;
+        // Retired ports own their cleanup. A returning port starts a new
+        // generation, and must never receive releases for its old holds.
+        for index in 0..self.destinations.len() {
+            let destination = &mut self.destinations[index];
+            if destination.first_route > stamp || !destination.state.would_release(action) {
+                continue;
+            }
+            if let Err(cause) = destination.transmit(packet, |connection| connection.send(packet)) {
+                return Err(self.handle_send_failure(index, cause));
+            }
+            sent = true;
+        }
+        Ok(sent)
     }
     fn send_byte_batch(
         &mut self,

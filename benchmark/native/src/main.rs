@@ -83,6 +83,7 @@ fn main() -> std::process::ExitCode {
 enum Mode {
     Control,
     Note,
+    NotePairs,
     Clock,
     ClockPrecise,
     Mixed,
@@ -95,6 +96,7 @@ impl Mode {
     fn max_count(self) -> u64 {
         match self {
             Self::Note => 128 * 127,
+            Self::NotePairs => 2 * 3 * 127,
             Self::Control => 16 * 128 * 128,
             Self::Clock | Self::ClockPrecise => 128 * 128,
             Self::Mixed | Self::Packed | Self::PackedPrecise => mixed::MAX_COUNT as u64,
@@ -107,6 +109,11 @@ impl Mode {
         match self {
             Self::Control => ([0xb0 | (sequence >> 14) as u8, low, high], 3),
             Self::Note => ([0x90, low, high + 1], 3),
+            Self::NotePairs => {
+                let pair = sequence / 2;
+                let status = if sequence % 2 == 0 { 0x90 } else { 0x80 };
+                ([status, 36 + (pair % 3) as u8, 1 + (pair / 3) as u8], 3)
+            }
             Self::Clock | Self::ClockPrecise => ([0xf8, 0, 0], 1),
             Self::Mixed | Self::Packed | Self::PackedPrecise => {
                 (mixed::message(sequence as usize), 3)
@@ -208,6 +215,7 @@ impl std::str::FromStr for Command {
                 let mode = match mode {
                     [] | ["cc"] => Mode::Control,
                     ["note"] => Mode::Note,
+                    ["note-pairs"] => Mode::NotePairs,
                     ["clock"] => Mode::Clock,
                     ["clock-precise"] => Mode::ClockPrecise,
                     ["mixed"] => Mode::Mixed,
@@ -215,7 +223,7 @@ impl std::str::FromStr for Command {
                     ["packed-precise"] => Mode::PackedPrecise,
                     _ => {
                         return Err(
-                            "send mode must be cc, note, clock, clock-precise, mixed, packed or packed-precise"
+                            "send mode must be cc, note, note-pairs, clock, clock-precise, mixed, packed or packed-precise"
                                 .into(),
                         )
                     }
@@ -348,6 +356,22 @@ mod tests {
             .map(|n| Mode::Mixed.message(n))
             .collect();
         assert_eq!(payloads.len(), mixed::MAX_COUNT);
+    }
+
+    #[test]
+    fn note_pair_sequence_alternates_and_identifies_each_event() {
+        let mode = Mode::NotePairs;
+        assert_eq!(mode.message(0), ([0x90, 36, 1], 3));
+        assert_eq!(mode.message(1), ([0x80, 36, 1], 3));
+        assert_eq!(mode.message(2), ([0x90, 37, 1], 3));
+        assert_eq!(mode.message(6), ([0x90, 36, 2], 3));
+        assert_eq!(mode.message(mode.max_count() - 1), ([0x80, 38, 127], 3));
+        assert!("schedule 762 2000000 300 note-pairs"
+            .parse::<Command>()
+            .is_ok());
+        assert!("schedule 763 2000000 300 note-pairs"
+            .parse::<Command>()
+            .is_err());
     }
 
     #[test]

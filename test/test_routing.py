@@ -2,7 +2,9 @@
 
 from collections.abc import Callable, Iterator
 from io import BytesIO
+from itertools import repeat
 from threading import Timer
+from typing import cast
 
 import pytest
 
@@ -185,6 +187,178 @@ def test_forward_to_selects_ump_clock_by_group_without_a_channel() -> None:
     report = source.forward_to(output, group=2, to_group=16, duration=0.05)
     assert report.filtered == report.confirmed == 1
     assert output.drain_packets() == [midi.UmpWords(words=[0x1FF80000])]
+
+
+def test_forward_transform_pairs_each_attack_with_its_own_outputs() -> None:
+    source = testing.Input(stream="keys")
+    output = testing.Output()
+    clock = events.Clock(identity="keys")
+    source.inject(
+        bytes.fromhex("91 40 5a 90 3c 5a 90 3c 00 90 3c 20 90 3c 30 80 3c 13 80 3c 14"),
+        clock=clock,
+        timestamp_ns=123,
+    )
+    attacks = []
+
+    def harmonize(message: messages.Message) -> Iterator[messages.Message | None]:
+        assert isinstance(message, messages.NoteOn)
+        assert message.channel == 1
+        assert message.stream == "keys"
+        attacks.append(message.velocity)
+        if message.velocity != 32:
+            yield message.transpose(12)
+            yield None
+            yield message.transpose(7)
+
+    report = source.forward_to(
+        output, channel=1, to_channel=3, duration=0.05, transform=harmonize
+    )
+    assert attacks == [90, 32, 48]
+    assert report.confirmed == 8
+    assert output.drain_packets() == [
+        bytes.fromhex(packet)
+        for packet in (
+            "92 48 5a",
+            "92 43 5a",
+            "82 48 00",
+            "82 43 00",
+            "92 48 30",
+            "92 43 30",
+            "82 48 14",
+            "82 43 14",
+        )
+    ]
+
+
+def test_live_forward_transform_can_handle_releases_itself(
+    live_input: tuple[midi.Input, Callable[[bytes, int], None]],
+) -> None:
+    source, inject = live_input
+    output = testing.Output()
+    inject(bytes.fromhex("90 3c 5a 80 3c 13"), 0)
+
+    def transpose(message: messages.Message) -> messages.Message | None:
+        return message.transpose(12)
+
+    report = source.forward_to(
+        output, to_channel=4, duration=0.05, transform=transpose, pair_notes=False
+    )
+    assert report.confirmed == 2
+    assert output.drain_packets() == [
+        bytes.fromhex("93 48 5a"),
+        bytes.fromhex("83 48 13"),
+    ]
+
+
+def test_forward_transform_exception_preserves_cause_and_releases_notes() -> None:
+    source = testing.Input(stream="keys")
+    output = testing.Output()
+    source.inject(bytes.fromhex("90 3c 5a f8 f8"), clock=events.Clock(identity="keys"))
+    failure = RuntimeError("transform failed")
+
+    def transpose(message: messages.Message) -> Iterator[messages.Message | None]:
+        if isinstance(message, messages.NoteOn):
+            yield message.transpose(12)
+        else:
+            yield messages.NoteOn("C5")
+            raise failure
+
+    with pytest.raises(routing.RoutingError, match="transform failed") as caught:
+        source.forward_to(output, duration=0.05, transform=transpose)
+    assert caught.value.__cause__ is failure
+    assert caught.value.report.confirmed == 1
+    assert caught.value.report.recovery_sent == 1
+    assert source.receive() == messages.TimingClock()
+    assert output.drain_packets() == [
+        bytes.fromhex("90 48 5a"),
+        bytes.fromhex("80 48 00"),
+    ]
+
+
+@pytest.mark.parametrize(
+    "make_invalid",
+    [
+        lambda: b"",
+        lambda: b"\x90\x3c\x5a",
+        lambda: midi.UmpWords(words=[0x20903C5A]),
+        lambda: messages.TimedNote(0.5, "C4"),
+        lambda: messages.ProgramChange(1, bank_msb=2, bank_lsb=0),
+    ],
+)
+def test_forward_transform_rejects_non_message_results(
+    make_invalid: Callable[[], object],
+) -> None:
+    source = testing.Input(stream="keys")
+    output = testing.Output()
+    source.inject(b"\xf8", clock=events.Clock(identity="keys"))
+
+    def invalid(_: messages.Message) -> messages.Message:
+        return cast(messages.Message, make_invalid())
+
+    with pytest.raises(routing.RoutingError) as caught:
+        source.forward_to(output, duration=0.05, transform=invalid)
+    assert isinstance(caught.value.__cause__, TypeError)
+    assert caught.value.report.confirmed == 0
+    assert output.drain_packets() == []
+
+
+def test_forward_transform_rejects_a_protocol_change() -> None:
+    source = testing.Input(stream="keys")
+    output = testing.Output()
+    source.inject(b"\xf8", clock=events.Clock(identity="keys"))
+
+    with pytest.raises(routing.RoutingError):
+        source.forward_to(output, duration=0.05, transform=lambda _: ump.Noop())
+    assert output.drain_packets() == []
+
+
+def test_forward_transform_accepts_a_decoded_ump_packet() -> None:
+    source = testing.Input(stream="keys", encoding=midi.Encoding.Ump)
+    output = testing.Output(encoding=midi.Encoding.Ump)
+    source.inject(
+        midi.UmpWords(words=[0x00000000]), clock=events.Clock(identity="keys")
+    )
+
+    def replace_ticks(message: messages.Message) -> ump.JrClock:
+        assert isinstance(message, ump.Noop)
+        return ump.JrClock(ticks=123)
+
+    report = source.forward_to(output, duration=0.05, transform=replace_ticks)
+    assert report.confirmed == 1
+    assert output.drain_packets() == [midi.UmpWords(words=[0x0010007B])]
+
+
+@pytest.mark.parametrize(
+    ("to_channel", "output_channel", "status"),
+    [(None, None, 0x90), (3, None, 0x92), (3, 5, 0x94)],
+)
+def test_forward_transform_resolves_fresh_messages_without_a_channel(
+    to_channel: int | None, output_channel: int | None, status: int
+) -> None:
+    source = testing.Input(stream="keys")
+    output = testing.Output(channel=output_channel)
+    source.inject(b"\xf8", clock=events.Clock(identity="keys"))
+
+    report = source.forward_to(
+        output,
+        to_channel=to_channel,
+        duration=0.05,
+        transform=lambda _: messages.NoteOn("C4"),
+    )
+    assert report.confirmed == 1
+    assert output.drain_packets() == [bytes([status, 60, 90])]
+
+
+def test_forward_transform_bounds_iterables_that_yield_none() -> None:
+    source = testing.Input(stream="keys")
+    output = testing.Output()
+    source.inject(b"\xf8", clock=events.Clock(identity="keys"))
+
+    with pytest.raises(routing.RoutingError, match="128 returned items") as caught:
+        source.forward_to(output, duration=0.05, transform=lambda _: repeat(None))
+    assert isinstance(caught.value.__cause__, ValueError)
+    assert caught.value.report.confirmed == 0
+    assert output.drain_packets() == []
 
 
 def test_forward_to_rejects_mismatched_encoding_before_consuming() -> None:

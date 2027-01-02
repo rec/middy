@@ -289,7 +289,9 @@ class Report:
         """Number of input items received."""
     @property
     def filtered(self) -> int:
-        """Input excluded by route filters."""
+        """Input messages excluded by route filters or producing no messages
+        after transformation.
+        """
     @property
     def admitted(self) -> int:
         """Deliveries accepted into the queue."""

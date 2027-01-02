@@ -31,6 +31,73 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
+## Change messages while forwarding
+
+Play a note and its fifth together. If the fifth is above the MIDI
+range, only the original note plays. Other messages pass through once.
+
+```python
+import middy as md
+
+def harmony(message):
+    if isinstance(message, md.NoteOn):
+        return message, message.transpose(7)
+    return message
+
+with md.Input(port="Keyboard") as keys, md.Output(port="Synth") as synth:
+    report = keys.forward_to(synth, transform=harmony, duration=30)
+```
+
+```rust,no_run
+use middy::{events::Payload, messages::AnyMessage, routing::ForwardOptions, Input, Message, Output};
+use std::time::Duration;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut keys = Input::new().with_port("Keyboard")?;
+    let mut synth = Output::new().with_port("Synth")?;
+    let options = ForwardOptions {
+        duration: Some(Duration::from_secs(30)),
+        ..Default::default()
+    };
+    let report = keys.forward_to_with(&mut synth, options, |message| {
+        let mut notes = vec![message];
+        if matches!(notes[0], Payload::Message(AnyMessage::NoteOn(_))) {
+            notes.extend(notes[0].clone().transpose(7));
+        }
+        Ok(notes)
+    })?;
+    println!("{} deliveries", report.confirmed);
+    Ok(())
+}
+```
+
+Middy selects the input channel and group first. It calls your transform
+on the thread running the forwarding loop, then applies `to_channel`,
+`to_group` and finally any channel set on the output. Return decoded
+messages in the same encoding. To drop a message, return `None` in Python
+or `Ok(None)` in Rust. Middy checks the whole result before sending it.
+The limit is 128 items per input, including skipped items in Python.
+
+By default, Middy remembers which pitches each key press produced.
+Changing the interval while holding a key won't change which notes
+its release stops. Matched releases skip the transform, even when the
+press produced no notes. Repeated presses pair oldest first. Unmatched
+releases go through the transform. Set `pair_notes=False` in Python or
+`pair_notes: false` in Rust to handle every release yourself, for example
+when a key turns a controller on and off.
+
+Replays and disconnect cleanup use the transformed messages without
+calling your code again. If the transform fails, Middy tries to release
+this run's confirmed notes and pedals. The resulting `RoutingError`
+includes the cause and partial report. `received` counts input messages,
+`filtered` counts those producing no output and `confirmed` counts
+successful deliveries.
+
+When a buffered attack expires, Middy also discards its paired release.
+If a synth has already released a note on reconnect, a later paired
+release skips that synth. A queued delivery that has no remaining
+destination counts as dropped.
+
 ## Forwarding on macOS
 
 For low latency with MIDI 1, use `connect(port)` on both ends before calling
@@ -38,8 +105,8 @@ For low latency with MIDI 1, use `connect(port)` on both ends before calling
 as MIDI clock directly from the CoreMIDI input callback. A SysEx message or
 a busy output switches the rest of that run to ordinary routing.
 
-Following ports, recording from the input or running the connection in a
-subprocess uses ordinary routing. To compare the two paths on macOS, set
+Using a transform, following ports, recording from the input or running
+the connection in a subprocess uses ordinary routing. To compare the two paths on macOS, set
 `MIDDY_DISABLE_INLINE_FORWARD=1` before starting your program.
 
 ## When a device goes offline

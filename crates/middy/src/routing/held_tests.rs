@@ -11,6 +11,61 @@ use std::collections::{BTreeMap, VecDeque};
 use std::time::Duration;
 
 #[test]
+fn transformed_disconnect_releases_only_confirmed_pitches_owned_by_that_stream() {
+    let cancel = Cancellation::default();
+    let mut receiver = FollowingInput {
+        items: VecDeque::from([
+            bytes("input/a", [0x90, 60, 90]),
+            bytes("input/b", [0x90, 60, 91]),
+            disconnect("input/a"),
+            bytes("input/b", [0x80, 60, 39]),
+            bytes("input/a", [0x80, 60, 50]),
+        ]),
+        cancel: cancel.clone(),
+    };
+    let mut output = Output::new().with_channel(4).unwrap();
+    let mut calls = vec![];
+    let report = super::forward_to(
+        &mut receiver,
+        "input".into(),
+        Encoding::Midi1Bytes,
+        &mut output,
+        super::ForwardOptions {
+            cancel: Some(&cancel),
+            ..Default::default()
+        },
+        Some(&mut |m| {
+            let source = m.stream().unwrap();
+            calls.push(source.to_string());
+            if calls.len() == 3 {
+                return Ok(vec![]);
+            }
+            let mut messages = vec![m.clone().transpose(7).unwrap().with_stream("foreign")?];
+            if source == "input/a" {
+                messages.push(crate::messages::NoteOn::new(72)?.into());
+            }
+            Ok(messages)
+        }),
+    )
+    .unwrap();
+    assert_eq!(calls, ["input/a", "input/b", "input/a"]);
+    assert_eq!(report.recovery_sent, 2);
+    assert_eq!(report.confirmed, 4);
+    assert_eq!(
+        output.drain_packets(),
+        [
+            [0x93, 67, 90],
+            [0x93, 72, 90],
+            [0x93, 67, 91],
+            [0x83, 72, 0],
+            [0x83, 67, 39],
+            [0x83, 67, 0],
+        ]
+        .map(|bytes| Packet::Bytes(bytes.into()))
+    );
+}
+
+#[test]
 fn disconnect_defers_repeated_notes_until_the_last_owner_releases() {
     let packets = [
         bytes("input/a", [0x90, 60, 90]),

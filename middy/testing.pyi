@@ -8,7 +8,7 @@ real-time waits. The caller supplies packets and controls the clock.
 >>> assert clock.now_ns == 500
 """
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterable, Iterator
 from types import TracebackType
 from typing import Self
 
@@ -102,6 +102,12 @@ class Input:
         reconnect_window: float | str = 0.5,
         duration: float | str | None = None,
         cancel: events.Cancellation | None = None,
+        transform: Callable[
+            [messages.Message],
+            messages.Message | Iterable[messages.Message | None] | None,
+        ]
+        | None = None,
+        pair_notes: bool = True,
     ) -> routing.Report:
         """Forward queued messages using the same filters and defaults as a live
         input. Supply a duration or cancellation token. An empty queue keeps
@@ -131,6 +137,14 @@ class Input:
             cancel
                 Pass a Cancellation object. Call its cancel() method to stop the
                 operation.
+            transform
+                Called with each selected message before remapping. Return one
+                decoded message, None to skip it, or up to 128 messages and None
+                values in an iterable.
+            pair_notes
+                Remember the notes produced by each key press and release them
+                automatically, oldest press first. Set False to handle releases
+                in the transform.
         """
     def receive(
         self,

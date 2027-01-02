@@ -13,6 +13,11 @@ def _run_forward(
     *,
     duration: float | str | None = None,
     cancel: events.Cancellation | None = None,
+    transform: Callable[
+        [messages.Message], messages.Message | Iterable[messages.Message | None] | None
+    ]
+    | None = None,
+    pair_notes: bool = True,
 ) -> routing.Report: ...
 
 class RoutingInput:

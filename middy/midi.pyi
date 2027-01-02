@@ -576,6 +576,12 @@ class Input[T = events.InputItem](ResourceModel):
         reconnect_window: float | str = 0.5,
         duration: float | str | None = None,
         cancel: events.Cancellation | None = None,
+        transform: Callable[
+            [messages.Message],
+            messages.Message | Iterable[messages.Message | None] | None,
+        ]
+        | None = None,
+        pair_notes: bool = True,
     ) -> routing.Report:
         """Forward decoded messages to one output with the same encoding and
         return a routing report. Both connections remain yours to close.
@@ -592,6 +598,12 @@ class Input[T = events.InputItem](ResourceModel):
         default. The report counts replayed and dropped deliveries and the
         outcomes of synthesized releases. Forwarding uses its own window and
         report, independent of the output's immediate send buffer.
+
+        With a transform, matched releases bypass the callback. A filtered
+        press has no release. Unmatched releases go through the callback.
+        If the callback fails or returns invalid data, forwarding attempts to
+        release this run's notes and pedals and raises RoutingError with the
+        original cause and a partial report.
 
         Keyword arguments
 
@@ -617,6 +629,14 @@ class Input[T = events.InputItem](ResourceModel):
             cancel
                 Pass a Cancellation object. Call its cancel() method to stop the
                 operation.
+            transform
+                Called with each selected message before remapping. Return one
+                decoded message, None to skip it, or up to 128 messages and None
+                values in an iterable.
+            pair_notes
+                Remember the notes produced by each key press and release them
+                automatically, oldest press first. Set False to handle releases
+                in the transform.
         """
     def receive(
         self,

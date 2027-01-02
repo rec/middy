@@ -88,6 +88,48 @@ def test_routing_comparison_uses_the_same_four_streams_as_rust() -> None:
     ]
 
 
+def test_transform_comparison_keeps_the_source_and_load_fixed() -> None:
+    trials = list(forwarding.cases("transform"))
+    assert trials[::5] == list(forwarding.cases("transform-baseline"))
+    assert [t.condition for t in trials[::5]] == ["idle", "python_cpu"]
+    for baseline, transforms in ((trials[0], trials[1:5]), (trials[5], trials[6:])):
+        assert [t.transform for t in transforms] == [
+            "identity",
+            "transpose",
+            "filter",
+            "harmony",
+        ]
+        assert all(
+            t.model_copy(update={"transform": None}) == baseline for t in transforms
+        )
+
+
+def test_transform_wire_expectations_include_corresponding_note_offs() -> None:
+    trial = next(forwarding.cases("transform")).model_copy(update={"count": 4})
+    filtered = trial.model_copy(update={"transform": "filter"})
+    assert forwarding._routed_notes(filtered) == (
+        [b"\x90\x24\x01", b"\x80\x24\x01"],
+        [0, 1],
+    )
+    transposed = trial.model_copy(update={"transform": "transpose"})
+    assert forwarding._routed_notes(transposed) == (
+        [b"\x90\x30\x01", b"\x80\x30\x01", b"\x90\x31\x01", b"\x80\x31\x01"],
+        [0, 1, 2, 3],
+    )
+    harmony = trial.model_copy(update={"transform": "harmony", "count": 2})
+    assert forwarding._routed_notes(harmony) == (
+        [
+            b"\x90\x24\x01",
+            b"\x90\x28\x01",
+            b"\x90\x2b\x01",
+            b"\x80\x24\x01",
+            b"\x80\x28\x01",
+            b"\x80\x2b\x01",
+        ],
+        [0, 0, 0, 1, 1, 1],
+    )
+
+
 def test_batch_rate_compares_the_same_sustained_stream_without_probes() -> None:
     worker, direct = forwarding.cases("batch-rate")
     assert worker == forwarding.Trial(

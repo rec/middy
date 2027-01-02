@@ -61,6 +61,22 @@ def test_rate_includes_time_to_finish_delivering_the_backlog() -> None:
     assert row["drain_ms"] == 3
 
 
+def test_filter_and_fan_out_assign_latency_to_the_source_event() -> None:
+    first, second = (payload(n, "cc") for n in range(2))
+    sent = [(n, n * 1_000_000, n * 1_000_000) for n in range(3)]
+    row = timing_row(
+        [first, second],
+        [(1_060_000, first), (1_120_000, second)],
+        sent,
+        throughput=True,
+        source_indices=[1, 1],
+    )
+    assert row["sequence_verified"] is True
+    assert row["offered_events_s"] == pytest.approx(1000)
+    assert row["latency_p50_us"] == 90
+    assert row["latency_max_us"] == 120
+
+
 def test_sustained_sequence_uses_all_sixteen_channels() -> None:
     assert payload(16_383, "cc") == bytes((0xB0, 127, 127))
     assert payload(16_384, "cc") == bytes((0xB1, 0, 0))

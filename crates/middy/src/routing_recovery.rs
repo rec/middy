@@ -1,7 +1,50 @@
 use super::{routing_ready, Delivery, DriveOptions, Held, Router, ROUTING_POLL};
 use crate::{drivers::Receiver, events, messages::Message, midi, ump};
 use std::collections::{BTreeMap, VecDeque};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
+
+#[doc(hidden)]
+#[derive(Clone, Copy)]
+pub enum Dispatch<'a> {
+    Routed(&'a RouteGenerations),
+    Release(u64),
+}
+
+#[doc(hidden)]
+#[derive(Default)]
+pub struct RouteGenerations {
+    current: AtomicU64,
+    oldest: AtomicU64,
+}
+
+impl RouteGenerations {
+    #[doc(hidden)]
+    pub fn current(&self) -> u64 {
+        self.current.load(Ordering::Relaxed)
+    }
+
+    pub(crate) fn record(&self, current: u64, oldest: u64) {
+        self.current.store(current, Ordering::Relaxed);
+        self.oldest.store(oldest, Ordering::Relaxed);
+    }
+}
+
+impl Dispatch<'_> {
+    pub(super) fn stamp(self) -> u64 {
+        match self {
+            Self::Routed(generations) => generations.current(),
+            Self::Release(stamp) => stamp,
+        }
+    }
+
+    pub(super) fn oldest(self) -> u64 {
+        match self {
+            Self::Routed(generations) => generations.oldest.load(Ordering::Relaxed),
+            Self::Release(_) => 0,
+        }
+    }
+}
 
 pub(super) struct OfflineOutputs {
     outputs: BTreeMap<String, OfflineOutput>,
@@ -11,12 +54,12 @@ pub(super) struct OfflineOutputs {
 struct Buffered {
     at: Duration,
     delivery: Delivery,
-    recovery: bool,
+    release: Option<u64>,
 }
 
 impl Buffered {
     fn dropped(self, router: &mut Router) {
-        if self.recovery {
+        if self.release.is_some() {
             router.report.recovery_dropped += 1;
         } else {
             router.record_drop(&self.delivery);
@@ -45,18 +88,19 @@ impl OfflineOutputs {
     pub(super) fn release(
         &mut self,
         router: &mut Router,
-        send: &mut impl FnMut(&[Delivery]) -> Result<(), (usize, midi::Error)>,
+        send: &mut impl FnMut(&[Delivery], Dispatch<'_>) -> Result<bool, (usize, midi::Error)>,
         elapsed: &mut impl FnMut() -> Duration,
-        options: &DriveOptions<'_>,
+        options: &DriveOptions<'_, '_>,
     ) -> midi::Result<()> {
         let Some(held) = &mut self.held else {
             return Ok(());
         };
-        while let Some((delivery, count)) = held.ready.front_mut() {
+        while let Some((delivery, count, stamp)) = held.ready.front_mut() {
             let started = elapsed();
             if options.cancel.cancelled() || options.duration.is_some_and(|d| started >= d) {
                 break;
             }
+            let stamp = *stamp;
             let delivery = if *count > 1 {
                 *count -= 1;
                 delivery.clone()
@@ -69,9 +113,9 @@ impl OfflineOutputs {
                 .and_then(|o| o.retry_at)
                 .is_none_or(|at| at <= started)
             {
-                match send(std::slice::from_ref(&delivery)) {
-                    Ok(()) => {
-                        router.report.recovery_sent += 1;
+                match send(std::slice::from_ref(&delivery), Dispatch::Release(stamp)) {
+                    Ok(sent) => {
+                        router.report.recovery_sent += u64::from(sent);
                         continue;
                     }
                     Err((n, error)) if n > 0 => {
@@ -107,7 +151,7 @@ impl OfflineOutputs {
                 output.retry_at = Some(now.saturating_add(ROUTING_POLL));
             }
             output.expire(router, now);
-            output.push(router, delivery, started, now, true);
+            output.push(router, delivery, started, now, Some(stamp));
         }
         Ok(())
     }
@@ -133,7 +177,7 @@ impl OfflineOutputs {
             return false;
         }
         let delivery = router.take_pending();
-        output.push(router, delivery, now, now, false);
+        output.push(router, delivery, now, now, None);
         true
     }
 
@@ -154,7 +198,7 @@ impl OfflineOutputs {
         output.expire(router, now);
         for _ in 0..count {
             let delivery = router.take_pending();
-            output.push(router, delivery, started, now, false);
+            output.push(router, delivery, started, now, None);
         }
     }
 
@@ -162,9 +206,9 @@ impl OfflineOutputs {
         &mut self,
         router: &mut Router,
         receiver: &impl Receiver,
-        send: &mut impl FnMut(&[Delivery]) -> Result<(), (usize, midi::Error)>,
+        send: &mut impl FnMut(&[Delivery], Dispatch<'_>) -> Result<bool, (usize, midi::Error)>,
         elapsed: &mut impl FnMut() -> Duration,
-        options: &DriveOptions<'_>,
+        options: &DriveOptions<'_, '_>,
     ) -> midi::Result<bool> {
         loop {
             for output in self.outputs.values_mut() {
@@ -180,16 +224,33 @@ impl OfflineOutputs {
                         return Ok(false);
                     }
                     let delivery = &output.front().unwrap().delivery;
-                    let result = send(std::slice::from_ref(delivery));
+                    if router.is_suppressed(delivery) {
+                        output.pop().dropped(router);
+                        continue;
+                    }
+                    let stamp = RouteGenerations::default();
+                    let dispatch = output
+                        .front()
+                        .unwrap()
+                        .release
+                        .or_else(|| router.paired_release(delivery.id))
+                        .map_or(Dispatch::Routed(&stamp), Dispatch::Release);
+                    let result = send(std::slice::from_ref(delivery), dispatch);
                     let confirmed = result.as_ref().map_or_else(|(n, _)| *n > 0, |_| true);
                     if confirmed {
                         let sent = output.pop();
-                        if sent.recovery {
-                            router.report.recovery_sent += 1;
+                        if sent.release.is_some() {
+                            router.report.recovery_sent += u64::from(
+                                result.as_ref().map_or_else(|(n, _)| *n > 0, |sent| *sent),
+                            );
                         } else {
-                            router.record_confirmation(&sent.delivery, true);
+                            if matches!(result, Ok(false)) {
+                                router.record_drop(&sent.delivery);
+                            } else {
+                                router.record_confirmation(&sent.delivery, true, dispatch.stamp());
+                            }
                             if let Some(held) = &mut self.held {
-                                held.observe(&sent.delivery, true);
+                                held.observe(&sent.delivery, true, dispatch);
                             }
                         }
                         output.retry_at = None;
@@ -203,11 +264,11 @@ impl OfflineOutputs {
                             Some(false) => {
                                 if !confirmed {
                                     let failed = output.pop();
-                                    if failed.recovery {
+                                    if failed.release.is_some() {
                                         router.report.recovery_uncertain += 1;
                                     } else {
                                         if let Some(held) = &mut self.held {
-                                            held.observe(&failed.delivery, false);
+                                            held.observe(&failed.delivery, false, dispatch);
                                         }
                                         router.drop_uncertain(&failed.delivery);
                                     }
@@ -216,7 +277,7 @@ impl OfflineOutputs {
                             }
                             None => {
                                 if !confirmed && !matches!(error, midi::Error::Closed) {
-                                    if output.front().unwrap().recovery {
+                                    if output.front().unwrap().release.is_some() {
                                         output.pop();
                                         router.report.recovery_uncertain += 1;
                                         return Err(error);
@@ -257,7 +318,9 @@ impl OfflineOutputs {
         for output in self.outputs.values_mut() {
             output.pending.retain(|item| {
                 let delivery = &item.delivery;
-                if !item.recovery && events::source_matches(source, delivery.message.stream()) {
+                if item.release.is_none()
+                    && events::source_matches(source, delivery.message.stream())
+                {
                     router.record_drop(delivery);
                     output.bytes -= delivery.wire_bytes;
                     false
@@ -271,7 +334,7 @@ impl OfflineOutputs {
     pub(super) fn discard(self, router: &mut Router) {
         if let Some(held) = self.held {
             router.report.recovery_dropped +=
-                held.ready.iter().map(|(_, n)| *n as u64).sum::<u64>();
+                held.ready.iter().map(|(_, n, _)| *n as u64).sum::<u64>();
         }
         for output in self.outputs.into_values() {
             for item in output.pending.into_iter().chain(output.releases) {
@@ -288,7 +351,7 @@ impl OfflineOutput {
         delivery: Delivery,
         started: Duration,
         now: Duration,
-        recovery: bool,
+        release: Option<u64>,
     ) {
         if now.saturating_sub(started) >= router.reconnect_window
             || delivery.wire_bytes > router.byte_limit
@@ -297,7 +360,7 @@ impl OfflineOutput {
             Buffered {
                 at: started,
                 delivery,
-                recovery,
+                release,
             }
             .dropped(router);
             return;
@@ -319,9 +382,9 @@ impl OfflineOutput {
         let item = Buffered {
             at: started,
             delivery,
-            recovery,
+            release,
         };
-        if recovery {
+        if release.is_some() {
             self.releases.push_back(item);
         } else {
             self.pending.push_back(item);
@@ -377,6 +440,10 @@ mod tests {
     }
 
     impl Receiver for TimedInput {
+        fn follows_ports(&self) -> bool {
+            true
+        }
+
         fn receive(&mut self, timeout: Duration) -> midi::Result<Option<events::InputItem>> {
             let now = self.clock.now_ns();
             let wait = timeout.as_nanos() as u64;
@@ -427,6 +494,123 @@ mod tests {
     }
 
     #[test]
+    fn retired_outputs_do_not_leave_owners_for_a_new_sources_pitch() {
+        let disconnect = |stream: &str| {
+            events::InputItem::Diagnostic(events::StreamDiagnostic {
+                stream: stream.into(),
+                packet: 0,
+                kind: events::StreamDiagnosticKind::ClockChange,
+                lost: 0,
+                reason: crate::live::INPUT_PORT_DISCONNECTED.into(),
+            })
+        };
+        let mut clock = ManualClock::default();
+        let mut receiver = TimedInput {
+            clock: clock.clone(),
+            items: VecDeque::from([
+                (0, note(60, "input/old")),
+                (50, note(60, "input/new")),
+                (60, disconnect("input/new")),
+                (70, disconnect("input/old")),
+            ]),
+        };
+        let playback_clock = clock.clone();
+        let mut router = Router::new(vec![route("remote")]).unwrap();
+        let mut released = Vec::new();
+        let report = routing::drive(
+            &mut router,
+            &mut receiver,
+            #[cfg(any(target_os = "macos", feature = "inline-forward"))]
+            None,
+            |items, dispatch| {
+                match dispatch {
+                    Dispatch::Routed(generations) => {
+                        let generation = items[0].id + 1;
+                        generations.record(generation, generation);
+                    }
+                    Dispatch::Release(stamp) => {
+                        released.push((stamp, playback_clock.now_ns()));
+                    }
+                }
+                Ok(true)
+            },
+            &mut clock,
+            DriveOptions {
+                transform: None,
+                duration: Some(Duration::from_millis(100)),
+                cancel: &events::Cancellation::default(),
+                limit: 1,
+                held: Some(Held::new([("remote", &crate::testing::Output::new())])),
+                recover_output: true,
+            },
+        )
+        .unwrap();
+        assert_eq!(released, [(2, 60_000_000)]);
+        assert_eq!(report.recovery_sent, 1);
+    }
+
+    #[test]
+    fn transformed_replay_never_releases_an_expired_attack() {
+        for (window, expected) in [(70, vec![]), (200, vec![0, 1])] {
+            let mut clock = ManualClock::default();
+            let mut receiver = TimedInput {
+                clock: clock.clone(),
+                items: VecDeque::from([
+                    (0, note(60, "input/a")),
+                    (
+                        45,
+                        input(
+                            messages::NoteOff::new(60).unwrap().with_channel(1).unwrap(),
+                            "input/a",
+                        ),
+                    ),
+                ]),
+            };
+            let mut router = Router::new(vec![route("remote")])
+                .unwrap()
+                .with_reconnect_window(Duration::from_millis(window));
+            router.pairs = Some(Box::default());
+            let playback_clock = clock.clone();
+            let mut calls = 0;
+            let mut sent = vec![];
+            let report = routing::drive(
+                &mut router,
+                &mut receiver,
+                #[cfg(any(target_os = "macos", feature = "inline-forward"))]
+                None,
+                |items, dispatch| {
+                    if playback_clock.now_ns() < 90_000_000 {
+                        return Err((0, unavailable()));
+                    }
+                    match dispatch {
+                        Dispatch::Routed(stamp) => stamp.record(7, 7),
+                        Dispatch::Release(stamp) => assert_eq!(stamp, 7),
+                    }
+                    sent.push(items[0].id);
+                    Ok(true)
+                },
+                &mut clock,
+                DriveOptions {
+                    transform: Some(&mut |m| {
+                        calls += 1;
+                        Ok(vec![m.transpose(12).unwrap()])
+                    }),
+                    duration: Some(Duration::from_millis(180)),
+                    cancel: &events::Cancellation::default(),
+                    limit: 1,
+                    held: Some(Held::new([("remote", &crate::testing::Output::new())])),
+                    recover_output: true,
+                },
+            )
+            .unwrap();
+            assert_eq!(calls, 1);
+            assert_eq!(sent, expected);
+            assert_eq!(report.replayed, expected.len() as u64);
+            assert_eq!(report.dropped, 2 - report.replayed);
+        }
+    }
+
+    #[test]
     fn replayed_attacks_recover_once_and_only_known_unsent_releases_retry() {
         for (window, ambiguous, expected) in [
             (500, false, (1, 0, 0, 3)),
@@ -460,7 +644,7 @@ mod tests {
                 &mut receiver,
                 #[cfg(any(target_os = "macos", feature = "inline-forward"))]
                 None,
-                |items| {
+                |items, _| {
                     if items[0].id == 0 {
                         attacks += 1;
                         if attacks == 1 {
@@ -491,10 +675,11 @@ mod tests {
                             return Err((0, unavailable()));
                         }
                     }
-                    Ok(())
+                    Ok(true)
                 },
                 &mut clock,
                 DriveOptions {
+                    transform: None,
                     duration: Some(Duration::from_millis(250)),
                     cancel: &events::Cancellation::default(),
                     limit: 128,
@@ -556,16 +741,17 @@ mod tests {
             &mut receiver,
             #[cfg(any(target_os = "macos", feature = "inline-forward"))]
             None,
-            |items| {
+            |items, _| {
                 let now_ms = playback_clock.now_ns() / 1_000_000;
                 if items[0].destination == "remote" && now_ms < 525 {
                     return Err((0, unavailable()));
                 }
                 sent.extend(items.iter().map(|d| (d.destination.clone(), d.id, now_ms)));
-                Ok(())
+                Ok(true)
             },
             &mut clock,
             DriveOptions {
+                transform: None,
                 duration: Some(Duration::from_millis(650)),
                 cancel: &events::Cancellation::default(),
                 limit: 128,
@@ -637,7 +823,7 @@ mod tests {
             &mut receiver,
             #[cfg(any(target_os = "macos", feature = "inline-forward"))]
             None,
-            |items| {
+            |items, _| {
                 if items[0].id == 0 {
                     assert_eq!(items.len(), 3);
                     confirmed.push(0);
@@ -654,10 +840,11 @@ mod tests {
                     ));
                 }
                 confirmed.extend(items.iter().map(|d| d.id));
-                Ok(())
+                Ok(true)
             },
             &mut clock,
             DriveOptions {
+                transform: None,
                 duration: Some(Duration::from_millis(1)),
                 cancel: &events::Cancellation::default(),
                 limit: 128,
@@ -702,15 +889,16 @@ mod tests {
                 &mut receiver,
                 #[cfg(any(target_os = "macos", feature = "inline-forward"))]
                 None,
-                |items| {
+                |items, _| {
                     if playback_clock.now_ns() < 50_000_000 {
                         return Err((0, unavailable()));
                     }
                     sent.extend(items.iter().map(|d| d.id));
-                    Ok(())
+                    Ok(true)
                 },
                 &mut clock,
                 DriveOptions {
+                    transform: None,
                     duration: Some(Duration::from_millis(80)),
                     cancel: &events::Cancellation::default(),
                     limit: 1,

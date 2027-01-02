@@ -197,6 +197,31 @@ impl Input<Payload> {
         output: &mut impl midi::PlaybackOutput,
         options: crate::routing::ForwardOptions<'_>,
     ) -> Result<crate::routing::Report, crate::RoutingError> {
+        self.forward(output, options, None)
+    }
+
+    /// Transform selected messages before remapping and sending them.
+    /// Return a payload, an optional payload, an array or a vector of payloads.
+    /// Matched note releases bypass the closure unless pair_notes is false.
+    pub fn forward_to_with<R: crate::routing::ForwardMessages>(
+        &mut self,
+        output: &mut impl midi::PlaybackOutput,
+        options: crate::routing::ForwardOptions<'_>,
+        mut transform: impl FnMut(Payload) -> midi::Result<R>,
+    ) -> Result<crate::routing::Report, crate::RoutingError> {
+        self.forward(
+            output,
+            options,
+            Some(&mut |event| transform(event).map(R::into_messages)),
+        )
+    }
+
+    fn forward(
+        &mut self,
+        output: &mut impl midi::PlaybackOutput,
+        options: crate::routing::ForwardOptions<'_>,
+        transform: Option<&mut crate::routing::Transform<'_>>,
+    ) -> Result<crate::routing::Report, crate::RoutingError> {
         let stream = self
             .stream()
             .map(str::to_owned)
@@ -210,7 +235,7 @@ impl Input<Payload> {
             .unwrap_or_else(|p| p.into_inner())
             .options
             .encoding;
-        crate::routing::forward_to(self, stream, encoding, output, options)
+        crate::routing::forward_to(self, stream, encoding, output, options, transform)
     }
 
     pub(crate) fn begin_routing(&mut self) {

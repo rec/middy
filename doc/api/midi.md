@@ -353,6 +353,16 @@ default. The report counts replayed and dropped deliveries and the
 outcomes of synthesized releases. Forwarding uses its own window and
 report, independent of the output's immediate send buffer.
 
+<!-- python -->
+With a transform, matched releases bypass the callback. A filtered
+press has no release. Unmatched releases go through the callback.
+If the callback fails or returns invalid data, forwarding attempts to
+release this run's notes and pedals and raises RoutingError with the
+original cause and a partial report.
+
+<!-- rust -->
+Use forward_to_with for a custom transform.
+
 - `Output.open` Open the configured destination immediately.
 
 An output with recovery enabled can open before a device is available.

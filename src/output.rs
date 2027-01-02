@@ -731,6 +731,45 @@ impl OutputConnection {
     }
 }
 impl OutputConnection {
+    pub(crate) fn route_group(
+        &self,
+        py: Option<Python<'_>>,
+        state: &OutputState,
+        deliveries: &[middy::routing::Delivery],
+        channel: Option<u8>,
+        byte_limit: usize,
+        dispatch: middy::routing::Dispatch<'_>,
+    ) -> Option<Result<bool, (usize, PyErr)>> {
+        self.group_failure.get()?;
+        let _sending = state.begin()?;
+        if state.retired.load(Ordering::Acquire) || self.closed() {
+            return None;
+        }
+        let mut completed = 0;
+        let mut sent = None;
+        let result = self.send_value(py, &deliveries, false, |native, deliveries, _| {
+            let SenderPort::Group(group) = &mut native.port else {
+                return Ok(());
+            };
+            if native.mpe.is_some() {
+                return Ok(());
+            }
+            match group.route(deliveries, channel, byte_limit, dispatch) {
+                Some(Ok(delivered)) => sent = Some(delivered),
+                Some(Err((count, error))) => {
+                    completed = count;
+                    return Err(error);
+                }
+                None => {}
+            }
+            Ok(())
+        });
+        match result {
+            Ok(()) => sent.map(Ok),
+            Err(error) => Some(Err((completed, error))),
+        }
+    }
+
     fn send_short(&self, py: Python<'_>, bytes: &[u8]) -> PyResult<()> {
         self.send_value(Some(py), &bytes, true, |native, bytes, token| {
             if let SenderPort::Single(port) = &native.port {
@@ -808,6 +847,7 @@ impl OutputConnection {
     // contention, cleanup limits and unsupported packets with its usual errors.
     pub(crate) fn route(
         &self,
+        py: Option<Python<'_>>,
         state: &OutputState,
         packets: &RoutedBytes,
     ) -> Option<Result<(), (usize, PyErr)>> {
@@ -815,6 +855,23 @@ impl OutputConnection {
         let mut tracker = state.tracked();
         if state.retired.load(Ordering::Acquire) || self.closed() || !packets.preflight(&tracker) {
             return None;
+        }
+        if let Some(py) = py {
+            // The transform driver dispatches one delivery at a time. Reuse
+            // the bounded worker wait and release the GIL for direct sends.
+            if self.group_failure.get().is_some() || packets.packets().count() != 1 {
+                return None;
+            }
+            let bytes = packets.packets().next()?;
+            return Some(
+                self.send_short(py, bytes)
+                    .map_err(|error| (0, error))
+                    .and_then(|_| {
+                        packets
+                            .confirm(&mut tracker, 1)
+                            .map_err(|e| (1, crate::files::os_error(e)))
+                    }),
+            );
         }
         let mut completed = 0;
         let mut group = false;

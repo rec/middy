@@ -7,11 +7,17 @@ use std::time::Duration;
 #[path = "routing_recovery.rs"]
 mod recovery;
 use recovery::OfflineOutputs;
+#[doc(hidden)]
+pub use recovery::{Dispatch, RouteGenerations};
 mod held;
 #[cfg(test)]
 mod held_tests;
-mod notes;
+pub(crate) mod notes;
+mod transform;
 use held::Held;
+pub use transform::ForwardMessages;
+use transform::Pairs;
+pub(crate) use transform::Transform;
 #[cfg(any(target_os = "macos", feature = "inline-forward"))]
 pub(crate) mod inline;
 #[cfg(any(target_os = "macos", feature = "inline-forward"))]
@@ -22,8 +28,11 @@ const RECONNECT_WINDOW: Duration = Duration::from_millis(500);
 const ROUTING_POLL: Duration = Duration::from_millis(50);
 
 /// Selection, address changes and stopping conditions for a single forwarding route.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy)]
 pub struct ForwardOptions<'a> {
+    /// With a transform, remember the emitted notes and release them in press order.
+    /// Set false to send every key release through the transform instead.
+    pub pair_notes: bool,
     /// Only forward messages on this channel (1 through 16).
     pub channel: Option<u8>,
     /// Only forward messages in this UMP group (1 through 16).
@@ -41,6 +50,22 @@ pub struct ForwardOptions<'a> {
     /// Keep channel voice deliveries this long while a followed output is absent.
     /// The default is 500 ms. Zero disables replay.
     pub reconnect_window: Option<Duration>,
+}
+
+impl Default for ForwardOptions<'_> {
+    fn default() -> Self {
+        Self {
+            pair_notes: true,
+            channel: None,
+            group: None,
+            to_channel: None,
+            to_group: None,
+            include_system: None,
+            duration: None,
+            cancel: None,
+            reconnect_window: None,
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -70,6 +95,7 @@ pub(crate) fn forward_to(
     encoding: Encoding,
     output: &mut impl crate::midi::PlaybackOutput,
     options: ForwardOptions<'_>,
+    transform: Option<&mut Transform<'_>>,
 ) -> Result<Report, RoutingError> {
     use crate::drivers::Sender;
     let mut router = (|| -> crate::midi::Result<Router> {
@@ -95,12 +121,18 @@ pub(crate) fn forward_to(
             ),
         });
     }
-    let limit = batch_limit(&router, input, options.cancel).min(output.routing_limit().max(1));
-    let held = input
-        .follows_ports()
-        .then(|| Held::new([("output", &*output)]));
+    let limit = if transform.is_some() {
+        1
+    } else {
+        batch_limit(&router, input, options.cancel).min(output.routing_limit().max(1))
+    };
+    if transform.is_some() && options.pair_notes {
+        router.pairs = Some(Pairs::new(output.channel()));
+    }
+    let held =
+        (input.follows_ports() || transform.is_some()).then(|| Held::new([("output", &*output)]));
     #[cfg(any(target_os = "macos", feature = "inline-forward"))]
-    let inline = inline::enabled()
+    let inline = (transform.is_none() && inline::enabled())
         .then(|| crate::midi::PlaybackOutput::inline_send(output))
         .flatten();
     let result = drive(
@@ -108,10 +140,11 @@ pub(crate) fn forward_to(
         input,
         #[cfg(any(target_os = "macos", feature = "inline-forward"))]
         inline,
-        |items| output.send_routed(items),
+        |items, dispatch| output.send_routed_stamped(items, dispatch),
         &mut events::MonotonicClock::default(),
         DriveOptions {
             duration: options.duration,
+            transform,
             cancel: options.cancel.unwrap_or(&events::Cancellation::default()),
             limit,
             held,
@@ -149,7 +182,51 @@ pub fn run(
     duration: Option<Duration>,
     cancel: Option<&events::Cancellation>,
 ) -> Result<Report, RoutingError> {
-    let mut limit = batch_limit(router, receiver, cancel);
+    run_routes(router, receiver, outputs, duration, cancel, None)
+}
+
+/// Bridge for Python's single-route forward_to callback.
+#[doc(hidden)]
+pub fn run_transformed(
+    router: &mut Router,
+    receiver: &mut impl crate::drivers::Receiver,
+    outputs: &mut BTreeMap<String, impl crate::drivers::Sender>,
+    duration: Option<Duration>,
+    cancel: Option<&events::Cancellation>,
+    pair_notes: bool,
+    transform: &mut Transform<'_>,
+) -> Result<Report, RoutingError> {
+    if router.routes.len() != 1 {
+        return Err(RoutingError {
+            report: Box::new(router.snapshot()),
+            cause: crate::drivers::invalid("forwarding requires one route"),
+        });
+    }
+    router.pairs = pair_notes.then(|| {
+        Pairs::new(
+            outputs
+                .get(&router.routes[0].destination)
+                .and_then(crate::drivers::Sender::routing_channel),
+        )
+    });
+    let result = run_routes(router, receiver, outputs, duration, cancel, Some(transform));
+    router.pairs = None;
+    result
+}
+
+fn run_routes(
+    router: &mut Router,
+    receiver: &mut impl crate::drivers::Receiver,
+    outputs: &mut BTreeMap<String, impl crate::drivers::Sender>,
+    duration: Option<Duration>,
+    cancel: Option<&events::Cancellation>,
+    transform: Option<&mut Transform<'_>>,
+) -> Result<Report, RoutingError> {
+    let mut limit = if transform.is_some() {
+        1
+    } else {
+        batch_limit(router, receiver, cancel)
+    };
     for destination in router.destinations() {
         let output = outputs.get(destination).ok_or_else(|| RoutingError {
             report: Box::new(router.snapshot()),
@@ -159,11 +236,10 @@ pub fn run(
         })?;
         limit = limit.min(output.routing_limit().max(1));
     }
-    let held = receiver
-        .follows_ports()
+    let held = (receiver.follows_ports() || transform.is_some())
         .then(|| Held::new(router.destinations().map(|name| (name, &outputs[name]))));
     #[cfg(any(target_os = "macos", feature = "inline-forward"))]
-    let inline = if outputs.len() == 1 && inline::enabled() {
+    let inline = if transform.is_none() && outputs.len() == 1 && inline::enabled() {
         outputs
             .values_mut()
             .next()
@@ -176,16 +252,17 @@ pub fn run(
         receiver,
         #[cfg(any(target_os = "macos", feature = "inline-forward"))]
         inline,
-        |deliveries| {
+        |deliveries, dispatch| {
             outputs
                 .get_mut(&deliveries[0].destination)
                 .expect("validated routing destination")
-                .send_routed(deliveries)
+                .send_routed_stamped(deliveries, dispatch)
         },
         &mut events::MonotonicClock::default(),
         DriveOptions {
             duration,
             cancel: cancel.unwrap_or(&events::Cancellation::default()),
+            transform,
             limit,
             held,
             recover_output: true,
@@ -207,19 +284,21 @@ pub fn run_with(
         receiver,
         #[cfg(any(target_os = "macos", feature = "inline-forward"))]
         None,
-        |items| send(&items[0]).map_err(|e| (0, e)),
+        |items, _| send(&items[0]).map(|_| true).map_err(|e| (0, e)),
         clock,
         DriveOptions {
             duration,
             cancel,
             limit: 1,
+            transform: None,
             held: None,
             recover_output: false,
         },
     )
 }
 
-struct DriveOptions<'a> {
+struct DriveOptions<'a, 'callback> {
+    transform: Option<&'a mut Transform<'callback>>,
     duration: Option<Duration>,
     cancel: &'a events::Cancellation,
     limit: usize,
@@ -240,9 +319,9 @@ fn drive(
     router: &mut Router,
     receiver: &mut impl crate::drivers::Receiver,
     #[cfg(any(target_os = "macos", feature = "inline-forward"))] inline: Option<InlineSend>,
-    send: impl FnMut(&[Delivery]) -> Result<(), (usize, crate::midi::Error)>,
+    send: impl FnMut(&[Delivery], Dispatch<'_>) -> Result<bool, (usize, crate::midi::Error)>,
     clock: &mut impl events::PlaybackClock,
-    options: DriveOptions<'_>,
+    options: DriveOptions<'_, '_>,
 ) -> Result<Report, RoutingError> {
     drive_on_platform(
         router,
@@ -266,15 +345,16 @@ fn drive_on_platform(
     receiver: &mut impl crate::drivers::Receiver,
     #[cfg(any(target_os = "macos", feature = "inline-forward"))] inline: Option<InlineSend>,
     #[cfg(any(target_os = "macos", feature = "inline-forward"))] inline_on_worker: bool,
-    mut send: impl FnMut(&[Delivery]) -> Result<(), (usize, crate::midi::Error)>,
+    mut send: impl FnMut(&[Delivery], Dispatch<'_>) -> Result<bool, (usize, crate::midi::Error)>,
     clock: &mut impl events::PlaybackClock,
-    mut options: DriveOptions<'_>,
+    mut options: DriveOptions<'_, '_>,
 ) -> crate::midi::Result<Report> {
     let DriveOptions {
         duration,
         cancel,
         limit,
         held: _,
+        transform: _,
         recover_output,
     } = options;
     let start = clock.now_ns();
@@ -283,6 +363,8 @@ fn drive_on_platform(
         return Ok(router.snapshot());
     }
     let mut offline = OfflineOutputs::new(options.held.take());
+    let mut transform = options.transform.take();
+    let mut transform_failed = false;
     if router.report.stopped {
         return Ok(router.snapshot());
     }
@@ -334,6 +416,11 @@ fn drive_on_platform(
                 {
                     return Ok(());
                 }
+                if router.is_suppressed(&router.queue[0]) {
+                    let delivery = router.take_pending();
+                    router.record_drop(&delivery);
+                    continue;
+                }
                 if offline.defer_if_waiting(router, &mut elapsed) {
                     continue;
                 }
@@ -343,6 +430,10 @@ fn drive_on_platform(
                 } else {
                     limit
                 };
+                let generation = RouteGenerations::default();
+                let route_dispatch = router
+                    .paired_release(router.queue[0].id)
+                    .map_or(Dispatch::Routed(&generation), Dispatch::Release);
                 let pending = router.queue.make_contiguous();
                 let count = pending
                     .iter()
@@ -362,17 +453,17 @@ fn drive_on_platform(
                     Err((0, error))
                 } else if let Some(attempt) = worker.as_mut() {
                     match (count == 1).then(|| attempt(&pending[0])).flatten() {
-                        Some(result) => result.map_err(|e| (0, e)),
+                        Some(result) => result.map(|_| true).map_err(|e| (0, e)),
                         None => {
                             worker = None;
-                            send(&pending[..count])
+                            send(&pending[..count], route_dispatch)
                         }
                     }
                 } else {
-                    send(&pending[..count])
+                    send(&pending[..count], route_dispatch)
                 };
                 #[cfg(not(any(target_os = "macos", feature = "inline-forward")))]
-                let result = send(&pending[..count]);
+                let result = send(&pending[..count], route_dispatch);
                 #[cfg(all(feature = "routing-trace", target_os = "macos"))]
                 drop(dispatch);
                 let completed = result
@@ -380,9 +471,14 @@ fn drive_on_platform(
                     .map_or_else(|(n, _)| (*n).min(count), |_| count);
                 for _ in 0..completed {
                     if let Some(held) = &mut offline.held {
-                        held.observe(&router.queue[0], true);
+                        held.observe(&router.queue[0], true, route_dispatch);
                     }
-                    router.confirm(router.queue[0].id)?;
+                    let sent = router.take_pending();
+                    if matches!(result, Ok(false)) {
+                        router.record_drop(&sent);
+                    } else {
+                        router.record_confirmation(&sent, false, route_dispatch.stamp());
+                    }
                 }
                 offline.release(router, &mut send, &mut elapsed, &options)?;
                 if let Err((_, error)) = result {
@@ -396,7 +492,7 @@ fn drive_on_platform(
                                 if completed < count {
                                     let delivery = router.take_pending();
                                     if let Some(held) = &mut offline.held {
-                                        held.observe(&delivery, false);
+                                        held.observe(&delivery, false, route_dispatch);
                                         offline.release(
                                             router,
                                             &mut send,
@@ -418,10 +514,13 @@ fn drive_on_platform(
                 }
             }
             if let Some(item) = diagnostic.take() {
-                if offline.held.is_some() {
+                if offline.held.is_some() && receiver.follows_ports() {
                     if let events::InputItem::Diagnostic(d) = &item {
                         if d.is_recoverable_disconnect() {
                             offline.discard_source(router, &d.stream);
+                            if let Some(pairs) = &mut router.pairs {
+                                pairs.disconnect(&d.stream);
+                            }
                             if d.kind == events::StreamDiagnosticKind::ClockChange {
                                 if router.routes_source(&d.stream) {
                                     router.report.disconnections += 1;
@@ -451,6 +550,14 @@ fn drive_on_platform(
                     diagnostic = Some(item);
                     return Ok(false);
                 }
+                if let Some(callback) = transform.as_deref_mut() {
+                    let events::InputItem::Message(event) = item else {
+                        unreachable!()
+                    };
+                    let result = router.transform(*event, callback);
+                    transform_failed = result.is_err();
+                    return result.map(|_| false);
+                }
                 if let Err(error) = router.feed(&item) {
                     if router.report.stopped {
                         return Ok(false);
@@ -470,6 +577,25 @@ fn drive_on_platform(
         }
         Ok(())
     })();
+    if transform_failed {
+        if let Some(held) = &mut offline.held {
+            held.disconnect(&router.routes[0].source);
+            // A callback error takes precedence over a failed cleanup attempt.
+            let _ = offline.release(
+                router,
+                &mut send,
+                &mut elapsed,
+                &DriveOptions {
+                    transform: None,
+                    duration: None,
+                    cancel: &events::Cancellation::default(),
+                    limit: 1,
+                    held: None,
+                    recover_output,
+                },
+            );
+        }
+    }
     offline.discard(router);
     if let Err(error) = result {
         if !crate::drivers::interrupted(&error) || router.report.pending != 0 {
@@ -721,6 +847,7 @@ pub struct Report {
 #[doc = routing_doc!(Router)]
 #[cfg_attr(any(target_os = "macos", feature = "inline-forward"), derive(Clone))]
 pub struct Router {
+    pairs: Option<Box<Pairs>>,
     routes: Vec<Route>,
     queue: VecDeque<Delivery>,
     selected_routes: Vec<usize>,
@@ -788,6 +915,7 @@ impl Router {
         };
         Ok(Self {
             selected_routes: Vec::with_capacity(routes.len()),
+            pairs: None,
             routes,
             queue: VecDeque::new(),
             event_limit,
@@ -819,7 +947,7 @@ impl Router {
     pub fn confirm(&mut self, id: u64) -> io::Result<()> {
         self.check_head(id)?;
         let d = self.take_pending();
-        self.record_confirmation(&d, false);
+        self.record_confirmation(&d, false, 0);
         Ok(())
     }
 
@@ -830,7 +958,10 @@ impl Router {
         d
     }
 
-    fn record_confirmation(&mut self, delivery: &Delivery, replayed: bool) {
+    fn record_confirmation(&mut self, delivery: &Delivery, replayed: bool, generation: u64) {
+        if let Some(pairs) = &mut self.pairs {
+            pairs.completed(delivery, Some(generation));
+        }
         self.report.confirmed += 1;
         let route = self
             .report
@@ -845,6 +976,9 @@ impl Router {
     }
 
     fn record_drop(&mut self, delivery: &Delivery) {
+        if let Some(pairs) = &mut self.pairs {
+            pairs.completed(delivery, None);
+        }
         self.report.dropped += 1;
         self.report
             .routes
@@ -909,7 +1043,7 @@ impl Router {
             Ok(())
         }
     }
-    fn admit(&mut self, event: &events::Payload) -> io::Result<()> {
+    fn select(&mut self, event: &events::Payload) -> io::Result<Option<Info>> {
         let Some(source) = event.stream() else {
             return Err(invalid("routing requires a source identity"));
         };
@@ -926,7 +1060,7 @@ impl Router {
             .peekable();
         if candidates.peek().is_none() {
             self.report.filtered += 1;
-            return Ok(());
+            return Ok(None);
         }
         let info = classify(event)?;
         let selected = &mut self.selected_routes;
@@ -948,8 +1082,16 @@ impl Router {
         }
         if selected.is_empty() {
             self.report.filtered += 1;
-            return Ok(());
+            return Ok(None);
         }
+        Ok(Some(info))
+    }
+
+    fn admit(&mut self, event: &events::Payload) -> io::Result<()> {
+        let Some(info) = self.select(event)? else {
+            return Ok(());
+        };
+        let selected = &self.selected_routes;
         let bytes = match event {
             events::Payload::Message(v) => message_wire_bytes(v, &info)?,
             events::Payload::Ump(_) => info.ump_bytes,
@@ -1347,10 +1489,15 @@ mod worker_tests {
                     &mut input,
                     inline,
                     true,
-                    |deliveries| submit(&deliveries[0], false).map_err(|error| (0, error)),
+                    |deliveries, _| {
+                        submit(&deliveries[0], false)
+                            .map(|_| true)
+                            .map_err(|error| (0, error))
+                    },
                     &mut events::MonotonicClock::default(),
                     DriveOptions {
                         duration: None,
+                        transform: None,
                         cancel: &cancel,
                         limit: 1,
                         held: None,

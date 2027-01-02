@@ -110,7 +110,7 @@ assert router.snapshot().confirmed == 1
 - `recovery_dropped` Synthesized note and pedal releases discarded without delivery.
 - `recovery_uncertain` Synthesized note and pedal releases whose delivery could not be confirmed or ruled out.
 - `capacity_rejections` Rejections caused by the event or byte limit.
-- `filtered` Input excluded by route filters.
+- `filtered` Input messages excluded by route filters or producing no messages after transformation.
 - `received` Number of input items received.
 - `pending` Deliveries waiting for confirmation.
 - `queued_bytes` Wire size of the pending deliveries in bytes.

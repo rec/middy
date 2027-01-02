@@ -117,7 +117,31 @@ impl Input {
         output: &mut impl midi::PlaybackOutput,
         options: crate::routing::ForwardOptions<'_>,
     ) -> std::result::Result<crate::routing::Report, crate::RoutingError> {
-        crate::routing::forward_to(self, self.stream.clone(), self.encoding, output, options)
+        crate::routing::forward_to(
+            self,
+            self.stream.clone(),
+            self.encoding,
+            output,
+            options,
+            None,
+        )
+    }
+
+    /// Transform queued messages with the same pairing and recovery as a live input.
+    pub fn forward_to_with<R: crate::routing::ForwardMessages>(
+        &mut self,
+        output: &mut impl midi::PlaybackOutput,
+        options: crate::routing::ForwardOptions<'_>,
+        mut transform: impl FnMut(crate::events::Payload) -> midi::Result<R>,
+    ) -> std::result::Result<crate::routing::Report, crate::RoutingError> {
+        crate::routing::forward_to(
+            self,
+            self.stream.clone(),
+            self.encoding,
+            output,
+            options,
+            Some(&mut |event| transform(event).map(R::into_messages)),
+        )
     }
 
     /// Wire encoding of injected packets.

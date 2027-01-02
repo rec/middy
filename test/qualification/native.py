@@ -8,7 +8,7 @@ from contextlib import closing
 from pathlib import Path
 from statistics import median, quantiles
 from sys import argv, executable, platform
-from threading import Event
+from threading import Event, get_ident
 from time import perf_counter_ns, process_time_ns, sleep
 from typing import cast
 from uuid import uuid4
@@ -232,7 +232,11 @@ def test_recording_uses_the_same_routing_batches_after_native_handoff(
     ):
         send_input = sender.send
         monkeypatch.setattr(_clients.Output, "send", send)
-        output = midi.Output(subprocess=False)
+        monkeypatch.setattr(_clients.Output, "_send_strict", send)
+        monkeypatch.setattr(
+            _clients.Output, "open", lambda self: pytest.fail("unexpected output open")
+        )
+        output = midi.Output(subprocess=False, recover=False)
         connection = cast(_clients.Input, source)._input.connection
         assert connection is not None
         if not native_handoff:
@@ -317,6 +321,64 @@ def _select_forwarding(inline: bool, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.delenv("MIDDY_DISABLE_INLINE_FORWARD", raising=False)
     else:
         monkeypatch.setenv("MIDDY_DISABLE_INLINE_FORWARD", "1")
+
+
+@pytest.mark.parametrize("native", [False, True])
+def test_forward_to_transform_runs_on_caller_and_cleans_up_after_failure(
+    native: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    origin, destination = (f"middy-transform-{uuid4().hex}" for _ in range(2))
+    if not native:
+        monkeypatch.setattr(_clients.Input, "_start_routing", lambda self: None)
+    with (
+        midi.Input(subprocess=False).create_virtual(origin) as source,
+        midi.Input().create_virtual(destination) as sink,
+        _connect(origin) as sender,
+        _connect(destination, channel=5) as output,
+        ThreadPoolExecutor(max_workers=1) as pool,
+    ):
+        caller = get_ident()
+        connection = cast(_clients.Input, source)._input.connection
+        assert connection is not None
+        failure = RuntimeError("transform failed")
+        calls = []
+
+        def transform(message: messages.Message) -> messages.Message | None:
+            assert get_ident() == caller
+            assert (connection._routing is not None) == native
+            calls.append(message)
+            if isinstance(message, messages.TimingClock):
+                raise failure
+            return message.transpose(7)
+
+        def inject() -> None:
+            if native:
+                _wait_for_routing(source)
+            sender.send(
+                messages.NoteOn(60),
+                messages.NoteOff(60, velocity=42),
+                messages.NoteOn(62),
+                messages.TimingClock(),
+                messages.NoteOff(62),
+            )
+
+        sending = pool.submit(inject)
+        with pytest.raises(routing.RoutingError) as caught:
+            source.forward_to(output, transform=transform, duration=4, to_channel=4)
+        sending.result()
+        assert caught.value.__cause__ is failure
+        assert len(calls) == 3
+        report = caught.value.report
+        assert report._inline_count == 0
+        assert report.confirmed == 3 and report.recovery_sent == 1
+        assert [sink.receive(timeout=1) for _ in range(4)] == [
+            messages.NoteOn(67, channel=5),
+            messages.NoteOff(67, velocity=42, channel=5),
+            messages.NoteOn(69, channel=5),
+            messages.NoteOff(69, channel=5),
+        ]
+        assert source.receive(timeout=1) == messages.NoteOff(62, channel=1)
+        assert connection._routing is None
 
 
 @pytest.mark.parametrize("inline", [False, True])
@@ -472,13 +534,23 @@ def _forward_to_lifecycle_worker(inline: bool, stop: str) -> None:
 
                 if stop == "input-close":
                     source.close()
-                    with pytest.raises(midi.StateError, match="input is closed"):
+                    with pytest.raises(
+                        routing.RoutingError, match="input is closed"
+                    ) as caught:
                         run.result(timeout=2)
+                    assert isinstance(caught.value.__cause__, midi.StateError)
+                    assert caught.value.report.confirmed == 1
                 elif stop == "output-close":
                     output.close()
                     sender.send(probe)
-                    with pytest.raises((events.PlaybackError, midi.StateError)):
+                    with pytest.raises(
+                        routing.RoutingError, match="output is closed"
+                    ) as caught:
                         run.result(timeout=2)
+                    assert isinstance(
+                        caught.value.__cause__, (events.PlaybackError, midi.StateError)
+                    )
+                    assert caught.value.report.confirmed == 1
                 elif stop == "disconnect":
                     sender.close()
                     assert not any(
@@ -540,7 +612,7 @@ def test_routing_leaves_the_unread_tail_when_output_is_closed() -> None:
             assert perf_counter_ns() < deadline
             sleep(0.001)
         output.close()
-        with pytest.raises(events.PlaybackError):
+        with pytest.raises(routing.RoutingError) as caught:
             routing.run(
                 router,
                 source,
@@ -548,6 +620,7 @@ def test_routing_leaves_the_unread_tail_when_output_is_closed() -> None:
                 duration=1,
                 cancel=events.Cancellation(),
             )
+        assert isinstance(caught.value.__cause__, events.PlaybackError)
         report = router.snapshot()
         assert report.stopped and report.pending == 1
         assert report.confirmed == 0 and report.uncertain_delivery is None

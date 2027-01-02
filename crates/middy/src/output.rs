@@ -61,6 +61,15 @@ pub trait PlaybackOutput {
         None
     }
 
+    #[doc(hidden)]
+    fn try_send_routed_stamped(
+        &mut self,
+        _deliveries: &[crate::routing::Delivery],
+        _dispatch: crate::routing::Dispatch<'_>,
+    ) -> Option<Result<bool, (usize, midi::Error)>> {
+        None
+    }
+
     #[cfg(any(target_os = "macos", feature = "inline-forward"))]
     #[doc(hidden)]
     fn inline_send(&mut self) -> Option<crate::routing::InlineSend> {
@@ -146,6 +155,14 @@ macro_rules! impl_playback_output {
                     deliveries: &[crate::routing::Delivery],
                 ) -> Option<Result<(), (usize, midi::Error)>> {
                     self.$route(deliveries)
+                }
+
+                fn try_send_routed_stamped(
+                    &mut self,
+                    deliveries: &[crate::routing::Delivery],
+                    dispatch: crate::routing::Dispatch<'_>,
+                ) -> Option<Result<bool, (usize, midi::Error)>> {
+                    self.try_group_route(deliveries, dispatch)
                 }
 
                 $(
@@ -749,6 +766,28 @@ impl Output {
         )
     }
 
+    fn try_group_route(
+        &mut self,
+        deliveries: &[crate::routing::Delivery],
+        dispatch: crate::routing::Dispatch<'_>,
+    ) -> Option<Result<bool, (usize, midi::Error)>> {
+        if self.mpe.is_some() || self.closed || (!self.recover && self.port.is_none()) {
+            return None;
+        }
+        if let Err(error) = transport::ensure_control_thread() {
+            return Some(Err((0, midi::Error::Transport(error))));
+        }
+        if self.connection.is_none() {
+            if let Err(error) = self.ensure_open() {
+                return Some(Err((0, error.into())));
+            }
+        }
+        let Some(Connection::Group(group)) = &mut self.connection else {
+            return None;
+        };
+        group.route(deliveries, self.channel, self.sequence_byte_limit, dispatch)
+    }
+
     fn routed_port(&self) -> Option<&transport::OutputConnection> {
         if self.closed
             || self.run_in_subprocess
@@ -1268,29 +1307,35 @@ impl Output {
         Ok(())
     }
     fn prepare_message(&self, message: Payload) -> io::Result<Prepared> {
-        if self.options.encoding == Encoding::Midi1Bytes {
+        Self::prepare_message_for(message, self.options.encoding, self.channel)
+    }
+
+    fn prepare_message_for(
+        message: Payload,
+        encoding: Encoding,
+        channel: Option<u8>,
+    ) -> io::Result<Prepared> {
+        if encoding == Encoding::Midi1Bytes {
             let prepared =
-                midi1::prepare_output(Cow::Owned(message), OutputChannel::Resolve(self.channel))?;
+                midi1::prepare_output(Cow::Owned(message), OutputChannel::Resolve(channel))?;
             return Ok(match prepared {
                 PreparedOutput::Message(bytes) => Prepared::Packet(Packet::Bytes(bytes)),
                 PreparedOutput::Command(packets) => Prepared::Command(packets),
             });
         }
         message.validate()?;
-        let message = message.resolve_channel(self.channel)?;
+        let message = message.resolve_channel(channel)?;
         match message {
             Payload::Message(message) => {
                 use crate::ump::UmpValue;
                 let packet = Packet::Ump(message.encode_words()?);
-                transport::validate_packet(self.options.encoding, &packet)
-                    .map_err(transport_error)?;
+                transport::validate_packet(encoding, &packet).map_err(transport_error)?;
                 Ok(Prepared::Packet(packet))
             }
             Payload::Command(command) => {
                 use crate::ump::UmpValue;
                 let packet = Packet::Ump(Payload::Command(command).encode_words()?);
-                transport::validate_packet(self.options.encoding, &packet)
-                    .map_err(transport_error)?;
+                transport::validate_packet(encoding, &packet).map_err(transport_error)?;
                 Ok(Prepared::Packet(packet))
             }
             Payload::Ump(message) => {
@@ -1308,8 +1353,7 @@ impl Output {
                 }
 
                 let packet = Packet::Ump(message.encode_words()?);
-                transport::validate_packet(self.options.encoding, &packet)
-                    .map_err(transport_error)?;
+                transport::validate_packet(encoding, &packet).map_err(transport_error)?;
                 Ok(Prepared::Packet(packet))
             }
         }
@@ -1891,6 +1935,27 @@ impl OutputState {
             Packet::Ump(words) => self.feed_ump(words),
         }
     }
+
+    fn would_release(&self, action: crate::routing::notes::NoteAction) -> bool {
+        use crate::routing::notes::{ChannelKey, NoteAction, NoteFormat};
+        let address = |key: ChannelKey| ChannelAddress {
+            group: key.format.group(),
+            channel: key.channel,
+            version: if matches!(key.format, NoteFormat::Midi2(_)) {
+                2
+            } else {
+                1
+            },
+        };
+        match action {
+            NoteAction::Off(key) => self.held.contains_key(&(address(key.channel), key.note)),
+            NoteAction::Pedal(key, pedal, false) => {
+                self.resets
+                    .contains_key(&(address(key), 0, pedal.controller()))
+            }
+            _ => false,
+        }
+    }
     pub fn feed_ump(&mut self, mut words: &[u32]) -> io::Result<()> {
         while let Some(&first) = words.first() {
             let (packet, remaining) = words
@@ -1919,14 +1984,20 @@ impl OutputState {
         Ok(())
     }
     fn track(&mut self, message: AnyMessage) -> io::Result<()> {
+        use crate::routing::notes::{classify_message, ChannelMode, NoteAction};
         use AnyMessage::*;
         let group = message.group();
-        if matches!(message, SystemReset(_)) {
+        let encoding = if group.is_some() {
+            Encoding::Ump
+        } else {
+            Encoding::Midi1Bytes
+        };
+        let action = classify_message(&message, None, encoding);
+        if let Some(NoteAction::SystemReset(group)) = action {
             self.held.retain(|(address, _), _| address.group != group);
             self.outstanding = self.held.values().sum();
             self.resets
                 .retain(|(address, _, _), _| address.group != group);
-            return Ok(());
         }
         let Some(channel) = message.channel() else {
             return Ok(());
@@ -1938,30 +2009,41 @@ impl OutputState {
         };
         let same_channel =
             |current: &ChannelAddress| current.group == group && current.channel == channel;
-        match message {
-            NoteOn(m) if m.version() == 2 || m.velocity() != 0 => {
+        match action {
+            Some(NoteAction::On(key)) => {
                 if self.outstanding == Self::HELD_LIMIT {
                     return Err(invalid("held note limit exceeded"));
                 }
                 self.outstanding += 1;
-                let count = self.held.entry((address, m.note().number())).or_default();
+                let count = self.held.entry((address, key.note)).or_default();
                 *count += 1;
             }
-            NoteOn(m) => self.release(address, m.note().number()),
-            NoteOff(m) => self.release(address, m.note().number()),
-            ControlChange(m) => match m.controller() {
-                120 | 123 => {
-                    self.held.retain(|(a, _), _| !same_channel(a));
-                    self.outstanding = self.held.values().sum();
-                }
-                121 => self.resets.retain(|(a, _, _), _| !same_channel(a)),
-                1 | 64 | 66 | 67 => self.reset(
+            Some(NoteAction::Off(key)) => self.release(address, key.note),
+            Some(NoteAction::ChannelMode(
+                _,
+                ChannelMode::AllSoundOff | ChannelMode::AllNotesOff,
+            )) => {
+                self.held.retain(|(a, _), _| !same_channel(a));
+                self.outstanding = self.held.values().sum();
+            }
+            Some(NoteAction::ChannelMode(_, ChannelMode::ResetAllControllers)) => {
+                self.resets.retain(|(a, _, _), _| !same_channel(a));
+            }
+            _ => {}
+        }
+        match message {
+            ControlChange(m) => {
+                let active = match action {
+                    Some(NoteAction::Pedal(_, _, down)) => down,
+                    _ if matches!(m.controller(), 1 | 67) => m.value() != 0,
+                    _ => return Ok(()),
+                };
+                self.reset(
                     (address, 0, m.controller()),
-                    m.value() != 0,
+                    active,
                     ControlChange(m.with_value(0)?),
-                ),
-                _ => {}
-            },
+                );
+            }
             PitchBend(m) => {
                 self.reset((address, 1, 0), m.value() != 0, PitchBend(m.with_value(0)?))
             }
