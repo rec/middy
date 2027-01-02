@@ -1,12 +1,16 @@
-#![cfg(target_os = "macos")]
+#![cfg(any(
+    target_os = "macos",
+    all(target_os = "linux", feature = "inline-forward")
+))]
 
-use middy::transport::{
-    Encoding, Input, InputOptions, Output, OutputOptions, Packet, TimestampMode,
-};
+#[cfg(target_os = "macos")]
+use middy::transport::{Encoding, TimestampMode};
+use middy::transport::{Input, InputOptions, Output, OutputOptions, Packet};
 use std::sync::mpsc;
 use std::time::Duration;
 
 // Explicitly opt in: these tests create temporary software endpoints only.
+#[cfg(target_os = "macos")]
 #[test]
 #[ignore = "requires authorization to create CoreMIDI virtual ports"]
 fn virtual_ports_preserve_byte_and_native_ump_packets() {
@@ -63,7 +67,7 @@ fn virtual_ports_preserve_byte_and_native_ump_packets() {
 }
 
 #[test]
-#[ignore = "requires authorization to create CoreMIDI virtual ports"]
+#[ignore = "requires disposable MIDI virtual ports"]
 fn forwarding_preserves_system_traffic_and_tracks_the_output_channel() {
     let origin = format!("middy-forward-in-{}", std::process::id());
     let destination = format!("middy-forward-out-{}", std::process::id());
@@ -133,7 +137,7 @@ fn forwarding_preserves_system_traffic_and_tracks_the_output_channel() {
 }
 
 #[test]
-#[ignore = "requires disposable CoreMIDI endpoints"]
+#[ignore = "requires disposable MIDI virtual ports"]
 fn bounded_feedback_stops_and_reuses_the_same_connections() {
     const MODE: &str = "MIDDY_TEST_FEEDBACK_MODE";
     if std::env::var_os(MODE).is_none() {
@@ -165,7 +169,7 @@ fn bounded_feedback_stops_and_reuses_the_same_connections() {
         done.send(()).unwrap();
     });
     if let Err(mpsc::RecvTimeoutError::Timeout) = finished.recv_timeout(Duration::from_secs(30)) {
-        panic!("CoreMIDI feedback did not shut down");
+        panic!("MIDI feedback did not shut down");
     }
     run.join().unwrap();
 }
@@ -254,7 +258,7 @@ fn feedback_rounds() {
 }
 
 #[test]
-#[ignore = "requires authorization to create CoreMIDI virtual ports"]
+#[ignore = "requires disposable MIDI virtual ports"]
 fn refreshing_ports_rejects_old_discovery_snapshots() {
     let name = format!("middy-stale-test-{}", std::process::id());
     let input = Input::new(InputOptions::default())
