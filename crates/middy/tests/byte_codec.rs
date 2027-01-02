@@ -75,6 +75,36 @@ fn all_channel_statuses_and_data_boundaries_round_trip_without_normalization() {
 }
 
 #[test]
+fn pitch_bend_round_trips_every_value_and_channel() {
+    let mut decoder = Decoder::default();
+    for channel in 1..=16 {
+        for value in -8192..=8191 {
+            let bend = PitchBend::new()
+                .unwrap()
+                .with_channel(channel)
+                .unwrap()
+                .with_value(value)
+                .unwrap();
+            let wire = encode(&bend).unwrap();
+            let offset = value + 8192;
+            assert_eq!(
+                wire,
+                [
+                    0xe0 + (channel - 1) as u8,
+                    (offset % 128) as u8,
+                    (offset / 128) as u8
+                ]
+            );
+            assert_eq!(
+                decoder.feed(&wire),
+                [DecodeItem::Message(AnyMessage::PitchBend(bend))]
+            );
+        }
+    }
+    assert!(decoder.finish().is_empty());
+}
+
+#[test]
 fn arbitrary_byte_pairs_and_state_transitions_never_panic() {
     for a in 0..=255 {
         for b in 0..=255 {
