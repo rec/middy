@@ -52,11 +52,13 @@ public theorem verify : Expected.claim := by
       intro args valid _
       change checkArgsMatch args [.int .i8 false] = true at valid
       rw [checkArgsMatch_cons_iff] at valid
-      obtain ⟨v, rest, rfl, hv, tail⟩ := valid
+      let ⟨v, rest, argsEq, hv, tail⟩ := valid
       rw [checkArgsMatch_nil_iff] at tail
-      subst rest
+      subst argsEq
+      subst tail
       rw [checkVal_int_iff] at hv
-      obtain ⟨bits, rfl, trunc⟩ := hv
+      let ⟨bits, valueEq, trunc⟩ := hv
+      subst valueEq
       have bound : bits.toNat < 256 := by
         rw [← trunc, toNat_truncateBits]
         exact Nat.mod_lt _ (by decide)
