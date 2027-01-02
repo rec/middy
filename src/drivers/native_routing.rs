@@ -16,6 +16,36 @@ use std::collections::{BTreeMap, HashSet};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 
+#[cfg(all(feature = "routing-trace", target_os = "macos"))]
+mod trace {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static INPUT: AtomicUsize = AtomicUsize::new(0);
+    static OUTPUT: AtomicUsize = AtomicUsize::new(0);
+
+    pub(super) fn input() {
+        if middy::routing_trace::tracing() {
+            INPUT.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    pub(super) fn output() {
+        if middy::routing_trace::tracing() {
+            OUTPUT.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    pub(crate) fn counts() -> (usize, usize) {
+        (
+            INPUT.load(Ordering::Acquire),
+            OUTPUT.load(Ordering::Acquire),
+        )
+    }
+}
+
+#[cfg(all(feature = "routing-trace", target_os = "macos"))]
+pub(crate) use trace::counts as fallback_counts;
+
 enum Source {
     Single(Py<InputConnection>),
     Following(Py<AllInputConnection>),
@@ -286,6 +316,8 @@ impl Receiver for LiveInput {
             Source::Following(c) => c.get().closed(),
         };
         if closed || session.inbox.queue.unavailable() {
+            #[cfg(all(feature = "routing-trace", target_os = "macos"))]
+            trace::input();
             return self.attached(|input| input.check_monitor());
         }
         Ok(())
@@ -322,6 +354,8 @@ impl Receiver for LiveInput {
                     }
                 }
                 RoutingRead::Finished if first => {
+                    #[cfg(all(feature = "routing-trace", target_os = "macos"))]
+                    trace::input();
                     return self.attached(|input| input.receive_routed(timeout, limit, visit));
                 }
                 RoutingRead::Empty | RoutingRead::Failed | RoutingRead::Finished => break,
@@ -441,6 +475,8 @@ impl Sender for LiveOutput {
                 });
             }
         }
+        #[cfg(all(feature = "routing-trace", target_os = "macos"))]
+        trace::output();
         Python::attach(|py| {
             let calls = Calls::new(py);
             let object = self.object.bind(py);
@@ -457,6 +493,8 @@ impl Sender for LiveOutput {
         })
     }
     fn send(&mut self, message: Payload) -> midi::Result<()> {
+        #[cfg(all(feature = "routing-trace", target_os = "macos"))]
+        trace::output();
         Python::attach(|py| {
             let calls = Calls::new(py);
             let result = Output {

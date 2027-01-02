@@ -556,7 +556,7 @@ impl DirectSender {
     fn send_locked(&self, handle: &SendHandle, bytes: &[u8]) -> Result<()> {
         self.health.check(0)?;
         #[cfg(all(feature = "routing-trace", target_os = "macos"))]
-        crate::routing_trace::native();
+        crate::routing_trace::native_direct();
         // SAFETY: the lock keeps the output live and exclusively borrowed.
         // These short non-SysEx sends consume the buffer synchronously.
         let result = unsafe { ffi::md_send_bytes(handle.0.as_ptr(), bytes.as_ptr(), bytes.len()) };

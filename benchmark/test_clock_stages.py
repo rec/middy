@@ -59,3 +59,60 @@ def test_summarize_rejects_unexpected_arrival_payload() -> None:
 def test_summarize_rejects_arrival_before_native_send() -> None:
     with pytest.raises(ValueError, match="precedes the preceding stage"):
         summarize([(0, 0, 0)], [(6, b"\xf8")], [[n] for n in range(1, 8)])
+
+
+@pytest.mark.parametrize(("worst_us", "over_5ms"), [(5000, 0), (5300, 1)])
+def test_summarize_attributes_exactly_the_slowest_percent_of_packed_events(
+    worst_us: int, over_5ms: int
+) -> None:
+    expected = [bytes((0x90, n, 127)) for n in range(101)]
+    send_times = [n * 10_000_000 for n in range(len(expected))]
+    sent = [(n, t, t) for n, t in enumerate(send_times)]
+    columns = [send_times.copy() for _ in range(7)]
+    columns[-1][-1] += 900_000
+    arrivals = [(t + 1_000, p) for t, p in zip(send_times, expected, strict=True)]
+    arrivals[-2] = (send_times[-2] + worst_us * 1_000, expected[-2])
+    arrivals[-1] = (send_times[-1] + 1_000_000, expected[-1])
+
+    row = summarize(sent, arrivals, columns, expected=expected)
+
+    assert row["slow_events"] == 1
+    assert row["slowest_stage_counts"] == dict(
+        input=0, decode=0, enqueue=0, inbox=0, route=0, prepare=0, output=0, delivery=1
+    )
+    assert row["over_5ms_stage_counts"] == dict(
+        input=0,
+        decode=0,
+        enqueue=0,
+        inbox=0,
+        route=0,
+        prepare=0,
+        output=0,
+        delivery=over_5ms,
+    )
+    assert row["tail_stage_counts"] == dict(
+        input=0, decode=0, enqueue=0, inbox=0, route=0, prepare=0, output=1, delivery=1
+    )
+    assert row["worst_event"] == {
+        "index": 99,
+        "total_us": worst_us,
+        "stages_us": dict(
+            input=0,
+            decode=0,
+            enqueue=0,
+            inbox=0,
+            route=0,
+            prepare=0,
+            output=0,
+            delivery=worst_us,
+        ),
+    }
+
+
+def test_summarize_rejects_swapped_packed_messages_with_equal_timestamps() -> None:
+    expected = [b"\x90\x17\x7f", b"\xb0\x01\x40"]
+    sent = [(0, 0, 0), (1, 0, 0)]
+    arrivals = [(9, p) for p in reversed(expected)]
+
+    with pytest.raises(ValueError, match="unexpected payload"):
+        summarize(sent, arrivals, [[1, 1]] * 7, expected=expected)

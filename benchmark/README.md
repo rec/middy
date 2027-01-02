@@ -360,6 +360,43 @@ To check the Rust API separately at 120 BPM, run
 cargo test --manifest-path benchmark/native/Cargo.toml --target-dir target/benchmark-native --release --locked --features routing-trace --test public_forwarding benchmark_clock_stages -- --ignored --nocapture
 ```
 
+### Where packed messages wait
+
+Build the native instrument and a fresh `routing-trace` wheel as above.
+Run the following command on macOS with other builds and tests stopped.
+
+```sh
+uv run --project benchmark --frozen --no-sync --with target/clock-wheel/middy-*.whl python -B benchmark/forwarding.py --workload packed-stages --trials 4
+```
+
+Each trial follows a named input and forwards 500 packets of 16 messages
+at 2 ms intervals, except for the fixed input comparison (`ordinary`).
+Tracing disables inline forwarding so both input types use the router.
+The control uses a busy Python thread with a 5 ms switch interval and
+the ordinary output worker. Each comparison changes one thing. Remove
+the load, use a 1 ms interval, run native CPU work that releases the GIL,
+connect a fixed input, disable batching, or raise the scheduling priority
+of the router, the output worker or both. Even trials reverse the order.
+
+Compound sends always use the worker. Compare `routing-single` with
+`routing-direct` for the cost of the worker handoff. Both set
+`sequence_limit=1`. The harness checks that `direct_count` is 8,000
+for direct sending and zero for every other case.
+
+The instrument runs the same comparisons with ordinary sleeps and with
+the precise clock wait. Its 6 ms spin window exceeds the packet interval,
+so the precise source can keep a CPU core busy for the whole stream.
+Compare `send_deadline_p99_us` with `latency_p99_us` in
+`target/benchmark/packed-stages.json`. Latency starts at actual send time.
+
+The stage names are the same as for Clock above. `tail_stage_counts`
+attributes the slowest 80 messages in each trial to their longest stage.
+`slowest_stage_counts` and `over_5ms_stage_counts` do the same for all
+messages taking over 1 ms and 5 ms respectively. Messages in a packet
+share a send timestamp, so a single stall can affect many messages.
+`input_fallbacks` and `output_fallbacks` count calls back into Python
+on the routing path. The calling thread's signal checks are separate.
+
 ### Routing thread priority on macOS
 
 Build a fresh `routing-trace` wheel as above. Run the scheduling comparison

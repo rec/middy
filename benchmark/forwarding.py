@@ -34,6 +34,7 @@ class Options(BaseModel, frozen=True):
         "sustained",
         "contention",
         "packed",
+        "packed-stages",
         "routing",
         "clock",
         "clock-stages",
@@ -62,6 +63,31 @@ class Trial(BaseModel, frozen=True):
 
 
 def cases(workload: str) -> Iterator[Trial]:
+    if workload == "packed-stages":
+        count, interval = ROUTING_WORKLOADS["packed"]
+        for precise in (False, True):
+            control = Trial(
+                workload="packed",
+                path="routing",
+                count=count,
+                interval_ns=interval,
+                condition="python_cpu",
+                switch_ms=5,
+                precise=precise,
+                trace=True,
+                qos="control",
+            )
+            yield control.model_copy(update={"condition": "idle"})
+            yield control
+            yield control.model_copy(update={"switch_ms": 1})
+            yield control.model_copy(update={"condition": "native_cpu"})
+            # Keep the 5 ms workload unchanged while varying one factor at a time.
+            yield control.model_copy(update={"path": "ordinary"})
+            yield control.model_copy(update={"path": "routing-single"})
+            yield control.model_copy(update={"path": "routing-direct"})
+            for qos in ("router", "output", "both"):
+                yield control.model_copy(update={"qos": qos})
+        return
     if workload in {"relay", "inline"}:
         paths = (
             ("coremidi", "ordinary", "relay-worker", "callback")
@@ -220,8 +246,12 @@ def main(options: Options) -> None:
             "Build Middy with the routing-trace feature before running "
             f"{options.workload}"
         )
-    if options.workload == "clock-qos" and not getattr(_core, "_clock_qos", False):
+    if any(c.qos for c in selected) and not getattr(_core, "_clock_qos", False):
         sys.exit("Rebuild the routing-trace wheel with QoS support")
+    if options.workload == "packed-stages" and (
+        FALLBACKS is None or DIRECT_COUNT is None
+    ):
+        sys.exit("Rebuild the routing-trace wheel with dispatch counters")
     for trial in range(1, options.trials + 1):
         for case in selected if trial % 2 else reversed(selected):
             row = _trial(case)
@@ -246,6 +276,8 @@ def main(options: Options) -> None:
                 label += f"->{case.target}"
             if case.bpm:
                 label += f"/{case.bpm}/{'precise' if case.precise else 'sleep'}"
+            elif case.trace:
+                label += "/precise" if case.precise else "/sleep"
             if case.switch_ms is not None:
                 label += f"/{case.condition}/{case.switch_ms}ms"
             if case.qos is not None:
@@ -343,7 +375,22 @@ def _measure(case: Trial) -> dict[str, object]:
         )
         [port] = [p for p in source.ports() if p.name == instrument.source]
         stack.enter_context(source if follow else source.connect(port))
-        output = open_output(stack, "Middy", instrument.destination)
+        if (
+            case.trace
+            and mode == "packed"
+            and path in {"routing-single", "routing-direct"}
+        ):
+            # Compound sends always use the worker. Compare both dispatch
+            # paths with one message per submission and the same packet input.
+            sender = midi.Output(
+                backend=midi.Backend.CoreMidi, subprocess=False, sequence_limit=1
+            )
+            [destination] = [
+                p for p in sender.ports() if p.name == instrument.destination
+            ]
+            output = stack.enter_context(sender.connect(destination))
+        else:
+            output = open_output(stack, "Middy", instrument.destination)
         assert isinstance(output, midi.Output)
         executor = stack.enter_context(ThreadPoolExecutor(max_workers=1))
         details: dict[str, object] = {}
@@ -353,12 +400,18 @@ def _measure(case: Trial) -> dict[str, object]:
             )
         iterations = stack.enter_context(_cpu_load(case.condition))
         if case.trace and (START_TRACE is None or not START_TRACE(count)):
-            raise RuntimeError("Could not start MIDI Clock trace")
+            raise RuntimeError("Could not start routing trace")
         capture = executor.submit(
             _capture, instrument, count, interval_ns, mode, case.precise
         )
 
-        if path in {"routing", "routing-direct", "ordinary", "inline"}:
+        if path in {
+            "routing",
+            "routing-single",
+            "routing-direct",
+            "ordinary",
+            "inline",
+        }:
             report = source.forward_to(
                 output,
                 channel=case.channel,
@@ -395,18 +448,40 @@ def _measure(case: Trial) -> dict[str, object]:
                 output.send(message)
 
         sent, arrivals = capture.result()
+        expected = _expected(case, mode)
         if case.trace:
             columns = FINISH_TRACE() if FINISH_TRACE else None
+            if mode == "packed":
+                if FALLBACKS is None or DIRECT_COUNT is None:
+                    raise RuntimeError("Missing routing dispatch counters")
+                inputs, outputs = FALLBACKS()
+                direct = DIRECT_COUNT()
+                details.update(
+                    input_fallbacks=inputs,
+                    output_fallbacks=outputs,
+                    direct_count=direct,
+                )
+                if direct != (count if path == "routing-direct" else 0):
+                    details["error"] = (
+                        f"Unexpected direct send count for {path}: {direct}/{count}"
+                    )
             if columns is None:
-                raise RuntimeError("Incomplete or inconsistent MIDI Clock trace")
-            details.update(summarize(sent, arrivals, columns))
+                details["error"] = "Incomplete or inconsistent routing trace"
+            else:
+                details.update(
+                    summarize(
+                        sent,
+                        arrivals,
+                        columns,
+                        expected=expected if mode == "packed" else None,
+                    )
+                )
         if source.dropped_packets:
             details["error"] = f"Input dropped {source.dropped_packets} packets"
     if case.condition == "python_light" or (
         case.qos is not None and case.condition == "python_cpu"
     ):
         details["python_cpu_iterations"] = iterations[0]
-    expected = _expected(case, mode)
     row = timing_row(
         expected,
         arrivals,
@@ -491,7 +566,7 @@ def _capture(
         count,
         interval_ns,
         monotonic_ns() + 25_000_000,
-        "clock-precise" if precise else mode,
+        f"{mode}-precise" if precise else mode,
         defer_trace=True,
     )
     instrument.wait(count, timeout=8)
@@ -526,6 +601,12 @@ def _print_row(workload: str, path: str, row: dict[str, object]) -> None:
             f"   {row['slowest_stage_counts']}",
             flush=True,
         )
+    if "slow_events" in row:
+        print(
+            f"  Longest stage in the slowest 1% {row['tail_stage_counts']}"
+            f"   Python fallbacks {row['input_fallbacks']}/{row['output_fallbacks']}",
+            flush=True,
+        )
     if isinstance(audio := row.get("audio"), dict):
         print(
             f"  DSP {audio['blocks_per_second']:.1f} blocks/s"
@@ -540,6 +621,8 @@ def _print_row(workload: str, path: str, row: dict[str, object]) -> None:
 
 
 START_TRACE = getattr(_core, "_start_clock_trace", None)
+FALLBACKS = getattr(_core, "_routing_fallbacks", None)
+DIRECT_COUNT = getattr(_core, "_routing_direct_count", None)
 CALLBACK_RELAY = getattr(_core, "_benchmark_callback_relay", None)
 FINISH_TRACE = getattr(_core, "_finish_clock_trace", None)
 QOS_ENV = "MIDDY_EXPERIMENTAL_QOS"
@@ -573,7 +656,7 @@ if __name__ == "__main__":
             sys.setswitchinterval(case.switch_ms / 1000)
         cpu = process_time_ns()
         row = _measure(case)
-        if case.bpm is not None:
+        if case.bpm is not None or case.trace:
             row["cpu_ns"] = process_time_ns() - cpu
         print(json.dumps(row, allow_nan=False))
     else:
