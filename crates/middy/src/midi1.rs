@@ -1,4 +1,5 @@
 mod length;
+mod pitch_bend;
 
 use crate::events::Payload;
 use crate::messages::*;
@@ -383,7 +384,7 @@ fn short_message(status: u8, data: [u8; 2]) -> AnyMessage {
         ),
         0xe0..=0xef => AnyMessage::PitchBend(
             PitchBend::new()
-                .and_then(|m| m.with_value(a + (b << 7) - 8192))
+                .and_then(|m| m.with_value(i64::from(pitch_bend::decode(data[0], data[1]))))
                 .and_then(|m| m.with_channel(channel))
                 .unwrap(),
         ),
@@ -568,8 +569,8 @@ encode_short! {
     ChannelPressure(self) => vec![0xd0 | (self.midi1_channel()? - 1), self.pressure() as u8];
     PitchBend(self) => {
         let channel = self.midi1_channel()?;
-        let wire = (self.value() + 8192) as u16;
-        vec![0xe0 | (channel - 1), (wire & 127) as u8, (wire >> 7) as u8]
+        let value = self.value();
+        vec![0xe0 | (channel - 1), pitch_bend::low(value), pitch_bend::high(value)]
     };
     QuarterFrame(self) => vec![0xf1, (self.message_type() << 4) | self.value()];
     SongPosition(self) => vec![0xf2, (self.position() & 127) as u8, (self.position() >> 7) as u8];
