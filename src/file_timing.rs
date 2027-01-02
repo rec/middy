@@ -154,7 +154,7 @@ impl ExportReport {
     }
 }
 #[pyfunction]
-#[pyo3(signature=(event,*,header,origin,track=0,tempo=500_000,mapping=None,allow_loss=false), text_signature="(event, *, header, origin, track=0, tempo=120.0, mapping=None, allow_loss=False)")]
+#[pyo3(signature=(event,*,header,origin,track=0,bpm=middy::events::Rational::from(120),mapping=None,allow_loss=false), text_signature="(event, *, header, origin, track=0, bpm=120.0, mapping=None, allow_loss=False)")]
 #[allow(clippy::too_many_arguments)]
 #[doc = smf_doc!(export_event)]
 fn export_event(
@@ -162,7 +162,7 @@ fn export_event(
     header: PyRef<'_, Header>,
     origin: PyRef<'_, Timestamp>,
     #[pyo3(from_py_with=uint)] track: u64,
-    #[pyo3(from_py_with=crate::units::tempo)] tempo: u64,
+    #[pyo3(from_py_with=crate::units::bpm_value)] bpm: middy::events::Rational,
     mapping: Option<PyRef<'_, ClockMapping>>,
     #[pyo3(from_py_with=crate::ump::boolean)] allow_loss: bool,
 ) -> PyResult<ExportReport> {
@@ -170,16 +170,13 @@ fn export_event(
     let track = track
         .try_into()
         .map_err(|_| pyo3::exceptions::PyValueError::new_err("track exceeds u16"))?;
-    let tempo = tempo
-        .try_into()
-        .map_err(|_| pyo3::exceptions::PyValueError::new_err("tempo exceeds u32"))?;
     Ok(ExportReport {
         value: smf::export_event(
             &event,
             &header.value,
             &origin.value,
             track,
-            tempo,
+            bpm,
             mapping.as_ref().map(|m| &m.value),
             allow_loss,
         )

@@ -103,14 +103,22 @@ pub fn bytes(value: &Bound<'_, PyAny>) -> PyResult<usize> {
     crate::files::limit(&normalize(value, "byte", "integer")?)
 }
 
-pub fn tempo(value: &Bound<'_, PyAny>) -> PyResult<u64> {
-    crate::files::uint(
-        &value
-            .py()
-            .import("middy._units")?
-            .getattr("tempo")?
-            .call1((value, 1_000_000))?,
-    )
+pub fn bpm_value(value: &Bound<'_, PyAny>) -> PyResult<middy::events::Rational> {
+    let (numerator, denominator) = value
+        .py()
+        .import("middy._units")?
+        .getattr("bpm_ratio")?
+        .call1((value,))?
+        .extract::<(i128, i128)>()
+        .map_err(|error| {
+            if error.is_instance_of::<PyOverflowError>(value.py()) {
+                PyValueError::new_err("BPM exceeds the supported range")
+            } else {
+                error
+            }
+        })?;
+    middy::events::Rational::new(numerator, denominator)
+        .map_err(|error| PyValueError::new_err(error.to_string()))
 }
 
 pub fn duration(value: &Bound<'_, PyAny>) -> PyResult<u64> {

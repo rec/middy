@@ -1,6 +1,7 @@
 //! One pure UMP namespace backed by Rust-owned values. No native MIDI runtime.
 use crate::messages::{self, field, integer, Message};
 use crate::tuning::{render, replacement};
+use crate::units::bpm_value;
 use middy::ump as model;
 use pyo3::buffer::PyBuffer;
 use pyo3::exceptions::{PyTypeError, PyValueError};
@@ -576,7 +577,7 @@ macro_rules! helpers {
     };
 }
 helpers! {FlexData;
-    tempo(group:int,bpm:tempo_period);
+    tempo(group:int,bpm:bpm_value);
     time_signature(group:int,numerator:int,denominator_power:int,thirtyseconds_per_quarter:int);
     metronome(group:int,clocks_per_primary:int,accent1:int,accent2:int,accent3:int,subdivision1:int,subdivision2:int);
     key_signature(group:int,channel:optional_int,sharps_flats:int,tonic:int);
@@ -653,12 +654,4 @@ fn register_helpers(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(start_of_clip, module)?)?;
     module.add_function(wrap_pyfunction!(end_of_clip, module)?)?;
     Ok(())
-}
-
-fn tempo_period(value: &Bound<'_, PyAny>) -> PyResult<i64> {
-    int(&value
-        .py()
-        .import("middy._units")?
-        .getattr("tempo")?
-        .call1((value, 100_000_000))?)
 }

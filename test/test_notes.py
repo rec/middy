@@ -147,6 +147,22 @@ def test_loss_and_clock_changes_invalidate_only_affected_history() -> None:
     assert tracker.snapshot().boundaries == 4
 
 
+def test_reset_affects_existing_and_future_channels_only_in_its_group() -> None:
+    tracker = notes.Tracker()
+    for group in (1, 2):
+        tracker.feed(event(messages.NoteOn(60, channel=1, group=group)))
+    tracker.feed(event(messages.SystemReset(group=1)))
+    for group in (1, 2):
+        tracker.feed(event(messages.NoteOn(60, channel=2, group=group)))
+
+    assert tracker.channel_states("s", channel=1, group=1)[0].notes == []
+    assert tracker.channel_states("s", channel=1, group=2)[0].notes[0].held == 1
+    for channel in (1, 2):
+        assert tracker.channel_states("s", channel=channel, group=1)[0].uncertain
+        assert not tracker.channel_states("s", channel=channel, group=2)[0].uncertain
+    assert tracker.snapshot().boundaries == 1
+
+
 def test_capacity_retains_admitted_channels_and_counts_omitted_events() -> None:
     tracker = notes.Tracker(detail_limit=1)
     on = messages.NoteOn(channel=1, note=60, velocity=1)
@@ -298,6 +314,13 @@ def test_transpose_overflow(number: int, shift: int, folded: int, clipped: int) 
         0,
         127,
     )
+
+
+def test_note_transpose_accepts_interval_units() -> None:
+    assert notes.C4.transpose("1 octave") == notes.C5
+    assert notes.C4.transpose("-5 semitones") == notes.G3
+    with pytest.raises(ValueError):
+        notes.C4.transpose("1.5 semitones")
 
 
 def test_transpose_checks_inclusive_bounds_after_shifting() -> None:

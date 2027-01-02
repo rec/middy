@@ -81,6 +81,9 @@ playback. Both consume the reader, so choose the view before iteration.
 
 - `timed` Resolve file timing without waiting in real time. SMF merging requires seeking. Clip configuration is included only on request.
 
+With `preserve_unknown` enabled, complete unknown or undecodable UMP packets
+keep their words when the timed view assigns a timestamp.
+
 ```python
 import middy as md
 
@@ -114,6 +117,7 @@ with md.Reader('song.mid') as reader, md.testing.Output() as output:
 
 ## Python arguments
 
+- `argument.Reader.preserve_unknown` Preserve unknown archive records or unknown and undecodable complete UMP packets as opaque data. Timed Clip messages retain these packets.
 - `argument.track_limit` Maximum number of tracks to merge.
 - `argument.buffer_limit` Maximum memory for merging, in bytes or as a size expression.
 - `argument.format` File extension without the dot. Defaults to middy for streams and is inferred from paths.

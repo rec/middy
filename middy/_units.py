@@ -45,12 +45,10 @@ def duration(value: float | str) -> int:
     return nanoseconds.numerator
 
 
-def tempo(value: float | str, units_per_second: int) -> int:
-    """Convert BPM or an authored beat period to an exact MIDI tempo integer."""
-    period = beat_period(value) * units_per_second
-    if period.denominator != 1:
-        raise ValueError("Tempo cannot be represented exactly in the MIDI field")
-    return period.numerator
+def bpm_ratio(value: float | str) -> tuple[int, int]:
+    """Convert BPM or an authored beat period to exact quarter notes per minute."""
+    rate = 60 / beat_period(value)
+    return rate.numerator, rate.denominator
 
 
 def rational(value: str, unit: str) -> tuple[int, int]:

@@ -229,7 +229,7 @@ def test_last_packet_time_precedes_subprocess_delivery_and_survives_close(
         release.set()
         source.close()
     assert source.last_packet_time == arrival
-    assert source.worker_failure is None
+    assert source.failure is None
 
 
 @pytest.mark.parametrize("run_in_subprocess", [True, False])
@@ -682,7 +682,7 @@ def test_native_drop_count_arrives_while_input_stays_silent(
     assert connection.dropped_packets == 7
     assert not received.is_set()
     # An idle status must not enter the command-reply queue or poison the worker.
-    assert source.worker_failure is None
+    assert source.failure is None
     connection.close()
     assert connection.dropped_packets == 7
 
@@ -1076,7 +1076,7 @@ def test_routing_resumes_after_a_followed_input_worker_hangs(
         assert report.disconnections == 1
         assert report.recovery_sent == 1
         assert report.recovery_dropped == report.recovery_uncertain == 0
-        assert source.worker_failure is None
+        assert source.failure is None
         assert not source.closed
     assert output.drain_packets() == [
         b"\x91\x3c\x7f",

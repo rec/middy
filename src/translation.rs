@@ -79,22 +79,12 @@ fn to_midi1(
 #[pyo3(signature=(message,*,group))]
 #[doc = translation_doc!(to_midi2)]
 fn to_midi2(message: &Bound<'_, PyAny>, group: &Bound<'_, PyAny>) -> PyResult<Translation> {
-    let value = match crate::event_values::extract(message)? {
-        middy::events::Payload::Message(v) => v,
-        middy::events::Payload::Command(middy::messages::AnyCommand::ControlChange(v)) => {
-            middy::messages::AnyMessage::ControlChange(v)
-        }
-        middy::events::Payload::Command(middy::messages::AnyCommand::ProgramChange(v)) => {
-            middy::messages::AnyMessage::ProgramChange(v)
-        }
-        _ => {
-            return Err(pyo3::exceptions::PyTypeError::new_err(
-                "to_midi2 requires a MIDI 1 semantic message",
-            ))
-        }
-    };
     Ok(Translation {
-        value: model::to_midi2(&value, messages::integer(group, "group")?).map_err(error)?,
+        value: model::to_midi2(
+            &crate::event_values::extract(message)?,
+            messages::integer(group, "group")?,
+        )
+        .map_err(error)?,
     })
 }
 #[pyfunction]

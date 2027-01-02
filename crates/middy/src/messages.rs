@@ -1,7 +1,7 @@
 use crate::notes::{IntoNote, Note};
 #[doc(hidden)]
-pub use crate::sequence::{schedule_notes, ResolvedNote};
-pub use crate::sequence::{Beats, Chord, NoteDuration, Rest, TimedNote};
+pub use crate::sequence::{bend_value, schedule_notes, ResolvedNote};
+pub use crate::sequence::{Beats, Chord, MusicalDuration, Rest, TimedNote};
 use std::error::Error;
 use std::fmt;
 

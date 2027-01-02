@@ -38,7 +38,6 @@ def test_failure_opening_input_implicitly_is_terminal(
         else:
             source.receive(timeout=0)
     assert source.closed and source.failure is failure.value
-    assert source.worker_failure is None
     with pytest.raises(midi.InitError, match="backend unavailable"):
         source.receive(timeout=0)
     items = source.items()
@@ -46,6 +45,31 @@ def test_failure_opening_input_implicitly_is_terminal(
         next(items)
     assert list(items) == []
     assert attempts == 1
+
+
+def test_input_failure_retains_the_worker_error_from_discovery(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    failure = midi.ConnectError("discovery worker failed")
+
+    class Client:
+        worker_failure = failure
+
+        def __init__(self, **settings: object) -> None:
+            pass
+
+        def ports(self) -> list[midi.Port]:
+            raise failure
+
+    monkeypatch.setattr(_native, "Input", Client)
+    source = midi.Input(subprocess=True)
+    with pytest.raises(midi.ConnectError) as caught:
+        source.ports()
+
+    assert source.failure is caught.value and source.closed
+    source.close()
+    assert source.failure is caught.value
+    assert not hasattr(source, "worker_failure")
 
 
 def test_input_can_open_after_a_failed_clock_lookup(

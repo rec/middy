@@ -311,9 +311,9 @@ impl Management {
             ..
         } = &body
         {
-            if *n == 127 || header.version == 1 || (*n > 31 && header.version <= 2) {
+            if *n >= 127 || header.version == 1 || (*n > 31 && header.version == 2) {
                 return Err(error(
-                    "function_block requires version 2 and a number 0..31",
+                    "function_block must be absent in version 1, 0..31 in version 2, or 0..126 in later versions",
                 ));
             }
         }

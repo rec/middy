@@ -105,6 +105,106 @@ fn forward_to_filters_before_remapping_and_keeps_mixed_messages_in_order() {
 }
 
 #[test]
+fn forwarding_checks_options_before_opening_live_input() {
+    use middy::transport::{Backend, InputOptions};
+    use middy::{midi, testing, Input};
+    use std::{io::ErrorKind, time::Duration};
+
+    let mut source = Input::new()
+        .with_transport(InputOptions {
+            backend: Some(Backend::CoreMidiUmp),
+            encoding: Encoding::Midi1Bytes,
+            ..Default::default()
+        })
+        .unwrap();
+    let mut output = testing::Output::new();
+    let report = source
+        .forward_to(
+            &mut output,
+            routing::ForwardOptions {
+                duration: Some(Duration::ZERO),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(report.received, 0);
+
+    let cancel = events::Cancellation::default();
+    cancel.cancel();
+    let report = source
+        .forward_to(
+            &mut output,
+            routing::ForwardOptions {
+                cancel: Some(&cancel),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(report.reason.as_deref(), Some("cancelled by caller"));
+
+    let error = source
+        .forward_to(
+            &mut output,
+            routing::ForwardOptions {
+                to_channel: Some(17),
+                ..Default::default()
+            },
+        )
+        .unwrap_err();
+    assert!(matches!(&error.cause, midi::Error::Io(e) if e.kind() == ErrorKind::InvalidInput));
+    assert!(error.to_string().contains("valid encoding/channel/group"));
+    assert!(!source.closed());
+
+    let mut ump = testing::Output::with_limits(Encoding::Ump, 128, 1024).unwrap();
+    let mismatch = source.forward_to(&mut ump, Default::default()).unwrap_err();
+    assert!(mismatch.to_string().contains("matching input and output"));
+    assert_eq!(mismatch.report.received, 0);
+    assert_eq!(
+        mismatch.report.routes.keys().collect::<Vec<_>>(),
+        ["forward"]
+    );
+}
+
+#[test]
+fn forwarding_leaves_diagnostics_queued_when_the_preceding_send_fails() {
+    use middy::transport::Packet;
+    use middy::{testing, PrimitiveMessage};
+    use std::time::Duration;
+
+    let mut source = testing::Input::new("s").unwrap();
+    let clock = events::Clock::new("c".into(), 1, 1_000_000_000, "test".into(), None).unwrap();
+    source
+        .inject(
+            Packet::Bytes(vec![0x90, 60, 90, 0xf4, 0x90, 61, 90]),
+            clock,
+            None,
+        )
+        .unwrap();
+    let mut output = testing::Output::new();
+    output.fail_next_send().unwrap();
+    let error = source
+        .forward_to(
+            &mut output,
+            routing::ForwardOptions {
+                duration: Some(Duration::from_secs(1)),
+                ..Default::default()
+            },
+        )
+        .unwrap_err();
+
+    assert_eq!(error.report.confirmed, 0);
+    assert!(matches!(source.receive(None, None).unwrap(),
+        Some(events::InputItem::Diagnostic(d)) if d.kind == events::StreamDiagnosticKind::Malformed));
+    let Some(events::InputItem::Message(message)) = source.receive(None, None).unwrap() else {
+        panic!("expected a note after the diagnostic");
+    };
+    let events::Payload::Message(message) = *message else {
+        panic!("expected a MIDI 1 message after the diagnostic");
+    };
+    assert_eq!(message.encode().unwrap(), [0x90, 61, 90]);
+}
+
+#[test]
 fn live_routing_requires_all_outputs_before_receiving_or_sending() {
     use middy::transport::Packet;
     use std::{collections::BTreeMap, io::ErrorKind, time::Duration};

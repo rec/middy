@@ -83,7 +83,9 @@ class Reader:
         descriptor_limit
             Maximum number of retained stream and clock descriptors.
         preserve_unknown
-            Whether to keep unknown records as opaque data.
+            Preserve unknown archive records or unknown and undecodable
+            complete UMP packets as opaque data. Timed Clip messages retain
+            these packets.
     """
     def __init__(
         self,
@@ -129,6 +131,9 @@ class Reader:
     ) -> TimedMessages:
         """Resolve file timing without waiting in real time. SMF merging requires
         seeking. Clip configuration is included only on request.
+
+        With `preserve_unknown` enabled, complete unknown or undecodable UMP packets
+        keep their words when the timed view assigns a timestamp.
 
         >>> import middy as md
 

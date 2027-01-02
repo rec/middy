@@ -88,6 +88,9 @@ A shift of zero still applies the bounds and keeps the spelling of notes
 already in range. Other shifts use Unicode sharps and keep the original
 octave convention.
 
+<!-- python -->
+Pass an integer semitone count or a unit expression such as `'1 octave'`.
+
 <!-- rust -->
 Use transpose_with to select another overflow policy.
 
@@ -251,6 +254,8 @@ is 128. New entries never displace existing ones.
 
 Observe one input item. A message must identify its stream.
 A diagnostic or a change of clock clears the affected source's history.
+A system reset clears history for its source and group, including
+later observations on that group.
 
 A MIDI 1 Note On with zero velocity counts as a release. In MIDI 2 it
 counts as an attack.

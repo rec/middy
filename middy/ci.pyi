@@ -236,7 +236,9 @@ class DiscoveryReply(Message):
         info
             Identity and capabilities from discovery.
         function_block
-            Function block identified by the reply, if supplied.
+            Function block identified by the reply, or None. Format version
+            2 accepts 0 to 31 and later versions accept 0 to 126. Version 1
+            omits the field.
         extensions
             Additional bytes retained from the management message.
     """

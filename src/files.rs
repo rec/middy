@@ -3,7 +3,7 @@ use crate::messages;
 pub(crate) use crate::streams::{os_error, Stream};
 use middy::{clip, smf};
 use pyo3::buffer::PyBuffer;
-use pyo3::exceptions::{PyTypeError, PyValueError};
+use pyo3::exceptions::{PyOSError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyDict, PyTuple};
 pub fn bytes(value: &Bound<'_, PyAny>, limit: usize) -> PyResult<Vec<u8>> {
@@ -417,7 +417,30 @@ impl ClipEntry {
 #[doc = clip_doc!(Reader)]
 #[pyclass(name = "Reader", module = "middy.clip")]
 struct ClipReader {
-    value: Option<clip::Reader<Stream>>,
+    value: Option<ClipReaderState>,
+    started: bool,
+    complete: bool,
+    failure: Option<String>,
+}
+enum ClipReaderState {
+    Entries(clip::Reader<Stream>),
+    Timed(clip::TimedMessages<Stream>),
+}
+impl ClipReader {
+    fn entries(&self) -> PyResult<()> {
+        match self.value.as_ref().ok_or_else(closed)? {
+            ClipReaderState::Entries(_) => Ok(()),
+            ClipReaderState::Timed(_) => Err(PyValueError::new_err(
+                "iterate the selected view instead of Reader",
+            )),
+        }
+    }
+    fn timed_reader(&self) -> PyResult<&clip::TimedMessages<Stream>> {
+        match self.value.as_ref() {
+            Some(ClipReaderState::Timed(reader)) => Ok(reader),
+            _ => Err(closed()),
+        }
+    }
 }
 #[pymethods]
 impl ClipReader {
@@ -428,19 +451,53 @@ impl ClipReader {
         #[pyo3(from_py_with=crate::ump::boolean)] preserve_unknown: bool,
     ) -> PyResult<Self> {
         Ok(Self {
-            value: Some(
+            value: Some(ClipReaderState::Entries(
                 clip::Reader::new(Stream::input(source)?, preserve_unknown).map_err(os_error)?,
-            ),
+            )),
+            started: false,
+            complete: false,
+            failure: None,
         })
     }
-    fn __iter__(slf: PyRef<'_, Self>) -> PyRef<'_, Self> {
-        slf
+    fn __iter__(slf: PyRef<'_, Self>) -> PyResult<PyRef<'_, Self>> {
+        slf.entries()?;
+        Ok(slf)
     }
     fn __next__(&mut self, py: Python<'_>) -> PyResult<Option<ClipEntry>> {
-        let value = self.value.as_mut().ok_or_else(closed)?;
+        self.entries()?;
+        self.started = true;
+        let Some(ClipReaderState::Entries(value)) = &mut self.value else {
+            unreachable!()
+        };
         py.detach(|| value.next().transpose())
             .map_err(os_error)
             .map(|v| v.map(|value| ClipEntry { value }))
+    }
+    #[pyo3(signature=(*,stream,include_configuration=false))]
+    #[doc = clip_doc!(Reader.timed)]
+    fn timed(
+        mut slf: PyRefMut<'_, Self>,
+        py: Python<'_>,
+        stream: String,
+        #[pyo3(from_py_with=crate::ump::boolean)] include_configuration: bool,
+    ) -> PyResult<ClipTimedMessages> {
+        slf.value.as_ref().ok_or_else(closed)?;
+        if slf.started || !matches!(slf.value, Some(ClipReaderState::Entries(_))) {
+            return Err(PyValueError::new_err(
+                "select a reading mode before iteration starts; a mode is already selected",
+            ));
+        }
+        if stream.is_empty() {
+            return Err(PyOSError::new_err("byte 0: empty source"));
+        }
+        let Some(ClipReaderState::Entries(reader)) = slf.value.take() else {
+            unreachable!()
+        };
+        let view = py
+            .detach(|| reader.timed(stream, include_configuration))
+            .map_err(os_error)?;
+        slf.value = Some(ClipReaderState::Timed(view));
+        Ok(ClipTimedMessages { owner: slf.into() })
     }
     fn __enter__(slf: PyRef<'_, Self>) -> PyResult<PyRef<'_, Self>> {
         slf.value.as_ref().ok_or_else(closed)?;
@@ -457,6 +514,58 @@ impl ClipReader {
     #[doc = clip_doc!(Reader.close)]
     fn close(&mut self) {
         self.value = None;
+    }
+}
+#[doc = clip_doc!(TimedMessages)]
+#[pyclass(name = "TimedMessages", module = "middy.clip")]
+struct ClipTimedMessages {
+    owner: Py<ClipReader>,
+}
+#[pymethods]
+impl ClipTimedMessages {
+    fn __iter__(slf: PyRef<'_, Self>) -> PyRef<'_, Self> {
+        slf
+    }
+    fn __next__(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        let mut owner = self.owner.try_borrow_mut(py)?;
+        let Some(ClipReaderState::Timed(reader)) = &mut owner.value else {
+            return Err(closed());
+        };
+        let result = py.detach(|| reader.next().transpose());
+        let complete = reader.complete();
+        let failure = reader.failure().map(str::to_owned);
+        owner.complete = complete;
+        owner.failure = failure;
+        result
+            .map_err(os_error)?
+            .map(|item| crate::live::item(py, item))
+            .transpose()
+    }
+    #[getter]
+    #[doc = files_doc!(TimedMessages.clock)]
+    fn clock(&self, py: Python<'_>) -> PyResult<crate::packets::Clock> {
+        let owner = self.owner.try_borrow(py)?;
+        Ok(crate::packets::Clock {
+            value: owner.timed_reader()?.clock().clone(),
+        })
+    }
+    #[getter]
+    #[doc = files_doc!(TimedMessages.origin)]
+    fn origin(&self, py: Python<'_>) -> PyResult<crate::event_values::Timestamp> {
+        let owner = self.owner.try_borrow(py)?;
+        Ok(crate::event_values::Timestamp {
+            value: owner.timed_reader()?.origin(),
+        })
+    }
+    #[getter]
+    #[doc = files_doc!(TimedMessages.complete)]
+    fn complete(&self, py: Python<'_>) -> PyResult<bool> {
+        Ok(self.owner.try_borrow(py)?.complete)
+    }
+    #[getter]
+    #[doc = files_doc!(TimedMessages.failure)]
+    fn failure(&self, py: Python<'_>) -> PyResult<Option<String>> {
+        Ok(self.owner.try_borrow(py)?.failure.clone())
     }
 }
 #[doc = clip_doc!(Writer)]
@@ -516,5 +625,6 @@ pub fn register_smf(m: &Bound<'_, PyModule>) -> PyResult<()> {
 pub fn register_clip(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("Entry", m.py().get_type::<ClipEntry>())?;
     m.add("Reader", m.py().get_type::<ClipReader>())?;
+    m.add_class::<ClipTimedMessages>()?;
     m.add("Writer", m.py().get_type::<ClipWriter>())
 }

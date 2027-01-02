@@ -324,14 +324,11 @@ class Input[T = events.InputItem](_Client, frozen=True):
             client = self._client_locked()
         return client.ports()
 
-    @property
-    def worker_failure(self) -> Exception | None:
-        """Terminal worker or broadcast failure, if any, including after close."""
+    def _worker_failure(self) -> BaseException | None:
         state = self._input
-        if (connection := state.connection) is not None and connection._all:
-            return cast(Exception | None, connection.worker_failure)
         if (client := state.native_client) is not None and self.subprocess:
-            return client.worker_failure
+            if (failure := client.worker_failure) is not None:
+                return failure
         return state.worker_failure
 
     def connect(
@@ -591,7 +588,7 @@ class Input[T = events.InputItem](_Client, frozen=True):
         state = self._input
         return (
             state.closed
-            or self.worker_failure is not None
+            or self.failure is not None
             or ((connection := state.connection) is not None and connection.closed)
         )
 
@@ -610,7 +607,8 @@ class Input[T = events.InputItem](_Client, frozen=True):
             if connection is not None:
                 connection.close()
         finally:
-            state.worker_failure = self.worker_failure
+            if connection is None:
+                state.worker_failure = self._worker_failure()
             state.native_client = None
 
     def receive(
@@ -729,8 +727,8 @@ class Input[T = events.InputItem](_Client, frozen=True):
         connection = self._receive_connection()
         if (first := connection.receive(timeout=timeout)) is not None:
             yield first
-            # The router closes this iterator before sending. Consume only
-            # items it requests, including diagnostics, without prefetching.
+            # The router closes this iterator before sending. Leave diagnostic
+            # boundaries on the input until the current batch has been sent.
             with connection._lock:
                 yield from connection._ready(short_only=True)
 
@@ -937,10 +935,15 @@ class Input[T = events.InputItem](_Client, frozen=True):
 
     @property
     def failure(self) -> BaseException | None:
-        """Failure that interrupted processing, if any."""
+        """Terminal input error, including a failed worker during port discovery.
+        Remains available after close.
+        """
         state = self._input
-        connection = state.connection
-        return state.open_failure if connection is None else connection.failure
+        if state.open_failure is not None:
+            return state.open_failure
+        if (connection := state.connection) is not None:
+            return connection.failure
+        return self._worker_failure()
 
     @property
     def recording_report(self) -> archive.RecordingReport | None:
@@ -1810,7 +1813,7 @@ class _InputLifecycle[T]:
         self.opening: _InputState[T] | None = None
         self.open_failure: Exception | None = None
         self.connection: _InputState[T] | None = None
-        self.worker_failure: Exception | None = None
+        self.worker_failure: BaseException | None = None
 
 
 class _InputState[T = events.InputItem]:
@@ -1935,10 +1938,6 @@ class _InputState[T = events.InputItem]:
             return failure
         if self._bridge is not None and (failure := self._bridge.failure) is not None:
             return failure
-        return None if self._raw is None else self._raw.worker_failure
-
-    @property
-    def worker_failure(self) -> BaseException | None:
         return None if self._raw is None else self._raw.worker_failure
 
     @property
@@ -2105,7 +2104,13 @@ class _InputState[T = events.InputItem]:
         while True:
             if short_only:
                 with self._queue.mutex:
-                    if not self._queue.queue or input_size(self._queue.queue[0]) > 3:
+                    if not self._queue.queue:
+                        return
+                    item = self._queue.queue[0]
+                    if (
+                        isinstance(item, events.StreamDiagnostic)
+                        or input_size(item) > 3
+                    ):
                         return
             try:
                 item = self._queue.get_nowait()

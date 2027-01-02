@@ -40,7 +40,8 @@ class Reader:
     Keyword arguments
 
         preserve_unknown
-            Whether to keep unknown records as opaque data.
+            Preserve unknown or undecodable complete UMP packets as opaque
+            data, including in the timed view.
     """
     def __init__(
         self, source: str | PathLike[str] | BinaryIO, *, preserve_unknown: bool = False
@@ -51,6 +52,40 @@ class Reader:
         """Release owned resources. Borrowed streams remain open."""
     def __iter__(self) -> Iterator[Entry]: ...
     def __next__(self) -> Entry: ...
+    def timed(
+        self, *, stream: str, include_configuration: bool = False
+    ) -> TimedMessages:
+        """Convert entries from a sequential source to timed input items. Select
+        this view before reading entries.
+
+        Keep the reader open while using its view.
+
+        Keyword arguments
+
+            stream
+                Identifier linking observations from the same source.
+            include_configuration
+                Include configuration messages that precede the clip sequence.
+        """
+
+class TimedMessages:
+    """Iterate over timed clip messages. Inspect the clock and origin before
+    iteration and the completion status or failure afterward.
+    """
+    @property
+    def clock(self) -> events.Clock:
+        """Clock that defines the origin and units of the timestamps."""
+    @property
+    def origin(self) -> events.Timestamp:
+        """Timestamp used as the zero point for relative times."""
+    @property
+    def complete(self) -> bool:
+        """Whether processing reached a successful end."""
+    @property
+    def failure(self) -> str | None:
+        """Failure that interrupted processing, if any."""
+    def __iter__(self) -> Iterator[events.InputItem]: ...
+    def __next__(self) -> events.InputItem: ...
 
 class Writer:
     """Write a clip from an ordered sequence of UMP messages.

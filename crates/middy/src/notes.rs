@@ -56,7 +56,8 @@ pub struct Report {
 pub struct Tracker {
     detail_limit: usize,
     channels: BTreeMap<(String, Option<u8>, u8, u8), Channel>,
-    sources: BTreeMap<String, bool>,
+    // Index zero tracks ungrouped traffic.
+    sources: BTreeMap<String, [bool; 17]>,
     omitted_events: u64,
     boundaries: u64,
 }
@@ -135,8 +136,8 @@ impl Tracker {
     pub fn invalidate(&mut self, source: &str) {
         let limit = self.detail_limit;
         self.boundaries = self.boundaries.saturating_add(1);
-        if self.admit_source(source, limit) {
-            self.sources.insert(source.into(), true);
+        if let Some(uncertain) = self.admit_source(source, limit) {
+            uncertain.fill(true);
         }
         for (k, c) in &mut self.channels {
             if k.0 == source {
@@ -166,12 +167,13 @@ impl Tracker {
         let Some((group, version, channel, action)) = action(message) else {
             return;
         };
-        if !self.admit_source(source, limit) {
+        let Some(uncertain) = self.admit_source(source, limit) else {
             return;
-        }
+        };
+        let group_index = usize::from(group.unwrap_or(0));
         if matches!(action, Action::Reset) {
+            uncertain[group_index] = true;
             self.boundaries = self.boundaries.saturating_add(1);
-            self.sources.insert(source.into(), true);
             for (k, c) in &mut self.channels {
                 if k.0 == source && k.1 == group {
                     c.invalidate();
@@ -179,13 +181,14 @@ impl Tracker {
             }
             return;
         }
+        let uncertain = uncertain[group_index];
         let key = (source.into(), group, channel, version);
         if !self.channels.contains_key(&key) && self.channels.len() >= limit {
             self.omitted_events = self.omitted_events.saturating_add(1);
             return;
         }
         let c = self.channels.entry(key).or_insert_with(|| Channel {
-            uncertain: self.sources[source],
+            uncertain,
             ..Channel::default()
         });
         if let Some(clock) = clock {
@@ -233,13 +236,12 @@ impl Tracker {
         }
     }
 
-    fn admit_source(&mut self, source: &str, limit: usize) -> bool {
+    fn admit_source(&mut self, source: &str, limit: usize) -> Option<&mut [bool; 17]> {
         if !self.sources.contains_key(source) && self.sources.len() >= limit {
             self.omitted_events = self.omitted_events.saturating_add(1);
-            return false;
+            return None;
         }
-        self.sources.entry(source.into()).or_default();
-        true
+        Some(self.sources.entry(source.into()).or_default())
     }
 }
 

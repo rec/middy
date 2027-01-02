@@ -174,7 +174,6 @@ def test_source_distribution_contains_build_typing_and_test_sources(
                 "Cargo.lock",
                 "pyproject.toml",
                 "README.md",
-                "doc/migration.md",
                 "doc/rust-examples.md",
                 "doc/input.md",
                 "doc/archive-format.md",

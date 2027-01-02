@@ -24,12 +24,12 @@ similarly in Rust and Python for my other computer music contraptions - thus `mi
 Under the covers, it uses the well-known and well-tested C++ libremidi library for
 handling specific platforms and hardware, so cross-platform compatibility is good.
 
-It's faster and lighter on memory than `mido`, and `mido` is pretty tight
-already. (`python-rtmidi` is raw byte and can't be beaten but offers very few features.)
+How does it compare with `mido` and `python-rtmidi` for speed and memory?
+That depends on what you're doing. See the [benchmarks](https://github.com/rec/middy/blob/main/benchmark/README.md).
 
-Unlike many, perhaps all other Python MIDI libraries, the system is robust against MIDI
-devices coming on- and off-line or causing errors, so your programs will continue to run
-even if you wobble the USB port a little by mistake.
+If you wobble the USB port a little by mistake, `middy` reconnects to ports
+you follow by name or pattern. Routing and forwarding can buffer recent messages
+while a port is offline. Fixed connections stay fixed, and a direct send can fail.
 
 And it has a lot more features than `mido`:
 
@@ -40,7 +40,7 @@ And it has a lot more features than `mido`:
   * New convenience classes: Chord, Rest, TimedNote
 * MPE, MTS, General MIDI, MIDI-CI
 * MIDI 2
-* bpm management: time can be expressed in beats everywhere
+* Note lengths, rests and gaps in beats at your chosen tempo
 * Strong typing for all API functions
 * A test harness for developers using `middy` for their own programs
 * More...
@@ -76,46 +76,50 @@ comments or complaints.
 import middy as md
 
 def play_c4(duration: float | str) -> None:
-    md.Output().send(md.NoteOnOff(duration, 'C4'))
+    md.Output().send(md.TimedNote(duration, 'C4'))
 
 play_c4(0.5)
 play_c4('500 ms')
 play_c4('1 / 2')
 
 def transpose_up_one_octave() -> None:
-    with md.Output() as o:
-        for msg in md.Input():
+    with md.Output() as o, md.Input() as source:
+        for msg in source:
             o.send(msg.transpose('1 octave'))  # 12 also works
 
 def split_on_c4() -> None:
-    with md.Output() as o:
+    with md.Output() as o, md.Input(channel=(1, None)) as source:
         o.send(md.ProgramChange(34, channel=2), md.ProgramChange(81, channel=3))
 
-        for msg in md.Input(channel=1):
-            if (note := getattr(msg, 'note', None)) is None:
+        for msg in source:
+            if (note := getattr(msg, 'note', None)) is not None:
+                channel = 2 if note < md.notes.C4 else 3
+                o.send(msg.replace(channel=channel))
+            elif getattr(msg, 'channel', None) is not None:
                 o.send(msg.replace(channel=2), msg.replace(channel=3))
             else:
-                channel = 2 if msg.note < md.notes.C4 else 3
-                o.send(m.replace(channel=channel)
+                o.send(msg)
 ```
 
 ```rust,no_run
-use middy::{events::Payload, notes, AnyMessage, Input, Message, NoteOnOff, Output, ProgramChange};
+use middy::{events::Payload, notes, AnyMessage, Input, Message, Output, ProgramChange, TimedNote};
 use std::time::Duration;
 
 fn play_c4(duration: Duration) {
-    let note = NoteOnOff::new(duration, "C4").unwrap();
+    let note = TimedNote::new(duration, "C4").unwrap();
     Output::new().send(note).unwrap();
 }
 
-play_c4(Duration::from_secs_f64(0.5));
-play_c4(Duration::from_millis(500));
-play_c4(Duration::from_secs(1) / 2);
+fn main() {
+    play_c4(Duration::from_secs_f64(0.5));
+    play_c4(Duration::from_millis(500));
+    play_c4(Duration::from_secs(1) / 2);
+}
 
 fn transpose_up_one_octave() {
     let mut o = Output::new();
     for msg in Input::new() {
-        o.send(msg.unwrap().transpose(12).unwrap()).unwrap();
+        o.send(msg.unwrap().transpose(12)).unwrap();
     }
 }
 
@@ -125,12 +129,16 @@ fn split_on_c4() {
     let lead = ProgramChange::new(81).unwrap().with_channel(3).unwrap();
     o.send((bass, lead)).unwrap();
 
-    for msg in Input::new().with_channel(1).unwrap() {
+    for msg in Input::new().with_channels([Some(1), None]).unwrap() {
         let Payload::Message(msg) = msg.unwrap() else { continue };
         let note = match &msg {
             AnyMessage::NoteOn(m) => m.note(),
             AnyMessage::NoteOff(m) => m.note(),
             AnyMessage::PolyPressure(m) => m.note(),
+            _ if msg.channel().is_none() => {
+                o.send(msg).unwrap();
+                continue;
+            }
             _ => {
                 let bass = msg.clone().with_channel(2).unwrap();
                 let lead = msg.with_channel(3).unwrap();

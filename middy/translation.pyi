@@ -28,7 +28,10 @@ class Translation:
         """Explanation of the reported outcome."""
     @property
     def group(self) -> int | None:
-        """UMP group from 1 to 16 when present. Ungrouped MIDI has no group."""
+        """Source group when translating to MIDI 1, or destination group when
+        translating to MIDI 2. The group is reported even without a
+        conversion.
+        """
     @property
     def converted(self) -> bool:
         """Whether the translation produced a usable result."""
@@ -47,9 +50,10 @@ def to_midi1(message: Message, *, allow_loss: bool = False) -> Translation:
     """
 
 def to_midi2(message: Message, *, group: int) -> Translation:
-    """Translate to MIDI 2 in the specified UMP group. A ProgramChange with
-    both bank bytes selects that bank. Without them, the receiver keeps
-    its current bank.
+    """Translate a MIDI 1 message, 14-bit ControlChange or banked
+    ProgramChange to the specified UMP group. A ProgramChange with both
+    bank bytes selects that bank. Without them, the receiver keeps its
+    current bank.
 
     >>> import middy as md
 

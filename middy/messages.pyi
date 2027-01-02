@@ -23,6 +23,11 @@ class TimedNote:
     Python are always seconds. Beat durations use the output tempo.
     Live input delivers separate attacks and releases.
 
+    Equality and hashing use the note, velocity, channel, duration, start
+    offset and pitch bends in order. Durations compare by magnitude and
+    whether they use beats or seconds. Pitch bend amounts compare by their
+    encoded values.
+
     >>> import middy as md
 
     >>> note = md.TimedNote(0.5, "Db4")
@@ -142,6 +147,8 @@ class Chord:
     """Play notes relative to a common start. Each note keeps its own offset
     and duration.
 
+    Chords compare and hash by their ordered notes.
+
     >>> import middy as md
 
     >>> chord = md.Chord(
@@ -244,6 +251,8 @@ class Chord:
 
 class Rest:
     """Advance playback by a duration without sending a message.
+
+    Rests compare and hash by duration. Beat and second durations are distinct.
 
     >>> import middy as md
 

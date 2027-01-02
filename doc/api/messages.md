@@ -28,6 +28,11 @@ Play one note for a duration. Numeric durations and start offsets in
 Python are always seconds. Beat durations use the output tempo.
 Live input delivers separate attacks and releases.
 
+Equality and hashing use the note, velocity, channel, duration, start
+offset and pitch bends in order. Durations compare by magnitude and
+whether they use beats or seconds. Pitch bend amounts compare by their
+encoded values.
+
 ```python
 import middy as md
 
@@ -52,6 +57,8 @@ Use transpose_with to select another overflow policy.
 
 Play notes relative to a common start. Each note keeps its own offset
 and duration.
+
+Chords compare and hash by their ordered notes.
 
 ```python
 import middy as md
@@ -108,6 +115,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 ## Rest
 
 Advance playback by a duration without sending a message.
+
+Rests compare and hash by duration. Beat and second durations are distinct.
 
 ```python
 import middy as md

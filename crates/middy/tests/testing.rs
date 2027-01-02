@@ -597,6 +597,46 @@ fn send_ignores_none_in_tuples_and_iterables() {
 }
 
 #[test]
+fn optional_and_fallible_scalars_preflight_together() {
+    let mut output = Output::new();
+    let first = NoteOn::new(60).unwrap();
+    let invalid = Rest::new(Duration::MAX);
+    let failure = output
+        .send((first.clone(), None::<NoteOn>, invalid))
+        .unwrap_err();
+    assert_eq!(failure.report.sent_events, 0);
+    let error = Err::<NoteOn, _>(io::Error::other("missing note"));
+    let failure = output.send((Some(first), error)).unwrap_err();
+    assert!(failure.to_string().contains("missing note"));
+    assert_eq!(failure.report.sent_events, 0);
+    let error = Err::<NoteOn, _>(io::Error::other("unreadable note"));
+    let failure = output.send(error).unwrap_err();
+    assert!(failure.to_string().contains("unreadable note"));
+    assert!(output.drain_packets().is_empty());
+}
+
+#[test]
+fn optional_timestamped_scalar_plays_immediately() {
+    let mut output = Output::new();
+    let stamp = |ticks| middy::Timestamp {
+        ticks,
+        clock: clock(),
+    };
+    let note = NoteOn::new(60).unwrap().with_timestamp(stamp(100)).unwrap();
+    output
+        .send_with(
+            Some(note),
+            &middy::PlaybackOptions {
+                origin: Some(stamp(0)),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(output.clock().now_ns(), 0);
+    assert_eq!(output.drain_packets(), [Packet::Bytes(vec![0x90, 60, 90])]);
+}
+
+#[test]
 fn send_keeps_timestamps_across_dropped_messages() {
     let source_clock = clock();
     let source = [None, Some(100), None, Some(130), None]

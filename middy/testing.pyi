@@ -166,6 +166,9 @@ class Input:
         """Yield messages and stream diagnostics until the queue is empty.
         Ordinary iteration yields messages only. Queued items precede a
         terminal failure.
+
+        Each new iterator reports the terminal error after any remaining messages.
+        Read input.failure to inspect the error without consuming an item.
         """
     def lose(self, count: int) -> None:
         """Simulate a gap of the given number of packets."""

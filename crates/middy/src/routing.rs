@@ -65,19 +65,15 @@ impl std::error::Error for RoutingError {
 }
 
 pub(crate) fn forward_to(
-    input: &mut impl crate::drivers::StreamReceiver,
+    input: &mut impl crate::drivers::Receiver,
+    stream: String,
     encoding: Encoding,
     output: &mut impl crate::midi::PlaybackOutput,
     options: ForwardOptions<'_>,
 ) -> Result<Report, RoutingError> {
     use crate::drivers::Sender;
     let mut router = (|| -> crate::midi::Result<Router> {
-        if encoding != output.encoding() {
-            return Err(crate::drivers::invalid(
-                "forwarding requires matching input and output encodings",
-            ));
-        }
-        let route = Route::new("forward", input.input_stream()?, "output")?
+        let route = Route::new("forward", stream, "output")?
             .with_encoding(encoding)?
             .with_channel(options.channel)?
             .with_group(options.group)?
@@ -91,6 +87,14 @@ pub(crate) fn forward_to(
         report: Box::default(),
         cause,
     })?;
+    if encoding != output.encoding() {
+        return Err(RoutingError {
+            report: Box::new(router.snapshot()),
+            cause: crate::drivers::invalid(
+                "forwarding requires matching input and output encodings",
+            ),
+        });
+    }
     let limit = batch_limit(&router, input, options.cancel).min(output.routing_limit().max(1));
     let held = input
         .follows_ports()

@@ -121,6 +121,42 @@ fn sources_are_independent_and_loss_before_notes_remains_visible() {
 }
 
 #[test]
+fn grouped_reset_only_invalidates_existing_and_future_channels_in_its_group() {
+    let mut tracker = Tracker::default();
+    let attack = messages::NoteOn::new(60).unwrap().with_channel(1).unwrap();
+    for group in [1, 2] {
+        let payload = Payload::from(attack.clone().with_group(group).unwrap());
+        tracker.feed(&payload.with_stream("keys").unwrap()).unwrap();
+    }
+    let reset = messages::SystemReset::new().unwrap().with_group(1).unwrap();
+    let reset = Payload::from(reset).with_stream("keys").unwrap();
+    tracker.feed(&reset).unwrap();
+    for group in [1, 2] {
+        let payload = Payload::from(
+            attack
+                .clone()
+                .with_group(group)
+                .unwrap()
+                .with_channel(2)
+                .unwrap(),
+        );
+        tracker.feed(&payload.with_stream("keys").unwrap()).unwrap();
+    }
+    assert!(tracker.channel_states("keys", Some(1), 1)[0]
+        .notes
+        .is_empty());
+    assert_eq!(
+        tracker.channel_states("keys", Some(2), 1)[0].notes[0].held,
+        1
+    );
+    for channel in [1, 2] {
+        assert!(tracker.channel_states("keys", Some(1), channel)[0].uncertain);
+        assert!(!tracker.channel_states("keys", Some(2), channel)[0].uncertain);
+    }
+    assert_eq!(tracker.snapshot().boundaries, 1);
+}
+
+#[test]
 fn source_and_channel_storage_are_bounded_without_eviction() {
     let mut tracker = Tracker::new(1).unwrap();
     let on = Payload::Message(messages::AnyMessage::NoteOn(

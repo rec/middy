@@ -62,7 +62,7 @@ offset so the diagnostic identifies the offending bytes.
 
 ## Python arguments
 
-- `argument.tempo` Quarter notes per minute or a tempo expression such as '120 bpm'.
+- `argument.bpm` Quarter notes per minute. Python also accepts a tempo expression such as '120 bpm'. The period must be an exact whole number of microseconds.
 - `argument.mapping` Convert the event timestamp to the clock used by the origin.
 - `argument.offset` Byte offset to include in a validation error.
 - `argument.header` File header that defines track count and timing.

@@ -111,6 +111,16 @@ def test_versions_malformed_frames_and_ump_sysex_keep_explicit_interpretation() 
         ci.EndpointReply(header=header(2, 1), product_instance_id="é")
 
 
+def test_discovery_reply_function_blocks_must_fit_the_wire_field() -> None:
+    reply = ci.DiscoveryReply(header=header(2, 1, 3), info=info(), function_block=126)
+    assert ci.decode(messages.SysEx(midi1.encode(reply)[1:-1])) == reply
+    with pytest.raises(ValueError, match="function_block"):
+        ci.DiscoveryReply(header=header(2, 1), info=info(), function_block=32)
+    for block in (127, 128, 255):
+        with pytest.raises(ValueError, match="function_block"):
+            ci.DiscoveryReply(header=header(2, 1, 3), info=info(), function_block=block)
+
+
 def session(local: int, name: str, path: int = 0) -> ci.Session:
     return ci.Session(
         local_muid=local,

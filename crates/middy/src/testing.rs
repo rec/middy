@@ -117,7 +117,7 @@ impl Input {
         output: &mut impl midi::PlaybackOutput,
         options: crate::routing::ForwardOptions<'_>,
     ) -> std::result::Result<crate::routing::Report, crate::RoutingError> {
-        crate::routing::forward_to(self, self.encoding, output, options)
+        crate::routing::forward_to(self, self.stream.clone(), self.encoding, output, options)
     }
 
     /// Wire encoding of injected packets.
@@ -261,10 +261,9 @@ impl Input {
     fn next_item(&mut self, short_only: bool) -> midi::Result<Option<Item>> {
         loop {
             if short_only
-                && self
-                    .items
-                    .front()
-                    .is_some_and(|item| decoded_size(item) > 3)
+                && self.items.front().is_some_and(|item| {
+                    matches!(item, Item::Diagnostic(_)) || decoded_size(item) > 3
+                })
             {
                 return Ok(None);
             }

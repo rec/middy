@@ -276,8 +276,8 @@ pub enum OutputValue {
 type OutputStep = io::Result<Option<OutputValue>>;
 type OutputSegment<'a> = (bool, Box<dyn Iterator<Item = OutputStep> + 'a>);
 
-/// Material accepted by Output::send: one value, an iterable of values/records,
-/// or a tuple containing values and iterables.
+/// Material accepted by Output::send: a scalar, an iterator, an array, a Vec,
+/// a Recording, or a tuple of these. Option and io::Result wrap single items.
 pub trait OutputSource<Kind> {
     // The trait accepts several forms of send arguments. Its segments and
     // batch boundaries are private to the playback loop.
@@ -296,36 +296,17 @@ pub struct Sequence;
 // Tuple arguments infer one marker per source so send can mix values and iterables.
 #[doc(hidden)]
 pub struct Sources<K>(std::marker::PhantomData<K>);
-impl<T: Into<OutputValue>> OutputSource<Single> for T {
+impl<T: OutputItem> OutputSource<Single> for T {
     fn into_output<'a>(self) -> impl Iterator<Item = OutputSegment<'a>>
     where
         Self: 'a,
     {
-        single_output(self)
+        std::iter::once((
+            false,
+            Box::new(std::iter::once_with(|| self.output_item()))
+                as Box<dyn Iterator<Item = OutputStep> + 'a>,
+        ))
     }
-}
-impl OutputSource<Single> for crate::files::Record {
-    fn into_output<'a>(self) -> impl Iterator<Item = OutputSegment<'a>>
-    where
-        Self: 'a,
-    {
-        single_output(self)
-    }
-}
-impl OutputSource<Single> for crate::live::Item {
-    fn into_output<'a>(self) -> impl Iterator<Item = OutputSegment<'a>>
-    where
-        Self: 'a,
-    {
-        single_output(self)
-    }
-}
-fn single_output<'a>(item: impl OutputItem + 'a) -> impl Iterator<Item = OutputSegment<'a>> {
-    std::iter::once((
-        false,
-        Box::new(std::iter::once_with(|| item.output_item()))
-            as Box<dyn Iterator<Item = OutputStep> + 'a>,
-    ))
 }
 trait OutputItem {
     fn output_item(self) -> OutputStep;
@@ -398,7 +379,7 @@ impl OutputItem for crate::live::Item {
         }
     }
 }
-impl<I: IntoIterator> OutputSource<Sequence> for I
+impl<I: Iterator> OutputSource<Sequence> for I
 where
     I::Item: OutputItem,
 {
@@ -408,9 +389,29 @@ where
     {
         std::iter::once((
             true,
-            Box::new(std::iter::once(self).flatten().map(OutputItem::output_item))
+            Box::new(self.map(OutputItem::output_item))
                 as Box<dyn Iterator<Item = OutputStep> + 'a>,
         ))
+    }
+}
+// A blanket IntoIterator impl would silently discard Err and make Option
+// introduce a new timing origin between adjacent scalar arguments.
+#[doc(hidden)]
+pub struct Collection;
+trait PlaybackCollection: IntoIterator {}
+impl<T> PlaybackCollection for Vec<T> {}
+impl<T, const N: usize> PlaybackCollection for [T; N] {}
+impl PlaybackCollection for crate::Recording {}
+
+impl<C: PlaybackCollection> OutputSource<Collection> for C
+where
+    C::Item: OutputItem,
+{
+    fn into_output<'a>(self) -> impl Iterator<Item = OutputSegment<'a>>
+    where
+        Self: 'a,
+    {
+        std::iter::once(self).flatten().into_output()
     }
 }
 impl From<crate::archive::Record> for OutputValue {
@@ -3322,27 +3323,21 @@ mod tests {
     }
 
     #[test]
-    fn tuple_constructs_an_iterable_after_the_preceding_scalar_run_sends() {
-        struct Source<F>(F);
-        impl<F: FnOnce()> IntoIterator for Source<F> {
-            type Item = messages::NoteOn;
-            type IntoIter = std::iter::Empty<Self::Item>;
-
-            fn into_iter(self) -> Self::IntoIter {
-                (self.0)();
-                std::iter::empty()
-            }
-        }
-
+    fn tuple_polls_an_iterator_after_the_preceding_scalar_run_sends() {
         let mut f = Fixture::new();
         let deadlines = Rc::clone(&f.deadlines);
-        let source = Source(|| assert_eq!(*deadlines.borrow(), [0, 0]));
+        let source = std::iter::from_fn(|| {
+            assert_eq!(*deadlines.borrow(), [0, 0]);
+            None::<messages::NoteOn>
+        });
         f.output
             .send((messages::NoteOn::new(60).unwrap(), source))
             .unwrap();
         assert_eq!(f.packets(), bytes(&[b"\x90\x3c\x5a"]));
 
-        let unconsumed = Source(|| panic!("constructed iterator after failed scalar preflight"));
+        let unconsumed = std::iter::from_fn(|| -> Option<messages::NoteOn> {
+            panic!("polled iterator after failed scalar preflight")
+        });
         let error = f
             .output
             .send((Rest::new(Duration::MAX), unconsumed))

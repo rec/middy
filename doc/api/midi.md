@@ -276,15 +276,14 @@ See also
 
 <!-- rust -->
 Use Duration for elapsed time and Beats for musical time.
-Send an Option directly or use `output.send(messages.map(transform))`
-when transform returns an Option. None consumes no time or events.
+Pass a single value, an iterator, an array, a Vec or a Recording directly.
+For other collections, call `.into_iter()` first.
+Option and io::Result wrap single values, both alone and inside sequences.
+None consumes no time or events. Err propagates as a playback error.
 Tuples group up to twelve sources, preserving iterable boundaries and
 checking consecutive scalar values together before transmission.
 You can send a reader directly or collect its records first. For a MIDI
 file, use Reader::timed to convert file events to timestamped messages.
-An iterator of io::Result values propagates errors. For a single Result,
-use `output.send(item?)`. Passing the Result itself treats Err as an
-empty iterator.
 Use send_with to specify playback options. PlaybackError retains the
 cause and progress.
 
@@ -299,6 +298,7 @@ exhaustion reports cancellation. A source error still propagates.
 - `Input.stream` Stable identifier for this input and its child streams. You can use it to configure routes before opening any MIDI ports.
 
 - `Input.clock` Clock used for incoming timestamps. Reading the clock opens the input if necessary.
+- `Input.failure` Terminal input error, including a failed worker during port discovery. Remains available after close.
 - `raw` Deliver received packets before decoding them into messages.
 - `packet_limit` Maximum queued raw packets.
 - `event_limit` Maximum queued events after decoding and filtering.

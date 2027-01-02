@@ -34,7 +34,7 @@ fn shared_channel_values_keep_versions_defaults_and_encoding_boundaries() {
     let wide = wide.with_channel(1).unwrap();
     assert!(wide.encode().is_err());
     assert_ne!(byte, wide);
-    assert!(to_midi2(&AnyMessage::NoteOn(wide.clone()), 1).is_err());
+    assert!(to_midi2(&wide.clone().into(), 1).is_err());
     assert_eq!(byte.clone().with_group(1).unwrap().group(), Some(1));
     assert!(byte.with_attribute_type(0).is_err());
     assert_eq!(wide.clone().with_velocity(90).unwrap().velocity(), 90);
@@ -384,7 +384,7 @@ fn translation_preserves_centers_and_requires_permission_for_precision_loss() {
                 .and_then(|m| m.with_channel(1))
                 .unwrap(),
         );
-        let t = to_midi2(&original, 16).unwrap();
+        let t = to_midi2(&original.clone().into(), 16).unwrap();
         assert_eq!(t.status, TranslationStatus::Exact);
         let r = to_midi1(&t.messages[0].clone().into(), false).unwrap();
         assert_eq!(r.status, TranslationStatus::Exact);
@@ -444,7 +444,7 @@ fn translation_preserves_centers_and_requires_permission_for_precision_loss() {
             .unwrap(),
     );
     assert_eq!(
-        to_midi2(&select, 1).unwrap().status,
+        to_midi2(&select.into(), 1).unwrap().status,
         TranslationStatus::ContextRequired
     );
 }
@@ -455,7 +455,7 @@ fn translating_banked_program_changes_preserves_the_explicit_selection() {
         .and_then(|m| m.with_channel(16))
         .and_then(|m| m.with_bank(0, 3))
         .unwrap();
-    let translated = to_midi2(&AnyMessage::ProgramChange(original), 1).unwrap();
+    let translated = to_midi2(&original.into(), 1).unwrap();
     let expected = ProgramChange::new_midi2(128)
         .and_then(|m| m.with_group(1))
         .and_then(|m| m.with_channel(16))
@@ -523,7 +523,7 @@ fn rejected_layouts_and_long_lived_streams_remain_bounded_and_recoverable() {
                 .and_then(|m| m.with_channel(16))
                 .unwrap(),
         );
-        let up = to_midi2(&original, 16).unwrap();
+        let up = to_midi2(&original.clone().into(), 16).unwrap();
         assert_eq!(
             to_midi1(&up.messages[0].clone().into(), false)
                 .unwrap()

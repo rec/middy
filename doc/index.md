@@ -6,8 +6,7 @@ Connect a hardware or software synthesizer to hear the notes. You can also
 
 [Install for Python](../README.md#install-for-python) ·
 [Install for Rust](../README.md#install-for-rust) ·
-[Platform support](../README.md#platform-support) ·
-[Migration guide](migration.md)
+[Platform support](../README.md#platform-support)
 
 ## Choose a task
 

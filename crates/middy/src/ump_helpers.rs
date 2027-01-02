@@ -1,13 +1,9 @@
 //! Named factories for setup and endpoint packets; no discovery transaction/I/O.
 use super::*;
 #[doc = ump_doc!(tempo)]
-pub fn tempo(group: i64, ten_nanoseconds_per_quarter: i64) -> Result<FlexData, ValueError> {
-    let value = bounded(
-        ten_nanoseconds_per_quarter,
-        0,
-        4294967295,
-        "ten_nanoseconds_per_quarter",
-    )? as u32;
+pub fn tempo(group: i64, bpm: impl Into<crate::events::Rational>) -> Result<FlexData, ValueError> {
+    let value = crate::events::tempo_field(bpm.into(), 100_000_000, u32::MAX)
+        .map_err(|error| ValueError(error.to_string()))?;
     FlexData::new(group, 0, None, 0, 0, vec![value, 0, 0])
 }
 #[doc = ump_doc!(time_signature)]

@@ -423,9 +423,6 @@ class Input[T = events.InputItem](ResourceModel):
         Use the same client to scan and connect. Choose a port by its name
         and pass the port object to connect().
         """
-    @property
-    def worker_failure(self) -> Exception | None:
-        """Terminal worker or broadcast failure, if any, including after close."""
     def connect(
         self, port: Port, callback: Callable[[T], object] | None = None
     ) -> Input[T]:
@@ -561,7 +558,9 @@ class Input[T = events.InputItem](ResourceModel):
         """
     @property
     def failure(self) -> BaseException | None:
-        """Failure that interrupted processing, if any."""
+        """Terminal input error, including a failed worker during port discovery.
+        Remains available after close.
+        """
     @property
     def recording_report(self) -> archive.RecordingReport | None:
         """Final status of the attached recording, when available."""

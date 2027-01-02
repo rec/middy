@@ -195,3 +195,4 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 - `argument.discovery_timeout` How long to collect discovery replies, in seconds or as a time expression.
 - `argument.endpoint_timeout` How long to wait for each endpoint reply, in seconds or as a time expression.
 - `argument.channel` Channel number from 1 to 16.
+- `argument.DiscoveryReply.function_block` Function block identified by the reply, or None. Format version 2 accepts 0 to 31 and later versions accept 0 to 126. Version 1 omits the field.

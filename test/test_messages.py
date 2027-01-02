@@ -357,6 +357,26 @@ def test_full_notes_delegate_midi_validation_and_keep_authored_duration() -> Non
         note.duration = 2  # ty: ignore[invalid-assignment]
 
 
+def test_timed_values_compare_and_hash_by_exact_musical_content() -> None:
+    first = messages.TimedNote("500 ms", "Db4", start="1/2 beat").bend("125 ms", 2)
+    equal = messages.TimedNote(0.5, "C#4", start="0.5 beat").bend(0.125, 2.00001)
+    assert first == equal
+    assert hash(first) == hash(equal)
+    assert first != first.replace(start=0.5)
+    assert first != first.replace(duration="0.5 beat")
+    assert first != messages.TimedNote(0.5, "Db4", start="0.5 beat").bend(0.25, 2)
+    assert first != messages.TimedNote(0.5, "Db4", start="0.5 beat").bend(0.125, 3)
+
+    second = messages.TimedNote("1/3 beat", "D4")
+    assert messages.Chord(first, second) == messages.Chord(equal, second)
+    assert hash(messages.Chord(first, second)) == hash(messages.Chord(equal, second))
+    assert messages.Chord(first, second) != messages.Chord(second, equal)
+    assert messages.Chord(first, second) != messages.Chord(equal, second, second)
+    assert messages.Rest("1/3 second") == messages.Rest("1000/3 ms")
+    assert hash(messages.Rest("1/3 second")) == hash(messages.Rest("1000/3 ms"))
+    assert messages.Rest("1/3 beat") != messages.Rest("1/3 second")
+
+
 def test_full_note_transposition_preserves_performance() -> None:
     note = messages.TimedNote("1 beat", 120, 71, 3, start="20 ms").bend("5 ms", 2)
     assert note.transpose(0) is note

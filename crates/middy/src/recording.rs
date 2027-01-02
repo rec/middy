@@ -261,6 +261,9 @@ impl Recorder {
                 }))
                 .unwrap_or_else(|_| Err(io::Error::other("recording writer panicked")));
                 let mut s = worker.state.lock().unwrap_or_else(|p| p.into_inner());
+                s.pending.clear();
+                s.used = 0;
+                s.records = 0;
                 if let Err(e) = result {
                     let reason = e.to_string();
                     if let Some(first) = &mut s.failure {
@@ -560,5 +563,66 @@ impl RecordingSources {
             }
         };
         recorder.record(record);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc;
+
+    #[test]
+    fn failed_file_write_releases_queued_records() {
+        struct FailingWriter {
+            writing: mpsc::Sender<()>,
+            fail: mpsc::Receiver<()>,
+        }
+
+        impl Write for FailingWriter {
+            fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+                if data == archive::MAGIC {
+                    return Ok(data.len());
+                }
+                self.writing.send(()).unwrap();
+                self.fail.recv_timeout(Duration::from_secs(5)).unwrap();
+                Err(io::Error::other("failed to write record"))
+            }
+
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+
+        let (writing, writer_entered) = mpsc::channel();
+        let (fail_write, fail) = mpsc::channel();
+        let recorder = Recorder::new(
+            FailingWriter { writing, fail },
+            vec![],
+            1024,
+            2,
+            1024,
+            false,
+            true,
+        )
+        .unwrap();
+        let record = Record::Metadata {
+            key: "title".into(),
+            data: vec![1],
+            stream: None,
+            timestamp: None,
+        };
+        assert!(recorder.record(record.clone()));
+        writer_entered.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(recorder.record(record));
+        fail_write.send(()).unwrap();
+
+        let report = recorder.stop(Duration::from_secs(5)).unwrap();
+        assert!(!report.complete);
+        assert!(report.failure.unwrap().contains("failed to write record"));
+        assert_eq!(report.records, 0);
+        assert_eq!(report.pressure.unwrap().peak_reserved_records, 2);
+        let state = recorder.shared.state.lock().unwrap();
+        assert!(state.pending.is_empty());
+        assert_eq!((state.records, state.used), (0, 0));
     }
 }

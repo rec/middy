@@ -105,7 +105,10 @@ def test_client_initialization_is_deferred_until_discovery(
 
     monkeypatch.setattr(_native, client_type.__name__, fail_initialization)
     unopened = client_type(subprocess=run_in_subprocess)
-    assert unopened.worker_failure is None
+    if isinstance(unopened, midi.Input):
+        assert unopened.failure is None
+    else:
+        assert unopened.worker_failure is None
     unopened.close()
     assert unopened.closed
     with pytest.raises(midi.StateError):

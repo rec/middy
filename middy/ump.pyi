@@ -532,7 +532,8 @@ def packetize_stream_text(
     """
 
 def tempo(*, group: int, bpm: float | str) -> FlexData:
-    """Build a Flex Data tempo message from beats per minute.
+    """Build a Flex Data tempo message from quarter notes per minute. The
+    period must be an exact multiple of 10 nanoseconds.
 
     Keyword arguments
 
@@ -540,7 +541,8 @@ def tempo(*, group: int, bpm: float | str) -> FlexData:
             UMP group from 1 to 16 when present. Ungrouped MIDI has no
             group.
         bpm
-            Tempo in beats per minute for durations expressed in beats.
+            Quarter notes per minute or a tempo expression such as '120
+            bpm'.
     """
 
 def time_signature(

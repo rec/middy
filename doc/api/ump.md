@@ -77,7 +77,7 @@ assert md.ump.bytes_to_words(data, byteorder='big') == (0x20903C5A,)
 - `packetize_sysex8` Split bytes into SysEx8 packets for a group and stream. The default payload limit is 1 MiB.
 - `packetize_flex_text` Encode text as one or more Flex Data packets.
 - `packetize_stream_text` Encode text as one or more stream packets.
-- `tempo` Build a Flex Data tempo message from beats per minute.
+- `tempo` Build a Flex Data tempo message from quarter notes per minute. The period must be an exact multiple of 10 nanoseconds.
 - `time_signature` Build a Flex Data time signature message.
 - `metronome` Specify metronome clicks and accents in a Flex Data message.
 - `key_signature` Specify a key signature for a group in a Flex Data message.
@@ -125,6 +125,7 @@ assert md.ump.bytes_to_words(data, byteorder='big') == (0x20903C5A,)
 
 ## Python arguments
 
+- `argument.tempo.bpm` Quarter notes per minute or a tempo expression such as '120 bpm'.
 - `argument.byteorder` Choose 'big' or 'little' for the byte order within each word.
 - `argument.numerator` Number of beats per bar, from 1 to 256.
 - `argument.denominator_power` Power of two for the beat unit. Use 2 for a quarter note or 3 for an eighth.

@@ -133,6 +133,27 @@ fn reserved_identifiers_addresses_versions_and_extensions_are_explicit() {
     assert!(management_text(vec![255]).is_err());
     assert!(management_text(vec![0; 16384]).is_err());
 }
+#[test]
+fn discovery_reply_function_blocks_must_fit_the_wire_field() {
+    let reply = |version, function_block| {
+        Management::new(
+            header(2, 1, version),
+            Body::DiscoveryReply {
+                info: info(Some(3)),
+                function_block: Some(function_block),
+            },
+            vec![],
+        )
+    };
+    assert!(reply(2, 31).is_ok());
+    assert!(reply(2, 32).is_err());
+    let latest = reply(3, 126).unwrap();
+    assert_eq!(ci::decode(&latest.sysex()).unwrap(), Some(latest));
+    for block in [127, 128, 255] {
+        assert!(reply(3, block).is_err());
+    }
+}
+
 fn management_text(text: Vec<u8>) -> Result<Notice, middy::messages::ValueError> {
     Notice::new(0x72, 0, 0, vec![0; 5], text)
 }

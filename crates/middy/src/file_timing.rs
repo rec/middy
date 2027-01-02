@@ -2,14 +2,14 @@
 use crate::messages::Message;
 use crate::{
     clip,
-    events::{Clock, Payload, Rational, Timestamp},
+    events::{Clock, Payload, Rational, SourceSpan, Timestamp},
     files::invalid,
     live,
     messages::{Command, PrimitiveMessage},
     playback::Mapping,
     smf, translation,
     transport::{Encoding, Packet},
-    ump::{PacketValue, UmpValue},
+    ump::PacketValue,
 };
 use std::io;
 #[doc = smf_doc!(Timeline)]
@@ -193,15 +193,15 @@ impl SmfTimeline {
 }
 #[doc = clip_doc!(Timeline)]
 pub struct ClipTimeline {
-    stream: String,
+    stream: std::sync::Arc<str>,
     clock: Option<Clock>,
-    decoder: Option<live::Decoder>,
     tick: u64,
     elapsed: i128,
     tempo: u32,
     index: u64,
     include_configuration: bool,
     origin_ticks: Option<i64>,
+    finished: bool,
 }
 impl ClipTimeline {
     #[doc = clip_doc!(Timeline.new)]
@@ -210,15 +210,15 @@ impl ClipTimeline {
             return Err(invalid(0, "empty source"));
         }
         Ok(Self {
-            stream,
+            stream: stream.into(),
             clock: None,
-            decoder: None,
             tick: 0,
             elapsed: 0,
             tempo: 50_000_000,
             index: 0,
             include_configuration,
             origin_ticks: include_configuration.then_some(0),
+            finished: false,
         })
     }
     #[doc = clip_doc!(Timeline.clock)]
@@ -234,6 +234,9 @@ impl ClipTimeline {
     }
     #[doc = clip_doc!(Timeline.feed)]
     pub fn feed(&mut self, entry: &clip::Entry) -> io::Result<Vec<live::Item>> {
+        if self.finished {
+            return Err(invalid(0, "clip timeline is finished"));
+        }
         let message = entry.message();
         let in_sequence = entry.in_sequence();
         let index = self.index;
@@ -242,7 +245,6 @@ impl ClipTimeline {
             .checked_add(1)
             .ok_or_else(|| invalid(0, "file index exhausted"))?;
         let mut new_clock = None;
-        let mut new_decoder = None;
         if let Payload::Ump(PacketValue::DeltaClockstampTicksPerQuarter(v)) = message {
             if self.clock.is_some() {
                 return Err(invalid(0, "duplicate file clock"));
@@ -254,10 +256,7 @@ impl ClipTimeline {
                 "clip_timeline".into(),
                 None,
             )?;
-            let mut decoder = live::Decoder::new(self.stream.clone(), Encoding::Ump, 1_048_576)?;
-            decoder.begin_at(index);
             new_clock = Some(clock);
-            new_decoder = Some(decoder);
         }
         let Some(clock) = self.clock.as_ref().or(new_clock.as_ref()) else {
             if matches!(message, Payload::Ump(PacketValue::DeltaClockstamp(_))) {
@@ -306,27 +305,31 @@ impl ClipTimeline {
         let timestamp = elapsed
             .try_into()
             .map_err(|_| invalid(0, "exact clip time exceeds signed 64-bit clock range"))?;
-        let out = self
-            .decoder
-            .as_mut()
-            .or(new_decoder.as_mut())
-            .expect("created with clock")
-            .feed_parts(
-                &Packet::Ump(if suppress {
-                    vec![]
-                } else {
-                    message.encode_words()?
+        let out = if suppress {
+            vec![]
+        } else {
+            let time = Timestamp {
+                clock: clock.clone(),
+                ticks: timestamp,
+            };
+            let message = message.clone().with_metadata(crate::messages::Metadata {
+                port: None,
+                stream: Some(self.stream.clone()),
+                timestamp: Some(time.clone()),
+                span: Some(SourceSpan {
+                    first_packet: index,
+                    last_packet: index,
+                    first_timestamp: Some(time.clone()),
+                    last_timestamp: Some(time),
                 }),
-                clock,
-                Some(timestamp),
-                Some(index),
-            )?;
+            })?;
+            vec![live::Item::Message(Box::new(message))]
+        };
         self.index = next_index;
         self.tick = tick;
         self.elapsed = elapsed;
         if let Some(clock) = new_clock {
             self.clock = Some(clock);
-            self.decoder = new_decoder;
         }
         if !self.include_configuration
             && matches!(message,Payload::Ump(PacketValue::Stream(v))if v.status()==32)
@@ -340,7 +343,8 @@ impl ClipTimeline {
     }
     #[doc = clip_doc!(Timeline.finish)]
     pub fn finish(&mut self) -> Vec<live::Item> {
-        self.decoder.as_mut().map_or_else(Vec::new, |d| d.finish())
+        self.finished = self.clock.is_some();
+        vec![]
     }
 }
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -361,7 +365,7 @@ pub fn export_smf(
     header: &smf::Header,
     origin: &Timestamp,
     track: u16,
-    tempo: u32,
+    bpm: impl Into<Rational>,
     mapping: Option<&Mapping>,
     allow_loss: bool,
 ) -> io::Result<ExportReport> {
@@ -375,9 +379,10 @@ pub fn export_smf(
         rounding_error_ticks: zero,
         events: vec![],
     };
-    if track >= header.tracks() || tempo == 0 || tempo > 0xffffff {
-        return Err(invalid(0, "invalid target track or tempo"));
+    if track >= header.tracks() {
+        return Err(invalid(0, "invalid target track"));
     }
+    let tempo = crate::events::tempo_field(bpm.into(), 1_000_000, 0xff_ffff)?;
     let Some(t) = &event.timestamp() else {
         return Ok(denied(
             translation::TranslationStatus::ContextRequired,
@@ -500,7 +505,7 @@ pub fn export_smf(
 /// Bounded performance iterator. Escape events are decoded in 256-byte chunks.
 pub struct SmfReader<R> {
     reader: smf::MergedReader<R>,
-    timeline: SmfTimeline,
+    timeline: Box<SmfTimeline>,
     data: Option<(u16, Vec<u8>, usize, i64)>,
     pending: std::collections::VecDeque<live::Item>,
     finished: bool,
@@ -516,7 +521,7 @@ impl<R: std::io::Read + std::io::Seek> SmfReader<R> {
         let timeline = SmfTimeline::new(reader.header.clone(), stream, sequence, limit)?;
         Ok(Self {
             reader,
-            timeline,
+            timeline: Box::new(timeline),
             data: None,
             pending: std::collections::VecDeque::new(),
             finished: false,

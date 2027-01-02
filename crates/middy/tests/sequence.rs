@@ -1,11 +1,11 @@
 use middy::events::Rational;
-use middy::messages::{Beats, Chord, NoteDuration, Rest, TimedNote};
+use middy::messages::{Beats, Chord, MusicalDuration, Rest, TimedNote};
 use std::time::Duration;
 
 #[test]
 fn beats_keep_exact_fractions_and_time_is_independent_of_tempo() {
     let tempo = Rational::new(120, 1).unwrap();
-    let third = NoteDuration::from(Beats::new(1, 3).unwrap());
+    let third = MusicalDuration::from(Beats::new(1, 3).unwrap());
     let interval = third.seconds(Some(tempo)).unwrap();
     let total = interval
         .checked_add(interval)
@@ -13,7 +13,7 @@ fn beats_keep_exact_fractions_and_time_is_independent_of_tempo() {
         .checked_add(interval)
         .unwrap();
     assert_eq!(total, Rational::new(1, 2).unwrap());
-    let elapsed = NoteDuration::from(Duration::from_millis(500));
+    let elapsed = MusicalDuration::from(Duration::from_millis(500));
     assert_eq!(elapsed.seconds(None).unwrap(), total);
     assert_eq!(
         elapsed
@@ -47,7 +47,7 @@ fn note_defaults_and_builders_preserve_duration_and_unassigned_channel() {
     let rest = Rest::new(Beats::new(1, 2).unwrap());
     assert_eq!(
         rest.duration(),
-        NoteDuration::Beats(Beats::new(1, 2).unwrap())
+        MusicalDuration::Beats(Beats::new(1, 2).unwrap())
     );
 }
 

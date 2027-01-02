@@ -32,11 +32,31 @@ fn midi1_translation_expands_commands_and_rejects_misclassified_payloads() {
     assert_eq!(report.messages, expanded);
     assert_eq!(report.messages[0].stream(), Some("keys"));
 
+    let report = translation::to_midi2(&Payload::from(command.clone()), 9).unwrap();
+    assert_eq!(report.status, translation::TranslationStatus::Exact);
+    assert_eq!(report.group, Some(9));
+    assert!(matches!(
+        report.messages.as_slice(),
+        [AnyMessage::ControlChange(value)]
+            if value.value() == 130 << 18 && value.group() == Some(9)
+                && value.stream() == Some("keys")
+    ));
+
     let misclassified = Payload::Message(AnyMessage::ControlChange(command));
     assert!(translation::to_midi1(&misclassified, false).is_err());
+    assert!(translation::to_midi2(&misclassified, 9).is_err());
     let native = ControlChange::new_midi2(1, 130).unwrap();
     let misclassified = Payload::Command(AnyCommand::ControlChange(native));
     assert!(translation::to_midi1(&misclassified, false).is_err());
+}
+
+#[test]
+fn an_unsupported_ump_translation_reports_the_source_group() {
+    let sx8 = ump::SysEx8Packet::new(9, 0, 1, vec![0x80], false).unwrap();
+    let report = translation::to_midi1(&sx8.into(), true).unwrap();
+    assert_eq!(report.status, translation::TranslationStatus::Unsupported);
+    assert_eq!(report.group, Some(9));
+    assert!(!report.converted());
 }
 
 #[test]
@@ -150,7 +170,7 @@ fn translation_preserves_metadata_and_never_scales_during_packaging() {
         .unwrap();
     let packaged = value.clone().with_group(3).unwrap();
     assert_eq!(ump::encode(&packaged).unwrap(), [0x22913c5a]);
-    let converted = translation::to_midi2(&AnyMessage::NoteOn(value.clone()), 3).unwrap();
+    let converted = translation::to_midi2(&value.clone().into(), 3).unwrap();
     assert_eq!(converted.messages[0].stream(), Some("keys"));
     let restored = translation::to_midi1(&converted.messages[0].clone().into(), false).unwrap();
     assert_eq!(restored.messages, [AnyMessage::NoteOn(value)]);

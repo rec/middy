@@ -104,6 +104,23 @@ def test_invalid_reconnect_window_is_rejected_before_forwarding(
         source.forward_to(testing.Output(), reconnect_window=window, duration=0)
 
 
+def test_forward_without_work_leaves_input_unopened(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def unexpected_open(**settings: object) -> None:
+        pytest.fail("forwarding attempted to open the input")
+
+    monkeypatch.setattr(_native, "Input", unexpected_open)
+    source = midi.Input()
+    output = testing.Output()
+    assert source.forward_to(output, duration=0).received == 0
+    cancel = events.Cancellation()
+    cancel.cancel()
+    assert source.forward_to(output, cancel=cancel).reason == "cancelled by caller"
+    with pytest.raises(ValueError):
+        source.forward_to(output, to_channel=17)
+
+
 def test_idle_routing_allows_another_thread_to_cancel() -> None:
     source = testing.Input(stream="s")
     output = testing.Output()
@@ -176,6 +193,7 @@ def test_forward_to_rejects_mismatched_encoding_before_consuming() -> None:
     with pytest.raises(routing.RoutingError, match="matching") as failure:
         source.forward_to(testing.Output(encoding=midi.Encoding.Ump), duration=0.05)
     assert failure.value.report.received == 0
+    assert list(failure.value.report.routes) == ["forward"]
     assert isinstance(failure.value.__cause__, ValueError)
     assert source.receive() == messages.TimingClock()
     with pytest.raises(ValueError, match="decoded"):
@@ -259,6 +277,24 @@ def test_live_input_leaves_messages_after_the_routing_diagnostic(
     assert source.receive(timeout=0) == messages.NoteOn(62, 90, 1)
     assert source.receive(timeout=0) == messages.NoteOn(63, 90, 1)
     assert source.receive(timeout=0) is None
+
+
+def test_live_input_keeps_the_diagnostic_when_preceding_send_fails(
+    live_input: tuple[midi.Input, Callable[[bytes, int], None]],
+) -> None:
+    source, inject = live_input
+    output = testing.Output()
+    output.fail_next_send()
+    inject(bytes.fromhex("90 3c 5a f4 90 3d 5a"), 0)
+
+    with pytest.raises(routing.RoutingError) as failure:
+        source.forward_to(output, duration=1)
+
+    assert failure.value.report.confirmed == 0
+    diagnostic = source.receive(timeout=0)
+    assert isinstance(diagnostic, events.StreamDiagnostic)
+    assert diagnostic.kind == "malformed"
+    assert source.receive(timeout=0) == messages.NoteOn(61, 90, 1)
 
 
 def test_live_input_leaves_the_unread_tail_after_a_batch_send_failure(

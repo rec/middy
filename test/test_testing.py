@@ -55,6 +55,9 @@ def test_input_iteration_delivers_queued_items_before_terminal_failure() -> None
         with pytest.raises(midi.WorkerError, match="device failure"):
             next(items)
         assert list(items) == []
+        with pytest.raises(midi.WorkerError, match="device failure"):
+            next(iter(source))
+        assert isinstance(source.failure, midi.WorkerError)
 
     source.close()
     assert list(source) == []

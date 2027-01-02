@@ -9,6 +9,87 @@ use middy::{
 use std::io::{self, Cursor};
 
 #[test]
+fn clip_time_preserves_opaque_packets_and_their_spans() {
+    use middy::{clip, ump};
+
+    let packets = [0x6000_0000, 0x2090_3c80];
+    let mut bytes = vec![];
+    let mut writer = clip::Writer::new(&mut bytes).unwrap();
+    let delta = |ticks| Payload::from(ump::DeltaClockstamp::new(ticks).unwrap());
+    for packet in [
+        delta(0),
+        ump::DeltaClockstampTicksPerQuarter::new(480)
+            .unwrap()
+            .into(),
+        delta(0),
+        ump::start_of_clip().into(),
+        delta(480),
+    ] {
+        writer.write(&packet).unwrap();
+    }
+    for words in packets {
+        let packet = ump::OpaquePacket::new(vec![words]).unwrap();
+        writer
+            .write(&ump::PacketValue::Opaque(packet).into())
+            .unwrap();
+    }
+    writer.write(&delta(0)).unwrap();
+    writer.write(&ump::end_of_clip().into()).unwrap();
+    writer.finish().unwrap();
+
+    let mut reader = clip::Reader::new(bytes.as_slice(), true)
+        .unwrap()
+        .timed("clip".into(), false)
+        .unwrap();
+    let items = reader.by_ref().collect::<io::Result<Vec<_>>>().unwrap();
+    assert_eq!(items.len(), packets.len());
+    for (index, (item, word)) in items.iter().zip(packets).enumerate() {
+        let Item::Message(message) = item else {
+            panic!("expected a timed opaque packet");
+        };
+        let Payload::Ump(ump::PacketValue::Opaque(packet)) = message.as_ref() else {
+            panic!("expected a timed opaque packet");
+        };
+        assert_eq!(packet.words(), [word]);
+        let time = packet.timestamp().unwrap();
+        assert_eq!(time.seconds().unwrap(), Rational::new(1, 2).unwrap());
+        let span = packet.span().unwrap();
+        assert_eq!(
+            (span.first_packet, span.last_packet),
+            (index as u64 + 5, index as u64 + 5)
+        );
+    }
+    assert!(reader.complete());
+}
+
+#[test]
+fn tempo_builders_use_exact_bpm() {
+    let bpm = Rational::new(1200, 7).unwrap();
+    assert_eq!(middy::ump::tempo(1, bpm).unwrap().data()[0], 35_000_000);
+    assert!(middy::ump::tempo(1, 121).is_err());
+    assert!(middy::ump::tempo(1, 0).is_err());
+
+    let header = Header::new(0, 1, 480, vec![]).unwrap();
+    let mut timeline = smf::Timeline::new(header.clone(), "smf".into(), None, 1024).unwrap();
+    let mut items = timeline
+        .feed(&Event {
+            track: 0,
+            tick: 336,
+            record: Record::Message(AnyMessage::NoteOn(
+                NoteOn::new(60).unwrap().with_channel(1).unwrap(),
+            )),
+        })
+        .unwrap();
+    let Item::Message(message) = items.pop().unwrap() else {
+        panic!("expected a note")
+    };
+    let report =
+        smf::export_event(&message, &header, &timeline.origin(), 0, bpm, None, false).unwrap();
+    assert_eq!(report.events[0].tick, 480);
+    assert!(smf::export_event(&message, &header, &timeline.origin(), 0, 121, None, false).is_err());
+}
+
+#[test]
 fn incremental_clip_timeline_accepts_constructed_entries() {
     use middy::{clip, ump};
     let delta = |ticks| Payload::from(ump::DeltaClockstamp::new(ticks).unwrap());
@@ -366,10 +447,10 @@ fn independent_sequences_smpte_and_export_rounding_are_explicit() {
         Rational::new(1001, 1000).unwrap()
     );
     let target = Header::new(0, 1, 480, vec![]).unwrap();
-    let report = smf::export_event(e, &target, &timeline.origin(), 0, 500000, None, false).unwrap();
+    let report = smf::export_event(e, &target, &timeline.origin(), 0, 120, None, false).unwrap();
     assert_eq!(report.status, translation::TranslationStatus::Quantized);
     assert!(report.events.is_empty());
-    let report = smf::export_event(e, &target, &timeline.origin(), 0, 500000, None, true).unwrap();
+    let report = smf::export_event(e, &target, &timeline.origin(), 0, 120, None, true).unwrap();
     assert_eq!(report.events[0].tick, 961);
     assert_eq!(report.rounding_error_ticks, Rational::new(1, 25).unwrap());
     let mut missing = (**e).clone();
@@ -377,17 +458,9 @@ fn independent_sequences_smpte_and_export_rounding_are_explicit() {
     metadata.timestamp = None;
     missing = missing.with_metadata(metadata).unwrap();
     assert_eq!(
-        smf::export_event(
-            &missing,
-            &target,
-            &timeline.origin(),
-            0,
-            500000,
-            None,
-            false
-        )
-        .unwrap()
-        .status,
+        smf::export_event(&missing, &target, &timeline.origin(), 0, 120, None, false)
+            .unwrap()
+            .status,
         translation::TranslationStatus::ContextRequired
     );
 }
@@ -472,7 +545,7 @@ fn large_escape_records_stream_and_group_routing_is_not_silently_discarded() {
         &Header::new(0, 1, 480, vec![]).unwrap(),
         &origin,
         0,
-        500000,
+        120,
         None,
         true,
     )

@@ -394,7 +394,9 @@ Keyword arguments
     info
         Identity and capabilities from discovery.
     function_block
-        Function block identified by the reply, if supplied.
+        Function block identified by the reply, or None. Format version
+        2 accepts 0 to 31 and later versions accept 0 to 126. Version 1
+        omits the field.
     extensions
         Additional bytes retained from the management message."###) };
     (EndpointInquiry) => { api_text!(r###"Request information about a particular endpoint."###, r###"Request information about a particular endpoint.
@@ -783,7 +785,24 @@ Keyword arguments
 Keyword arguments
 
     preserve_unknown
-        Whether to keep unknown records as opaque data."###) };
+        Preserve unknown or undecodable complete UMP packets as opaque
+        data, including in the timed view."###) };
+    (Reader.timed) => { api_text!(r###"Convert entries from a sequential source to timed input items. Select
+this view before reading entries.
+
+Selecting the view takes ownership of the reader."###, r###"Convert entries from a sequential source to timed input items. Select
+this view before reading entries.
+
+Keep the reader open while using its view.
+
+Keyword arguments
+
+    stream
+        Identifier linking observations from the same source.
+    include_configuration
+        Include configuration messages that precede the clip sequence."###) };
+    (TimedMessages) => { r###"Iterate over timed clip messages. Inspect the clock and origin before
+iteration and the completion status or failure afterward."### };
     (Writer) => { api_text!(r###"Write a clip from an ordered sequence of UMP messages."###, r###"Write a clip from an ordered sequence of UMP messages.
 
 >>> import middy as md
@@ -821,11 +840,6 @@ items."### };
     (Timeline.finish) => { r###"End the timeline and return any remaining input items."### };
     (Timeline.new) => { r###"Name the output stream and choose whether to include configuration
 messages."### };
-    (Reader.timed) => { r###"Consume a clip reader and convert its entries to timed input items
-from a sequential source. Select this view before reading entries."### };
-    (TimedMessages) => { r###"Iterate over timed clip messages and diagnostics. Inspect the clock
-and origin before iteration and the completion status or failure
-afterward."### };
     ($owner:ident.$field:ident) => { clip_doc!($field) };
     ($field:ident) => { fields_doc!($field) };
 }
@@ -1520,7 +1534,9 @@ Keyword arguments
     descriptor_limit
         Maximum number of retained stream and clock descriptors.
     preserve_unknown
-        Whether to keep unknown records as opaque data."###) };
+        Preserve unknown archive records or unknown and undecodable
+        complete UMP packets as opaque data. Timed Clip messages retain
+        these packets."###) };
     (Writer) => { api_text!(r###"Write records incrementally. Overwriting an existing path replaces it
 immediately. Use the module's write function to defer replacement until
 the whole file has been written successfully.
@@ -1598,8 +1614,14 @@ seekable source and buffers one event per track.
 Use merged() to edit events at their original ticks. Use timed() for
 playback. Both consume the reader, so choose the view before iteration."### };
     (timed) => { api_text!(r###"Resolve file timing without waiting in real time. SMF merging requires
-seeking. Clip configuration is included only on request."###, r###"Resolve file timing without waiting in real time. SMF merging requires
 seeking. Clip configuration is included only on request.
+
+With `preserve_unknown` enabled, complete unknown or undecodable UMP packets
+keep their words when the timed view assigns a timestamp."###, r###"Resolve file timing without waiting in real time. SMF merging requires
+seeking. Clip configuration is included only on request.
+
+With `preserve_unknown` enabled, complete unknown or undecodable UMP packets
+keep their words when the timed view assigns a timestamp.
 
 >>> import middy as md
 
@@ -1651,8 +1673,14 @@ Keyword arguments
     buffer_limit
         Maximum memory for merging, in bytes or as a size expression."###) };
     (Reader.timed) => { api_text!(r###"Resolve file timing without waiting in real time. SMF merging requires
-seeking. Clip configuration is included only on request."###, r###"Resolve file timing without waiting in real time. SMF merging requires
 seeking. Clip configuration is included only on request.
+
+With `preserve_unknown` enabled, complete unknown or undecodable UMP packets
+keep their words when the timed view assigns a timestamp."###, r###"Resolve file timing without waiting in real time. SMF merging requires
+seeking. Clip configuration is included only on request.
+
+With `preserve_unknown` enabled, complete unknown or undecodable UMP packets
+keep their words when the timed view assigns a timestamp.
 
 >>> import middy as md
 
@@ -2129,9 +2157,19 @@ affect its wire encoding, equality or hashing. Transposition and builders
 preserve that information. Assign a channel before encoding directly."###) };
     (TimedNote) => { api_text!(r###"Play one note for a duration. Numeric durations and start offsets in
 Python are always seconds. Beat durations use the output tempo.
-Live input delivers separate attacks and releases."###, r###"Play one note for a duration. Numeric durations and start offsets in
+Live input delivers separate attacks and releases.
+
+Equality and hashing use the note, velocity, channel, duration, start
+offset and pitch bends in order. Durations compare by magnitude and
+whether they use beats or seconds. Pitch bend amounts compare by their
+encoded values."###, r###"Play one note for a duration. Numeric durations and start offsets in
 Python are always seconds. Beat durations use the output tempo.
 Live input delivers separate attacks and releases.
+
+Equality and hashing use the note, velocity, channel, duration, start
+offset and pitch bends in order. Durations compare by magnitude and
+whether they use beats or seconds. Pitch bend amounts compare by their
+encoded values.
 
 >>> import middy as md
 
@@ -2172,8 +2210,12 @@ Keyword arguments
         number, note name or Note. Defaults to 127. Must be at least
         min."###) };
     (Chord) => { api_text!(r###"Play notes relative to a common start. Each note keeps its own offset
-and duration."###, r###"Play notes relative to a common start. Each note keeps its own offset
 and duration.
+
+Chords compare and hash by their ordered notes."###, r###"Play notes relative to a common start. Each note keeps its own offset
+and duration.
+
+Chords compare and hash by their ordered notes.
 
 >>> import middy as md
 
@@ -2237,7 +2279,11 @@ Keyword arguments
         Highest allowed pitch after transposition, inclusive. Use a MIDI
         number, note name or Note. Defaults to 127. Must be at least
         min."###) };
-    (Rest) => { api_text!(r###"Advance playback by a duration without sending a message."###, r###"Advance playback by a duration without sending a message.
+    (Rest) => { api_text!(r###"Advance playback by a duration without sending a message.
+
+Rests compare and hash by duration. Beat and second durations are distinct."###, r###"Advance playback by a duration without sending a message.
+
+Rests compare and hash by duration. Beat and second durations are distinct.
 
 >>> import middy as md
 
@@ -3041,15 +3087,14 @@ before waiting for its first packet. It stays open for later calls.
 Empty sequences and rests alone open no ports.
 
 Use Duration for elapsed time and Beats for musical time.
-Send an Option directly or use `output.send(messages.map(transform))`
-when transform returns an Option. None consumes no time or events.
+Pass a single value, an iterator, an array, a Vec or a Recording directly.
+For other collections, call `.into_iter()` first.
+Option and io::Result wrap single values, both alone and inside sequences.
+None consumes no time or events. Err propagates as a playback error.
 Tuples group up to twelve sources, preserving iterable boundaries and
 checking consecutive scalar values together before transmission.
 You can send a reader directly or collect its records first. For a MIDI
 file, use Reader::timed to convert file events to timestamped messages.
-An iterator of io::Result values propagates errors. For a single Result,
-use `output.send(item?)`. Passing the Result itself treats Err as an
-empty iterator.
 Use send_with to specify playback options. PlaybackError retains the
 cause and progress."###, r###"Send MIDI messages or sequences in order. Wait for playback to finish
 before returning.
@@ -3138,6 +3183,8 @@ See also
 to configure routes before opening any MIDI ports."### };
     (Input.clock) => { r###"Clock used for incoming timestamps. Reading the clock opens the input
 if necessary."### };
+    (Input.failure) => { r###"Terminal input error, including a failed worker during port discovery.
+Remains available after close."### };
     (raw) => { r###"Deliver received packets before decoding them into messages."### };
     (packet_limit) => { r###"Maximum queued raw packets."### };
     (event_limit) => { r###"Maximum queued events after decoding and filtering."### };
@@ -3868,6 +3915,8 @@ A shift of zero still applies the bounds and keeps the spelling of notes
 already in range. Other shifts use Unicode sharps and keep the original
 octave convention.
 
+Pass an integer semitone count or a unit expression such as `'1 octave'`.
+
 Keyword arguments
 
     semitones
@@ -4017,6 +4066,8 @@ of sources and the number of channel records separately. The default
 is 128. New entries never displace existing ones."### };
     (Tracker.feed) => { r###"Observe one input item. A message must identify its stream.
 A diagnostic or a change of clock clears the affected source's history.
+A system reset clears history for its source and group, including
+later observations on that group.
 
 A MIDI 1 Note On with zero velocity counts as a release. In MIDI 2 it
 counts as an attack."### };
@@ -4457,9 +4508,10 @@ Keyword arguments
         Timestamp used as the zero point for relative times.
     track
         Zero-based track number.
-    tempo
-        Quarter notes per minute or a tempo expression such as '120
-        bpm'.
+    bpm
+        Quarter notes per minute. Python also accepts a tempo expression
+        such as '120 bpm'. The period must be an exact whole number of
+        microseconds.
     mapping
         Convert the event timestamp to the clock used by the origin.
     allow_loss
@@ -4880,9 +4932,17 @@ Keyword arguments
     sysex_limit
         Maximum size of an assembled System Exclusive message in bytes."###) };
     (Input.encoding) => { r###"Wire encoding of injected packets."### };
-    (Input.items) => { r###"Yield messages and stream diagnostics until the queue is empty.
+    (Input.items) => { api_text!(r###"Yield messages and stream diagnostics until the queue is empty.
 Ordinary iteration yields messages only. Queued items precede a
-terminal failure."### };
+terminal failure.
+
+Ordinary iteration reports a terminal error once and then ends. Use
+input.failure() to inspect the error again."###, r###"Yield messages and stream diagnostics until the queue is empty.
+Ordinary iteration yields messages only. Queued items precede a
+terminal failure.
+
+Each new iterator reports the terminal error after any remaining messages.
+Read input.failure to inspect the error without consuming an item."###) };
     (Input.forward_to) => { api_text!(r###"Forward queued messages using the same filters and defaults as a live
 input. Supply a duration or cancellation token. An empty queue keeps
 polling until the route stops."###, r###"Forward queued messages using the same filters and defaults as a live
@@ -5237,11 +5297,13 @@ Keyword arguments
 
     allow_loss
         Permit a conversion that loses precision."###) };
-    (to_midi2) => { api_text!(r###"Translate to MIDI 2 in the specified UMP group. A ProgramChange with
-both bank bytes selects that bank. Without them, the receiver keeps
-its current bank."###, r###"Translate to MIDI 2 in the specified UMP group. A ProgramChange with
-both bank bytes selects that bank. Without them, the receiver keeps
-its current bank.
+    (to_midi2) => { api_text!(r###"Translate a MIDI 1 message, 14-bit ControlChange or banked
+ProgramChange to the specified UMP group. A ProgramChange with both
+bank bytes selects that bank. Without them, the receiver keeps its
+current bank."###, r###"Translate a MIDI 1 message, 14-bit ControlChange or banked
+ProgramChange to the specified UMP group. A ProgramChange with both
+bank bytes selects that bank. Without them, the receiver keeps its
+current bank.
 
 >>> import middy as md
 
@@ -5268,6 +5330,9 @@ Keyword arguments
         Bit depth of the expanded value."###) };
     (converted) => { r###"Whether the translation produced a usable result."### };
     (status) => { r###"Precision of the result or the obstacle to conversion."### };
+    (Translation.group) => { r###"Source group when translating to MIDI 1, or destination group when
+translating to MIDI 2. The group is reported even without a
+conversion."### };
     (Exact) => { r###"The result preserves the musical value exactly."### };
     (Quantized) => { r###"The destination requires a lower-resolution value."### };
     (Unsupported) => { r###"No conversion is available for this message."### };
@@ -5986,7 +6051,9 @@ Keyword arguments
         Function block associated with the assembled data, if present.
     text
         Text to encode across one or more packets."###) };
-    (tempo) => { api_text!(r###"Build a Flex Data tempo message from beats per minute."###, r###"Build a Flex Data tempo message from beats per minute.
+    (tempo) => { api_text!(r###"Build a Flex Data tempo message from quarter notes per minute. The
+period must be an exact multiple of 10 nanoseconds."###, r###"Build a Flex Data tempo message from quarter notes per minute. The
+period must be an exact multiple of 10 nanoseconds.
 
 Keyword arguments
 
@@ -5994,7 +6061,8 @@ Keyword arguments
         UMP group from 1 to 16 when present. Ungrouped MIDI has no
         group.
     bpm
-        Tempo in beats per minute for durations expressed in beats."###) };
+        Quarter notes per minute or a tempo expression such as '120
+        bpm'."###) };
     (time_signature) => { api_text!(r###"Build a Flex Data time signature message."###, r###"Build a Flex Data time signature message.
 
 Keyword arguments

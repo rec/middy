@@ -190,8 +190,15 @@ def test_note_names() -> None:
     exec(example, {})
 
 
+def test_readme_intro(output: md.testing.Output) -> None:
+    (example,) = python_blocks(ROOT / "README.md", section="What is it?")
+    exec(example, {})
+    assert output.clock.now_ns == 500_000_000
+    assert output.drain_packets() == [b"\x90\x3c\x5a", b"\x80\x3c\x00"]
+
+
 def test_readme(output: md.testing.Output, monkeypatch: pytest.MonkeyPatch) -> None:
-    (play,) = python_blocks(ROOT / "README.md")
+    (play,) = python_blocks(ROOT / "README.md", section="How's the code?")
     examples = {}
     exec(play, examples)
     assert output.clock.now_ns == 1_500_000_000
@@ -212,7 +219,12 @@ def test_readme(output: md.testing.Output, monkeypatch: pytest.MonkeyPatch) -> N
         md.ControlChange(7, 24, channel=1),
         md.SysEx(b"\x7d"),
     ]
-    monkeypatch.setattr(md, "Input", lambda channel: nullcontext(messages))
+
+    def split_input(*, channel: tuple[int, None]) -> nullcontext:
+        assert channel == (1, None)
+        return nullcontext(messages)
+
+    monkeypatch.setattr(md, "Input", split_input)
     examples["split_on_c4"]()
     assert synth.drain_packets() == [
         b"\xc1\x21",

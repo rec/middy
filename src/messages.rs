@@ -1232,17 +1232,27 @@ pub(crate) fn value_hash(value: &impl Hash) -> u64 {
 #[doc = messages_doc!(TimedNote)]
 #[pyclass(frozen, module = "middy.messages")]
 struct TimedNote {
-    duration: Py<PyAny>,
+    duration: AuthoredDuration,
     attack: Py<NoteOn>,
-    start: Py<PyAny>,
-    bends: Vec<(Py<PyAny>, f64)>,
+    start: AuthoredDuration,
+    bends: Vec<AuthoredBend>,
+}
+
+struct AuthoredBend {
+    at: AuthoredDuration,
+    semitones: f64,
+    value: i64,
 }
 
 impl TimedNote {
-    fn copy_bends(&self, py: Python<'_>) -> Vec<(Py<PyAny>, f64)> {
+    fn copy_bends(&self, py: Python<'_>) -> Vec<AuthoredBend> {
         self.bends
             .iter()
-            .map(|(at, value)| (at.clone_ref(py), *value))
+            .map(|bend| AuthoredBend {
+                at: bend.at.clone_ref(py),
+                semitones: bend.semitones,
+                value: bend.value,
+            })
             .collect()
     }
 
@@ -1292,13 +1302,11 @@ impl TimedNote {
         channel: Option<&Bound<'_, PyAny>>,
         start: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
-        validate_duration(duration)?;
         let zero = PyInt::new(py, 0);
         let start = start.unwrap_or(zero.as_any());
-        validate_duration(start)?;
         Ok(Self {
-            duration: duration.clone().unbind(),
-            start: start.clone().unbind(),
+            duration: AuthoredDuration::new(duration)?,
+            start: AuthoredDuration::new(start)?,
             bends: Vec::new(),
             attack: Py::new(
                 py,
@@ -1317,12 +1325,12 @@ impl TimedNote {
     #[getter]
     #[doc = messages_doc!(TimedNote.duration)]
     fn duration(&self, py: Python<'_>) -> Py<PyAny> {
-        self.duration.clone_ref(py)
+        self.duration.authored.clone_ref(py)
     }
     #[getter]
     #[doc = messages_doc!(TimedNote.start)]
     fn start(&self, py: Python<'_>) -> Py<PyAny> {
-        self.start.clone_ref(py)
+        self.start.authored.clone_ref(py)
     }
     #[pyo3(signature=(**changes))]
     #[doc = messages_doc!(TimedNote.replace)]
@@ -1344,13 +1352,15 @@ impl TimedNote {
     }
     #[doc = messages_doc!(TimedNote.bend)]
     fn bend(&self, at: &Bound<'_, PyAny>, semitones: f64) -> PyResult<Self> {
-        validate_duration(at)?;
-        if !(-48.0..=48.0).contains(&semitones) {
-            return Err(PyValueError::new_err("bend must be within ±48 semitones"));
-        }
         let py = at.py();
+        let at = AuthoredDuration::new(at)?;
+        let value = messages::bend_value(semitones).map_err(value_error)?;
         let mut note = self.with_attack(py, self.attack.clone_ref(py));
-        note.bends.push((at.clone().unbind(), semitones));
+        note.bends.push(AuthoredBend {
+            at,
+            semitones,
+            value,
+        });
         Ok(note)
     }
     #[doc = messages_doc!(TimedNote.transpose)]
@@ -1383,26 +1393,72 @@ impl TimedNote {
     fn channel(&self, py: Python<'_>) -> Option<i64> {
         self.attack.borrow(py).channel().map(i64::from)
     }
+    fn __eq__(&self, other: &Bound<'_, PyAny>) -> PyResult<bool> {
+        let Ok(other_note) = other.cast::<Self>() else {
+            return Ok(false);
+        };
+        let py = other.py();
+        let other_note = other_note.get();
+        if self.attack.borrow(py).value != other_note.attack.borrow(py).value
+            || !self
+                .duration
+                .parsed
+                .bind(py)
+                .eq(other_note.duration.parsed.bind(py))?
+            || !self
+                .start
+                .parsed
+                .bind(py)
+                .eq(other_note.start.parsed.bind(py))?
+            || self.bends.len() != other_note.bends.len()
+        {
+            return Ok(false);
+        }
+        for (bend, other_bend) in self.bends.iter().zip(&other_note.bends) {
+            if bend.value != other_bend.value
+                || !bend.at.parsed.bind(py).eq(other_bend.at.parsed.bind(py))?
+            {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+    fn __hash__(&self, py: Python<'_>) -> PyResult<u64> {
+        let mut hasher = DefaultHasher::new();
+        self.attack.borrow(py).value.hash(&mut hasher);
+        self.duration.parsed.bind(py).hash()?.hash(&mut hasher);
+        self.start.parsed.bind(py).hash()?.hash(&mut hasher);
+        for bend in &self.bends {
+            bend.at.parsed.bind(py).hash()?.hash(&mut hasher);
+            bend.value.hash(&mut hasher);
+        }
+        Ok(hasher.finish())
+    }
     fn __repr__(&self, py: Python<'_>) -> PyResult<String> {
         use std::fmt::Write as _;
         let mut representation = format!(
             "TimedNote(duration={}, note={}, velocity={}, channel={}",
-            self.duration.bind(py).repr()?,
+            self.duration.authored.bind(py).repr()?,
             self.note(py)?.bind(py).repr()?,
             self.velocity(py),
             self.channel(py)
                 .map_or_else(|| "None".into(), |v| v.to_string())
         );
-        if !self.start.bind(py).eq(0)? {
-            write!(representation, ", start={}", self.start.bind(py).repr()?)
-                .expect("writing to a String succeeds");
-        }
-        representation.push(')');
-        for (at, semitones) in &self.bends {
+        if !self.start.authored.bind(py).eq(0)? {
             write!(
                 representation,
-                ".bend(at={}, semitones={semitones:?})",
-                at.bind(py).repr()?
+                ", start={}",
+                self.start.authored.bind(py).repr()?
+            )
+            .expect("writing to a String succeeds");
+        }
+        representation.push(')');
+        for bend in &self.bends {
+            write!(
+                representation,
+                ".bend(at={}, semitones={:?})",
+                bend.at.authored.bind(py).repr()?,
+                bend.semitones,
             )
             .expect("writing to a String succeeds");
         }
@@ -1433,6 +1489,18 @@ impl Chord {
     #[doc = messages_doc!(Chord.notes)]
     fn notes(&self, py: Python<'_>) -> Py<PyTuple> {
         self.notes.clone_ref(py)
+    }
+
+    fn __eq__(&self, other: &Bound<'_, PyAny>) -> PyResult<bool> {
+        let Ok(other_chord) = other.cast::<Self>() else {
+            return Ok(false);
+        };
+        let py = other.py();
+        self.notes.bind(py).eq(other_chord.get().notes.bind(py))
+    }
+
+    fn __hash__(&self, py: Python<'_>) -> PyResult<isize> {
+        self.notes.bind(py).hash()
     }
 
     #[pyo3(signature=(**changes))]
@@ -1497,9 +1565,14 @@ pub(crate) fn schedule_notes(
 ) -> PyResult<AuthoredPlan> {
     use middy::events::Rational;
     let py = value.py();
-    let seconds = py.import("middy._units")?.getattr("sequence_duration")?;
-    let resolve = |value: &Py<PyAny>| -> PyResult<Rational> {
-        let amount = seconds.call1((value, beat_period))?;
+    let resolve = |duration: &AuthoredDuration| -> PyResult<Rational> {
+        let parsed = duration.parsed.bind(py);
+        let amount = parsed.get_item(0)?;
+        let amount = if parsed.get_item(1)?.is_truthy()? {
+            amount.mul(beat_period)?
+        } else {
+            amount
+        };
         let n = amount.getattr("numerator")?.extract()?;
         let d = amount.getattr("denominator")?.extract()?;
         Rational::new(n, d).map_err(|error| PyValueError::new_err(error.to_string()))
@@ -1515,9 +1588,9 @@ pub(crate) fn schedule_notes(
             resolve(&note.duration)?,
         )
         .map_err(value_error)?;
-        for (at, semitones) in &note.bends {
+        for bend in &note.bends {
             resolved
-                .bend(resolve(at)?, *semitones)
+                .bend(resolve(&bend.at)?, bend.semitones)
                 .map_err(value_error)?;
         }
         Ok(resolved)
@@ -1551,22 +1624,21 @@ pub(crate) fn schedule_notes(
 #[doc = messages_doc!(Rest)]
 #[pyclass(frozen, module = "middy.messages")]
 struct Rest {
-    duration: Py<PyAny>,
+    duration: AuthoredDuration,
 }
 #[pymethods]
 impl Rest {
     #[new]
     #[pyo3(signature=(duration))]
     fn new(duration: &Bound<'_, PyAny>) -> PyResult<Self> {
-        validate_duration(duration)?;
         Ok(Self {
-            duration: duration.clone().unbind(),
+            duration: AuthoredDuration::new(duration)?,
         })
     }
     #[getter]
     #[doc = messages_doc!(Rest.duration)]
     fn duration(&self, py: Python<'_>) -> Py<PyAny> {
-        self.duration.clone_ref(py)
+        self.duration.authored.clone_ref(py)
     }
     #[pyo3(signature=(**changes))]
     #[doc = messages_doc!(Rest.replace)]
@@ -1578,17 +1650,51 @@ impl Rest {
         crate::tuning::replacement(slf.into_pyobject(py)?.as_any(), &["duration"], changes)
     }
     fn __repr__(&self, py: Python<'_>) -> PyResult<String> {
-        Ok(format!("Rest(duration={})", self.duration.bind(py).repr()?))
+        Ok(format!(
+            "Rest(duration={})",
+            self.duration.authored.bind(py).repr()?
+        ))
+    }
+    fn __eq__(&self, other: &Bound<'_, PyAny>) -> PyResult<bool> {
+        let Ok(other_rest) = other.cast::<Self>() else {
+            return Ok(false);
+        };
+        let py = other.py();
+        self.duration
+            .parsed
+            .bind(py)
+            .eq(other_rest.get().duration.parsed.bind(py))
+    }
+    fn __hash__(&self, py: Python<'_>) -> PyResult<isize> {
+        self.duration.parsed.bind(py).hash()
     }
 }
 
-fn validate_duration(value: &Bound<'_, PyAny>) -> PyResult<()> {
-    value
-        .py()
-        .import("middy._units")?
-        .getattr("musical_duration")?
-        .call1((value,))?;
-    Ok(())
+struct AuthoredDuration {
+    authored: Py<PyAny>,
+    parsed: Py<PyTuple>,
+}
+
+impl AuthoredDuration {
+    fn new(value: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let py = value.py();
+        let normalized = py
+            .import("middy._units")?
+            .getattr("musical_duration")?
+            .call1((value,))?;
+        let (amount, unit) = normalized.extract::<(Py<PyAny>, Option<&str>)>()?;
+        Ok(Self {
+            authored: value.clone().unbind(),
+            parsed: (amount, unit == Some("beat")).into_pyobject(py)?.unbind(),
+        })
+    }
+
+    fn clone_ref(&self, py: Python<'_>) -> Self {
+        Self {
+            authored: self.authored.clone_ref(py),
+            parsed: self.parsed.clone_ref(py),
+        }
+    }
 }
 
 pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {

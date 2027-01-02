@@ -68,7 +68,7 @@ pub enum GapItem<T> {
 #[doc = events_doc!(with_gap)]
 pub fn with_gap<T>(
     items: impl IntoIterator<Item = T>,
-    gap: impl Into<crate::messages::NoteDuration>,
+    gap: impl Into<crate::messages::MusicalDuration>,
 ) -> impl Iterator<Item = GapItem<T>> {
     let rest = crate::Rest::new(gap);
     items
@@ -543,6 +543,23 @@ impl Rational {
         )?;
         Ok((result, error))
     }
+}
+pub(crate) fn tempo_field(bpm: Rational, units_per_second: i128, maximum: u32) -> io::Result<u32> {
+    if bpm.numerator() <= 0 {
+        return Err(invalid(0, "BPM must be positive"));
+    }
+    let period =
+        Rational::new(bpm.denominator(), bpm.numerator())?.multiply(60 * units_per_second, 1)?;
+    if period.denominator() != 1 {
+        return Err(invalid(
+            0,
+            "tempo cannot be represented exactly in the MIDI field",
+        ));
+    }
+    u32::try_from(period.numerator())
+        .ok()
+        .filter(|value| *value <= maximum)
+        .ok_or_else(|| invalid(0, "tempo exceeds the MIDI field range"))
 }
 fn gcd(mut a: u128, mut b: u128) -> u128 {
     while b != 0 {

@@ -197,13 +197,20 @@ impl Input<Payload> {
         output: &mut impl midi::PlaybackOutput,
         options: crate::routing::ForwardOptions<'_>,
     ) -> Result<crate::routing::Report, crate::RoutingError> {
+        let stream = self
+            .stream()
+            .map(str::to_owned)
+            .map_err(|cause| crate::RoutingError {
+                report: Box::default(),
+                cause,
+            })?;
         let encoding = self
             .core
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .options
             .encoding;
-        crate::routing::forward_to(self, encoding, output, options)
+        crate::routing::forward_to(self, stream, encoding, output, options)
     }
 
     pub(crate) fn begin_routing(&mut self) {
@@ -747,7 +754,12 @@ impl<T: Send + 'static> Input<T> {
                 .state
                 .lock()
                 .unwrap_or_else(|p| p.into_inner());
-            if short_only && state.pending.front().is_some_and(|(_, size)| *size > 3) {
+            if short_only
+                && state
+                    .pending
+                    .front()
+                    .is_some_and(|(item, size)| *size > 3 || matches!(item, Item::Diagnostic(_)))
+            {
                 return Ok(None);
             }
             if let Some((item, size)) = state.pending.pop_front() {
@@ -783,12 +795,13 @@ impl<T: Send + 'static> Input<T> {
                     let mut core = self.core.lock().unwrap_or_else(|p| p.into_inner());
                     (self.next)(&mut core, Some(poll)).transpose()
                 };
-                // A direct poll can decode a larger message before we know its
-                // size. Preserve it for the next receive, as on cancellation.
+                // A direct poll can decode beyond the current batch. Preserve
+                // the first item at the boundary, as on cancellation.
                 let cancelled = cancel.is_some_and(Cancellation::cancelled);
-                if cancelled
-                    || (short_only && matches!(&result, Ok(Some(item)) if (self.size)(item) > 3))
-                {
+                let boundary = short_only
+                    && matches!(&result, Ok(Some(item)) if
+                        matches!(item, Item::Diagnostic(_)) || (self.size)(item) > 3);
+                if cancelled || boundary {
                     if let Ok(Some(item)) = result {
                         let size = (self.size)(&item);
                         let mut state = self

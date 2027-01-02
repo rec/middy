@@ -36,8 +36,8 @@ pub trait Receiver {
     /// A zero timeout polls immediately. Return `Ok(None)` when no item is available.
     fn receive(&mut self, timeout: Duration) -> midi::Result<Option<InputItem>>;
 
-    // Read-ahead must leave larger messages on the input until the current
-    // batch has been sent. A custom receiver never needs to look ahead.
+    // Read-ahead leaves larger messages and diagnostic boundaries on the input
+    // until the current batch has been sent. Custom receivers need no read-ahead.
     #[doc(hidden)]
     fn receive_short(&mut self) -> midi::Result<Option<InputItem>> {
         Ok(None)

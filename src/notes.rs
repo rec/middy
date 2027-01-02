@@ -363,7 +363,7 @@ impl Note {
     fn transpose(
         &self,
         py: Python<'_>,
-        #[pyo3(from_py_with=crate::messages::strict_integer)] semitones: i64,
+        #[pyo3(from_py_with=crate::units::semitones)] semitones: i64,
         overflow: &str,
         #[pyo3(from_py_with=crate::notes::bound)] min: u8,
         #[pyo3(from_py_with=crate::notes::bound)] max: u8,

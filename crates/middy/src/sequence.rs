@@ -41,16 +41,16 @@ impl TryFrom<Rational> for Beats {
     }
 }
 
-/// Internal scheduling retains fractions until cumulative deadlines are rounded.
+/// A duration in elapsed time or musical beats for notes, rests and gaps.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum NoteDuration {
+pub enum MusicalDuration {
     #[doc = messages_doc!(Time)]
     Time(Duration),
     #[doc = messages_doc!(Beats)]
     Beats(Beats),
 }
 
-impl NoteDuration {
+impl MusicalDuration {
     /// Resolve musical time at an explicit tempo in quarter-note beats per minute.
     pub fn seconds(self, bpm: Option<Rational>) -> io::Result<Rational> {
         match self {
@@ -74,13 +74,13 @@ impl NoteDuration {
     }
 }
 
-impl From<Duration> for NoteDuration {
+impl From<Duration> for MusicalDuration {
     fn from(value: Duration) -> Self {
         Self::Time(value)
     }
 }
 
-impl From<Beats> for NoteDuration {
+impl From<Beats> for MusicalDuration {
     fn from(value: Beats) -> Self {
         Self::Beats(value)
     }
@@ -89,16 +89,16 @@ impl From<Beats> for NoteDuration {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[doc = messages_doc!(TimedNote)]
 pub struct TimedNote {
-    duration: NoteDuration,
+    duration: MusicalDuration,
     attack: NoteOn,
-    start: NoteDuration,
-    bends: Vec<(NoteDuration, i64)>,
+    start: MusicalDuration,
+    bends: Vec<(MusicalDuration, i64)>,
 }
 
 impl TimedNote {
     #[doc = messages_doc!(TimedNote.new)]
     pub fn new(
-        duration: impl Into<NoteDuration>,
+        duration: impl Into<MusicalDuration>,
         note: impl crate::notes::IntoNote,
     ) -> Result<Self, ValueError> {
         Ok(Self {
@@ -129,28 +129,32 @@ impl TimedNote {
         Ok(self)
     }
     #[doc = messages_doc!(with_duration)]
-    pub fn with_duration(mut self, duration: impl Into<NoteDuration>) -> Self {
+    pub fn with_duration(mut self, duration: impl Into<MusicalDuration>) -> Self {
         self.duration = duration.into();
         self
     }
     #[doc = messages_doc!(TimedNote.duration)]
-    pub fn duration(&self) -> NoteDuration {
+    pub fn duration(&self) -> MusicalDuration {
         self.duration
     }
 
     /// Delay this note relative to its chord or sequence position.
-    pub fn with_start(mut self, start: impl Into<NoteDuration>) -> Self {
+    pub fn with_start(mut self, start: impl Into<MusicalDuration>) -> Self {
         self.start = start.into();
         self
     }
 
     #[doc = messages_doc!(TimedNote.start)]
-    pub fn start(&self) -> NoteDuration {
+    pub fn start(&self) -> MusicalDuration {
         self.start
     }
 
     #[doc = messages_doc!(TimedNote.bend)]
-    pub fn bend(mut self, at: impl Into<NoteDuration>, semitones: f64) -> Result<Self, ValueError> {
+    pub fn bend(
+        mut self,
+        at: impl Into<MusicalDuration>,
+        semitones: f64,
+    ) -> Result<Self, ValueError> {
         self.bends.push((at.into(), bend_value(semitones)?));
         Ok(self)
     }
@@ -204,7 +208,9 @@ impl TimedNote {
     }
 }
 
-fn bend_value(semitones: f64) -> Result<i64, ValueError> {
+/// Convert an authored semitone bend to the signed value for a 48-semitone range.
+#[doc(hidden)]
+pub fn bend_value(semitones: f64) -> Result<i64, ValueError> {
     if !(-48.0..=48.0).contains(&semitones) {
         return Err(ValueError("bend must be within ±48 semitones".into()));
     }
@@ -478,24 +484,24 @@ fn compare_time(a: Rational, b: Rational) -> Ordering {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[doc = messages_doc!(Rest)]
 pub struct Rest {
-    duration: NoteDuration,
+    duration: MusicalDuration,
 }
 
 impl Rest {
     #[doc = messages_doc!(Rest.new)]
-    pub fn new(duration: impl Into<NoteDuration>) -> Self {
+    pub fn new(duration: impl Into<MusicalDuration>) -> Self {
         Self {
             duration: duration.into(),
         }
     }
 
     #[doc = messages_doc!(Rest.duration)]
-    pub fn duration(self) -> NoteDuration {
+    pub fn duration(self) -> MusicalDuration {
         self.duration
     }
 
     #[doc = messages_doc!(with_duration)]
-    pub fn with_duration(self, duration: impl Into<NoteDuration>) -> Self {
+    pub fn with_duration(self, duration: impl Into<MusicalDuration>) -> Self {
         Self::new(duration)
     }
 }

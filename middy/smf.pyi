@@ -290,7 +290,7 @@ def export_event(
     header: Header,
     origin: events.Timestamp,
     track: int = 0,
-    tempo: float | str = 120.0,
+    bpm: float | str = 120.0,
     mapping: events.ClockMapping | None = None,
     allow_loss: bool = False,
 ) -> ExportReport:
@@ -305,9 +305,10 @@ def export_event(
             Timestamp used as the zero point for relative times.
         track
             Zero-based track number.
-        tempo
-            Quarter notes per minute or a tempo expression such as '120
-            bpm'.
+        bpm
+            Quarter notes per minute. Python also accepts a tempo expression
+            such as '120 bpm'. The period must be an exact whole number of
+            microseconds.
         mapping
             Convert the event timestamp to the clock used by the origin.
         allow_loss

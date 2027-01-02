@@ -382,6 +382,67 @@ def test_clip_timed_reader_omits_file_markers_and_preserves_tempo() -> None:
             reader.timed(stream="clip", sequence=0)
 
 
+@pytest.mark.parametrize("reader_type", [files.Reader, clip.Reader])
+def test_timed_clip_view_preserves_opaque_packets_and_tracks_its_owner(
+    reader_type: type[files.Reader] | type[clip.Reader],
+) -> None:
+    class Nonseekable(BytesIO):
+        def seek(self, pos: int, whence: int = 0, /) -> int:
+            raise OSError("stream is sequential")
+
+    stream = BytesIO()
+    writer = clip.Writer(stream)
+    unknown = ump.OpaquePacket(words=[0x60000000])
+    undecodable = ump.OpaquePacket(words=[0x20903C80])
+    for message in (
+        ump.DeltaClockstamp(ticks=0),
+        ump.DeltaClockstampTicksPerQuarter(ticks=480),
+        ump.DeltaClockstamp(ticks=0),
+        ump.start_of_clip(),
+        ump.DeltaClockstamp(ticks=480),
+        unknown,
+        undecodable,
+        ump.DeltaClockstamp(ticks=0),
+        ump.end_of_clip(),
+    ):
+        writer.write(message)
+    writer.finish()
+
+    data = stream.getvalue()
+    source = Nonseekable(data)
+    with reader_type(source, preserve_unknown=True) as reader:
+        timed = reader.timed(stream="clip")
+        assert timed.origin.clock == timed.clock and not timed.complete
+        with pytest.raises(ValueError, match="selected view"):
+            next(reader)
+        received = list(timed)
+        assert len(received) == 2
+        for index, (packet, expected) in enumerate(
+            zip(received, (unknown, undecodable), strict=True)
+        ):
+            assert (
+                isinstance(packet, ump.OpaquePacket) and packet.words == expected.words
+            )
+            assert packet.timestamp is not None
+            assert packet.timestamp.seconds == events.Rational(
+                numerator=1, denominator=2
+            )
+            assert packet.span is not None
+            assert packet.span.first_packet == packet.span.last_packet == 5 + index
+        assert timed.complete and timed.failure is None
+    assert not source.closed and timed.complete
+    with pytest.raises(ValueError, match="closed"):
+        next(timed)
+
+    with reader_type(Nonseekable(data[:-16]), preserve_unknown=True) as reader:
+        timed = reader.timed(stream="clip")
+        assert isinstance(next(timed), ump.OpaquePacket)
+        assert isinstance(next(timed), ump.OpaquePacket)
+        with pytest.raises(OSError, match="missing EndOfClip"):
+            next(timed)
+        assert timed.failure and not timed.complete and list(timed) == []
+
+
 def test_timed_failure_is_reported_by_the_owning_reader() -> None:
     source = BytesIO()
     writer = smf.Writer(source, header=smf.Header(format=0, tracks=1, division=480))

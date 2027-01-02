@@ -41,7 +41,7 @@ def test_public_defaults_are_seconds_and_bpm() -> None:
     assert parameters["discovery_timeout"].default == 3
     assert parameters["endpoint_timeout"].default == 1
     assert parameters["timeout"].default == 30
-    assert inspect.signature(smf.export_event).parameters["tempo"].default == 120
+    assert inspect.signature(smf.export_event).parameters["bpm"].default == 120
 
 
 def test_exact_time_conversion_and_wrong_dimensions() -> None:
@@ -70,17 +70,18 @@ def test_ump_tempo_strings_encode_the_same_midi_values(tempo: str) -> None:
     assert ump.tempo(group=1, bpm=tempo) == ump.tempo(group=1, bpm=120.0)
 
 
-def test_smf_tempo_conversion_preserves_event_ticks() -> None:
+@pytest.mark.parametrize("bpm", [120, "120 bpm", "500 ms / beat"])
+def test_smf_tempo_conversion_preserves_event_ticks(bpm: int | str) -> None:
     clock = events.Clock(identity="test")
     origin = events.Timestamp(ticks=0, clock=clock)
     event = (messages.NoteOn(channel=1, note=60, velocity=90)).replace(
         stream="test", timestamp=events.Timestamp(ticks="1e9 tick", clock=clock)
     )
     header = smf.Header(format=0, tracks=1, division=480)
-    assert (
-        smf.export_event(event, header=header, origin=origin, tempo="120 bpm").events
-        == smf.export_event(event, header=header, origin=origin, tempo=120).events
-    )
+    report = smf.export_event(event, header=header, origin=origin, bpm=bpm)
+    assert [entry.tick for entry in report.events] == [960]
+    with pytest.raises(ValueError, match="represented exactly"):
+        smf.export_event(event, header=header, origin=origin, bpm=121)
 
 
 def test_simulated_receive_accepts_seconds_and_packet_timestamps() -> None:

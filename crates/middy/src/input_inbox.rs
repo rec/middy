@@ -133,7 +133,12 @@ impl<E> RoutingInbox<E> {
         if state.finished {
             return RoutingRead::Empty;
         }
-        if short_only && state.items.front().is_some_and(|(_, bytes)| *bytes > 3) {
+        if short_only
+            && state
+                .items
+                .front()
+                .is_some_and(|(item, bytes)| matches!(item, InputItem::Diagnostic(_)) || *bytes > 3)
+        {
             return RoutingRead::Empty;
         }
         if let Some((item, bytes)) = state.items.pop_front() {
@@ -240,6 +245,10 @@ mod tests {
             "overflow"
         });
 
+        assert!(matches!(
+            inbox.next(Duration::ZERO, true),
+            RoutingRead::Empty
+        ));
         assert!(matches!(
             inbox.next(Duration::ZERO, false),
             RoutingRead::Item(InputItem::Diagnostic(diagnostic)) if diagnostic.lost == 2

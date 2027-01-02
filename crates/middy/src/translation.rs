@@ -83,7 +83,25 @@ fn up(value: u32, src: u8, dst: u8) -> u32 {
     scale_up(value, src, dst).expect("validated field and constant bit widths")
 }
 #[doc = translation_doc!(to_midi2)]
-pub fn to_midi2(message: &AnyMessage, group: i64) -> Result<Translation<AnyMessage>, ValueError> {
+pub fn to_midi2(payload: &Payload, group: i64) -> Result<Translation<AnyMessage>, ValueError> {
+    payload.validate()?;
+    let command;
+    let message = match payload {
+        Payload::Message(value) => value,
+        Payload::Command(m::AnyCommand::ControlChange(value)) => {
+            command = AnyMessage::ControlChange(value.clone());
+            &command
+        }
+        Payload::Command(m::AnyCommand::ProgramChange(value)) => {
+            command = AnyMessage::ProgramChange(value.clone());
+            &command
+        }
+        _ => {
+            return Err(ValueError(
+                "to_midi2 requires a supported MIDI 1 message or command".into(),
+            ))
+        }
+    };
     if message.version() != 1 {
         return Err(ValueError("to_midi2 requires MIDI 1 input".into()));
     }
@@ -247,7 +265,7 @@ pub fn to_midi1(
             return Ok(report(
                 TranslationStatus::Unsupported,
                 "no stateless MIDI 1 equivalent for this packet family",
-                None,
+                message.group(),
                 vec![],
                 allow_loss,
             ))

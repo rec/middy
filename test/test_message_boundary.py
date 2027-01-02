@@ -18,7 +18,7 @@ from middy import (
 )
 
 
-def test_midi1_translation_expands_native_commands() -> None:
+def test_native_command_expands_on_midi1_and_upgrades_to_midi2() -> None:
     command = messages.ControlChange(1, 130, 2, resolution=14, group=4).replace(
         stream="keys"
     )
@@ -30,6 +30,22 @@ def test_midi1_translation_expands_native_commands() -> None:
         messages.ControlChange(33, 2, 2),
     ]
     assert all(part.stream == "keys" for part in report.messages)
+
+    report = translation.to_midi2(command, group=9)
+    assert report.status == translation.TranslationStatus.Exact
+    assert report.group == 9
+    assert report.messages == [
+        messages.ControlChange(1, 130 << 18, 2, version=2, group=9)
+    ]
+    assert report.messages[0].stream == "keys"
+
+
+def test_an_unsupported_ump_translation_reports_the_source_group() -> None:
+    sx8 = ump.SysEx8Packet(group=9, format=0, stream_id=1, data=b"\x80")
+    report = translation.to_midi1(sx8, allow_loss=True)
+    assert report.status == translation.TranslationStatus.Unsupported
+    assert report.group == 9
+    assert not report.converted
 
 
 def test_midi1_codecs_reject_midi2_values() -> None:

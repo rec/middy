@@ -120,8 +120,8 @@ handling by the caller.
 
 This clip starts at tick zero and holds a note from the second beat to the
 third. With the default tempo, the attack is at half a second and the release
-is at one second. Feed the entries in order and collect the results from
-`finish()` as well, including diagnostics for incomplete packet assemblies.
+is at one second. Feed the entries in order and call `finish()` when the
+timeline is complete.
 
 ```python
 from middy import clip, messages, ump

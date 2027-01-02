@@ -5,6 +5,16 @@ and configuration messages explicitly.
 
 - `Entry` One clip message with its sequence location and tick when known.
 - `Reader` Iterate over clip entries in file order.
+
+- `Reader.timed` Convert entries from a sequential source to timed input items. Select this view before reading entries.
+
+<!-- python -->
+Keep the reader open while using its view.
+
+<!-- rust -->
+Selecting the view takes ownership of the reader.
+
+- `TimedMessages` Iterate over timed clip messages. Inspect the clock and origin before iteration and the completion status or failure afterward.
 - `Writer` Write a clip from an ordered sequence of UMP messages.
 
 ```python
@@ -31,5 +41,7 @@ writer.finish()
 ## Rust API
 
 - `Timeline.new` Name the output stream and choose whether to include configuration messages.
-- `Reader.timed` Consume a clip reader and convert its entries to timed input items from a sequential source. Select this view before reading entries.
-- `TimedMessages` Iterate over timed clip messages and diagnostics. Inspect the clock and origin before iteration and the completion status or failure afterward.
+
+## Python arguments
+
+- `argument.Reader.preserve_unknown` Preserve unknown or undecodable complete UMP packets as opaque data, including in the timed view.

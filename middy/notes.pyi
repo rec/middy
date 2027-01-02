@@ -120,7 +120,7 @@ class Note:
     @overload
     def transpose(
         self,
-        semitones: int = 0,
+        semitones: int | str = 0,
         *,
         overflow: _Keep,
         min: int | str | Note = 0,
@@ -132,6 +132,8 @@ class Note:
         A shift of zero still applies the bounds and keeps the spelling of notes
         already in range. Other shifts use Unicode sharps and keep the original
         octave convention.
+
+        Pass an integer semitone count or a unit expression such as `'1 octave'`.
 
         Keyword arguments
 
@@ -154,7 +156,7 @@ class Note:
     @overload
     def transpose(
         self,
-        semitones: int = 0,
+        semitones: int | str = 0,
         *,
         overflow: NoteOverflow | str = "drop",
         min: int | str | Note = 0,
@@ -166,6 +168,8 @@ class Note:
         A shift of zero still applies the bounds and keeps the spelling of notes
         already in range. Other shifts use Unicode sharps and keep the original
         octave convention.
+
+        Pass an integer semitone count or a unit expression such as `'1 octave'`.
 
         Keyword arguments
 
@@ -290,6 +294,8 @@ class Tracker:
     def feed(self, item: events.InputItem) -> None:
         """Observe one input item. A message must identify its stream.
         A diagnostic or a change of clock clears the affected source's history.
+        A system reset clears history for its source and group, including
+        later observations on that group.
 
         A MIDI 1 Note On with zero velocity counts as a release. In MIDI 2 it
         counts as an attack.
