@@ -1,5 +1,8 @@
+mod length;
+
 use crate::events::Payload;
 use crate::messages::*;
+use length::data_length;
 use std::borrow::Cow;
 
 #[doc = midi1_doc!(encode)]
@@ -336,13 +339,6 @@ enum SysExState {
     Idle,
     Collecting(Vec<u8>),
     Discarding,
-}
-
-fn data_length(status: u8) -> usize {
-    match status {
-        0xc0..=0xdf | 0xf1 | 0xf3 => 1,
-        _ => 2,
-    }
 }
 
 fn short_message(status: u8, data: [u8; 2]) -> AnyMessage {
