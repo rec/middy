@@ -106,8 +106,9 @@ fn _benchmark_callback_relay(
 
 #[cfg(all(feature = "routing-trace", target_os = "macos"))]
 #[pyfunction]
-fn _start_clock_trace(count: usize) -> bool {
-    middy::routing_trace::start(count)
+#[pyo3(signature = (count, thread_cpu = false))]
+fn _start_clock_trace(count: usize, thread_cpu: bool) -> bool {
+    middy::routing_trace::start_with_thread_cpu(count, thread_cpu)
 }
 
 #[cfg(all(feature = "routing-trace", target_os = "macos"))]
@@ -122,6 +123,21 @@ fn _routing_send_intervals() -> PyResult<Vec<(u64, u64)>> {
     middy::routing_trace::send_intervals().ok_or_else(|| {
         pyo3::exceptions::PyRuntimeError::new_err("routing send intervals are unavailable")
     })
+}
+
+#[cfg(all(feature = "routing-trace", target_os = "macos"))]
+type ThreadCpuSample = (u64, u64, u64, u64, u64, u64, u64, u64);
+
+#[cfg(all(feature = "routing-trace", target_os = "macos"))]
+#[pyfunction]
+fn _routing_thread_cpu() -> PyResult<Vec<ThreadCpuSample>> {
+    let samples = middy::routing_trace::thread_cpu_samples().ok_or_else(|| {
+        pyo3::exceptions::PyRuntimeError::new_err("routing thread CPU times are unavailable")
+    })?;
+    Ok(samples
+        .into_iter()
+        .map(|[a, b, c, d, e, f, g, h]| (a, b, c, d, e, f, g, h))
+        .collect())
 }
 
 #[cfg(all(feature = "routing-trace", target_os = "macos"))]
@@ -146,6 +162,7 @@ fn _core(module: &Bound<'_, PyModule>) -> PyResult<()> {
         module.add_function(wrap_pyfunction!(_benchmark_callback_relay, module)?)?;
         module.add_function(wrap_pyfunction!(_finish_clock_trace, module)?)?;
         module.add_function(wrap_pyfunction!(_routing_send_intervals, module)?)?;
+        module.add_function(wrap_pyfunction!(_routing_thread_cpu, module)?)?;
         module.add_function(wrap_pyfunction!(_routing_fallbacks, module)?)?;
         module.add_function(wrap_pyfunction!(_routing_direct_count, module)?)?;
         module.add("_clock_qos", true)?;

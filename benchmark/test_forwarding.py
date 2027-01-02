@@ -63,6 +63,20 @@ def test_packed_stages_vary_one_factor_from_the_busy_followed_input(
     }
 
 
+def test_cpu_probes_pair_identical_followed_inputs_with_wall_only_traces() -> None:
+    trials = list(forwarding.cases("packed-cpu"))
+    assert len(trials) == 40
+    controls = trials[::2]
+    assert controls == [
+        t
+        for t in forwarding.cases("packed-stages")
+        if t.qos == "control" and t.path != "ordinary"
+    ]
+    for wall, cpu in zip(controls, trials[1::2], strict=True):
+        assert wall.trace and not wall.measure_thread_cpu
+        assert cpu == wall.model_copy(update={"measure_thread_cpu": True})
+
+
 def test_routing_comparison_uses_the_same_four_streams_as_rust() -> None:
     trials = list(forwarding.cases("routing"))
     assert all(t.path == "routing" and t.condition == "idle" for t in trials)

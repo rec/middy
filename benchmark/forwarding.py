@@ -35,6 +35,7 @@ class Options(BaseModel, frozen=True):
         "contention",
         "packed",
         "packed-stages",
+        "packed-cpu",
         "batch-rate",
         "routing",
         "clock",
@@ -58,12 +59,20 @@ class Trial(BaseModel, frozen=True):
     bpm: int | None = None
     precise: bool = False
     trace: bool = False
+    measure_thread_cpu: bool = False
     qos: Literal["control", "router", "output", "both"] | None = None
     channel: int | None = None
     target: int | None = None
 
 
 def cases(workload: str) -> Iterator[Trial]:
+    if workload == "packed-cpu":
+        # Hold input selection, thread priority and the wall probes constant.
+        for case in cases("packed-stages"):
+            if case.qos == "control" and case.path != "ordinary":
+                yield case
+                yield case.model_copy(update={"measure_thread_cpu": True})
+        return
     if workload == "batch-rate":
         count, interval = WORKLOADS["sustained"]
         for path in ("ordinary", "routing-direct-batch"):
@@ -260,10 +269,12 @@ def main(options: Options) -> None:
         )
     if any(c.qos for c in selected) and not getattr(_core, "_clock_qos", False):
         sys.exit("Rebuild the routing-trace wheel with QoS support")
-    if options.workload == "packed-stages" and (
+    if options.workload in {"packed-stages", "packed-cpu"} and (
         FALLBACKS is None or DIRECT_COUNT is None or SEND_INTERVALS is None
     ):
         sys.exit("Rebuild the routing-trace wheel with dispatch counters")
+    if options.workload == "packed-cpu" and THREAD_CPU is None:
+        sys.exit("Rebuild the routing-trace wheel with thread CPU probes")
     for trial in range(1, options.trials + 1):
         for case in selected if trial % 2 else reversed(selected):
             row = _trial(case)
@@ -294,6 +305,8 @@ def main(options: Options) -> None:
                 label += f"/{case.condition}/{case.switch_ms}ms"
             if case.qos is not None:
                 label += f"/{case.qos}"
+            if options.workload == "packed-cpu":
+                label += "/cpu" if case.measure_thread_cpu else "/wall"
             if error is not None:
                 print(f"{label} {case.path}: {error}", file=sys.stderr, flush=True)
             else:
@@ -410,8 +423,13 @@ def _measure(case: Trial) -> dict[str, object]:
                 _audio_load(*AUDIO_LOADS[case.condition])
             )
         iterations = stack.enter_context(_cpu_load(case.condition))
-        if case.trace and (START_TRACE is None or not START_TRACE(count)):
-            raise RuntimeError("Could not start routing trace")
+        if case.trace:
+            if START_TRACE is None or not (
+                START_TRACE(count, thread_cpu=True)
+                if case.measure_thread_cpu
+                else START_TRACE(count)
+            ):
+                raise RuntimeError("Could not start routing trace")
         capture = executor.submit(
             _capture, instrument, count, interval_ns, mode, case.precise
         )
@@ -465,6 +483,7 @@ def _measure(case: Trial) -> dict[str, object]:
         if case.trace:
             columns = FINISH_TRACE() if FINISH_TRACE else None
             intervals = None
+            thread_cpu = None
             if mode == "packed":
                 if FALLBACKS is None or DIRECT_COUNT is None or SEND_INTERVALS is None:
                     raise RuntimeError("Missing routing dispatch counters")
@@ -483,6 +502,14 @@ def _measure(case: Trial) -> dict[str, object]:
                     intervals = SEND_INTERVALS()
                     if len(intervals) != details["batch_count"]:
                         raise RuntimeError("Missing or extra output dispatch intervals")
+                    if case.measure_thread_cpu:
+                        if THREAD_CPU is None:
+                            raise RuntimeError("Missing thread CPU probes")
+                        thread_cpu = THREAD_CPU()
+                        if len(thread_cpu) != len(intervals):
+                            raise RuntimeError(
+                                "Missing or extra routing thread samples"
+                            )
             if columns is None:
                 details["error"] = "Incomplete or inconsistent routing trace"
             else:
@@ -493,6 +520,7 @@ def _measure(case: Trial) -> dict[str, object]:
                         columns,
                         expected=expected if mode == "packed" else None,
                         send_intervals=intervals,
+                        thread_cpu=thread_cpu,
                     )
                 )
         if source.dropped_packets:
@@ -643,6 +671,7 @@ START_TRACE = getattr(_core, "_start_clock_trace", None)
 FALLBACKS = getattr(_core, "_routing_fallbacks", None)
 DIRECT_COUNT = getattr(_core, "_routing_direct_count", None)
 SEND_INTERVALS = getattr(_core, "_routing_send_intervals", None)
+THREAD_CPU = getattr(_core, "_routing_thread_cpu", None)
 DIRECT_ROUTES = {"routing-direct", "routing-direct-batch"}
 CALLBACK_RELAY = getattr(_core, "_benchmark_callback_relay", None)
 FINISH_TRACE = getattr(_core, "_finish_clock_trace", None)

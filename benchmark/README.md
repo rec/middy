@@ -426,6 +426,34 @@ batching enabled. Each forwards 200,000 messages at 100,000 per second.
 Compare `ordinary` (worker) with `routing-direct-batch` (direct requested)
 in `batch-rate.json`. Only the traced comparison counts actual direct sends.
 
+### Was the routing thread running?
+
+Build the same macOS `routing-trace` wheel and run
+
+```sh
+uv run --project benchmark --frozen --no-sync --with target/clock-wheel/middy-*.whl python -B benchmark/forwarding.py --workload packed-cpu --trials 4
+```
+
+Each case runs twice, once with wall timestamps alone and once with
+thread CPU time too. Compare their latency to see how much the probes
+cost. The pairs use the followed input and normal thread priorities
+from `packed-stages`, with both source clocks. Even trials reverse the order.
+
+In `packed-cpu.json`, `thread_cpu.phases` measures each dispatch once,
+regardless of batch size. The router gathers messages from first dequeue
+to dispatch (`route`), prepares the output until submission (`prepare`)
+and waits for the send to return (`send`). Only time spent executing on
+the routing thread counts toward its CPU time. The output worker has
+its own thread. A long wall interval with little CPU time can mean either
+blocking or a scheduling delay. Separate clock reads can also disagree
+slightly on very short intervals.
+
+`thread_cpu.outliers` keeps paired measurements when a dispatch takes
+at least 1 ms or its first message waits that long in the inbox outside
+prior sends. For the gap from the previous send's return to first dequeue,
+the CPU time covers the whole gap, including any work before the message
+arrived. Use it as an upper bound only for the part of the wait in that gap.
+
 ### Routing thread priority on macOS
 
 Build a fresh `routing-trace` wheel as above. Run the scheduling comparison

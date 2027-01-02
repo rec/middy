@@ -11,13 +11,21 @@ static TRACE: OnceLock<Trace> = OnceLock::new();
 
 thread_local! {
     static CALLBACK_TICK: Cell<u64> = const { Cell::new(0) };
+    static FIRST_DEQUEUE: Cell<Option<ThreadTime>> = const { Cell::new(None) };
+    static SUBMIT: Cell<Option<ThreadTime>> = const { Cell::new(None) };
 }
 
 /// Prepare a single process-wide capture before starting the trial.
 pub fn start(count: usize) -> bool {
+    start_with_thread_cpu(count, false)
+}
+
+/// Prepare a capture with optional routing-thread CPU samples.
+#[doc(hidden)]
+pub fn start_with_thread_cpu(count: usize, thread_cpu: bool) -> bool {
     (1..=MAX_SAMPLES).contains(&count)
         && TRACE.get().is_none()
-        && TRACE.set(Trace::new(count)).is_ok()
+        && TRACE.set(Trace::new(count, thread_cpu)).is_ok()
 }
 
 /// Return callback, decode, queue, dequeue, dispatch, submit and native send
@@ -38,6 +46,16 @@ pub fn send_intervals() -> Option<Vec<(u64, u64)>> {
         return None;
     }
     trace.send_intervals(&Timebase::current()?)
+}
+
+/// Return dequeue, dispatch, submit and send-end wall and thread CPU times.
+#[doc(hidden)]
+pub fn thread_cpu_samples() -> Option<Vec<[u64; 8]>> {
+    let trace = TRACE.get()?;
+    if trace.active.load(Ordering::Acquire) {
+        return None;
+    }
+    trace.thread_cpu_samples(&Timebase::current()?)
 }
 
 pub(crate) struct Callback(u64);
@@ -66,17 +84,36 @@ pub(crate) fn queued(count: usize) {
 }
 
 pub(crate) fn dequeued() {
-    record(3, 1);
+    if let Some(trace) = active() {
+        let tick = now();
+        if trace.thread_cpu.is_some() && FIRST_DEQUEUE.get().is_none() {
+            FIRST_DEQUEUE.set(Some(ThreadTime::capture(tick)));
+        }
+        trace.columns[3].record(tick, 1);
+    }
 }
 
 pub(crate) struct Dispatch {
     tick: u64,
     interval: &'static (AtomicU64, AtomicU64),
+    thread_cpu: Option<DispatchCpu>,
+}
+
+struct DispatchCpu {
+    slot: &'static OnceLock<[ThreadTime; 4]>,
+    first_dequeue: Option<ThreadTime>,
+    dispatch: ThreadTime,
 }
 
 impl Drop for Dispatch {
     fn drop(&mut self) {
         let end = now();
+        if let Some(cpu) = &self.thread_cpu {
+            let send_end = ThreadTime::capture(end);
+            if let (Some(first), Some(submit)) = (cpu.first_dequeue, SUBMIT.take()) {
+                let _ = cpu.slot.set([first, cpu.dispatch, submit, send_end]);
+            }
+        }
         self.interval.0.store(self.tick, Ordering::Release);
         self.interval.1.store(end, Ordering::Release);
     }
@@ -84,17 +121,39 @@ impl Drop for Dispatch {
 
 pub(crate) fn dispatch(count: usize) -> Option<Dispatch> {
     let trace = active()?;
-    trace.columns[4].record(now(), count);
+    let tick = now();
+    let cpu_time = trace
+        .thread_cpu
+        .as_ref()
+        .map(|slots| (slots, ThreadTime::capture(tick)));
+    trace.columns[4].record(tick, count);
     let index = trace.next_dispatch.fetch_add(1, Ordering::Relaxed);
     let interval = trace.dispatches.get(index)?;
+    let thread_cpu = cpu_time.and_then(|(slots, dispatch)| {
+        SUBMIT.set(None);
+        Some(DispatchCpu {
+            slot: slots.get(index)?,
+            first_dequeue: FIRST_DEQUEUE.take(),
+            dispatch,
+        })
+    });
     Some(Dispatch {
         tick: now(),
         interval,
+        thread_cpu,
     })
 }
 
 pub(crate) fn submit(count: usize) {
-    record(5, count);
+    if count != 0 {
+        if let Some(trace) = active() {
+            let tick = now();
+            if trace.thread_cpu.is_some() && SUBMIT.get().is_none() {
+                SUBMIT.set(Some(ThreadTime::capture(tick)));
+            }
+            trace.columns[5].record(tick, count);
+        }
+    }
 }
 
 pub(crate) fn native() {
@@ -137,17 +196,34 @@ fn now() -> u64 {
     unsafe { mach_absolute_time() }
 }
 
+#[derive(Clone, Copy)]
+struct ThreadTime {
+    wall_ticks: u64,
+    cpu_ns: u64,
+}
+
+impl ThreadTime {
+    fn capture(wall_ticks: u64) -> Self {
+        // Darwin's time.h defines CLOCK_THREAD_CPUTIME_ID as clockid_t value 16.
+        const CLOCK_THREAD_CPUTIME_ID: u32 = 16;
+        // SAFETY: this clock ID reads the calling thread's accumulated CPU time.
+        let cpu_ns = unsafe { clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) };
+        Self { wall_ticks, cpu_ns }
+    }
+}
+
 struct Trace {
     active: AtomicBool,
     direct: AtomicUsize,
     columns: [Column; STAGES],
     next_dispatch: AtomicUsize,
     dispatches: Box<[(AtomicU64, AtomicU64)]>,
+    thread_cpu: Option<Box<[OnceLock<[ThreadTime; 4]>]>>,
     count: usize,
 }
 
 impl Trace {
-    fn new(count: usize) -> Self {
+    fn new(count: usize, thread_cpu: bool) -> Self {
         Self {
             active: AtomicBool::new(true),
             direct: AtomicUsize::new(0),
@@ -159,6 +235,7 @@ impl Trace {
             dispatches: (0..count)
                 .map(|_| (AtomicU64::new(0), AtomicU64::new(0)))
                 .collect(),
+            thread_cpu: thread_cpu.then(|| (0..count).map(|_| OnceLock::new()).collect()),
             count,
         }
     }
@@ -209,6 +286,31 @@ impl Trace {
             })
             .collect()
     }
+
+    fn thread_cpu_samples(&self, timebase: &Timebase) -> Option<Vec<[u64; 8]>> {
+        let count = self.next_dispatch.load(Ordering::Acquire);
+        self.thread_cpu
+            .as_ref()?
+            .get(..count)?
+            .iter()
+            .map(|slot| {
+                let stages = slot.get()?;
+                let mut sample = [0; 8];
+                for (i, stage) in stages.iter().enumerate() {
+                    if stage.wall_ticks == 0
+                        || (i > 0
+                            && (stage.wall_ticks < stages[i - 1].wall_ticks
+                                || stage.cpu_ns < stages[i - 1].cpu_ns))
+                    {
+                        return None;
+                    }
+                    sample[2 * i] = timebase.ns(stage.wall_ticks)?;
+                    sample[2 * i + 1] = stage.cpu_ns;
+                }
+                (stages[3].cpu_ns != 0).then_some(sample)
+            })
+            .collect()
+    }
 }
 
 struct Column {
@@ -251,6 +353,7 @@ impl Timebase {
 extern "C" {
     fn mach_absolute_time() -> u64;
     fn mach_timebase_info(info: *mut Timebase) -> i32;
+    fn clock_gettime_nsec_np(clock_id: u32) -> u64;
 }
 
 #[cfg(test)]
@@ -261,7 +364,7 @@ mod tests {
 
     #[test]
     fn packed_callback_and_batch_submission_preserve_per_message_native_times() {
-        let trace = Trace::new(16);
+        let trace = Trace::new(16, false);
         for (stage, column) in trace.columns[..6].iter().enumerate() {
             column.record(2 * (stage as u64 + 1), 16);
         }
@@ -275,7 +378,7 @@ mod tests {
 
     #[test]
     fn missing_extra_and_out_of_order_stages_invalidate_the_capture() {
-        let trace = Trace::new(1);
+        let trace = Trace::new(1, false);
         assert_eq!(trace.samples(&TIMEBASE), None);
         for column in &trace.columns {
             column.record(2, 1);
@@ -290,7 +393,7 @@ mod tests {
 
     #[test]
     fn dispatch_intervals_require_completion_and_do_not_overlap() {
-        let trace = Trace::new(4);
+        let trace = Trace::new(4, false);
         assert_eq!(trace.send_intervals(&TIMEBASE), Some(vec![]));
         trace.next_dispatch.store(2, Ordering::Relaxed);
         trace.dispatches[0].0.store(2, Ordering::Relaxed);
@@ -306,5 +409,60 @@ mod tests {
         assert_eq!(trace.send_intervals(&TIMEBASE), None);
         trace.next_dispatch.store(5, Ordering::Relaxed);
         assert_eq!(trace.send_intervals(&TIMEBASE), None);
+    }
+
+    #[test]
+    fn thread_cpu_samples_require_opt_in_and_completed_ordered_stages() {
+        assert_eq!(Trace::new(1, false).thread_cpu_samples(&TIMEBASE), None);
+        let trace = Trace::new(16, true);
+        trace.next_dispatch.store(1, Ordering::Relaxed);
+        assert_eq!(trace.thread_cpu_samples(&TIMEBASE), None);
+        let stages = std::array::from_fn(|i| ThreadTime {
+            wall_ticks: 2 * (i as u64 + 1),
+            cpu_ns: 7 + i as u64,
+        });
+        let slots = trace.thread_cpu.as_ref().unwrap();
+        assert!(slots[0].set(stages).is_ok());
+        assert_eq!(
+            trace.thread_cpu_samples(&TIMEBASE),
+            Some(vec![[5, 7, 10, 8, 15, 9, 20, 10]])
+        );
+        trace.next_dispatch.store(2, Ordering::Relaxed);
+        let mut unordered = stages;
+        unordered[3].cpu_ns = 8;
+        assert!(slots[1].set(unordered).is_ok());
+        assert_eq!(trace.thread_cpu_samples(&TIMEBASE), None);
+    }
+
+    #[test]
+    fn thread_cpu_samples_match_the_wall_stages_for_each_batch() {
+        assert!(start_with_thread_cpu(4, true));
+        assert_eq!(thread_cpu_samples(), None);
+        for _ in 0..2 {
+            {
+                let _callback = callback().unwrap();
+                decoded(2);
+                queued(2);
+            }
+            dequeued();
+            dequeued();
+            let dispatch = dispatch(2);
+            submit(2);
+            native();
+            native();
+            drop(dispatch);
+        }
+        let wall = finish().unwrap();
+        let cpu = thread_cpu_samples().unwrap();
+        let intervals = send_intervals().unwrap();
+        assert_eq!(wall.len(), 7);
+        assert_eq!(cpu.len(), 2);
+        for (i, sample) in cpu.iter().enumerate() {
+            assert_eq!(sample[0], wall[3][2 * i]);
+            assert_eq!(sample[2], wall[4][2 * i]);
+            assert_eq!(sample[4], wall[5][2 * i]);
+            assert_eq!(sample[6], intervals[i].1);
+            assert!(sample[7] != 0 && sample[7] >= sample[5]);
+        }
     }
 }

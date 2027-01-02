@@ -14,6 +14,7 @@ def summarize(
     *,
     expected: list[bytes] | None = None,
     send_intervals: list[tuple[int, int]] | None = None,
+    thread_cpu: list[tuple[int, int, int, int, int, int, int, int]] | None = None,
 ) -> dict[str, object]:
     """Summarize timestamp differences in the order each message travels."""
     trace = "Clock" if expected is None else "Packed"
@@ -76,6 +77,10 @@ def summarize(
         f"slow_{event}s": slow_count,
         "slowest_stage_counts": slowest_stage_counts,
     }
+    if thread_cpu is not None:
+        if expected is None:
+            raise ValueError("Thread CPU measurements require a packed stage trace")
+        result["thread_cpu"] = _summarize_thread_cpu(timestamps, thread_cpu)
     if expected is not None:
         result["over_5ms_stage_counts"] = over_5ms_stage_counts
         events.sort(key=itemgetter(0), reverse=True)
@@ -114,6 +119,110 @@ def summarize(
                 }
         result["worst_event"] = worst_event
     return result
+
+
+def _summarize_thread_cpu(
+    timestamps: list[list[int]],
+    dispatches: list[tuple[int, int, int, int, int, int, int, int]],
+) -> dict[str, object]:
+    sent, _, _, enqueued, dequeued, dispatch, submit, _, arrivals = timestamps
+    intervals = [(d[4], d[6]) for d in dispatches]
+    if any(start > end for start, end in intervals) or any(
+        end > start for (_, end), (start, _) in pairwise(intervals)
+    ):
+        raise ValueError("Thread CPU send intervals must be ordered and disjoint")
+    busy_at_enqueue = _elapsed_send_time(enqueued, intervals)
+    busy_at_dequeue = _elapsed_send_time(dequeued, intervals)
+    wall_samples: dict[str, list[int]] = {s: [] for s in DISPATCH_PHASES}
+    cpu_samples: dict[str, list[int]] = {s: [] for s in DISPATCH_PHASES}
+    outliers: list[dict[str, object]] = []
+    first = 0
+    previous_end: tuple[int, int] | None = None
+    for stamps in dispatches:
+        wall = stamps[::2]
+        cpu = stamps[1::2]
+        if any(a > b for a, b in pairwise(wall)) or any(
+            a > b for a, b in pairwise(cpu)
+        ):
+            raise ValueError("Thread CPU dispatch timestamps are out of sequence")
+        if previous_end is not None and (
+            previous_end[0] > wall[0] or previous_end[1] > cpu[0]
+        ):
+            raise ValueError(
+                "Thread CPU dispatch measurements must be ordered and disjoint"
+            )
+        if first == len(sent) or dequeued[first] != wall[0]:
+            raise ValueError("Thread CPU trace does not match packed event timestamps")
+        end = first
+        while end < len(sent) and (dispatch[end], submit[end]) == (wall[1], wall[2]):
+            end += 1
+        if end == first:
+            raise ValueError("Thread CPU trace does not match packed event timestamps")
+        wall_ns = [b - a for a, b in pairwise(wall)]
+        cpu_ns = [b - a for a, b in pairwise(cpu)]
+        for phase, elapsed, consumed in zip(
+            DISPATCH_PHASES, wall_ns, cpu_ns, strict=True
+        ):
+            wall_samples[phase].append(elapsed)
+            cpu_samples[phase].append(consumed)
+
+        dispatch_ns = wall[-1] - wall[0]
+        inbox_outside_send = (
+            dequeued[first]
+            - enqueued[first]
+            - (busy_at_dequeue[first] - busy_at_enqueue[first])
+        )
+        if dispatch_ns >= 1_000_000 or inbox_outside_send >= 1_000_000:
+            outliers.append(
+                {
+                    "first_event": first,
+                    "last_event": end - 1,
+                    "dispatch_wall_us": dispatch_ns / 1000,
+                    "worst_event_latency_us": max(
+                        arrivals[i] - sent[i] for i in range(first, end)
+                    )
+                    / 1000,
+                    "phases": {
+                        phase: {
+                            "wall_us": elapsed / 1000,
+                            "thread_cpu_us": consumed / 1000,
+                        }
+                        for phase, elapsed, consumed in zip(
+                            DISPATCH_PHASES, wall_ns, cpu_ns, strict=True
+                        )
+                    },
+                    "first_event_inbox_outside_send_us": inbox_outside_send / 1000,
+                    "preceding_gap_wall_us": (
+                        None
+                        if previous_end is None
+                        else (wall[0] - previous_end[0]) / 1000
+                    ),
+                    "preceding_gap_queue_wait_us": (
+                        None
+                        if previous_end is None
+                        else (wall[0] - max(enqueued[first], previous_end[0])) / 1000
+                    ),
+                    "preceding_gap_cpu_upper_bound_us": (
+                        None
+                        if previous_end is None
+                        else (cpu[0] - previous_end[1]) / 1000
+                    ),
+                }
+            )
+        first = end
+        previous_end = (wall[-1], cpu[-1])
+    if first != len(sent):
+        raise ValueError("Thread CPU trace does not cover every packed event")
+    return {
+        "phases": {
+            phase: {
+                "wall_us": distribution(wall_samples[phase]),
+                "thread_cpu_us": distribution(cpu_samples[phase]),
+            }
+            for phase in DISPATCH_PHASES
+        },
+        "outliers": outliers,
+    }
 
 
 def _elapsed_send_time(
@@ -160,3 +269,4 @@ STAGES = (
     "output",
     "delivery",
 )
+DISPATCH_PHASES = ("route", "prepare", "send")
