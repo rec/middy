@@ -380,7 +380,7 @@ def test_source_distribution_contains_build_typing_and_test_sources(
                 "crates/middy/src/transport/worker.rs",
                 "crates/middy/src/transport/ffi.rs",
                 "crates/middy/tests/coremidi_boundary.rs",
-                "crates/middy/tests/macos_loopback.rs",
+                "crates/middy/tests/loopback.rs",
                 "crates/middy/tests/coremidi-fixture/Cargo.toml",
                 "crates/middy/tests/coremidi-fixture/build.rs",
                 "crates/middy/tests/coremidi-fixture/src/lib.rs",

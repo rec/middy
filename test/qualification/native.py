@@ -272,18 +272,23 @@ def test_routing_preserves_clock_and_sysex_between_channel_messages(
         ]
 
 
-@pytest.mark.parametrize("inline", [False, True])
-def test_forward_to_matches_ordinary_delivery_and_cleanup(
-    inline: bool, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    if platform != "darwin":
-        pytest.skip("requires CoreMIDI")
+def _select_forwarding(inline: bool, monkeypatch: pytest.MonkeyPatch) -> None:
+    if platform != "darwin" and not (
+        platform == "linux" and os.getenv("MIDDY_TEST_ALSA_INLINE") == "1"
+    ):
+        pytest.skip("requires CoreMIDI or an inline-enabled ALSA build")
     monkeypatch.delenv("MIDDY_EXPERIMENTAL_DIRECT_SEND", raising=False)
     if inline:
         monkeypatch.delenv("MIDDY_DISABLE_INLINE_FORWARD", raising=False)
     else:
         monkeypatch.setenv("MIDDY_DISABLE_INLINE_FORWARD", "1")
 
+
+@pytest.mark.parametrize("inline", [False, True])
+def test_forward_to_matches_ordinary_delivery_and_cleanup(
+    inline: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _select_forwarding(inline, monkeypatch)
     origin, destination = (f"middy-forward-{uuid4().hex}" for _ in range(2))
     origin_input = midi.Input(subprocess=False)
     with (
@@ -329,25 +334,66 @@ def test_forward_to_matches_ordinary_delivery_and_cleanup(
         assert source.receive(timeout=1) == messages.NoteOff(61, channel=2)
 
 
+@pytest.mark.parametrize("inline", [False, True, True, False])
+def test_forward_to_midi_clock(inline: bool, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Measure send through receive, including both virtual hops, at 120 BPM."""
+    _select_forwarding(inline, monkeypatch)
+    origin, destination = (f"middy-clock-{uuid4().hex}" for _ in range(2))
+    client = midi.Input(subprocess=False)
+    tick = messages.TimingClock()
+    latencies = []
+    with (
+        midi.Output(subprocess=False).create_virtual(origin) as sender,
+        midi.Input(subprocess=False).create_virtual(destination) as sink,
+        client.connect(next(p for p in client.ports() if p.name == origin)) as source,
+        _connect(destination) as output,
+        ThreadPoolExecutor(max_workers=1) as pool,
+    ):
+        cancel = events.Cancellation()
+        run = pool.submit(source.forward_to, output, duration=20, cancel=cancel)
+        try:
+            _wait_for_routing(source, inline=inline)
+            start = perf_counter_ns()
+            for i in range(480):
+                due = start + i * 1_000_000_000 // 48
+                sleep(max(0, due - perf_counter_ns()) / 1e9)
+                sent = perf_counter_ns()
+                sender.send(tick)
+                received = sink.receive(timeout=1)
+                latencies.append((perf_counter_ns() - sent) / 1000)
+                assert received == tick
+        finally:
+            cancel.cancel()
+        report = run.result(timeout=2)
+        assert report.confirmed == report.received == len(latencies)
+        assert report._inline_count == (len(latencies) if inline else 0)
+        assert report.dropped == report.pending == 0
+        assert report.uncertain_delivery is None
+        assert sink.receive(timeout=0) is None
+    percentiles = quantiles(latencies, n=100, method="inclusive")
+    emit(
+        "forward_to_clock",
+        inline=inline,
+        ticks=len(latencies),
+        median_us=median(latencies),
+        p95_us=percentiles[94],
+        p99_us=percentiles[98],
+        max_us=max(latencies),
+    )
+
+
 @pytest.mark.parametrize("mode", ["ordinary", "inline"])
 @pytest.mark.parametrize(
     "stop", ["cancel", "input-close", "output-close", "disconnect"]
 )
-def test_forward_to_lifecycle_stress(mode: str, stop: str) -> None:
-    if platform != "darwin":
-        pytest.skip("requires CoreMIDI")
-    env = os.environ.copy()
-    env.pop("MIDDY_EXPERIMENTAL_DIRECT_SEND", None)
-    if mode == "inline":
-        env.pop("MIDDY_DISABLE_INLINE_FORWARD", None)
-    else:
-        env["MIDDY_DISABLE_INLINE_FORWARD"] = "1"
-
-    # CoreMIDI disposal or Python thread teardown can block indefinitely.
+def test_forward_to_lifecycle_stress(
+    mode: str, stop: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _select_forwarding(mode == "inline", monkeypatch)
+    # Driver disposal or Python thread teardown can block indefinitely.
     try:
         result = subprocess.run(
             [executable, str(Path(__file__).resolve()), mode, stop],
-            env=env,
             capture_output=True,
             text=True,
             timeout=30,
