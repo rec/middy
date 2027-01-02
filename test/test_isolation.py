@@ -1207,7 +1207,7 @@ def test_followed_output_survives_dormant_client_failure(
     monkeypatch.setenv("MIDDY_TEST_DORMANT_OUTPUT_FAULT", str(fault))
     output = midi.Output(port="Synth A", subprocess=True)
     assert output.ports()
-    dormant = output._native_client
+    dormant = cast(_clients.Output, output)._native_client
     assert dormant is not None
     with output:
         fault.write_text("crash")
