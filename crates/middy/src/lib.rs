@@ -29,9 +29,10 @@ pub mod midi1;
 pub mod mpe;
 #[doc = notes_doc!(notes)]
 pub mod notes;
-pub use notes::{Note, NoteNamer, NoteRangeError, Overflow, TransposeOptions};
+pub use notes::{Note, NoteNamer, NoteOverflow, NoteRangeError, TransposeOptions};
 #[doc = routing_doc!(routing)]
 pub mod routing;
+pub use routing::RoutingError;
 #[cfg(all(feature = "routing-trace", target_os = "macos"))]
 #[doc(hidden)]
 pub mod routing_trace;
@@ -94,9 +95,9 @@ pub use events::{
 pub use files::{write, Reader, Writer};
 pub use messages::{
     ActiveSensing, AnyMessage, Beats, ChannelPressure, Chord, Continue, ControlChange, Message,
-    NoteOff, NoteOn, NoteOnOff, ParameterSet, ParameterStep, PitchBend, PolyPressure,
-    PrimitiveMessage, ProgramChange, QuarterFrame, Rest, SongPosition, SongSelect, Start, Stop,
-    SysEx, SystemReset, TimingClock, TuneRequest,
+    NoteOff, NoteOn, ParameterSet, ParameterStep, PitchBend, PolyPressure, PrimitiveMessage,
+    ProgramChange, QuarterFrame, Rest, SongPosition, SongSelect, Start, Stop, SysEx, SystemReset,
+    TimedNote, TimingClock, TuneRequest,
 };
 pub use midi::{
     bpm, clear_bpm, set_bpm, Backend, Encoding, Error, Input, Output, PlaybackOptions,

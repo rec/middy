@@ -5,9 +5,11 @@ Archive version 2 uses big-endian fields and CRC-32/ISO-HDLC frames.
 
 from collections.abc import Iterator
 from os import PathLike
-from typing import BinaryIO
+from typing import BinaryIO, Final
 
-from . import events, messages, metrics
+from . import events, files, messages, metrics
+
+DEFAULT_DESCRIPTOR_LIMIT: Final[int]
 
 class Stream:
     """Declare a source by identifier, label and optional clock identity.
@@ -172,8 +174,8 @@ class Reader:
         self,
         source: str | PathLike[str] | BinaryIO,
         *,
-        payload_limit: int | str = 1_048_576,
-        descriptor_limit: int = 4_096,
+        payload_limit: int | str = files.DEFAULT_PAYLOAD_LIMIT,
+        descriptor_limit: int = DEFAULT_DESCRIPTOR_LIMIT,
         preserve_unknown: bool = False,
     ) -> None: ...
     def __enter__(self) -> Reader: ...
@@ -227,8 +229,8 @@ class Writer:
         destination: str | PathLike[str] | BinaryIO,
         *,
         overwrite: bool = False,
-        payload_limit: int | str = 1_048_576,
-        descriptor_limit: int = 4_096,
+        payload_limit: int | str = files.DEFAULT_PAYLOAD_LIMIT,
+        descriptor_limit: int = DEFAULT_DESCRIPTOR_LIMIT,
     ) -> None: ...
     def write(
         self,
@@ -243,9 +245,9 @@ class Writer:
         """Append one record to the archive."""
     def finish(self, *, complete: bool = True, reason: str = "") -> None:
         """Write the completion status and failure reason. Allow 15 bytes plus
-        the UTF-8 length of the reason. An oversized trailer closes the writer
-        with an error. After rejecting a record, an intact stream can still
-        take an incomplete trailer.
+        the UTF-8 length of the reason. If the reason exceeds the available
+        space, retry with a shorter reason. After rejecting a record, an
+        intact stream can still take an incomplete trailer.
 
         Keyword arguments
 
@@ -358,8 +360,8 @@ class Recorder:
         label: str = "",
         best_effort: bool = False,
         overwrite: bool = False,
-        payload_limit: int | str = 1_048_576,
-        descriptor_limit: int = 4_096,
+        payload_limit: int | str = files.DEFAULT_PAYLOAD_LIMIT,
+        descriptor_limit: int = DEFAULT_DESCRIPTOR_LIMIT,
         record_limit: int = 128,
         byte_limit: int | str = 8_388_608,
         metrics: bool = False,
@@ -388,7 +390,8 @@ class Recorder:
         | events.StreamDiagnostic
         | Gap
         | Discontinuity
-        | Metadata,
+        | Metadata
+        | Opaque,
     ) -> bool:
         """Offer one item and report whether the recorder accepted it. Declare
         each stream and clock before its first use, including child streams.

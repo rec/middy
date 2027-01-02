@@ -6,9 +6,9 @@ from collections.abc import Iterator
 from os import PathLike
 from typing import BinaryIO, overload
 
-from . import events, messages, translation
+from . import events, files, messages, translation
 from .events import Rational
-from .notes import Note, Overflow, _Keep
+from .notes import Note, NoteOverflow, _Keep
 
 class Header:
     """File format, number of tracks and exact 16-bit timing division.
@@ -176,7 +176,7 @@ class Event:
                 Outside the range, 'drop' returns None (default), 'fail' raises
                 NoteRangeError, 'clip' uses the nearest endpoint and 'fold'
                 moves by octaves into range. Folding requires at least 12
-                pitches. Accepts an Overflow member or a string.
+                pitches. Accepts a NoteOverflow member or a string.
             min
                 Lowest allowed pitch after transposition, inclusive. Use a MIDI
                 number, note name or Note. Defaults to 0.
@@ -190,7 +190,7 @@ class Event:
         self,
         semitones: int | str = 0,
         *,
-        overflow: Overflow | str = "drop",
+        overflow: NoteOverflow | str = "drop",
         min: int | str | Note = 0,
         max: int | str | Note = 127,
     ) -> Event | None:
@@ -206,7 +206,7 @@ class Event:
                 Outside the range, 'drop' returns None (default), 'fail' raises
                 NoteRangeError, 'clip' uses the nearest endpoint and 'fold'
                 moves by octaves into range. Folding requires at least 12
-                pitches. Accepts an Overflow member or a string.
+                pitches. Accepts a NoteOverflow member or a string.
             min
                 Lowest allowed pitch after transposition, inclusive. Use a MIDI
                 number, note name or Note. Defaults to 0.
@@ -232,7 +232,7 @@ class Reader:
         self,
         source: str | PathLike[str] | BinaryIO,
         *,
-        payload_limit: int | str = 1_048_576,
+        payload_limit: int | str = files.DEFAULT_PAYLOAD_LIMIT,
     ) -> None: ...
     @property
     def header(self) -> Header:
@@ -262,7 +262,7 @@ class Writer:
         *,
         header: Header,
         overwrite: bool = False,
-        payload_limit: int | str = 1_048_576,
+        payload_limit: int | str = files.DEFAULT_PAYLOAD_LIMIT,
     ) -> None: ...
     def write(self, event: Event) -> None:
         """Append an event to its track in tick order."""
@@ -333,7 +333,7 @@ class Timeline:
         *,
         stream: str,
         sequence: int | None = None,
-        payload_limit: int | str = 1_048_576,
+        payload_limit: int | str = files.DEFAULT_PAYLOAD_LIMIT,
     ) -> None: ...
     @property
     def clock(self) -> events.Clock:

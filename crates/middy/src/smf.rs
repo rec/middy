@@ -140,11 +140,11 @@ impl Event {
 
     #[doc = smf_doc!(Event.transpose)]
     pub fn transpose(self, semitones: i64) -> Option<Self> {
-        self.transpose_with(semitones, crate::Overflow::Drop)
+        self.transpose_with(semitones, crate::NoteOverflow::Drop)
             .expect("drop cannot fail")
     }
 
-    #[doc = notes_doc!(Overflow)]
+    #[doc = notes_doc!(NoteOverflow)]
     pub fn transpose_with(
         mut self,
         semitones: i64,
@@ -522,8 +522,7 @@ impl<W: Write + Seek> Writer<W> {
         self.inner.flush()
     }
 }
-#[doc = smf_doc!(vlq)]
-pub fn vlq(mut n: u32) -> Vec<u8> {
+fn vlq(mut n: u32) -> Vec<u8> {
     let mut b = vec![(n & 127) as u8];
     while {
         n >>= 7;

@@ -104,6 +104,10 @@ pub trait StreamReceiver: Receiver {
 }
 impl StreamReceiver for midi::Input {
     fn input_stream(&mut self) -> midi::Result<&str> {
+        if self.closed() {
+            return Err(midi::Error::Closed);
+        }
+        self.clock()?;
         self.stream()
     }
 }
@@ -174,7 +178,7 @@ pub trait Sender {
         deliveries: &[crate::routing::Delivery],
     ) -> Result<(), (usize, midi::Error)> {
         for (index, delivery) in deliveries.iter().enumerate() {
-            self.send(delivery.event.clone())
+            self.send(delivery.message.clone())
                 .map_err(|error| (index, error))?;
         }
         Ok(())
@@ -197,7 +201,7 @@ impl<T: midi::PlaybackOutput> Sender for T {
 
     fn routing_limit(&self) -> usize {
         if self.supports_routing_batches() {
-            self.sequence_limit()
+            self.sequence_event_limit()
                 .min(self.sequence_byte_limit() / 3)
                 .clamp(1, 128)
         } else {
@@ -214,13 +218,13 @@ impl<T: midi::PlaybackOutput> Sender for T {
             return result;
         }
         if let [delivery] = deliveries {
-            return Sender::send(self, delivery.event.clone()).map_err(|error| (0, error));
+            return Sender::send(self, delivery.message.clone()).map_err(|error| (0, error));
         }
         // Routed events are immediate. Preserve timestamps in the router's
         // pending deliveries, but never schedule playback from them.
         let messages = deliveries
             .iter()
-            .map(|d| d.event.clone().without_metadata());
+            .map(|d| d.message.clone().without_metadata());
         let result = midi::PlaybackOutput::send(self, messages);
         let completed = match &result {
             Ok(report) => report.sent_events,

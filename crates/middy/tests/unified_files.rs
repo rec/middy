@@ -479,16 +479,16 @@ fn file_record_transposition_handles_out_of_range_notes() {
         files::Record::Archive(archive_event),
     ] {
         assert!(record.clone().transpose(12).is_none());
-        let limited = middy::Overflow::Drop.with_range(0, 119).unwrap();
+        let limited = middy::NoteOverflow::Drop.with_range(0, 119).unwrap();
         assert!(record.clone().transpose_with(0, limited).unwrap().is_none());
         assert!(record
             .clone()
-            .transpose_with(12, middy::Overflow::Fail)
+            .transpose_with(12, middy::NoteOverflow::Fail)
             .is_err());
         assert_eq!(
             record
                 .clone()
-                .transpose_with(12, middy::Overflow::Fold)
+                .transpose_with(12, middy::NoteOverflow::Fold)
                 .unwrap(),
             Some(record)
         );

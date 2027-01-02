@@ -326,7 +326,7 @@ def test_unassigned_messages_preserve_identity_until_resolved() -> None:
 def test_full_notes_delegate_midi_validation_and_keep_authored_duration() -> None:
     import pytest
 
-    note = messages.NoteOnOff("500 ms", 60)
+    note = messages.TimedNote("500 ms", 60)
     assert (note.duration, note.note, note.velocity, note.channel) == (
         "500 ms",
         middy.Note(60),
@@ -334,15 +334,15 @@ def test_full_notes_delegate_midi_validation_and_keep_authored_duration() -> Non
         None,
     )
     assert messages.Rest("1 beat").duration == "1 beat"
-    expressive = messages.NoteOnOff(2, 64, start="20 ms").bend(at=1, semitones=2)
+    expressive = messages.TimedNote(2, 64, start="20 ms").bend(at=1, semitones=2)
     assert repr(expressive) == (
-        "NoteOnOff(duration=2, note=Note('E4'), velocity=90,"
+        "TimedNote(duration=2, note=Note('E4'), velocity=90,"
         " channel=None, start='20 ms')"
         ".bend(at=1, semitones=2.0)"
     )
     for duration in [-1, float("inf"), float("nan"), True, "1 Hz", "-1 beat"]:
         with pytest.raises((ValueError, TypeError)):
-            messages.NoteOnOff(duration, 60)
+            messages.TimedNote(duration, 60)
         with pytest.raises((ValueError, TypeError)):
             messages.Rest(duration)
     for fields in [
@@ -352,26 +352,50 @@ def test_full_notes_delegate_midi_validation_and_keep_authored_duration() -> Non
         {"note": 60, "channel": 17},
     ]:
         with pytest.raises((ValueError, TypeError)):
-            messages.NoteOnOff(1, **fields)
+            messages.TimedNote(1, **fields)
     with pytest.raises(AttributeError):
         note.duration = 2  # ty: ignore[invalid-assignment]
 
 
 def test_full_note_transposition_preserves_performance() -> None:
-    note = messages.NoteOnOff("1 beat", 120, 71, 3, start="20 ms").bend("5 ms", 2)
+    note = messages.TimedNote("1 beat", 120, 71, 3, start="20 ms").bend("5 ms", 2)
     assert note.transpose(0) is note
     assert note.transpose() is note
     assert note.transpose("1 octave") is None
     with pytest.raises(middy.NoteRangeError):
         note.transpose(12, overflow="fail")
-    shifted = note.transpose(12, overflow=middy.Overflow.CLIP)
-    expected = messages.NoteOnOff("1 beat", 127, 71, 3, start="20 ms").bend("5 ms", 2)
+    shifted = note.transpose(12, overflow=middy.NoteOverflow.CLIP)
+    expected = messages.TimedNote("1 beat", 127, 71, 3, start="20 ms").bend("5 ms", 2)
     assert repr(shifted) == repr(expected)
     assert note.note == 120
 
 
+def test_authored_replacements_validate_fields_and_keep_pitch_bends() -> None:
+    note = messages.TimedNote("1 beat", 60, 71, 3, start="20 ms").bend("5 ms", 2)
+    edited = note.replace(duration=0.5, note="D4", channel=None)
+    expected = messages.TimedNote(0.5, "D4", 71, start="20 ms").bend("5 ms", 2)
+    assert repr(edited) == repr(expected)
+    assert (note.duration, note.note, note.channel) == ("1 beat", 60, 3)
+    with pytest.raises(ValueError):
+        note.replace(note=128)
+    with pytest.raises(ValueError):
+        note.replace(channel=17)
+
+    chord = messages.Chord(note)
+    assert chord.replace(notes=[edited, note]).notes == (edited, note)
+    assert chord.notes == (note,)
+    with pytest.raises(TypeError):
+        chord.replace(notes=[0.5])  # ty: ignore[invalid-argument-type]
+
+    rest = messages.Rest("1 beat")
+    assert rest.replace(duration=0.5).duration == 0.5
+    assert rest.duration == "1 beat"
+    with pytest.raises(ValueError):
+        rest.replace(duration=-1)
+
+
 def test_chord_can_be_folded_into_a_register_without_an_interval() -> None:
-    chord = messages.Chord(*(messages.NoteOnOff(1, n) for n in (35, 60, 71, 84)))
+    chord = messages.Chord(*(messages.TimedNote(1, n) for n in (35, 60, 71, 84)))
     assert chord.notes[0].transpose(min=60) is None
     assert chord.notes[3].transpose(max=71, overflow="clip").note == 71
     high = chord.transpose(min="C4", max=middy.notes.B4)
@@ -384,7 +408,7 @@ def test_chord_can_be_folded_into_a_register_without_an_interval() -> None:
 
 
 def test_chord_transposes_each_voice_in_order() -> None:
-    chord = messages.Chord(*(messages.NoteOnOff(1, n) for n in (110, 115, 120)))
+    chord = messages.Chord(*(messages.TimedNote(1, n) for n in (110, 115, 120)))
     assert chord.transpose(0) is chord
     assert chord.transpose() is chord
     high = chord.transpose("1 octave")

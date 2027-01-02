@@ -1,5 +1,5 @@
 //! A separate test process keeps changes to the global tempo out of other tests.
-use middy::{testing, Beats, NoteOnOff, Output, Rest};
+use middy::{testing, Beats, Output, Rest, TimedNote};
 use std::time::Duration;
 
 #[test]
@@ -13,14 +13,14 @@ fn outputs_inherit_tempo_and_snapshot_it_before_reading_the_source() {
     assert!(middy::set_bpm(-1).is_err());
     assert_eq!(middy::bpm(), Some(60.into()));
     assert_eq!(live.bpm(), 60.into());
-    assert_eq!(live.bpm_as_set(), None);
+    assert_eq!(live.bpm_override(), None);
     live.set_bpm(90).unwrap();
 
     let source = std::iter::once_with(|| {
         middy::set_bpm(240).unwrap();
         Rest::new(Beats::from(1))
     });
-    let note = || NoteOnOff::new(Beats::from(1), 60).unwrap();
+    let note = || TimedNote::new(Beats::from(1), 60).unwrap();
     output
         .send((source, note(), Rest::new(Duration::from_millis(100))))
         .unwrap();

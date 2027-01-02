@@ -14,12 +14,12 @@ pub(crate) fn transpose_options(
     min: u8,
     max: u8,
 ) -> PyResult<middy::TransposeOptions> {
-    use middy::Overflow;
+    use middy::NoteOverflow;
     let overflow = match value {
-        "drop" => Overflow::Drop,
-        "fail" => Overflow::Fail,
-        "fold" => Overflow::Fold,
-        "clip" => Overflow::Clip,
+        "drop" => NoteOverflow::Drop,
+        "fail" => NoteOverflow::Fail,
+        "fold" => NoteOverflow::Fold,
+        "clip" => NoteOverflow::Clip,
         _ => {
             return Err(PyValueError::new_err(
                 "overflow must be 'drop', 'fail', 'fold' or 'clip'",
@@ -30,7 +30,7 @@ pub(crate) fn transpose_options(
 }
 
 pub(crate) fn range_error(error: middy::NoteRangeError) -> PyErr {
-    crate::errors::NoteRangeError::new_err(error.to_string())
+    crate::errors::NoteRangeError::new_err((error.to_string(), error.number, error.min, error.max))
 }
 
 #[doc = notes_doc!(Tracker)]
@@ -247,7 +247,7 @@ impl Note {
     fn shift(&self, py: Python<'_>, semitones: i64) -> PyResult<Py<Self>> {
         let note = self
             .value
-            .transpose_with(semitones, middy::Overflow::Fail)
+            .transpose_with(semitones, middy::NoteOverflow::Fail)
             .map_err(range_error)?
             .expect("fail never drops a note");
         intern(py, note)

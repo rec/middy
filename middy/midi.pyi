@@ -7,12 +7,14 @@ from collections.abc import Callable, Generator, Iterable, Iterator
 from os import PathLike
 from pathlib import Path
 from types import TracebackType
-from typing import ClassVar, Literal, Self, overload
+from typing import ClassVar, Final, Literal, Self, overload
 
-from . import archive, events, messages, metrics, routing
+from . import archive, events, files, messages, metrics, routing
 from ._resource import ResourceModel
 
 __version__: str
+DEFAULT_SEQUENCE_EVENT_LIMIT: Final[int]
+DEFAULT_SEQUENCE_BYTE_LIMIT: Final[int]
 
 def set_scan_interval(interval: float | str) -> None:
     """Set the shared discovery interval for current and future clients. The
@@ -70,7 +72,7 @@ class TimestampMode:
     Absolute: ClassVar[TimestampMode]
     Off: ClassVar[TimestampMode]
 
-class UmpPacket:
+class UmpWords:
     """Raw 32-bit words for transport. A send requires one or more complete
     Universal MIDI Packets, each one to four words long. Use ump.decode
     for exactly one packet.
@@ -164,6 +166,15 @@ class NoteRangeError(MidiError, ValueError):
     """A transposition in fail mode would move a note outside the selected
     range.
     """
+    @property
+    def number(self) -> int:
+        """Requested MIDI number before applying the range policy."""
+    @property
+    def min(self) -> int:
+        """Lowest permitted note number."""
+    @property
+    def max(self) -> int:
+        """Highest permitted note number."""
 
 class WorkerTimeoutError(MidiError, TimeoutError):
     """A MIDI worker operation exceeded its deadline."""
@@ -241,7 +252,9 @@ class AttachedRecording:
         """Admission statistics for the recorder when metrics are enabled."""
 
 class Input[T = events.InputItem](ResourceModel):
-    """Follow all inputs by default. A substring or glob follows every match.
+    """Follow all inputs by default. Names match exactly, including case.
+    Only * is a wildcard. It matches zero or more characters. A literal
+    name must identify at most one port. A pattern follows every match.
     An empty list follows none. Empty strings are invalid. Unmatched patterns
     can match later arrivals. Use connect with a port from the current scan
     to select a single endpoint.
@@ -321,7 +334,7 @@ class Input[T = events.InputItem](ResourceModel):
         self: Input[events.ReceivedPacket | events.StreamDiagnostic],
         *,
         raw: Literal[True],
-        channel: int | Iterable[int | None] | None = None,
+        channel: None = None,
         port: str | Iterable[str] | None = None,
         encoding: Encoding = Encoding.Midi1Bytes,
         backend: Backend | None = None,
@@ -374,7 +387,7 @@ class Input[T = events.InputItem](ResourceModel):
         sysex_limit: int | str = 1_048_576,
     ) -> None: ...
     def record(
-        self,
+        self: Input[events.InputItem],
         duration: float | str,
     ) -> Recording:
         """Record to memory for the given duration, then close the input and
@@ -526,10 +539,14 @@ class Input[T = events.InputItem](ResourceModel):
         """
     @property
     def stream(self) -> str:
-        """Identifier linking observations from the same source."""
+        """Stable identifier for this input and its child streams. You can use it
+        to configure routes before opening any MIDI ports.
+        """
     @property
     def clock(self) -> events.Clock:
-        """Clock that defines the origin and units of the timestamps."""
+        """Clock used for incoming timestamps. Reading the clock opens the input
+        if necessary.
+        """
     @property
     def closed(self) -> bool:
         """Whether the resource has been closed."""
@@ -549,14 +566,14 @@ class Input[T = events.InputItem](ResourceModel):
     def recording_report(self) -> archive.RecordingReport | None:
         """Final status of the attached recording, when available."""
     def forward_to(
-        self,
+        self: Input[events.InputItem],
         output: PlaybackOutput,
         *,
         channel: int | None = None,
-        remap_channel: int | None = None,
+        to_channel: int | None = None,
         group: int | None = None,
-        remap_group: int | None = None,
-        include_nonchannel: bool | None = None,
+        to_group: int | None = None,
+        include_system: bool | None = None,
         reconnect_window: float | str = 0.5,
         duration: float | str | None = None,
         cancel: events.Cancellation | None = None,
@@ -565,7 +582,7 @@ class Input[T = events.InputItem](ResourceModel):
         return a routing report. Both connections remain yours to close.
 
         By default, forward everything. Selecting a channel excludes messages
-        without a channel, such as MIDI Clock and SysEx. Set include_nonchannel
+        without a channel, such as MIDI Clock and SysEx. Set include_system
         explicitly to override this rule. Group selection still applies.
         Remapping happens after selection. Supply a duration or cancellation
         token to stop forwarding. For multiple destinations, use routing.run.
@@ -580,15 +597,15 @@ class Input[T = events.InputItem](ResourceModel):
 
             channel
                 MIDI channel from 1 to 16 when assigned.
-            remap_channel
+            to_channel
                 Replace the channel after filtering. Messages without a channel
                 pass through unchanged when included.
             group
                 UMP group from 1 to 16 when present. Ungrouped MIDI has no
                 group.
-            remap_group
+            to_group
                 Replace the UMP group after filtering.
-            include_nonchannel
+            include_system
                 Include messages without a channel. By default they pass unless
                 you select a channel.
             reconnect_window
@@ -637,14 +654,14 @@ class Input[T = events.InputItem](ResourceModel):
             Input.items, Input.open, Cancellation
         """
     def start_recording(
-        self,
+        self: Input[events.InputItem],
         destination: str | PathLike[str] | None = None,
         *,
         label: str = "",
         best_effort: bool = False,
         overwrite: bool = False,
-        payload_limit: int | str = 1_048_576,
-        descriptor_limit: int = 4_096,
+        payload_limit: int | str = files.DEFAULT_PAYLOAD_LIMIT,
+        descriptor_limit: int = archive.DEFAULT_DESCRIPTOR_LIMIT,
         record_limit: int = 128,
         byte_limit: int | str = 8_388_608,
         metrics: bool = False,
@@ -729,16 +746,16 @@ class PlaybackOutput(ResourceModel, frozen=False):
     Set md.bpm to a positive number or tempo expression, or None to
     restore 120 BPM. Set output.bpm to None to resume inheritance.
     Read output.bpm for the tempo of the next send.
-    Read bpm_as_set for the tempo set on this output, or None if it
+    Read bpm_override for the tempo set on this output, or None if it
     inherits its tempo.
     When you supply a tempo expression, model_dump() preserves the original
     string so you can reconstruct the exact beat period. The bpm and
-    bpm_as_set properties still report numeric tempos.
+    bpm_override properties still report numeric tempos.
 
     >>> import middy as md
 
     >>> def play_c(output: md.PlaybackOutput) -> None:
-    ...     output.send(md.NoteOnOff(0.5, 'C4'))
+    ...     output.send(md.TimedNote(0.5, 'C4'))
 
     >>> with md.testing.Output() as output:
     ...     play_c(output)
@@ -754,7 +771,7 @@ class PlaybackOutput(ResourceModel, frozen=False):
         bpm
             Tempo in beats per minute for the next send. An output without
             its own tempo uses the global setting or 120 BPM.
-        sequence_limit
+        sequence_event_limit
             Maximum number of items allowed in a bounded playback sequence.
         sequence_byte_limit
             Byte budget for a playback sequence.
@@ -763,8 +780,8 @@ class PlaybackOutput(ResourceModel, frozen=False):
     def channel(self) -> int | None:
         """MIDI channel from 1 to 16 when assigned."""
     @property
-    def bpm_as_set(self) -> int | float | None:
-        """Read bpm_as_set for the tempo set on this output, or None if it
+    def bpm_override(self) -> int | float | None:
+        """Read bpm_override for the tempo set on this output, or None if it
         inherits its tempo.
         """
     @property
@@ -778,7 +795,7 @@ class PlaybackOutput(ResourceModel, frozen=False):
         tempo uses the global setting or 120 BPM.
         """
     @property
-    def sequence_limit(self) -> int:
+    def sequence_event_limit(self) -> int:
         """Maximum number of items allowed in a bounded playback sequence."""
     @property
     def sequence_byte_limit(self) -> int:
@@ -794,17 +811,18 @@ class PlaybackOutput(ResourceModel, frozen=False):
         encoding: Encoding = Encoding.Midi1Bytes,
         channel: int | None = None,
         bpm: int | float | str | None = None,
-        sequence_limit: int = 65_536,
-        sequence_byte_limit: int = 67_108_864,
+        sequence_event_limit: int = DEFAULT_SEQUENCE_EVENT_LIMIT,
+        sequence_byte_limit: int = DEFAULT_SEQUENCE_BYTE_LIMIT,
     ) -> None: ...
     @abstractmethod
     def _connection_locked(self) -> object: ...
     def send(
         self,
-        *values: messages.NoteOnOff
+        *values: messages.TimedNote
         | messages.Chord
         | messages.Rest
         | messages.Message
+        | events.StreamDiagnostic
         | events.Clock
         | archive.Stream
         | archive.Metadata
@@ -814,7 +832,7 @@ class PlaybackOutput(ResourceModel, frozen=False):
         | bytes
         | bytearray
         | memoryview
-        | UmpPacket
+        | UmpWords
         | Iterable[object]
         | None,
         origin: events.Timestamp | None = None,
@@ -832,7 +850,7 @@ class PlaybackOutput(ResourceModel, frozen=False):
 
             >>> import middy as md
             >>> output = md.Output()
-            >>> report = output.send(md.NoteOnOff(0.5, 'C4'))
+            >>> report = output.send(md.TimedNote(0.5, 'C4'))
             >>> report.sent_events
             2
 
@@ -840,10 +858,10 @@ class PlaybackOutput(ResourceModel, frozen=False):
 
             >>> output.bpm = 120
             >>> report = output.send(
-            ...     md.NoteOnOff('1 beat', 'C4'),
-            ...     md.NoteOnOff('1 beat', 'D4'),
+            ...     md.TimedNote('1 beat', 'C4'),
+            ...     md.TimedNote('1 beat', 'D4'),
             ...     md.Rest('1/2 beat'),
-            ...     md.NoteOnOff('2 beats', 'E4'),
+            ...     md.TimedNote('2 beats', 'E4'),
             ... )
 
         Play a MIDI file with its original timing.
@@ -852,7 +870,7 @@ class PlaybackOutput(ResourceModel, frozen=False):
             ...     report = output.send(reader.timed(stream='song'))
             >>> output.close()
 
-        Each argument can be a MIDI message, a NoteOnOff, a Chord, a Rest,
+        Each argument can be a MIDI message, a TimedNote, a Chord, a Rest,
         raw MIDI bytes, a UMP packet, an archive record or an iterable of these.
         None is ignored both as an argument and inside an iterable. For example,
         output.send(transform(m) for m in messages) skips any messages for which
@@ -906,7 +924,7 @@ class PlaybackOutput(ResourceModel, frozen=False):
 
         See also
 
-            NoteOnOff, Chord, Rest, Reader, PlaybackReport, PlaybackOutput.silence
+            TimedNote, Chord, Rest, Reader, PlaybackReport, PlaybackOutput.silence
         """
     def silence(self, channels: Iterable[int] | None = None, *, group: int = 1) -> None:
         """Send All Sound Off on all 16 channels in UMP group 1 by default.
@@ -937,7 +955,9 @@ class PlaybackOutput(ResourceModel, frozen=False):
         """
 
 class Output(PlaybackOutput):
-    """Open the first output by default. A substring or glob follows every match.
+    """Open the first output by default. Names match exactly, including case.
+    Only * is a wildcard. It matches zero or more characters. A literal
+    name must identify at most one port. A pattern sends to every match.
     An empty list selects none. Sending fails while no endpoint matches.
     Empty strings are invalid. Use connect for one endpoint from ports.
 
@@ -950,7 +970,7 @@ class Output(PlaybackOutput):
 
         >>> import middy as md
         >>> with md.Output(bpm=120) as output:
-        ...     report = output.send(md.NoteOnOff('1 beat', 'C4'))
+        ...     report = output.send(md.TimedNote('1 beat', 'C4'))
 
     Set port to a name or pattern to choose a destination. To select an
     exact endpoint from a scan, call ports() and connect() on the same
@@ -963,7 +983,7 @@ class Output(PlaybackOutput):
         bpm
             Tempo in beats per minute. Omit or pass None to use the global
             tempo or 120 BPM.
-        sequence_limit
+        sequence_event_limit
             Maximum number of items allowed in a bounded playback sequence.
         sequence_byte_limit
             Byte budget for a playback sequence.
@@ -1008,8 +1028,8 @@ class Output(PlaybackOutput):
         *,
         channel: int | None = None,
         bpm: int | float | str | None = None,
-        sequence_limit: int = 65_536,
-        sequence_byte_limit: int = 67_108_864,
+        sequence_event_limit: int = DEFAULT_SEQUENCE_EVENT_LIMIT,
+        sequence_byte_limit: int = DEFAULT_SEQUENCE_BYTE_LIMIT,
         port: str | Iterable[str] | None = None,
         encoding: Encoding = Encoding.Midi1Bytes,
         backend: Backend | None = None,

@@ -1,4 +1,4 @@
-//! Shared name and shell-pattern selection for MIDI discovery.
+//! Shared name and wildcard selection for MIDI discovery.
 
 use super::Port;
 use std::io;
@@ -37,61 +37,21 @@ pub fn select_port_index<'a>(
     Ok(index)
 }
 pub(crate) fn port_matches(pattern: &str, name: &str) -> bool {
-    name.contains(pattern) || wildcard(pattern, name)
-}
-fn wildcard(pattern: &str, name: &str) -> bool {
-    let p: Vec<_> = pattern.chars().collect();
-    let n: Vec<_> = name.chars().collect();
-    let (mut i, mut j, mut star, mut retry) = (0, 0, None, 0);
-    while j < n.len() {
-        if i < p.len() && p[i] == '*' {
-            star = Some(i);
-            i += 1;
-            retry = j;
-        } else if let Some(next) = pattern_character(&p, i, n[j]) {
-            i = next;
-            j += 1;
-        } else if let Some(s) = star {
-            retry += 1;
-            j = retry;
-            i = s + 1;
-        } else {
+    let Some((prefix, rest)) = pattern.split_once('*') else {
+        return name == pattern;
+    };
+    let Some(mut remaining) = name.strip_prefix(prefix) else {
+        return false;
+    };
+    let mut parts = rest.split('*').peekable();
+    while let Some(part) = parts.next() {
+        if parts.peek().is_none() {
+            return remaining.ends_with(part);
+        }
+        let Some((_, tail)) = remaining.split_once(part) else {
             return false;
-        }
+        };
+        remaining = tail;
     }
-    while i < p.len() && p[i] == '*' {
-        i += 1;
-    }
-    i == p.len()
-}
-fn pattern_character(pattern: &[char], start: usize, value: char) -> Option<usize> {
-    let c = *pattern.get(start)?;
-    if c == '?' {
-        return Some(start + 1);
-    }
-    if c != '[' {
-        return (c == value).then_some(start + 1);
-    }
-    let mut first = start + 1;
-    let negate = pattern.get(first) == Some(&'!');
-    first += usize::from(negate);
-    let mut end = first + usize::from(pattern.get(first) == Some(&']'));
-    while end < pattern.len() && pattern[end] != ']' {
-        end += 1;
-    }
-    if end == pattern.len() {
-        return (value == '[').then_some(start + 1);
-    }
-    let mut matched = false;
-    let mut i = first;
-    while i < end {
-        if i + 2 < end && pattern[i + 1] == '-' {
-            matched |= pattern[i] <= value && value <= pattern[i + 2];
-            i += 3;
-        } else {
-            matched |= pattern[i] == value;
-            i += 1;
-        }
-    }
-    (matched != negate).then_some(end + 1)
+    true
 }

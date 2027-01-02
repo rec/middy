@@ -8,6 +8,14 @@ from typing import BinaryIO
 
 from . import events, messages, midi, testing
 
+class RoutingError(midi.MidiError):
+    """Routing failed. The report counts progress across the whole run,
+    including earlier batches and recovery. Inspect the original cause
+    before retrying.
+    """
+
+    report: Report
+
 def run(
     router: Router,
     receiver: midi.Input | testing.Input,
@@ -18,6 +26,8 @@ def run(
 ) -> Report:
     """Forward input in arrival order per destination. The caller retains the
     connections and handles cleanup.
+
+    On failure during routing, inspect RoutingError.report for cumulative progress.
 
     If a followed input disconnects, release its held notes and pedals where
     possible and keep listening for its return. Track confirmed deliveries,
@@ -96,11 +106,11 @@ class Route:
         group
             UMP group from 1 to 16 when present. Ungrouped MIDI has no
             group.
-        remap_channel
+        to_channel
             Replacement channel to apply after matching, when configured.
-        remap_group
+        to_group
             Replacement UMP group to apply after matching, when configured.
-        include_nonchannel
+        include_system
             Forward messages without a channel, including MIDI Clock and
             SysEx. The default is true unless a channel filter is set.
             Remapping alone leaves them enabled. A group filter still
@@ -112,13 +122,29 @@ class Route:
         name: str,
         source: str,
         destination: str,
-        encoding: midi.Encoding,
+        encoding: midi.Encoding = midi.Encoding.Midi1Bytes,
         channel: int | None = None,
         group: int | None = None,
-        remap_channel: int | None = None,
-        remap_group: int | None = None,
-        include_nonchannel: bool | None = None,
+        to_channel: int | None = None,
+        to_group: int | None = None,
+        include_system: bool | None = None,
     ) -> None: ...
+    def replace(
+        self,
+        *,
+        name: str = ...,
+        source: str = ...,
+        destination: str = ...,
+        encoding: midi.Encoding = ...,
+        channel: int | None = ...,
+        group: int | None = ...,
+        to_channel: int | None = ...,
+        to_group: int | None = ...,
+        include_system: bool | None = ...,
+    ) -> Route:
+        """Copy the route with the supplied fields changed. Pass None to clear a
+        filter, a remapping or the override for including system messages.
+        """
     @property
     def name(self) -> str:
         """Identifier used to attribute deliveries to this route."""
@@ -138,13 +164,13 @@ class Route:
     def group(self) -> int | None:
         """UMP group from 1 to 16 when present. Ungrouped MIDI has no group."""
     @property
-    def remap_channel(self) -> int | None:
+    def to_channel(self) -> int | None:
         """Replacement channel to apply after matching, when configured."""
     @property
-    def remap_group(self) -> int | None:
+    def to_group(self) -> int | None:
         """Replacement UMP group to apply after matching, when configured."""
     @property
-    def include_nonchannel(self) -> bool:
+    def include_system(self) -> bool:
         """Forward messages without a channel, including MIDI Clock and SysEx.
         The default is true unless a channel filter is set. Remapping alone
         leaves them enabled. A group filter still applies.
@@ -158,9 +184,12 @@ class Router:
 
     >>> route = md.routing.Route(
     ...     name='piano', source='keys', destination='synth',
-    ...     encoding=md.Encoding.Midi1Bytes, remap_channel=2
+    ...     to_channel=2
     ... )
+    >>> backup = route.replace(name='piano-backup', destination='backup')
+    >>> assert backup.to_channel == route.to_channel
     >>> router = md.routing.Router(routes=[route])
+    >>> assert router.destinations() == ['synth']
     >>> router.feed(md.NoteOn('C4', channel=1).replace(stream='keys'))
     >>> delivery = router.peek()
     >>> assert delivery.message.channel == 2
@@ -189,6 +218,11 @@ class Router:
         byte_limit: int | str = 8_388_608,
         reconnect_window: float | str = 0.5,
     ) -> None: ...
+    def destinations(self) -> list[str]:
+        """Iterate over the distinct destination names in the order they first
+        appear in the routes. This includes destinations with no pending
+        deliveries.
+        """
     def feed(self, item: events.InputItem) -> None:
         """Queue all matching deliveries for one input together. If they cannot
         all fit, queue none of them.

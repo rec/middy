@@ -2,9 +2,68 @@ use middy::messages::Message;
 use middy::{archive, events, messages, routing, transport::Encoding, ump};
 
 #[test]
+fn route_builders_preserve_explicit_system_selection_when_channel_changes() {
+    let route = route("out", "s");
+    assert_eq!(route.encoding(), Encoding::Midi1Bytes);
+    assert!(route.include_system());
+    assert!(route.clone().with_group(4).is_err());
+    assert!(route.clone().with_channel(17).is_err());
+    let filtered = route.clone().with_channel(3).unwrap();
+    assert!(!filtered.include_system());
+    assert!(filtered
+        .clone()
+        .with_channel(None)
+        .unwrap()
+        .include_system());
+    let explicit = route.with_include_system(true).with_channel(3).unwrap();
+    assert!(explicit.include_system());
+    assert!(!explicit.with_include_system(None).include_system());
+}
+
+#[test]
+fn routing_duration_expires_between_pending_deliveries() {
+    use std::{cell::Cell, io, time::Duration};
+
+    struct Clock<'a>(&'a Cell<u64>);
+
+    impl events::PlaybackClock for Clock<'_> {
+        fn now_ns(&mut self) -> u64 {
+            self.0.get()
+        }
+
+        fn wait_until(&mut self, _: u64, _: &events::Cancellation) -> io::Result<bool> {
+            panic!("pending delivery needs no wait");
+        }
+    }
+
+    let mut router = routing::Router::new(vec![route("out", "s")]).unwrap();
+    router.feed(&event("s", 60)).unwrap();
+    router.feed(&event("s", 61)).unwrap();
+    let mut input = middy::testing::Input::new("s").unwrap();
+    let time = Cell::new(0);
+    let mut clock = Clock(&time);
+    let report = routing::run_with(
+        &mut router,
+        &mut input,
+        |delivery| {
+            assert_eq!(delivery.id, 0);
+            time.set(1);
+            Ok(())
+        },
+        &mut clock,
+        Some(Duration::from_nanos(1)),
+        &events::Cancellation::default(),
+    )
+    .unwrap();
+    assert_eq!(report.confirmed, 1);
+    assert_eq!(report.pending, 1);
+    assert_eq!(router.peek().unwrap().id, 1);
+}
+
+#[test]
 fn forward_to_filters_before_remapping_and_keeps_mixed_messages_in_order() {
     use middy::transport::Packet;
-    for (channel, include_nonchannel, pass) in [
+    for (channel, include_system, pass) in [
         (None, None, true),
         (Some(1), None, false),
         (Some(1), Some(true), true),
@@ -27,8 +86,8 @@ fn forward_to_filters_before_remapping_and_keeps_mixed_messages_in_order() {
                 &mut output,
                 routing::ForwardOptions {
                     channel,
-                    include_nonchannel,
-                    remap_channel: Some(2),
+                    include_system,
+                    to_channel: Some(2),
                     duration: Some(std::time::Duration::from_millis(50)),
                     ..Default::default()
                 },
@@ -57,12 +116,15 @@ fn live_routing_requires_all_outputs_before_receiving_or_sending() {
         .unwrap();
     let mut outputs = BTreeMap::from([("out".into(), middy::testing::Output::new())]);
     let mut router =
-        routing::Router::new(vec![route("out", "s"), route("missing", "other")], 1, 1024).unwrap();
+        routing::Router::with_limits(vec![route("out", "s"), route("missing", "other")], 1, 1024)
+            .unwrap();
     router.feed(&event("s", 60)).unwrap();
 
     let error = routing::run(&mut router, &mut source, &mut outputs, None, None).unwrap_err();
 
-    assert!(matches!(&error, middy::midi::Error::Io(e) if e.kind() == ErrorKind::InvalidInput));
+    assert!(
+        matches!(&error.cause, middy::midi::Error::Io(e) if e.kind() == ErrorKind::InvalidInput)
+    );
     assert!(error.to_string().contains("missing"));
     let report = router.snapshot();
     assert!(!report.stopped);
@@ -93,7 +155,7 @@ fn live_routing_drains_pending_deliveries_before_receiving() {
         .inject(Packet::Bytes(vec![0x90, 61, 100]), clock, None)
         .unwrap();
     let mut outputs = BTreeMap::from([("out".into(), middy::testing::Output::new())]);
-    let mut router = routing::Router::new(vec![route("out", "s")], 1, 1024).unwrap();
+    let mut router = routing::Router::with_limits(vec![route("out", "s")], 1, 1024).unwrap();
     router.feed(&event("s", 60)).unwrap();
 
     let report = routing::run(
@@ -122,7 +184,7 @@ fn routed_batch_failure_confirms_only_the_accepted_prefix() {
     let mut source = middy::testing::Input::new("s").unwrap();
     let output = middy::testing::Output::with_limits(Encoding::Midi1Bytes, 1, 64).unwrap();
     let mut outputs = std::collections::BTreeMap::from([("out".into(), output)]);
-    let mut router = routing::Router::new(vec![route("out", "s")], 3, 9).unwrap();
+    let mut router = routing::Router::with_limits(vec![route("out", "s")], 3, 9).unwrap();
     let clock = events::Clock::new("c".into(), 1, 1_000_000_000, "test".into(), None).unwrap();
     for status in [0x90, 0xb0, 0x80, 0xe0] {
         source
@@ -150,12 +212,14 @@ fn live_routing_stops_without_uncertainty_when_output_is_closed() {
     let mut output = middy::testing::Output::new();
     output.close().unwrap();
     let mut outputs = std::collections::BTreeMap::from([("out".into(), output)]);
-    let mut router = routing::Router::new(vec![route("out", "s")], 8, 1024).unwrap();
+    let mut router = routing::Router::with_limits(vec![route("out", "s")], 8, 1024).unwrap();
     router.feed(&event("s", 60)).unwrap();
 
     let result = routing::run(&mut router, &mut source, &mut outputs, None, None);
 
-    assert!(matches!(result, Err(middy::midi::Error::Closed)));
+    let failure = result.unwrap_err();
+    assert!(matches!(failure.cause, middy::midi::Error::Closed));
+    assert_eq!(failure.report.pending, 1);
     let report = router.snapshot();
     assert!(report.stopped);
     assert_eq!(report.pending, 1);
@@ -169,7 +233,7 @@ fn routing_stops_on_known_loss_before_sending() {
     source.lose(1).unwrap();
     let mut outputs =
         std::collections::BTreeMap::from([("out".into(), middy::testing::Output::new())]);
-    let mut router = routing::Router::new(vec![route("out", "s")], 8, 1024).unwrap();
+    let mut router = routing::Router::with_limits(vec![route("out", "s")], 8, 1024).unwrap();
     let report = routing::run(&mut router, &mut source, &mut outputs, None, None).unwrap();
     assert!(report.stopped);
     assert_eq!(report.confirmed, 0);
@@ -224,7 +288,7 @@ fn live_routing_resumes_after_followed_input_disconnect() {
     ]));
     let mut outputs =
         std::collections::BTreeMap::from([("out".into(), middy::testing::Output::new())]);
-    let mut router = routing::Router::new(vec![route("out", "s")], 8, 1024).unwrap();
+    let mut router = routing::Router::with_limits(vec![route("out", "s")], 8, 1024).unwrap();
     let report = routing::run(&mut router, &mut input, &mut outputs, None, None).unwrap();
     assert_eq!(report.confirmed, 2);
     assert_eq!(report.recovery_sent, 1);
@@ -243,7 +307,7 @@ fn live_routing_resumes_after_followed_input_disconnect() {
         Some("input diagnostic: clock descriptor/generation changed")
     );
 
-    let mut router = routing::Router::new(vec![route("out", "s")], 8, 1024).unwrap();
+    let mut router = routing::Router::with_limits(vec![route("out", "s")], 8, 1024).unwrap();
     let mut input = FollowingInput(VecDeque::from([disconnected]));
     let report = routing::run_with(
         &mut router,
@@ -277,29 +341,18 @@ fn event(source: &str, note: i64) -> events::Payload {
     .unwrap()
 }
 fn route(name: &str, source: &str) -> routing::Route {
-    routing::Route::new(
-        name.into(),
-        source.into(),
-        name.into(),
-        Encoding::Midi1Bytes,
-        None,
-        None,
-        None,
-        None,
-        None,
-    )
-    .unwrap()
+    routing::Route::new(name, source, name).unwrap()
 }
 
 #[test]
 fn input_group_routes_its_ports_without_merging_their_provenance() {
-    let mut router = routing::Router::new(vec![route("all", "input")], 8, 1024).unwrap();
+    let mut router = routing::Router::with_limits(vec![route("all", "input")], 8, 1024).unwrap();
     router.feed(&event("unrelated/port", 59)).unwrap();
     assert!(router.peek().is_none());
     for stream in ["input/one", "input/two"] {
         router.feed(&event(stream, 60)).unwrap();
         let delivery = router.peek().unwrap();
-        assert_eq!(delivery.event.stream(), Some(stream));
+        assert_eq!(delivery.message.stream(), Some(stream));
         let id = delivery.id;
         router.confirm(id).unwrap();
     }
@@ -319,7 +372,7 @@ fn input_group_routes_its_ports_without_merging_their_provenance() {
 
 #[test]
 fn merging_is_arrival_order_then_route_order_with_explicit_confirmation() {
-    let mut router = routing::Router::new(
+    let mut router = routing::Router::with_limits(
         vec![route("a", "s"), route("b", "s"), route("c", "t")],
         4,
         12,
@@ -341,7 +394,8 @@ fn merging_is_arrival_order_then_route_order_with_explicit_confirmation() {
 
 #[test]
 fn capacity_failure_never_admits_a_partial_fanout_or_discards_progress() {
-    let mut router = routing::Router::new(vec![route("a", "s"), route("b", "s")], 3, 9).unwrap();
+    let mut router =
+        routing::Router::with_limits(vec![route("a", "s"), route("b", "s")], 3, 9).unwrap();
     router.feed(&event("s", 60)).unwrap();
     assert!(router.feed(&event("s", 61)).is_err());
     let report = router.snapshot();
@@ -353,7 +407,8 @@ fn capacity_failure_never_admits_a_partial_fanout_or_discards_progress() {
     assert_eq!(report.queued_bytes, 6);
     assert!(router.peek().is_none());
     assert!(router.confirm(0).is_err());
-    let mut bytes = routing::Router::new(vec![route("a", "s"), route("b", "s")], 128, 5).unwrap();
+    let mut bytes =
+        routing::Router::with_limits(vec![route("a", "s"), route("b", "s")], 128, 5).unwrap();
     assert!(bytes.feed(&event("s", 60)).is_err());
     assert_eq!(bytes.snapshot().admitted, 0);
 }
@@ -384,7 +439,7 @@ fn routing_retains_encoding_errors_for_selected_midi1_messages() {
     ];
     for (message, expected) in cases {
         let payload = events::Payload::Message(message);
-        let mut router = routing::Router::new(vec![route("a", "s")], 1, 3).unwrap();
+        let mut router = routing::Router::with_limits(vec![route("a", "s")], 1, 3).unwrap();
         router.feed(&event("s", 60)).unwrap();
         router
             .feed(&payload.clone().with_stream("other").unwrap())
@@ -401,30 +456,26 @@ fn routing_retains_encoding_errors_for_selected_midi1_messages() {
 
 #[test]
 fn routing_counts_bytes_for_segmented_sysex_and_flex_data() {
-    let route = routing::Route::new(
-        "r".into(),
-        "s".into(),
-        "out".into(),
-        Encoding::Ump,
-        Some(3),
-        Some(4),
-        Some(5),
-        Some(6),
-        Some(true),
-    )
-    .unwrap();
+    let route = routing::Route::new("r", "s", "out")
+        .and_then(|route| route.with_encoding(Encoding::Ump))
+        .and_then(|route| route.with_channel(Some(3)))
+        .and_then(|route| route.with_group(Some(4)))
+        .and_then(|route| route.with_to_channel(Some(5)))
+        .and_then(|route| route.with_to_group(Some(6)))
+        .map(|route| route.with_include_system(Some(true)))
+        .unwrap();
     let sysex = messages::SysEx::new(vec![1; 7])
         .and_then(|v| v.with_group(4))
         .unwrap();
     let flex = ump::FlexData::new(4, 0, Some(3), 1, 0, vec![0; 3]).unwrap();
-    let mut router = routing::Router::new(vec![route], 2, 32).unwrap();
+    let mut router = routing::Router::with_limits(vec![route], 2, 32).unwrap();
     for payload in [events::Payload::from(sysex), flex.into()] {
         let event = payload.with_stream("s/port").unwrap();
         router.feed(&event).unwrap();
         let delivery = router.peek().unwrap();
         assert_eq!(delivery.wire_bytes, 16);
-        assert_eq!(delivery.event.group(), Some(6));
-        assert_eq!(delivery.event.metadata(), event.metadata());
+        assert_eq!(delivery.message.group(), Some(6));
+        assert_eq!(delivery.message.metadata(), event.metadata());
         router.confirm(delivery.id).unwrap();
     }
     assert_eq!(router.snapshot().queued_bytes, 0);
@@ -433,19 +484,14 @@ fn routing_counts_bytes_for_segmented_sysex_and_flex_data() {
 
 #[test]
 fn ump_remapping_preserves_native_value_and_source_provenance() {
-    let route = routing::Route::new(
-        "r".into(),
-        "s".into(),
-        "out".into(),
-        Encoding::Ump,
-        Some(16),
-        Some(16),
-        Some(1),
-        Some(1),
-        None,
-    )
-    .unwrap();
-    let mut router = routing::Router::new(vec![route], 128, 1024).unwrap();
+    let route = routing::Route::new("r", "s", "out")
+        .and_then(|route| route.with_encoding(Encoding::Ump))
+        .and_then(|route| route.with_channel(Some(16)))
+        .and_then(|route| route.with_group(Some(16)))
+        .and_then(|route| route.with_to_channel(Some(1)))
+        .and_then(|route| route.with_to_group(Some(1)))
+        .unwrap();
+    let mut router = routing::Router::with_limits(vec![route], 128, 1024).unwrap();
     let clock = events::Clock::new("c".into(), 1, 30000, "test".into(), None).unwrap();
     let mut e = event("s", 60);
     e = e
@@ -461,9 +507,9 @@ fn ump_remapping_preserves_native_value_and_source_provenance() {
     .unwrap();
     router.feed(&e).unwrap();
     let d = router.peek().unwrap();
-    assert_eq!(d.event.stream().unwrap(), "s");
-    assert_eq!(d.event.timestamp(), e.timestamp());
-    let events::Payload::Message(v) = &d.event else {
+    assert_eq!(d.message.stream().unwrap(), "s");
+    assert_eq!(d.message.timestamp(), e.timestamp());
+    let events::Payload::Message(v) = &d.message else {
         panic!("expected UMP")
     };
     assert_eq!(ump::encode(v).unwrap(), [0x40b04a00, 0xfedcba98]);
@@ -538,7 +584,7 @@ fn preview_matches_slash_delimited_source_descendants() {
         routing::preview(data.as_slice(), vec![route("out", "s")], 128, 1024, 1024, 1).unwrap();
     assert!(report.complete);
     assert_eq!(report.routing.confirmed, 1);
-    assert_eq!(report.examples[0].event.stream(), Some("s/keys"));
+    assert_eq!(report.examples[0].message.stream(), Some("s/keys"));
 
     let error = routing::preview(
         data.as_slice(),
@@ -566,7 +612,8 @@ fn live_forwarding_retains_success_before_an_uncertain_fanout_send() {
         }
     }
     let mut input = Input(Some(events::InputItem::Message(Box::new(event("s", 60)))));
-    let mut router = routing::Router::new(vec![route("a", "s"), route("b", "s")], 8, 64).unwrap();
+    let mut router =
+        routing::Router::with_limits(vec![route("a", "s"), route("b", "s")], 8, 64).unwrap();
     let mut destinations = Vec::new();
     let result = routing::run_with(
         &mut router,

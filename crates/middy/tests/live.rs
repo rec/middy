@@ -12,6 +12,15 @@ use middy::{
 use std::io::{self, Write};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+
+#[test]
+fn reading_the_stream_leaves_input_configurable() {
+    let mut input = middy::Input::new();
+    let id = input.stream().unwrap().to_owned();
+    let mut input = input.with_subprocess(true).unwrap();
+    assert_eq!(input.stream().unwrap(), id);
+}
+
 fn clock() -> Clock {
     Clock::new(
         "c".into(),
@@ -177,6 +186,7 @@ fn gaps_protocol_errors_and_clock_changes_cannot_join_old_fragments() {
 #[test]
 fn scheduler_keeps_absolute_order_reports_lateness_and_stops_at_failure() {
     let mut clock = ManualClock::new(7);
+    let sending = clock.clone();
     let mut sent = Vec::new();
     let report = playback::play(
         vec![Ok(event(100)), Ok(event(100)), Ok(event(120))].into_iter(),
@@ -193,19 +203,20 @@ fn scheduler_keeps_absolute_order_reports_lateness_and_stops_at_failure() {
         &Cancellation::default(),
         |item| {
             sent.push(item.timestamp().unwrap().ticks);
+            sending.advance(7).unwrap();
             Ok::<_, io::Error>(())
         },
         true,
     )
     .unwrap();
-    assert_eq!(clock.deadlines_ns(), &[0, 0, 20]);
+    assert_eq!(clock.deadlines_ns(), &[7, 7, 27]);
     assert_eq!(report.sent_events, 3);
     assert_eq!(report.max_lateness_ns, 7);
     assert_eq!(sent, [100, 100, 120]);
     let lateness = report.lateness.as_ref().unwrap();
     assert_eq!(lateness.count(), 3);
-    assert_eq!(lateness.sum_ns(), 14);
-    assert_eq!(lateness.buckets()[0], 1);
+    assert_eq!(lateness.sum_ns(), 7);
+    assert_eq!(lateness.buckets()[0], 2);
     let mut sent = 0;
     let failure = playback::play(
         vec![Ok(event(0)), Ok(event(1)), Ok(event(2))].into_iter(),
@@ -423,10 +434,11 @@ fn file_recording_counts_automatic_port_metadata_for_written_and_rejected_events
         let prefix: Vec<_> = reader.by_ref().map_while(Result::ok).collect();
         assert_eq!(reader.complete, valid_clock);
         assert_eq!(report.records, prefix.len() as u64);
-        assert_eq!(
-            prefix[1 + usize::from(valid_clock)],
-            archive::port_record("s", &port).unwrap()
-        );
+        assert!(matches!(
+            &prefix[1 + usize::from(valid_clock)],
+            Record::Metadata { stream: Some(stream), key, .. }
+                if stream == "s" && key == "middy.port"
+        ));
         if valid_clock {
             assert_eq!(
                 prefix.last().unwrap(),
@@ -600,7 +612,7 @@ fn memory_recording_retains_the_accepted_prefix_on_exhaustion() {
             })
             .unwrap(),
     ));
-    let size = archive::payload_size(&stream).unwrap() + archive::payload_size(&message).unwrap();
+    let size = archive::encode(&stream).unwrap().len() + archive::encode(&message).unwrap().len();
     for (records, bytes) in [(2, usize::MAX), (8, size)] {
         let recorder =
             recording::Recorder::memory_with(vec![stream.clone()], 1024, records, bytes, true)
@@ -630,8 +642,8 @@ fn memory_recording_retains_failure_marker_only_when_its_full_payload_fits() {
         stream: "s".into(),
         reason: reason.clone(),
     };
-    let marker_size = archive::payload_size(&marker).unwrap();
-    let total_size = archive::payload_size(&stream).unwrap() + marker_size;
+    let marker_size = archive::encode(&marker).unwrap().len();
+    let total_size = archive::encode(&stream).unwrap().len() + marker_size;
     for (payload_limit, byte_limit, retained) in [
         (marker_size, total_size, true),
         (marker_size - 1, total_size, false),
@@ -770,7 +782,9 @@ fn a_blocked_file_cannot_block_record_admission_or_exceed_stop_deadline() {
     assert_eq!(pressure.peak_reserved_records(), 2);
     assert_eq!(
         pressure.peak_reserved_bytes(),
-        2 * archive::payload_size(&Record::Event(Box::new(event(0)))).unwrap()
+        2 * archive::encode(&Record::Event(Box::new(event(0))))
+            .unwrap()
+            .len()
     );
     assert_eq!(
         r.stop(Duration::from_millis(10)).unwrap_err().kind(),

@@ -37,7 +37,8 @@ class Translation:
         """Messages in transmission order."""
 
 def to_midi1(message: Message, *, allow_loss: bool = False) -> Translation:
-    """Translate to MIDI 1. Enable loss explicitly to permit quantization.
+    """Translate to MIDI 1. MIDI 1 commands expand into their component
+    messages. Enable loss explicitly to permit quantization.
 
     Keyword arguments
 

@@ -3,12 +3,55 @@ use middy::{
     events::Clock,
     events::InputItem as Item,
     events::{Cancellation, PlaybackClock},
-    messages::{NoteOn, NoteOnOff, Rest},
+    messages::{NoteOn, Rest, TimedNote},
     testing::{Input, ManualClock, Output},
     transport::{Encoding, Error, Packet},
 };
 use std::io;
 use std::time::Duration;
+
+#[test]
+fn input_iteration_polls_immediately_and_reports_terminal_failure_once() {
+    let clock = Clock::new("source".into(), 1, 1_000_000_000, "test".into(), None).unwrap();
+    let mut source = Input::new("source").unwrap();
+    assert!(source.next().is_none());
+    assert!(source.items().next().is_none());
+
+    for with_diagnostics in [false, true] {
+        let mut source = Input::new("source").unwrap();
+        source.lose(1).unwrap();
+        source
+            .inject(Packet::Bytes(vec![0x90, 0x3c, 0x64]), clock.clone(), None)
+            .unwrap();
+        source.fail("device failure");
+        if with_diagnostics {
+            let mut items = source.items();
+            assert!(
+                matches!(items.next().unwrap().unwrap(), Item::Diagnostic(value) if value.lost == 1)
+            );
+            assert!(matches!(items.next().unwrap().unwrap(), Item::Message(_)));
+            assert!(items
+                .next()
+                .unwrap()
+                .unwrap_err()
+                .to_string()
+                .contains("device failure"));
+            assert!(items.next().is_none());
+        } else {
+            assert!(source.next().unwrap().is_ok());
+            assert!(source
+                .next()
+                .unwrap()
+                .unwrap_err()
+                .to_string()
+                .contains("device failure"));
+            assert!(source.next().is_none());
+        }
+        source.close();
+        assert!(source.next().is_none());
+        assert!(source.items().next().is_none());
+    }
+}
 
 #[test]
 fn playback_output_accepts_live_and_simulated_outputs() {
@@ -42,14 +85,14 @@ fn playback_output_exposes_configuration_for_live_and_simulated_outputs() {
         assert_eq!(output.encoding(), Encoding::Ump);
         assert_eq!(output.channel(), Some(2));
         assert_eq!(output.bpm(), 90.into());
-        assert_eq!(output.bpm_as_set(), Some(90.into()));
-        assert_eq!(output.sequence_limit(), 4);
+        assert_eq!(output.bpm_override(), Some(90.into()));
+        assert_eq!(output.sequence_event_limit(), 4);
         assert_eq!(output.sequence_byte_limit(), 32);
         output.set_bpm(120).unwrap();
         assert_eq!(output.bpm(), 120.into());
-        assert_eq!(output.bpm_as_set(), Some(120.into()));
+        assert_eq!(output.bpm_override(), Some(120.into()));
         output.clear_bpm();
-        assert_eq!(output.bpm_as_set(), None);
+        assert_eq!(output.bpm_override(), None);
         assert_eq!(output.bpm(), 120.into());
     }
 
@@ -64,7 +107,7 @@ fn playback_output_exposes_configuration_for_live_and_simulated_outputs() {
             .unwrap()
             .with_bpm(90)
             .unwrap()
-            .with_sequence_limit(4)
+            .with_sequence_event_limit(4)
             .unwrap()
             .with_sequence_byte_limit(32)
             .unwrap(),
@@ -76,7 +119,7 @@ fn playback_output_exposes_configuration_for_live_and_simulated_outputs() {
             .unwrap()
             .with_bpm(90)
             .unwrap()
-            .with_sequence_limit(4)
+            .with_sequence_event_limit(4)
             .unwrap()
             .with_sequence_byte_limit(32)
             .unwrap(),
@@ -87,7 +130,7 @@ fn playback_output_exposes_configuration_for_live_and_simulated_outputs() {
 fn playback_output_uses_the_configured_tempo_and_channels() {
     fn play(output: &mut impl middy::midi::PlaybackOutput) {
         output.set_bpm(120).unwrap();
-        let note = NoteOnOff::new(middy::Beats::from(1), 60).unwrap();
+        let note = TimedNote::new(middy::Beats::from(1), 60).unwrap();
         output
             .send_with(note, &middy::PlaybackOptions::default())
             .unwrap();
@@ -345,7 +388,7 @@ fn playback_schedules_notes_and_rest_then_cleans_up_held_notes() {
         .with_clock(time.clone());
     let report = output
         .send((
-            NoteOnOff::new(Duration::from_millis(10), 60).unwrap(),
+            TimedNote::new(Duration::from_millis(10), 60).unwrap(),
             Rest::new(Duration::from_millis(5)),
         ))
         .unwrap();
@@ -382,7 +425,7 @@ fn mpe_packets_keep_output_cleanup_in_sync() {
         .with_channel(2)
         .unwrap();
     output.send((bend, NoteOn::new(60).unwrap())).unwrap();
-    let note = NoteOnOff::new(Duration::from_millis(10), 65)
+    let note = TimedNote::new(Duration::from_millis(10), 65)
         .unwrap()
         .bend(Duration::from_millis(5), 2.0)
         .unwrap();
@@ -398,7 +441,7 @@ fn rejected_mpe_attack_does_not_release_a_held_note() {
     let mut output = Output::new();
     output.send([0x91u8, 65, 90].repeat(4096)).unwrap();
     output.drain_packets();
-    let note = NoteOnOff::new(Duration::from_millis(10), 65)
+    let note = TimedNote::new(Duration::from_millis(10), 65)
         .unwrap()
         .bend(Duration::from_millis(5), 2.0)
         .unwrap();
@@ -414,7 +457,7 @@ fn rejected_mpe_attack_does_not_release_a_held_note() {
 #[test]
 fn transpose_preserves_full_note_performance() {
     let note = |pitch| {
-        NoteOnOff::new(middy::Beats::from(1), pitch)
+        TimedNote::new(middy::Beats::from(1), pitch)
             .unwrap()
             .with_velocity(71)
             .unwrap()
@@ -426,29 +469,33 @@ fn transpose_preserves_full_note_performance() {
     };
     assert_eq!(note(120).transpose(12), None);
     assert_eq!(
-        note(120).transpose_with(12, middy::Overflow::Clip).unwrap(),
+        note(120)
+            .transpose_with(12, middy::NoteOverflow::Clip)
+            .unwrap(),
         Some(note(127))
     );
-    assert!(note(120).transpose_with(12, middy::Overflow::Fail).is_err());
+    assert!(note(120)
+        .transpose_with(12, middy::NoteOverflow::Fail)
+        .is_err());
 }
 
 #[test]
 fn chord_transposes_each_voice_in_order() {
-    use middy::{Chord, Overflow};
+    use middy::{Chord, NoteOverflow};
     let chord = |pitches: &[i64]| {
         Chord::new(
             pitches
                 .iter()
-                .map(|&n| NoteOnOff::new(Duration::from_secs(1), n).unwrap()),
+                .map(|&n| TimedNote::new(Duration::from_secs(1), n).unwrap()),
         )
     };
     let original = chord(&[110, 115, 120]);
-    let register = Overflow::Fold.with_range("C4", "B4").unwrap();
+    let register = NoteOverflow::Fold.with_range("C4", "B4").unwrap();
     assert_eq!(
         original.clone().transpose_with(0, register).unwrap(),
         Some(chord(&[62, 67, 60]))
     );
-    let limited = Overflow::Drop.with_range(0, 115).unwrap();
+    let limited = NoteOverflow::Drop.with_range(0, 115).unwrap();
     assert_eq!(
         original.clone().transpose_with(0, limited).unwrap(),
         Some(chord(&[110, 115]))
@@ -457,27 +504,33 @@ fn chord_transposes_each_voice_in_order() {
     assert_eq!(original.clone().transpose(18), None);
     assert_eq!(chord(&[]).transpose(0), None);
     assert_eq!(
-        original.clone().transpose_with(12, Overflow::Fold).unwrap(),
+        original
+            .clone()
+            .transpose_with(12, NoteOverflow::Fold)
+            .unwrap(),
         Some(chord(&[122, 127, 120]))
     );
     assert_eq!(
-        original.clone().transpose_with(12, Overflow::Clip).unwrap(),
+        original
+            .clone()
+            .transpose_with(12, NoteOverflow::Clip)
+            .unwrap(),
         Some(chord(&[122, 127, 127]))
     );
-    assert!(original.transpose_with(12, Overflow::Fail).is_err());
+    assert!(original.transpose_with(12, NoteOverflow::Fail).is_err());
 }
 
 #[test]
 fn dropped_chord_notes_do_not_delay_the_next_message() {
     let chord = middy::Chord::new([
-        NoteOnOff::new(middy::Beats::from(1), 110)
+        TimedNote::new(middy::Beats::from(1), 110)
             .unwrap()
             .with_velocity(71)
             .unwrap()
             .with_channel(3)
             .unwrap()
             .with_start(Duration::from_millis(20)),
-        NoteOnOff::new(Duration::from_secs(2), 120).unwrap(),
+        TimedNote::new(Duration::from_secs(2), 120).unwrap(),
     ]);
     let mut output = Output::new();
     output
@@ -522,7 +575,7 @@ fn send_skips_transposed_attacks_and_releases_outside_the_range() {
 #[test]
 fn send_ignores_none_in_tuples_and_iterables() {
     let tick = || middy::TimingClock::new().unwrap();
-    let mut output = Output::new().with_sequence_limit(2).unwrap();
+    let mut output = Output::new().with_sequence_event_limit(2).unwrap();
     assert_eq!(output.send(None::<NoteOn>).unwrap().sent_events, 0);
     assert!(output.clock().deadlines_ns().is_empty());
     let report = output
@@ -709,7 +762,7 @@ fn with_gap_rejects_timestamped_items_before_sending() {
 #[test]
 fn tempo_changes_between_sends() {
     let mut output = Output::new().with_bpm(120).unwrap();
-    let note = || middy::NoteOnOff::new(middy::Beats::from(1), 60).unwrap();
+    let note = || middy::TimedNote::new(middy::Beats::from(1), 60).unwrap();
     output.send(note()).unwrap();
     assert_eq!(output.clock().now_ns(), 500_000_000);
     output.set_bpm(60).unwrap();
@@ -780,6 +833,33 @@ fn cancellation_during_source_pull_preserves_eof_and_errors() {
             assert_eq!(output.drain_packets().len(), usize::from(timestamped));
         }
     }
+}
+
+#[test]
+fn playback_offsets_start_at_the_current_clock_time() {
+    let stamp = |ticks| middy::Timestamp {
+        ticks,
+        clock: clock(),
+    };
+    let plan = middy::events::PlaybackPlan::new(stamp(0), vec![], false).unwrap();
+    let mut time = ManualClock::new(2_000_000_000);
+    let source = [0, 1_000_000_000].into_iter().map(|tick| {
+        Ok(middy::TimingClock::new()
+            .unwrap()
+            .with_timestamp(stamp(tick))
+            .unwrap()
+            .into())
+    });
+    middy::events::play(
+        source,
+        plan,
+        &mut time,
+        &Cancellation::default(),
+        |_| Ok::<_, io::Error>(()),
+        false,
+    )
+    .unwrap();
+    assert_eq!(time.deadlines_ns(), [2_000_000_000, 3_000_000_000]);
 }
 
 #[test]

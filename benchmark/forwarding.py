@@ -407,7 +407,7 @@ def _measure(case: Trial) -> dict[str, object]:
         ):
             # Compare unbatched sends with the same packet input.
             sender = midi.Output(
-                backend=midi.Backend.CoreMidi, subprocess=False, sequence_limit=1
+                backend=midi.Backend.CoreMidi, subprocess=False, sequence_event_limit=1
             )
             [destination] = [
                 p for p in sender.ports() if p.name == instrument.destination
@@ -444,7 +444,7 @@ def _measure(case: Trial) -> dict[str, object]:
             report = source.forward_to(
                 output,
                 channel=case.channel,
-                remap_channel=case.target,
+                to_channel=case.target,
                 duration=count * interval_ns / 1e9 + 0.5,
             )
             inline = report._inline_count

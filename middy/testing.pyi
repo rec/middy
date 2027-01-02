@@ -72,7 +72,7 @@ class Input:
     ) -> None: ...
     def inject(
         self,
-        packet: bytes | bytearray | memoryview | midi.UmpPacket,
+        packet: bytes | bytearray | memoryview | midi.UmpWords,
         *,
         clock: events.Clock,
         timestamp_ns: int | str | None = None,
@@ -95,10 +95,10 @@ class Input:
         output: midi.PlaybackOutput,
         *,
         channel: int | None = None,
-        remap_channel: int | None = None,
+        to_channel: int | None = None,
         group: int | None = None,
-        remap_group: int | None = None,
-        include_nonchannel: bool | None = None,
+        to_group: int | None = None,
+        include_system: bool | None = None,
         reconnect_window: float | str = 0.5,
         duration: float | str | None = None,
         cancel: events.Cancellation | None = None,
@@ -111,15 +111,15 @@ class Input:
 
             channel
                 MIDI channel from 1 to 16 when assigned.
-            remap_channel
+            to_channel
                 Replace the channel after filtering. Messages without a channel
                 pass through unchanged when included.
             group
                 UMP group from 1 to 16 when present. Ungrouped MIDI has no
                 group.
-            remap_group
+            to_group
                 Replace the UMP group after filtering.
-            include_nonchannel
+            include_system
                 Include messages without a channel. By default they pass unless
                 you select a channel.
             reconnect_window
@@ -160,6 +160,12 @@ class Input:
             max_items
                 Positive maximum number of messages per batch. The default is
                 128.
+        """
+    def __iter__(self) -> Iterator[messages.Message]: ...
+    def items(self) -> Iterator[events.InputItem]:
+        """Yield messages and stream diagnostics until the queue is empty.
+        Ordinary iteration yields messages only. Queued items precede a
+        terminal failure.
         """
     def lose(self, count: int) -> None:
         """Simulate a gap of the given number of packets."""
@@ -222,7 +228,7 @@ class Output(midi.PlaybackOutput):
     >>> import middy as md
 
     >>> with md.testing.Output() as output:
-    ...     output.send(md.NoteOnOff(0.5, 'C4'))
+    ...     output.send(md.TimedNote(0.5, 'C4'))
     ...     assert output.clock.now_ns == 500_000_000
     ...     assert output.take_packet() == bytes.fromhex('90 3C 5A')
 
@@ -231,9 +237,9 @@ class Output(midi.PlaybackOutput):
         encoding
             Wire representation, either MIDI 1 bytes or UMP words.
         packet_limit
-            Maximum number of queued packets.
+            Maximum number of retained output packets.
         byte_limit
-            Byte budget for the operation.
+            Maximum number of bytes retained in the output queue.
         clock
             Manual clock used to schedule test playback.
         channel
@@ -241,11 +247,14 @@ class Output(midi.PlaybackOutput):
         bpm
             Tempo in beats per minute. Omit or pass None to use the global
             tempo or 120 BPM.
-        sequence_limit
+        sequence_event_limit
             Maximum number of items in an untimed playback batch.
         sequence_byte_limit
             Maximum encoded size of an untimed playback batch in bytes.
     """
+
+    packet_limit: int
+    byte_limit: int
     def _connection_locked(self) -> object: ...
     def __init__(
         self,
@@ -256,8 +265,8 @@ class Output(midi.PlaybackOutput):
         clock: ManualClock | None = None,
         channel: int | None = None,
         bpm: int | float | str | None = None,
-        sequence_limit: int = 65_536,
-        sequence_byte_limit: int = 67_108_864,
+        sequence_event_limit: int = midi.DEFAULT_SEQUENCE_EVENT_LIMIT,
+        sequence_byte_limit: int = midi.DEFAULT_SEQUENCE_BYTE_LIMIT,
     ) -> None: ...
     @property
     def clock(self) -> ManualClock:
@@ -278,9 +287,9 @@ class Output(midi.PlaybackOutput):
             reason
                 Explanation of the reported outcome.
         """
-    def take_packet(self) -> bytes | midi.UmpPacket | None:
+    def take_packet(self) -> bytes | midi.UmpWords | None:
         """Remove the oldest retained packet, if any."""
-    def drain_packets(self) -> list[bytes | midi.UmpPacket]:
+    def drain_packets(self) -> list[bytes | midi.UmpWords]:
         """Remove and return all retained packets in send order, even after
         close.
         """
@@ -320,25 +329,27 @@ class _PacketOutput:
         packet_limit: int = 128,
         byte_limit: int | str = 8_388_608,
     ) -> None: ...
-    def send(self, packet: bytes | midi.UmpPacket) -> None: ...
+    @property
+    def byte_limit(self) -> int: ...
+    def send(self, packet: bytes | midi.UmpWords) -> None: ...
     def send_byte_batch(
         self,
         packets: tuple[bytes, ...],
         *,
         dispatch: _native.BatchDispatch | None = None,
     ) -> None: ...
-    def send_cleanup(self, packet: bytes | midi.UmpPacket) -> None: ...
+    def send_cleanup(self, packet: bytes | midi.UmpWords) -> None: ...
     def send_mpe(
         self,
         message: messages.Message,
-        prepared: bytes | midi.UmpPacket | tuple[bytes, ...],
+        prepared: bytes | midi.UmpWords | tuple[bytes, ...],
         start: int | None,
         end: bool,
     ) -> None: ...
     def finish_mpe(self, state: _native.OutputState | None) -> None: ...
     def fail_next_send(self, *, accepted: bool, reason: str) -> None: ...
-    def take_packet(self) -> bytes | midi.UmpPacket | None: ...
-    def drain_packets(self) -> list[bytes | midi.UmpPacket]: ...
+    def take_packet(self) -> bytes | midi.UmpWords | None: ...
+    def drain_packets(self) -> list[bytes | midi.UmpWords]: ...
     def close(self) -> None: ...
     @property
     def closed(self) -> bool: ...

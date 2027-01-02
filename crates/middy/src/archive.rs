@@ -353,8 +353,7 @@ impl Registry {
         Ok(())
     }
 }
-#[doc = archive_doc!(crc32)]
-pub fn crc32(bytes: &[u8]) -> u32 {
+fn crc32(bytes: &[u8]) -> u32 {
     const TABLE: [u32; 256] = {
         let mut table = [0; 256];
         let mut i = 0;
@@ -397,7 +396,7 @@ fn timestamp(out: &mut Vec<u8>, t: Option<&Timestamp>) -> io::Result<()> {
     Ok(())
 }
 /// Port descriptions use an ordinary metadata record; the archive framing is unchanged.
-pub fn port_record(stream: &str, port: &crate::events::PortInfo) -> io::Result<Record> {
+pub(crate) fn port_record(stream: &str, port: &crate::events::PortInfo) -> io::Result<Record> {
     let mut data = vec![1];
     string(&mut data, &port.identity)?;
     string(&mut data, &port.name)?;
@@ -982,8 +981,7 @@ fn decode_command(b: &[u8]) -> io::Result<m::AnyCommand> {
     f.finish()?;
     Ok(r)
 }
-#[doc = archive_doc!(payload_size)]
-pub fn payload_size(r: &Record) -> io::Result<usize> {
+pub(crate) fn payload_size(r: &Record) -> io::Result<usize> {
     fn timestamp_size(t: Option<&Timestamp>) -> usize {
         t.map_or(1, |t| 13 + t.clock.identity().len())
     }
@@ -1168,10 +1166,10 @@ impl<W: Write> Writer<W> {
         {
             return Err(invalid(self.offset, "writer closed or failed"));
         }
-        self.state = WriterState::Closed;
         if reason.len() > Limits::from(self.limit).trailer_reason_limit()? {
             return Err(invalid(self.offset, "trailer exceeds record payload limit"));
         }
+        self.state = WriterState::Closed;
         let body = &mut self.buffer;
         body.clear();
         body.extend([0; 4]);

@@ -108,6 +108,7 @@ pub struct Input {
     dropped_events: u64,
     closed: bool,
     failure: Option<Error>,
+    iteration_finished: bool,
 }
 impl Input {
     #[doc = testing_doc!(Input.forward_to)]
@@ -115,7 +116,7 @@ impl Input {
         &mut self,
         output: &mut impl midi::PlaybackOutput,
         options: crate::routing::ForwardOptions<'_>,
-    ) -> midi::Result<crate::routing::Report> {
+    ) -> std::result::Result<crate::routing::Report, crate::RoutingError> {
         crate::routing::forward_to(self, self.encoding, output, options)
     }
 
@@ -172,6 +173,7 @@ impl Input {
             dropped_events: 0,
             closed: false,
             failure: None,
+            iteration_finished: false,
         })
     }
     #[doc = testing_doc!(Input.stream)]
@@ -323,6 +325,24 @@ impl Input {
     ) -> midi::Result<impl Iterator<Item = midi::Result<Vec<crate::events::Payload>>> + '_> {
         crate::input::ready_batches(max_items, |timeout| self.receive(timeout, None))
     }
+    #[doc = testing_doc!(Input.items)]
+    pub fn items(&mut self) -> impl Iterator<Item = midi::Result<Item>> + '_ {
+        let mut finished = false;
+        std::iter::from_fn(move || {
+            if finished {
+                return None;
+            }
+            match self.receive(None, None) {
+                Ok(Some(item)) => Some(Ok(item)),
+                Ok(None) | Err(midi::Error::Closed) => None,
+                Err(error) => {
+                    finished = true;
+                    Some(Err(error))
+                }
+            }
+        })
+        .fuse()
+    }
     #[doc = testing_doc!(Input.fail)]
     pub fn fail(&mut self, reason: &str) {
         if !self.closed && self.failure.is_none() {
@@ -363,6 +383,26 @@ impl Input {
             return Err(error.clone());
         }
         Ok(())
+    }
+}
+impl Iterator for Input {
+    type Item = midi::Result<crate::events::Payload>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.iteration_finished {
+            return None;
+        }
+        loop {
+            match self.receive(None, None) {
+                Ok(Some(Item::Message(message))) => return Some(Ok(*message)),
+                Ok(Some(Item::Diagnostic(_))) => (),
+                Ok(None) | Err(midi::Error::Closed) => return None,
+                Err(error) => {
+                    self.iteration_finished = true;
+                    return Some(Err(error));
+                }
+            }
+        }
     }
 }
 impl crate::drivers::Receiver for Input {
@@ -437,6 +477,16 @@ impl Output {
         &self.clock
     }
 
+    #[doc = testing_doc!(Output.packet_limit)]
+    pub fn packet_limit(&self) -> usize {
+        self.sink.lock().unwrap().packet_limit
+    }
+
+    #[doc = testing_doc!(Output.byte_limit)]
+    pub fn byte_limit(&self) -> usize {
+        self.sink.lock().unwrap().byte_limit
+    }
+
     #[doc = testing_doc!(with_clock)]
     pub fn with_clock(mut self, clock: ManualClock) -> Self {
         self.playback.set_test_clock(clock.clone());
@@ -459,14 +509,14 @@ impl Output {
         self.playback.bpm()
     }
 
-    #[doc = midi_doc!(PlaybackOutput.bpm_as_set)]
-    pub fn bpm_as_set(&self) -> Option<Rational> {
-        self.playback.bpm_as_set()
+    #[doc = midi_doc!(PlaybackOutput.bpm_override)]
+    pub fn bpm_override(&self) -> Option<Rational> {
+        self.playback.bpm_override()
     }
 
     /// Maximum input items and scheduled events per untimed batch.
-    pub fn sequence_limit(&self) -> usize {
-        self.playback.sequence_limit()
+    pub fn sequence_event_limit(&self) -> usize {
+        self.playback.sequence_event_limit()
     }
 
     /// Maximum encoded packet bytes retained in one untimed playback batch.
@@ -537,9 +587,9 @@ impl Output {
         self.playback.clear_bpm();
     }
 
-    #[doc = testing_doc!(with_sequence_limit)]
-    pub fn with_sequence_limit(mut self, limit: usize) -> crate::midi::Result<Self> {
-        self.playback = self.playback.with_sequence_limit(limit)?;
+    #[doc = testing_doc!(with_sequence_event_limit)]
+    pub fn with_sequence_event_limit(mut self, limit: usize) -> crate::midi::Result<Self> {
+        self.playback = self.playback.with_sequence_event_limit(limit)?;
         Ok(self)
     }
 
@@ -616,6 +666,10 @@ impl PacketOutput {
             closed: false,
         })
     }
+    pub fn byte_limit(&self) -> usize {
+        self.byte_limit
+    }
+
     pub fn send(&mut self, packet: Packet) -> Result<()> {
         if self.closed {
             return Err(Error::Closed);

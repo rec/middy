@@ -1,10 +1,43 @@
 use middy::events::{Clock, Payload, SourceSpan, Timestamp};
 use middy::messages::{
-    AnyMessage, Command, ControlChange, Message, Metadata, NoteOn, PrimitiveMessage, SysEx,
-    TimingClock,
+    AnyCommand, AnyMessage, Command, ControlChange, Message, Metadata, NoteOn, PrimitiveMessage,
+    SysEx, TimingClock,
 };
 use middy::{archive, translation, ump};
 use std::io::Cursor;
+
+#[test]
+fn midi1_translation_expands_commands_and_rejects_misclassified_payloads() {
+    let command = ControlChange::new(1, 0)
+        .unwrap()
+        .with_resolution(14)
+        .unwrap()
+        .with_value(130)
+        .unwrap()
+        .with_channel(2)
+        .unwrap()
+        .with_group(4)
+        .unwrap()
+        .with_stream("keys")
+        .unwrap();
+    let report = translation::to_midi1(&Payload::from(command.clone()), false).unwrap();
+    assert_eq!(report.status, translation::TranslationStatus::Exact);
+    assert_eq!(report.group, Some(4));
+    let expanded = command
+        .expand()
+        .unwrap()
+        .into_iter()
+        .map(|part| part.without_group().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(report.messages, expanded);
+    assert_eq!(report.messages[0].stream(), Some("keys"));
+
+    let misclassified = Payload::Message(AnyMessage::ControlChange(command));
+    assert!(translation::to_midi1(&misclassified, false).is_err());
+    let native = ControlChange::new_midi2(1, 130).unwrap();
+    let misclassified = Payload::Command(AnyCommand::ControlChange(native));
+    assert!(translation::to_midi1(&misclassified, false).is_err());
+}
 
 #[test]
 fn midi1_ump_uses_shared_values_and_explicit_group_removal() {

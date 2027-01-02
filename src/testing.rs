@@ -1,7 +1,7 @@
 //! Public Python testing transports backed by the shared deterministic core.
 use crate::files::{limit, uint};
 use crate::output::{PreparedWire, Sender};
-use crate::packets::{extract_packet, Clock, Encoding, UmpPacket};
+use crate::packets::{extract_packet, Clock, Encoding, UmpWords};
 use middy::{testing, transport};
 use pyo3::exceptions::{PyInterruptedError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
@@ -75,7 +75,7 @@ impl Input {
     }
 
     #[doc = testing_doc!(Input.forward_to)]
-    #[pyo3(signature=(output, **kwargs), text_signature="($self, output, *, channel=None, remap_channel=None, group=None, remap_group=None, include_nonchannel=None, reconnect_window=0.5, duration=None, cancel=None)")]
+    #[pyo3(signature=(output, **kwargs), text_signature="($self, output, *, channel=None, to_channel=None, group=None, to_group=None, include_system=None, reconnect_window=0.5, duration=None, cancel=None)")]
     fn forward_to(
         slf: Py<Self>,
         py: Python<'_>,
@@ -130,6 +130,19 @@ impl Input {
             })?
             .map(|v| crate::live::item(py, v))
             .transpose()
+    }
+    fn __iter__(slf: Py<Self>, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        Ok(PyModule::import(py, "middy.testing")?
+            .getattr("_input_messages")?
+            .call1((slf,))?
+            .unbind())
+    }
+    #[doc = testing_doc!(Input.items)]
+    fn items(slf: Py<Self>, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        Ok(PyModule::import(py, "middy.testing")?
+            .getattr("_input_items")?
+            .call1((slf,))?
+            .unbind())
     }
     #[pyo3(signature=(max_items=128))]
     #[doc = testing_doc!(Input.batches)]
@@ -276,6 +289,10 @@ impl PacketOutput {
             .send(extract_packet(packet)?)
             .map_err(error)
     }
+    #[getter]
+    fn byte_limit(&mut self) -> usize {
+        self.sender.test_sink().byte_limit()
+    }
     #[pyo3(signature = (packets, *, dispatch=None))]
     fn send_byte_batch(
         &mut self,
@@ -381,7 +398,7 @@ impl PacketOutput {
 pub(crate) fn packet_object(py: Python<'_>, packet: transport::Packet) -> PyResult<Py<PyAny>> {
     match packet {
         transport::Packet::Bytes(v) => Ok(PyBytes::new(py, &v).into_any().unbind()),
-        transport::Packet::Ump(words) => Ok(Py::new(py, UmpPacket { words })?.into_any()),
+        transport::Packet::Ump(words) => Ok(Py::new(py, UmpWords { words })?.into_any()),
     }
 }
 #[doc = testing_doc!(OutputReport)]

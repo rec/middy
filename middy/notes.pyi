@@ -21,7 +21,7 @@ __all__ = [
     "Note",
     "NoteNamer",
     "NoteState",
-    "Overflow",
+    "NoteOverflow",
     "Report",
     "Tracker",
     "namer",
@@ -29,14 +29,14 @@ __all__ = [
 
 def _constant_names() -> Iterator[tuple[str, Note]]: ...
 
-class Overflow(StrEnum):
+class NoteOverflow(StrEnum):
     """Choose how transpose handles pitches outside the selected range.
     Drop returns None (the default). Fail reports NoteRangeError. Clip uses
     the nearest endpoint. Fold shifts by octaves until the note is in range
     and requires at least 12 consecutive pitches. The default range is 0
     through 127, including both endpoints.
 
-    Pass overflow='fold' or overflow=md.Overflow.FOLD to transpose.
+    Pass overflow='fold' or overflow=md.NoteOverflow.FOLD to transpose.
 
     >>> import middy as md
 
@@ -50,7 +50,7 @@ class Overflow(StrEnum):
     CLIP = "clip"
 
 type _Keep = Literal[
-    "fail", "fold", "clip", Overflow.FAIL, Overflow.FOLD, Overflow.CLIP
+    "fail", "fold", "clip", NoteOverflow.FAIL, NoteOverflow.FOLD, NoteOverflow.CLIP
 ]
 
 class Note:
@@ -142,7 +142,7 @@ class Note:
                 Outside the range, 'drop' returns None (default), 'fail' raises
                 NoteRangeError, 'clip' uses the nearest endpoint and 'fold'
                 moves by octaves into range. Folding requires at least 12
-                pitches. Accepts an Overflow member or a string.
+                pitches. Accepts a NoteOverflow member or a string.
             min
                 Lowest allowed pitch after transposition, inclusive. Use a MIDI
                 number, note name or Note. Defaults to 0.
@@ -156,7 +156,7 @@ class Note:
         self,
         semitones: int = 0,
         *,
-        overflow: Overflow | str = "drop",
+        overflow: NoteOverflow | str = "drop",
         min: int | str | Note = 0,
         max: int | str | Note = 127,
     ) -> Note | None:
@@ -176,7 +176,7 @@ class Note:
                 Outside the range, 'drop' returns None (default), 'fail' raises
                 NoteRangeError, 'clip' uses the nearest endpoint and 'fold'
                 moves by octaves into range. Folding requires at least 12
-                pitches. Accepts an Overflow member or a string.
+                pitches. Accepts a NoteOverflow member or a string.
             min
                 Lowest allowed pitch after transposition, inclusive. Use a MIDI
                 number, note name or Note. Defaults to 0.

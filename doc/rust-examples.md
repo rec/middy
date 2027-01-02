@@ -5,12 +5,12 @@
 This program plays middle C for half a second on the first MIDI output.
 
 ```rust,no_run
-use middy::{NoteOnOff, Output};
+use middy::{TimedNote, Output};
 use std::time::Duration;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut out = Output::new();
-    out.send(NoteOnOff::new(Duration::from_millis(500), "C4")?)?;
+    out.send(TimedNote::new(Duration::from_millis(500), "C4")?)?;
     out.close()?;
     Ok(())
 }
@@ -73,12 +73,12 @@ Each note in this sequence lasts one
 beat. At 120 beats per minute the three notes take a second and a half.
 
 ```rust,no_run
-use middy::{notes, Beats, NoteOnOff, Output};
+use middy::{notes, Beats, TimedNote, Output};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut out = Output::new();
     for key in [notes::C4, notes::D4, notes::E4] {
-        out.send(NoteOnOff::new(Beats::from(1), key)?)?;
+        out.send(TimedNote::new(Beats::from(1), key)?)?;
     }
     out.close()?;
     Ok(())
@@ -91,7 +91,7 @@ Call `out.set_bpm(60)?` between sends to make each beat last one second.
 After `out.clear_bpm()`, the output follows the global tempo again.
 Use `middy::set_bpm(90)?` to change it and `middy::clear_bpm()` to restore
 120 BPM. Read `out.bpm()` for the tempo of the next send and
-`out.bpm_as_set()` for the optional tempo set on the output.
+`out.bpm_override()` for the optional tempo set on the output.
 
 ## MIDI 1 pitch bend
 

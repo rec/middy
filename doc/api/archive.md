@@ -33,7 +33,7 @@ with md.archive.Reader('take.middy') as reader:
 
 - `Writer` Write archive records in order, declaring clocks and streams before use. The payload limit must allow at least 15 bytes for the trailer.
 - `write` Append one record to the archive.
-- `finish` Write the completion status and failure reason. Allow 15 bytes plus the UTF-8 length of the reason. An oversized trailer closes the writer with an error. After rejecting a record, an intact stream can still take an incomplete trailer.
+- `finish` Write the completion status and failure reason. Allow 15 bytes plus the UTF-8 length of the reason. If the reason exceeds the available space, retry with a shorter reason. After rejecting a record, an intact stream can still take an incomplete trailer.
 - `RecordingReport` Capture status, record counts and optional pressure measurements.
 - `RecordingReport.records` Number of records retained in memory or written to the file, including declarations and any port metadata added by the archive writer.
 - `Recorder` Capture to memory or disk. Record and byte limits bound retained memory records or queued file records.
@@ -61,9 +61,7 @@ UTF-8 characters as fit in the remaining bytes.
 - `Record` One archive entry including its stream or timing information where applicable.
 - `Clock` Declare the time base used by a recorded stream.
 - `Event` Musical payload with its recorded provenance.
-- `crc32` Compute the archive checksum for a byte slice.
 - `encode` Serialize a record to archive bytes.
-- `payload_size` Determine the encoded record payload size in bytes.
 - `Recorder.new` Start a recorder with initial descriptors and bounded buffering.
 - `Recorder.create` Start recording to an archive file. Supply the initial clock and stream records. The recorder checks the descriptors and limits before opening the path. An existing file causes an error unless overwrite is enabled, in which case opening the file truncates it immediately. Call stop to finish the archive.
 - `memory_with` Retain a capture in memory within record and byte budgets.

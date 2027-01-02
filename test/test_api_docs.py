@@ -10,7 +10,7 @@ from types import ModuleType
 
 import pytest
 
-from middy import NoteNamer, Output, PlaybackReport, UmpPacket, notes, testing
+from middy import NoteNamer, Output, PlaybackReport, UmpWords, notes, testing
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = spec_from_file_location("generate_docs", ROOT / "scripts/generate_docs.py")
@@ -45,7 +45,7 @@ def test_namer_instance_keeps_its_call_signature() -> None:
 def test_packet_help_preserves_the_return_choices() -> None:
     assert (
         signature(testing.Output.take_packet).return_annotation
-        == bytes | UmpPacket | None
+        == bytes | UmpWords | None
     )
 
 

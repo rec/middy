@@ -50,7 +50,6 @@ assert decoder.feed(bytes([90])) == [md.NoteOn('C4', 90, channel=1)]
 - `DEFAULT_SYSEX_LIMIT` Default bound on retained System Exclusive bytes.
 - `DecodeItem` A successfully decoded message or a diagnostic at an input offset.
 - `Decoder.new` Start a decoder with a positive SysEx size limit.
-- `Decoder.offset` Number of bytes consumed so far.
 - `UnexpectedData` Data arrived with no current status.
 - `UndefinedStatus` Status byte has no defined MIDI 1 meaning.
 - `UnexpectedEnd` End of Exclusive arrived outside a SysEx message.

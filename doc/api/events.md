@@ -92,7 +92,7 @@ import middy as md
 cancel = md.Cancellation()
 cancel.cancel()
 with md.testing.Output() as output:
-    report = output.send(md.NoteOnOff(1, 'C4'), cancel=cancel)
+    report = output.send(md.TimedNote(1, 'C4'), cancel=cancel)
     assert report.cancelled and report.sent_events == 0
 ```
 
@@ -177,7 +177,7 @@ assert plan.deadline(attack).delay_ns == 250_000_000
 - `error` Failure reported by cleanup.
 - `trigger` Original failure that led to cleanup, if any.
 - `report` Progress recorded before the failure.
-- `play` Schedule events on the supplied clock and return delivery progress.
+- `play` Schedule events relative to the supplied clock's time when playback begins. Return delivery progress.
 
 ## Python arguments
 

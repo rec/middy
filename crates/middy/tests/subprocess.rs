@@ -574,7 +574,7 @@ fn vanished_destination_is_reported_for_broadcast_and_pin() {
     assert_eq!(progress.completed_ports.len(), 1);
     assert_eq!(progress.total_ports, 2);
     let mut mpe = follower("*");
-    let note = middy::NoteOnOff::new(Duration::from_millis(2), 60)
+    let note = middy::TimedNote::new(Duration::from_millis(2), 60)
         .unwrap()
         .bend(Duration::from_millis(1), 2.0)
         .unwrap();
@@ -776,7 +776,7 @@ fn cancelled_mpe_cleans_only_the_pinned_destinations() {
         cancel: cancel.clone(),
         ..Default::default()
     };
-    let note = middy::NoteOnOff::new(Duration::from_secs(10), 60)
+    let note = middy::TimedNote::new(Duration::from_secs(10), 60)
         .unwrap()
         .bend(Duration::from_secs(5), 2.0)
         .unwrap();
@@ -815,7 +815,7 @@ fn completed_mpe_reconciles_destinations_for_the_next_event_in_the_same_send() {
         .unwrap()
         .with_port("Synth *")
         .unwrap();
-    let note = middy::NoteOnOff::new(Duration::from_millis(2), 60)
+    let note = middy::TimedNote::new(Duration::from_millis(2), 60)
         .unwrap()
         .bend(Duration::from_millis(1), 2.0)
         .unwrap();
@@ -840,7 +840,7 @@ fn failed_mpe_setup_preserves_send_and_cleanup_progress() {
         .unwrap()
         .with_port("*")
         .unwrap();
-    let note = middy::NoteOnOff::new(Duration::from_millis(20), 60)
+    let note = middy::TimedNote::new(Duration::from_millis(20), 60)
         .unwrap()
         .bend(Duration::ZERO, 2.0)
         .unwrap();
@@ -1075,7 +1075,7 @@ fn selected_inputs_follow_the_union_of_patterns_without_duplicate_connections() 
         .unwrap()
         .with_subprocess_options(worker)
         .unwrap()
-        .with_port(["Keyboard *", "* A", "Pad[!2]", "Future?"])
+        .with_port(["Keyboard *", "* A", "Pad1", "Future*"])
         .unwrap();
     let mut selected = std::collections::BTreeSet::new();
     for _ in 0..3 {

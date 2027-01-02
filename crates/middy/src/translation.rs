@@ -197,7 +197,21 @@ pub fn to_midi1(
     allow_loss: bool,
 ) -> Result<Translation<AnyMessage>, ValueError> {
     use AnyMessage::*;
+    message.validate()?;
     let (message, group) = match message {
+        Payload::Command(v) => {
+            let messages = crate::midi1::expand(v)?
+                .into_iter()
+                .map(AnyMessage::without_group)
+                .collect::<Result<_, _>>()?;
+            return Ok(report(
+                TranslationStatus::Exact,
+                "native MIDI 1 command expanded into component messages",
+                v.group(),
+                messages,
+                false,
+            ));
+        }
         Payload::Message(v) if v.version() == 1 => {
             return Ok(report(
                 TranslationStatus::Exact,

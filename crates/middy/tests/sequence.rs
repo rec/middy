@@ -1,5 +1,5 @@
 use middy::events::Rational;
-use middy::messages::{Beats, NoteDuration, NoteOnOff, Rest};
+use middy::messages::{Beats, Chord, NoteDuration, Rest, TimedNote};
 use std::time::Duration;
 
 #[test]
@@ -28,7 +28,7 @@ fn beats_keep_exact_fractions_and_time_is_independent_of_tempo() {
 
 #[test]
 fn note_defaults_and_builders_preserve_duration_and_unassigned_channel() {
-    let note = NoteOnOff::new(Duration::from_millis(500), 60).unwrap();
+    let note = TimedNote::new(Duration::from_millis(500), 60).unwrap();
     assert_eq!(note.channel(), None);
     assert_eq!(note.velocity(), 90);
     let changed = note
@@ -43,10 +43,41 @@ fn note_defaults_and_builders_preserve_duration_and_unassigned_channel() {
     assert_eq!(changed.duration(), note.duration());
     assert!(note.clone().with_velocity(128).is_err());
     assert!(note.with_channel(17).is_err());
-    assert!(NoteOnOff::new(Beats::from(1), 128).is_err());
+    assert!(TimedNote::new(Beats::from(1), 128).is_err());
     let rest = Rest::new(Beats::new(1, 2).unwrap());
     assert_eq!(
         rest.duration(),
         NoteDuration::Beats(Beats::new(1, 2).unwrap())
     );
+}
+
+#[test]
+fn authored_builders_preserve_expression_and_validate_edits() {
+    let start = Duration::from_millis(20);
+    let bend = Duration::from_millis(5);
+    let duration = Duration::from_millis(500);
+    let original = TimedNote::new(Beats::from(1), 60)
+        .unwrap()
+        .with_start(start)
+        .with_channel(3)
+        .unwrap()
+        .bend(bend, 2.0)
+        .unwrap();
+    assert!(original.clone().with_note(128).is_err());
+    let edited = original
+        .clone()
+        .with_note("D4")
+        .unwrap()
+        .without_channel()
+        .with_duration(duration);
+    let expected = TimedNote::new(duration, "D4")
+        .unwrap()
+        .with_start(start)
+        .bend(bend, 2.0)
+        .unwrap();
+    assert_eq!(edited, expected);
+    let chord = Chord::new([original.clone()]).with_notes([edited.clone(), original.clone()]);
+    assert_eq!(chord.notes(), [edited, original]);
+    let rest = Rest::new(Beats::from(1)).with_duration(duration);
+    assert_eq!(rest, Rest::new(duration));
 }

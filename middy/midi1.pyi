@@ -10,6 +10,7 @@ Use one decoder per independent source. The byte rules follow the MIDI
 """
 
 from enum import Enum
+from typing import Final
 
 from . import messages, mpe
 from .messages import Message
@@ -51,7 +52,10 @@ class Decoder:
         sysex_limit
             Maximum amount of SysEx data retained in bytes.
     """
-    def __init__(self, *, sysex_limit: int | str = 1048576) -> None: ...
+
+    DEFAULT_SYSEX_LIMIT: Final[int]
+
+    def __init__(self, *, sysex_limit: int | str = DEFAULT_SYSEX_LIMIT) -> None: ...
     @property
     def sysex_limit(self) -> int:
         """Maximum amount of SysEx data retained in bytes."""

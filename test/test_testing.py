@@ -22,6 +22,44 @@ def clock() -> events.Clock:
     return events.Clock(identity="simulation", origin="manual")
 
 
+def test_testing_output_configuration_roundtrips_with_queue_limits() -> None:
+    output = testing.Output(packet_limit=2, byte_limit="3 byte")
+    settings = output.model_dump()
+    assert settings["packet_limit"] == 2
+    assert settings["byte_limit"] == 3
+    restored = testing.Output(**settings)
+    assert restored.model_dump() == settings
+    restored.send(messages.NoteOn("C4", channel=1))
+    with pytest.raises(events.PlaybackError, match="capacity"):
+        restored.send(messages.NoteOn("D4", channel=1))
+    assert restored.snapshot().queued_bytes == 3
+
+
+def test_input_iteration_delivers_queued_items_before_terminal_failure() -> None:
+    source = testing.Input(stream="s")
+    assert list(source) == []
+    assert list(source.items()) == []
+    assert not source.closed
+
+    for with_diagnostics in (False, True):
+        source = testing.Input(stream="s")
+        source.lose(1)
+        source.inject(b"\x90\x3c\x64", clock=clock())
+        source.fail("device failure")
+        items = source.items() if with_diagnostics else iter(source)
+        if with_diagnostics:
+            diagnostic = next(items)
+            assert isinstance(diagnostic, events.StreamDiagnostic)
+            assert diagnostic.lost == 1
+        assert next(items) == messages.NoteOn("C4", 100, channel=1)
+        with pytest.raises(midi.WorkerError, match="device failure"):
+            next(items)
+        assert list(items) == []
+
+    source.close()
+    assert list(source) == []
+
+
 def test_playback_output_accepts_live_and_simulated_outputs() -> None:
     assert PlaybackOutput is midi.PlaybackOutput
     with pytest.raises(TypeError, match="abstract"):
@@ -128,7 +166,7 @@ def test_ump_values_keep_native_width_and_protocol_mismatches_are_rejected() -> 
     o = testing.Output(encoding=midi.Encoding.Ump)
     o.send(message)
     packet = o.take_packet()
-    assert isinstance(packet, midi.UmpPacket)
+    assert isinstance(packet, midi.UmpWords)
     i = testing.Input(stream="s", encoding=midi.Encoding.Ump)
     i.inject(packet, clock=clock())
     result = i.receive()
@@ -234,8 +272,8 @@ def test_drain_packets_shares_the_fifo_and_releases_capacity() -> None:
 def test_drain_packets_preserves_ump_words_and_send_order() -> None:
     o = testing.Output(encoding=midi.Encoding.Ump)
     packets = [
-        midi.UmpPacket(words=[0x40903C00, 0xFFFF0000]),
-        midi.UmpPacket(words=[0x40803C00, 0xFEDC0000]),
+        midi.UmpWords(words=[0x40903C00, 0xFFFF0000]),
+        midi.UmpWords(words=[0x40803C00, 0xFEDC0000]),
     ]
     for packet in packets:
         o.send(packet)
@@ -278,7 +316,7 @@ def test_routing_conformance_uses_shared_injected_decode_and_recorded_output() -
                 source="s",
                 destination="out",
                 encoding=midi.Encoding.Midi1Bytes,
-                remap_channel=2,
+                to_channel=2,
             )
         ]
     )
@@ -315,12 +353,12 @@ def test_ci_browser_conformance_uses_caller_driven_time_and_in_memory_endpoints(
         route=ci.Route(input="s", output="out", group=group),
     )
 
-    def packets(message: messages.Message) -> list[bytes | midi.UmpPacket]:
+    def packets(message: messages.Message) -> list[bytes | midi.UmpWords]:
         wire = midi1.encode(message)
         if group is None:
             return [wire]
         return [
-            midi.UmpPacket(words=ump.encode(p))
+            midi.UmpWords(words=ump.encode(p))
             for p in ump.packetize_sysex7(messages.SysEx(wire[1:-1], group=group))
         ]
 
@@ -406,7 +444,7 @@ def test_compound_output_failure_preserves_prefix_and_reports_progress() -> None
 def test_output_schedules_notes_and_rest_then_cleans_up_held_notes() -> None:
     time = testing.ManualClock(now_ns=7)
     with testing.Output(clock=time, channel=2) as output:
-        report = output.send(messages.NoteOnOff("10 ms", 60), messages.Rest("5 ms"))
+        report = output.send(messages.TimedNote("10 ms", 60), messages.Rest("5 ms"))
         assert report.sent_events == 2
         assert time.now_ns == 15_000_007
         assert time.deadlines_ns == [7, 10_000_007, 15_000_007]
@@ -420,7 +458,7 @@ def test_output_schedules_notes_and_rest_then_cleans_up_held_notes() -> None:
 def test_mpe_packets_keep_output_cleanup_in_sync() -> None:
     with testing.Output() as output:
         output.send(messages.PitchBend(value=100, channel=2), messages.NoteOn(60))
-        output.send(messages.NoteOnOff("10 ms", 65).bend(at="5 ms", semitones=2))
+        output.send(messages.TimedNote("10 ms", 65).bend(at="5 ms", semitones=2))
         output.send(b"\x3d\x5a")
         output.drain_packets()
     assert output.drain_packets() == [b"\x80\x3c\x00"]
@@ -430,7 +468,7 @@ def test_rejected_mpe_attack_does_not_release_a_held_note() -> None:
     with testing.Output() as output:
         output.send(b"\x91\x41\x5a" * 4096)
         output.drain_packets()
-        note = messages.NoteOnOff("10 ms", 65).bend(at="5 ms", semitones=2)
+        note = messages.TimedNote("10 ms", 65).bend(at="5 ms", semitones=2)
         with pytest.raises(events.PlaybackError, match="held note limit"):
             output.send(note)
         assert b"\x81\x41\x00" not in output.drain_packets()
@@ -439,8 +477,8 @@ def test_rejected_mpe_attack_does_not_release_a_held_note() -> None:
 
 def test_dropped_chord_notes_do_not_delay_the_next_message() -> None:
     chord = messages.Chord(
-        messages.NoteOnOff("1 beat", 110, 71, 3, start="20 ms"),
-        messages.NoteOnOff(2, 120),
+        messages.TimedNote("1 beat", 110, 71, 3, start="20 ms"),
+        messages.TimedNote(2, 120),
     )
     with testing.Output() as output:
         output.send(chord.transpose(12), chord.transpose(18), messages.TimingClock())
@@ -450,7 +488,7 @@ def test_dropped_chord_notes_do_not_delay_the_next_message() -> None:
 
 def test_send_ignores_none_in_arguments_and_iterables() -> None:
     tick = messages.TimingClock()
-    with testing.Output(sequence_limit=2) as output:
+    with testing.Output(sequence_event_limit=2) as output:
         assert output.send(None, None, None).sent_events == 0
         assert output.clock.deadlines_ns == []
         report = output.send(tick, None, tick, [None, None, None, tick, None])
@@ -581,7 +619,7 @@ def test_send_snapshots_tempo_before_pulling_any_source() -> None:
             output.bpm = "60 bpm"
             yield messages.Rest("1 beat")
 
-        note = messages.NoteOnOff("1 beat", 60)
+        note = messages.TimedNote("1 beat", 60)
         output.send(source(), note)
         assert output.clock.now_ns == 1_000_000_000
         output.send(note)
@@ -635,9 +673,9 @@ def test_ump_close_releases_only_notes_still_held_in_their_groups() -> None:
         output.drain_packets()
         output.silence([2], group=4)
     assert output.drain_packets() == [
-        midi.UmpPacket(words=[0x23B17800]),
-        midi.UmpPacket(words=[0x46813C00, 0]),
-        midi.UmpPacket(words=[0x46E10000, 0x80000000]),
+        midi.UmpWords(words=[0x23B17800]),
+        midi.UmpWords(words=[0x46813C00, 0]),
+        midi.UmpWords(words=[0x46E10000, 0x80000000]),
     ]
 
 
@@ -684,6 +722,6 @@ def test_silence_addresses_explicit_ump_group_and_channels() -> None:
     with testing.Output(encoding=midi.Encoding.Ump) as output:
         output.silence([16, 2, 16], group=3)
     assert output.drain_packets() == [
-        midi.UmpPacket(words=[0x22BF7800]),
-        midi.UmpPacket(words=[0x22B17800]),
+        midi.UmpWords(words=[0x22BF7800]),
+        midi.UmpWords(words=[0x22B17800]),
     ]

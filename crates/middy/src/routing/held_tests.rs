@@ -151,19 +151,10 @@ fn route<const N: usize>(
     encoding: Encoding,
     output_channel: Option<i64>,
 ) -> (Report, Vec<Packet>) {
-    let route = Route::new(
-        "all".into(),
-        "input".into(),
-        "output".into(),
-        encoding,
-        None,
-        None,
-        None,
-        None,
-        None,
-    )
-    .unwrap();
-    let mut router = Router::new(vec![route], 8, 1024).unwrap();
+    let route = Route::new("all", "input", "output")
+        .and_then(|route| route.with_encoding(encoding))
+        .unwrap();
+    let mut router = Router::with_limits(vec![route], 8, 1024).unwrap();
     let output = Output::with_limits(encoding, 32, 1024).unwrap();
     let output = if let Some(channel) = output_channel {
         output.with_channel(channel).unwrap()

@@ -74,7 +74,7 @@ impl Held {
         let Some(&(output, channel)) = self.bindings.get(&d.destination) else {
             return;
         };
-        let events::Payload::Message(message) = &d.event else {
+        let events::Payload::Message(message) = &d.message else {
             return;
         };
         let encoding = if message.group().is_some() {
@@ -82,7 +82,7 @@ impl Held {
         } else {
             Encoding::Midi1Bytes
         };
-        let Some(action) = classify(&d.event, channel, encoding) else {
+        let Some(action) = classify(&d.message, channel, encoding) else {
             return;
         };
         let (key, control, down) = match action {
@@ -113,7 +113,7 @@ impl Held {
                 return;
             }
         };
-        let Some(source) = d.event.stream() else {
+        let Some(source) = d.message.stream() else {
             return;
         };
         let address = Address {
@@ -229,7 +229,7 @@ impl Held {
                     id: u64::MAX,
                     route: String::new(),
                     destination: destination.to_owned(),
-                    event,
+                    message: event,
                     wire_bytes,
                 },
                 count,

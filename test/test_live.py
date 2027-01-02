@@ -48,11 +48,9 @@ def test_failure_opening_input_implicitly_is_terminal(
     assert attempts == 1
 
 
-@pytest.mark.parametrize("field", ["stream", "clock"])
-def test_input_can_open_after_a_failed_metadata_lookup(
+def test_input_can_open_after_a_failed_clock_lookup(
     iterable_input: list[Callable[[events.ReceivedPacket], object]],
     monkeypatch: pytest.MonkeyPatch,
-    field: str,
 ) -> None:
     def unavailable(**settings: object) -> None:
         raise midi.InitError("backend unavailable")
@@ -60,15 +58,17 @@ def test_input_can_open_after_a_failed_metadata_lookup(
     with monkeypatch.context() as patch:
         patch.setattr(_native, "Input", unavailable)
         source = midi.Input()
+        stream = source.stream
         with pytest.raises(midi.InitError, match="backend unavailable"):
-            getattr(source, field)
+            _ = source.clock
         assert not source.closed and source.failure is None
 
-    metadata = getattr(source, field)
+    clock = source.clock
+    assert source.stream == stream
     assert len(iterable_input) == 1
     assert source.receive(timeout=0) == messages.NoteOn(60, 100, 1)
     source.close()
-    assert getattr(source, field) == metadata
+    assert source.clock == clock
 
 
 def test_wait_for_returns_false_on_cancellation() -> None:
@@ -172,9 +172,9 @@ def test_unopened_diagnostics_remain_readable_without_native_initialization(
     assert source.closed and output.closed
     assert source.dropped_packets == 0 and source.failure is None
     assert source.last_packet_time is None and source.recording_report is None
-    for field in ("stream", "clock"):
-        with pytest.raises(midi.StateError):
-            getattr(source, field)
+    assert source.stream
+    with pytest.raises(midi.StateError):
+        _ = source.clock
 
 
 def clock() -> events.Clock:
@@ -184,7 +184,7 @@ def clock() -> events.Clock:
 
 
 def packet(
-    data: bytes | midi.UmpPacket, sequence: int, ticks: int
+    data: bytes | midi.UmpWords, sequence: int, ticks: int
 ) -> events.ReceivedPacket:
     return events.ReceivedPacket(
         timestamp_ns=ticks, clock=clock(), packet=data, sequence=sequence
@@ -235,13 +235,13 @@ def test_native_packet_spans_use_completion_time_without_realtime_contamination(
 
 def test_ump_framing_and_typed_send_never_downgrade_or_send_opaque_values() -> None:
     decoder = events.PacketDecoder(stream="u", encoding=midi.Encoding.Ump)
-    assert decoder.feed(packet(midi.UmpPacket(words=(0x40903C00,)), 0, 1)) == []
-    value = decoder.feed(packet(midi.UmpPacket(words=(0xFFFF0000,)), 1, 2))[0]
+    assert decoder.feed(packet(midi.UmpWords(words=(0x40903C00,)), 0, 1)) == []
+    value = decoder.feed(packet(midi.UmpWords(words=(0xFFFF0000,)), 1, 2))[0]
     assert isinstance(value, messages.Message) and isinstance(value, messages.NoteOn)
     assert value.span is not None and value.span.first_packet == 0
     with pytest.raises(midi.CapabilityError):
         _native.prepare_output(midi.Encoding.Midi1Bytes, value)
-    opaque = ump.decode((0x60000000,), preserve_unknown=True)
+    opaque = ump.decode((0x60000000,), preserve_undecodable=True)
     with pytest.raises(midi.CapabilityError, match="opaque"):
         _native.prepare_output(midi.Encoding.Ump, opaque)
 
@@ -805,7 +805,7 @@ def iterable_input(
 
             callbacks.append(deliver)
             initial = (
-                midi.UmpPacket(words=(0x20903C64,))
+                midi.UmpWords(words=(0x20903C64,))
                 if self.encoding == midi.Encoding.Ump
                 else b"\x90\x3c\x64"
             )
@@ -1066,10 +1066,10 @@ def test_input_channel_selection_filters_messages_but_keeps_diagnostics(
 ) -> None:
     with midi.Input(channel=channels, encoding=encoding, subprocess=False) as receiver:
         if encoding == midi.Encoding.Ump:
-            incoming = midi.UmpPacket(
+            incoming = midi.UmpWords(
                 words=(0x21913D64, 0x22923E64, 0x10F80000, 0x30027D01, 0)
             )
-            final = midi.UmpPacket(words=(0x20903F64,))
+            final = midi.UmpWords(words=(0x20903F64,))
         else:
             incoming = b"\x91\x3d\x64\x92\x3e\x64\xf8\xf0\x7d\x01\xf7"
             final = b"\x90\x3f\x64"
@@ -1223,7 +1223,7 @@ def test_ump_input_selects_channel_addressed_flex_data(
     with midi.Input(encoding=midi.Encoding.Ump, channel=3) as client:
         for sequence, message in enumerate([group_flex, channel_flex], start=1):
             iterable_input[0](
-                packet(midi.UmpPacket(words=ump.encode(message)), sequence, sequence)
+                packet(midi.UmpWords(words=ump.encode(message)), sequence, sequence)
             )
         observed = client.receive(timeout=0)
         assert observed == channel_flex

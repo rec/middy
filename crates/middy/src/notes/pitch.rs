@@ -8,8 +8,8 @@ use std::{
 };
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-#[doc = notes_doc!(Overflow)]
-pub enum Overflow {
+#[doc = notes_doc!(NoteOverflow)]
+pub enum NoteOverflow {
     /// Omit the note.
     #[default]
     Drop,
@@ -24,13 +24,13 @@ pub enum Overflow {
 /// A validated inclusive range and overflow policy for `transpose_with`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct TransposeOptions {
-    overflow: Overflow,
+    overflow: NoteOverflow,
     min: u8,
     max: u8,
 }
 
-impl From<Overflow> for TransposeOptions {
-    fn from(overflow: Overflow) -> Self {
+impl From<NoteOverflow> for TransposeOptions {
+    fn from(overflow: NoteOverflow) -> Self {
         Self {
             overflow,
             min: 0,
@@ -41,7 +41,7 @@ impl From<Overflow> for TransposeOptions {
 
 impl TransposeOptions {
     /// Policy applied outside the range.
-    pub fn overflow(self) -> Overflow {
+    pub fn overflow(self) -> NoteOverflow {
         self.overflow
     }
     /// Lowest permitted note number.
@@ -54,7 +54,7 @@ impl TransposeOptions {
     }
 }
 
-impl Overflow {
+impl NoteOverflow {
     /// Set both inclusive endpoints. Folding needs at least twelve pitches.
     pub fn with_range(
         self,
@@ -82,11 +82,11 @@ impl Overflow {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[doc = midi_doc!(NoteRangeError)]
 pub struct NoteRangeError {
-    /// Requested MIDI number before applying the range policy.
+    #[doc = midi_doc!(NoteRangeError.number)]
     pub number: i128,
-    /// Lowest permitted note number.
+    #[doc = midi_doc!(NoteRangeError.min)]
     pub min: u8,
-    /// Highest permitted note number.
+    #[doc = midi_doc!(NoteRangeError.max)]
     pub max: u8,
 }
 
@@ -282,11 +282,11 @@ impl Note {
 
     #[doc = notes_doc!(Note.transpose)]
     pub fn transpose(&self, semitones: i64) -> Option<Self> {
-        self.transpose_with(semitones, Overflow::Drop)
+        self.transpose_with(semitones, NoteOverflow::Drop)
             .expect("drop cannot fail")
     }
 
-    #[doc = notes_doc!(Overflow)]
+    #[doc = notes_doc!(NoteOverflow)]
     pub fn transpose_with(
         &self,
         semitones: i64,
@@ -303,11 +303,11 @@ impl Note {
                 }
                 number
             }
-            Overflow::Drop => return Ok(None),
-            Overflow::Fail => return Err(NoteRangeError { number, min, max }),
-            Overflow::Clip => number.clamp(low, high),
-            Overflow::Fold if number < low => low + (number - low).rem_euclid(12),
-            Overflow::Fold => high - (high - number).rem_euclid(12),
+            NoteOverflow::Drop => return Ok(None),
+            NoteOverflow::Fail => return Err(NoteRangeError { number, min, max }),
+            NoteOverflow::Clip => number.clamp(low, high),
+            NoteOverflow::Fold if number < low => low + (number - low).rem_euclid(12),
+            NoteOverflow::Fold => high - (high - number).rem_euclid(12),
         } as u8;
         let middle_c = self.middle_c();
         if middle_c == NAMER.middle_c {

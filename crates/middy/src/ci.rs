@@ -1121,13 +1121,14 @@ impl Session {
         let mut out = self.poll(now)?;
         let b = sysex.data();
         if b.len() + 2 > self.max_sysex as usize {
-            return Ok(vec![observe(
+            out.push(observe(
                 "resource_limit",
                 None,
                 None,
                 None,
                 "incoming SysEx exceeds advertised receive limit",
-            )]);
+            ));
+            return Ok(out);
         }
         if b.first() != Some(&126) || b.get(2) != Some(&13) {
             return Ok(out);

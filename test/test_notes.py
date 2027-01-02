@@ -6,8 +6,8 @@ from middy import (
     MidiError,
     Note,
     NoteNamer,
+    NoteOverflow,
     NoteRangeError,
-    Overflow,
     events,
     messages,
     midi,
@@ -264,8 +264,8 @@ def test_message_spellings_and_wire_round_trip() -> None:
         assert message.replace(channel=2).note is note
         assert message.replace(note="C#4").note is Note("C#4")
         assert message.transpose(0) is message
-        assert message.transpose(12, overflow=Overflow.FAIL).note == 73
-    assert messages.NoteOnOff(1, "Db4").note is note
+        assert message.transpose(12, overflow=NoteOverflow.FAIL).note == 73
+    assert messages.TimedNote(1, "Db4").note is note
     wire = midi1.encode(messages.NoteOn(note, channel=1))
     assert wire == bytes([0x90, 61, 90])
     (decoded,) = midi1.Decoder().feed(wire)
@@ -286,13 +286,18 @@ def test_message_spellings_and_wire_round_trip() -> None:
 def test_transpose_overflow(number: int, shift: int, folded: int, clipped: int) -> None:
     note = Note(number)
     assert note.transpose(shift) is None
-    assert note.transpose(shift, overflow=Overflow.DROP) is None
-    assert note.transpose(shift, overflow=Overflow.FOLD) == folded
+    assert note.transpose(shift, overflow=NoteOverflow.DROP) is None
+    assert note.transpose(shift, overflow=NoteOverflow.FOLD) == folded
     assert note.transpose(shift, overflow="clip") == clipped
     with pytest.raises(NoteRangeError) as caught:
         note.transpose(shift, overflow="fail")
     assert isinstance(caught.value, MidiError)
     assert isinstance(caught.value, ValueError)
+    assert (caught.value.number, caught.value.min, caught.value.max) == (
+        number + shift,
+        0,
+        127,
+    )
 
 
 def test_transpose_checks_inclusive_bounds_after_shifting() -> None:

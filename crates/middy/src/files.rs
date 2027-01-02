@@ -348,11 +348,11 @@ impl Record {
     }
     #[doc = files_doc!(transpose)]
     pub fn transpose(self, semitones: i64) -> Option<Self> {
-        self.transpose_with(semitones, crate::Overflow::Drop)
+        self.transpose_with(semitones, crate::NoteOverflow::Drop)
             .expect("drop cannot fail")
     }
 
-    #[doc = notes_doc!(Overflow)]
+    #[doc = notes_doc!(NoteOverflow)]
     pub fn transpose_with(
         self,
         semitones: i64,
@@ -378,13 +378,13 @@ enum Input<R> {
 }
 
 #[derive(Default)]
-struct ReadStatus {
-    complete: bool,
-    failure: Option<String>,
+pub(crate) struct ReadStatus {
+    pub(crate) complete: bool,
+    pub(crate) failure: Option<String>,
 }
 
 impl ReadStatus {
-    fn track<T>(&mut self, next: Option<io::Result<T>>) -> Option<io::Result<T>> {
+    pub(crate) fn track<T>(&mut self, next: Option<io::Result<T>>) -> Option<io::Result<T>> {
         match &next {
             Some(Err(error)) => {
                 self.complete = false;
@@ -536,7 +536,7 @@ impl<R: Read + Seek> Iterator for MergedEvents<R> {
 
 enum TimedInput<R> {
     Smf(crate::file_timing::SmfReader<R>),
-    Clip(crate::file_timing::ClipReader<Prefixed<R>>),
+    Clip(crate::clip::TimedMessages<Prefixed<R>>),
 }
 #[doc = files_doc!(TimedMessages)]
 pub struct TimedMessages<R> {
@@ -688,11 +688,7 @@ impl<R: Read + Seek> Reader<R> {
                     limit,
                 )?)
             }
-            Input::Clip(reader) => TimedInput::Clip(crate::file_timing::ClipReader::new(
-                reader,
-                stream,
-                include_configuration,
-            )?),
+            Input::Clip(reader) => TimedInput::Clip(reader.timed(stream, include_configuration)?),
             _ => {
                 return Err(invalid(
                     0,
@@ -757,7 +753,8 @@ impl Writer {
 fn path_extension(path: &Path) -> &str {
     path.extension().and_then(|v| v.to_str()).unwrap_or("")
 }
-#[doc = files_doc!(validate_writer)]
+// Python checks the format and limits before opening the destination.
+#[doc(hidden)]
 pub fn validate_writer(extension: &str, limits: Limits) -> io::Result<Limits> {
     match extension.to_ascii_lowercase().as_str() {
         "middy" => {

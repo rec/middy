@@ -3,11 +3,12 @@ pub use crate::input::{
 };
 pub use crate::output::{
     bpm, clear_bpm, set_bpm, Output, OutputSource, OutputValue, PlaybackOptions, PlaybackOutput,
-    DEFAULT_SEQUENCE_BYTE_LIMIT, DEFAULT_SEQUENCE_LIMIT,
+    DEFAULT_SEQUENCE_BYTE_LIMIT, DEFAULT_SEQUENCE_EVENT_LIMIT,
 };
 #[doc(hidden)]
 pub use crate::output::{silence_packets, OutputGroup, OutputState};
 pub use crate::transport::scanner::{scan_status, set_scan_interval, ScanStatus};
+#[doc(hidden)]
 pub use crate::transport::selection::select_port_index;
 pub use crate::transport::subprocess::SubprocessOptions;
 pub use crate::transport::{compiled_backends, Backend, Encoding, Port, TimestampMode};

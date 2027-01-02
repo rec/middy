@@ -27,13 +27,13 @@ impl Route {
         let channel = message.channel();
         if match channel {
             Some(c) => self.channel().is_some_and(|selected| c != selected),
-            None => !self.include_nonchannel(),
+            None => !self.include_system(),
         } {
             return Ok(None);
         }
         let prepared = midi1::prepare_output(
             Cow::Owned(*payload),
-            midi1::OutputChannel::Resolve(self.remap_channel()),
+            midi1::OutputChannel::Resolve(self.to_channel()),
         )
         .map_err(|e| Error::Invalid(e.to_string()))?;
         let midi1::PreparedOutput::Message(bytes) = prepared else {
@@ -63,18 +63,11 @@ mod tests {
     }
 
     fn route(channel: Option<u8>, target: Option<u8>, include: bool) -> Route {
-        Route::new(
-            "relay".into(),
-            "in".into(),
-            "out".into(),
-            crate::transport::Encoding::Midi1Bytes,
-            channel,
-            None,
-            target,
-            None,
-            Some(include),
-        )
-        .unwrap()
+        Route::new("relay", "in", "out")
+            .and_then(|route| route.with_channel(channel))
+            .and_then(|route| route.with_to_channel(target))
+            .map(|route| route.with_include_system(Some(include)))
+            .unwrap()
     }
 
     #[test]

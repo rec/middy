@@ -34,12 +34,12 @@ def test_patch_cli_parses_static_routes_before_invoking_host(
                 "--destinations",
                 "a",
                 "b",
-                "--remap-channel",
+                "--to-channel",
                 "16",
             ]
         )
     assert result.value.code == 0 and len(calls) == 1
-    assert calls[0].destinations == ["a", "b"] and calls[0].remap_channel == 16
+    assert calls[0].destinations == ["a", "b"] and calls[0].to_channel == 16
 
 
 class Input:
@@ -120,7 +120,7 @@ def config(*, event_limit: int = 128) -> Patch:
         encoding="bytes",
         output="json",
         event_limit=event_limit,
-        remap_channel=16,
+        to_channel=16,
     )
 
 

@@ -11,12 +11,12 @@ from middy.events import Clock, ReceivedPacket
 
 def test_ump_owns_words_and_preserves_every_bit() -> None:
     words = [0x40903C00, 0xFFFFFFFF]
-    packet = midi.UmpPacket(words=words)
+    packet = midi.UmpWords(words=words)
     words[0] = 0
     assert packet.words == (0x40903C00, 0xFFFFFFFF)
-    assert packet == midi.UmpPacket(words=packet.words)
-    assert hash(packet) == hash(midi.UmpPacket(words=packet.words))
-    assert str(inspect.signature(midi.UmpPacket)) == "(*, words)"
+    assert packet == midi.UmpWords(words=packet.words)
+    assert hash(packet) == hash(midi.UmpWords(words=packet.words))
+    assert str(inspect.signature(midi.UmpWords)) == "(*, words)"
     with pytest.raises(AttributeError):
         packet.words = ()  # ty: ignore[invalid-assignment]
     with pytest.raises(TypeError):
@@ -26,21 +26,21 @@ def test_ump_owns_words_and_preserves_every_bit() -> None:
 @pytest.mark.parametrize("word", [True, 1.0, "1", None])
 def test_ump_rejects_integer_coercion(word: object) -> None:
     with pytest.raises(TypeError):
-        midi.UmpPacket(words=[word])  # ty: ignore[invalid-argument-type]
+        midi.UmpWords(words=[word])  # ty: ignore[invalid-argument-type]
 
 
 @pytest.mark.parametrize("word", [-1, 2**32, 2**100])
 def test_ump_rejects_words_outside_u32(word: int) -> None:
     with pytest.raises(ValueError):
-        midi.UmpPacket(words=[word])
+        midi.UmpWords(words=[word])
 
 
 @pytest.mark.parametrize("timestamp", [None, 0, -1, -(2**63), 2**63 - 1])
 @pytest.mark.parametrize(
-    "packet", [b"\xf0\x01", midi.UmpPacket(words=[0x40903C00, 0xFFFFFFFF])]
+    "packet", [b"\xf0\x01", midi.UmpWords(words=[0x40903C00, 0xFFFFFFFF])]
 )
 def test_receive_values_preserve_signed_time_absence_and_raw_payload(
-    timestamp: int | None, packet: bytes | midi.UmpPacket
+    timestamp: int | None, packet: bytes | midi.UmpWords
 ) -> None:
     clock = Clock(
         identity="stream-one",
@@ -111,8 +111,8 @@ def test_send_snapshots_unsigned_byte_buffers_including_strides() -> None:
     [
         (midi.Encoding.Midi1Bytes, b""),
         (midi.Encoding.Ump, b"\xf8"),
-        (midi.Encoding.Midi1Bytes, midi.UmpPacket(words=[0x20903C64])),
-        (midi.Encoding.Ump, midi.UmpPacket(words=[0x40903C00])),
+        (midi.Encoding.Midi1Bytes, midi.UmpWords(words=[0x20903C64])),
+        (midi.Encoding.Ump, midi.UmpWords(words=[0x40903C00])),
     ],
 )
 def test_send_rejects_wrong_protocol_empty_payload_and_truncated_ump(

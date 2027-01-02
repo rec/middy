@@ -24,7 +24,7 @@ __all__ = [
     "Note",
     "NoteNamer",
     "NoteState",
-    "Overflow",
+    "NoteOverflow",
     "Report",
     "Tracker",
     "namer",
@@ -42,14 +42,14 @@ _core.populate_notes(sys.modules[__name__])
 del sys, _core, events
 
 
-class Overflow(StrEnum):
+class NoteOverflow(StrEnum):
     """Choose how transpose handles pitches outside the selected range.
     Drop returns None (the default). Fail reports NoteRangeError. Clip uses
     the nearest endpoint. Fold shifts by octaves until the note is in range
     and requires at least 12 consecutive pitches. The default range is 0
     through 127, including both endpoints.
 
-    Pass overflow='fold' or overflow=md.Overflow.FOLD to transpose.
+    Pass overflow='fold' or overflow=md.NoteOverflow.FOLD to transpose.
 
     >>> import middy as md
 

@@ -19,6 +19,7 @@ from . import _clients, _core, _help, events, messages, midi, ump
 _core.populate_testing(sys.modules[__name__])
 
 if TYPE_CHECKING:
+    from .events import InputItem
     from .testing import Input, ManualClock, OutputReport, _PacketOutput
 else:
     ManualClock = sys.modules[__name__].ManualClock
@@ -32,7 +33,7 @@ class Output(_clients.PlaybackOutput, frozen=True):
     >>> import middy as md
 
     >>> with md.testing.Output() as output:
-    ...     output.send(md.NoteOnOff(0.5, 'C4'))
+    ...     output.send(md.TimedNote(0.5, 'C4'))
     ...     assert output.clock.now_ns == 500_000_000
     ...     assert output.take_packet() == bytes.fromhex('90 3C 5A')
 
@@ -41,9 +42,9 @@ class Output(_clients.PlaybackOutput, frozen=True):
         encoding
             Wire representation, either MIDI 1 bytes or UMP words.
         packet_limit
-            Maximum number of queued packets.
+            Maximum number of retained output packets.
         byte_limit
-            Byte budget for the operation.
+            Maximum number of bytes retained in the output queue.
         clock
             Manual clock used to schedule test playback.
         channel
@@ -51,11 +52,14 @@ class Output(_clients.PlaybackOutput, frozen=True):
         bpm
             Tempo in beats per minute. Omit or pass None to use the global
             tempo or 120 BPM.
-        sequence_limit
+        sequence_event_limit
             Maximum number of items in an untimed playback batch.
         sequence_byte_limit
             Maximum encoded size of an untimed playback batch in bytes.
     """
+
+    packet_limit: int = 128
+    byte_limit: int = 8_388_608
 
     _sink: _PacketOutput = PrivateAttr()
 
@@ -68,8 +72,8 @@ class Output(_clients.PlaybackOutput, frozen=True):
         clock: ManualClock | None = None,
         channel: int | None = None,
         bpm: int | float | str | None = None,
-        sequence_limit: int = 65_536,
-        sequence_byte_limit: int = 67_108_864,
+        sequence_event_limit: int = midi.DEFAULT_SEQUENCE_EVENT_LIMIT,
+        sequence_byte_limit: int = midi.DEFAULT_SEQUENCE_BYTE_LIMIT,
     ) -> None:
         sink = _PacketOutput(
             encoding=encoding, packet_limit=packet_limit, byte_limit=byte_limit
@@ -80,8 +84,11 @@ class Output(_clients.PlaybackOutput, frozen=True):
             encoding=encoding,
             channel=channel,
             bpm=bpm,
-            sequence_limit=sequence_limit,
+            sequence_event_limit=sequence_event_limit,
             sequence_byte_limit=sequence_byte_limit,
+            # Pydantic initializes the subclass's fields through this constructor.
+            packet_limit=packet_limit,  # ty: ignore[unknown-argument]
+            byte_limit=sink.byte_limit,  # ty: ignore[unknown-argument]
         )
         self._sink = sink
         self._playback_clock = ManualClock() if clock is None else clock
@@ -114,11 +121,11 @@ class Output(_clients.PlaybackOutput, frozen=True):
         """
         self._sink.fail_next_send(accepted=accepted, reason=reason)
 
-    def take_packet(self) -> bytes | midi.UmpPacket | None:
+    def take_packet(self) -> bytes | midi.UmpWords | None:
         """Remove the oldest retained packet, if any."""
         return self._sink.take_packet()
 
-    def drain_packets(self) -> list[bytes | midi.UmpPacket]:
+    def drain_packets(self) -> list[bytes | midi.UmpWords]:
         """Remove and return all retained packets in send order, even after
         close.
         """
@@ -129,25 +136,42 @@ class Output(_clients.PlaybackOutput, frozen=True):
         return self._sink.snapshot()
 
 
+def _input_items(source: "Input") -> Iterator["InputItem"]:
+    while not source.closed:
+        try:
+            item = source.receive()
+        except midi.StateError:
+            if source.closed:
+                return
+            raise
+        if item is None:
+            return
+        yield item
+
+
+def _input_messages(source: "Input") -> Iterator[messages.Message]:
+    from .messages import Message
+
+    for item in _input_items(source):
+        if isinstance(item, Message):
+            yield item
+
+
 def _input_batches(source: "Input", max_items: int) -> Iterator[list[messages.Message]]:
     from .messages import Message
 
-    while not source.closed:
+    pending = _input_messages(source)
+    while True:
         batch: list[Message] = []
         try:
             while len(batch) < max_items:
-                item = source.receive()
-                if item is None:
+                if (message := next(pending, None)) is None:
                     break
-                if isinstance(item, Message):
-                    batch.append(item)
-        except _clients.INPUT_ERRORS as error:
-            closed = isinstance(error, midi.StateError) and source.closed
+                batch.append(message)
+        except _clients.INPUT_ERRORS:
             if batch:
                 yield batch
-            if not closed:
-                raise
-            return
+            raise
         if not batch:
             return
         yield batch

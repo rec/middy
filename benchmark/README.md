@@ -385,7 +385,7 @@ of the router, the output worker or both. Even trials reverse the order.
 Compare `routing` with `routing-direct-batch` for automatic batching.
 The benchmark pairs these paths for each CPU load and switch interval.
 Compare `routing-single` with `routing-direct` for individual sends.
-Both set `sequence_limit=1`. The harness checks that `direct_count`
+Both set `sequence_event_limit=1`. The harness checks that `direct_count`
 is 8,000 for the direct paths and zero for the worker. It also checks
 that the direct batch case actually sent multiple messages together.
 

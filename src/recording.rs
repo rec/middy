@@ -51,7 +51,7 @@ pub struct Recorder {
 #[pymethods]
 impl Recorder {
     #[new]
-    #[pyo3(signature=(destination=None,*,clock,stream,label="",best_effort=false,overwrite=false,payload_limit=1_048_576,descriptor_limit=middy::archive::DEFAULT_DESCRIPTOR_LIMIT,record_limit=128,byte_limit=8_388_608,metrics=false))]
+    #[pyo3(signature=(destination=None,*,clock,stream,label="",best_effort=false,overwrite=false,payload_limit=middy::files::DEFAULT_PAYLOAD_LIMIT,descriptor_limit=middy::archive::DEFAULT_DESCRIPTOR_LIMIT,record_limit=128,byte_limit=8_388_608,metrics=false))]
     #[allow(clippy::too_many_arguments)]
     fn new(
         py: Python<'_>,

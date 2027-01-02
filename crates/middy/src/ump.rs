@@ -557,12 +557,12 @@ impl UmpValue for OpaquePacket {
 }
 
 #[doc = ump_doc!(decode)]
-pub fn decode(words: &[u32], preserve_unknown: bool) -> Result<Payload, ValueError> {
+pub fn decode(words: &[u32], preserve_undecodable: bool) -> Result<Payload, ValueError> {
     if words.is_empty() || words.len() != word_count(words[0]) {
         return Err(ValueError("expected exactly one complete UMP".into()));
     }
     let fallback = |error: ValueError| {
-        if preserve_unknown {
+        if preserve_undecodable {
             Ok(Payload::Ump(PacketValue::Opaque(OpaquePacket::new(
                 words.to_vec(),
             )?)))
@@ -739,8 +739,7 @@ fn check_sysex_payload_limit(data: &[u8], limit: Option<usize>) -> Result<(), Va
     }
     Ok(())
 }
-#[doc = ump_doc!(segment_format)]
-pub fn segment_format(index: usize, count: usize) -> i64 {
+pub(crate) fn segment_format(index: usize, count: usize) -> i64 {
     if count == 1 {
         0
     } else if index == 0 {

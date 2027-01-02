@@ -67,12 +67,12 @@ impl OutputState {
             .check_packets(packets.iter().map(|p| p.as_bytes()))
             .map_err(crate::files::os_error)
     }
-    fn check_ump(&self, packet: PyRef<'_, crate::packets::UmpPacket>) -> PyResult<()> {
+    fn check_ump(&self, packet: PyRef<'_, crate::packets::UmpWords>) -> PyResult<()> {
         self.tracked()
             .check_ump(&packet.words)
             .map_err(crate::files::os_error)
     }
-    fn feed_ump(&self, packet: PyRef<'_, crate::packets::UmpPacket>) -> PyResult<()> {
+    fn feed_ump(&self, packet: PyRef<'_, crate::packets::UmpWords>) -> PyResult<()> {
         self.tracked()
             .feed_ump(&packet.words)
             .map_err(crate::files::os_error)

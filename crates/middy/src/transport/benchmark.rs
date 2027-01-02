@@ -140,25 +140,18 @@ pub fn callback_relay(
     force_worker: bool,
     channel: Option<u8>,
     target: Option<u8>,
-    include_nonchannel: bool,
+    include_system: bool,
 ) -> Result<impl FnOnce() -> Result<Report>> {
     if !pair(source, destination) || limit == 0 {
         return Err(Error::Invalid(
             "Expected paired benchmark endpoints and a positive message limit".into(),
         ));
     }
-    let route = Route::new(
-        "relay".into(),
-        source.into(),
-        destination.into(),
-        Encoding::Midi1Bytes,
-        channel,
-        None,
-        target,
-        None,
-        Some(include_nonchannel),
-    )
-    .map_err(|e| Error::Invalid(e.to_string()))?;
+    let route = Route::new("relay", source, destination)
+        .and_then(|route| route.with_channel(channel))
+        .and_then(|route| route.with_to_channel(target))
+        .map(|route| route.with_include_system(Some(include_system)))
+        .map_err(|e| Error::Invalid(e.to_string()))?;
     let backend = super::default_backend(Encoding::Midi1Bytes);
     let input = Input::new(InputOptions::default())?;
     let output = Output::new(OutputOptions::default())?;

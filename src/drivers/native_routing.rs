@@ -620,7 +620,7 @@ pub(super) fn run(
     }
     result?
         .map(Some)
-        .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))
+        .map_err(|e| crate::errors::midi_error(&e.cause))
 }
 
 #[cfg(test)]

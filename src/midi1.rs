@@ -86,8 +86,11 @@ struct Decoder {
 
 #[pymethods]
 impl Decoder {
+    #[classattr]
+    const DEFAULT_SYSEX_LIMIT: usize = midi1::Decoder::DEFAULT_SYSEX_LIMIT;
+
     #[new]
-    #[pyo3(signature = (*, sysex_limit=1_048_576))]
+    #[pyo3(signature = (*, sysex_limit=midi1::Decoder::DEFAULT_SYSEX_LIMIT))]
     fn new(#[pyo3(from_py_with = strict_limit)] sysex_limit: usize) -> PyResult<Self> {
         Ok(Self {
             value: midi1::Decoder::new(sysex_limit)

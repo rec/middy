@@ -58,8 +58,8 @@ def test_inspect_serializes_observed_pitches_as_numbers(
     [
         ([], 1),
         (["--channel", "1"], 0),
-        (["--channel", "1", "--include-nonchannel"], 1),
-        (["--no-include-nonchannel"], 0),
+        (["--channel", "1", "--include-system"], 1),
+        (["--no-include-system"], 0),
     ],
 )
 def test_route_preview_clock_filter(
@@ -112,7 +112,7 @@ def test_route_preview_is_offline_and_labels_simulated_deliveries(
                 "bytes",
                 "--destinations",
                 "out",
-                "--remap-channel",
+                "--to-channel",
                 "16",
                 "--output",
                 "json",

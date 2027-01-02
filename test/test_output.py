@@ -18,7 +18,7 @@ import pytest
 import middy
 from middy import (
     Chord,
-    NoteOnOff,
+    TimedNote,
     _clients,
     _native,
     archive,
@@ -30,6 +30,22 @@ from middy import (
     testing,
 )
 from middy.mpe import ZoneConfiguration
+
+
+@pytest.mark.parametrize("as_list", [True, False])
+def test_diagnostic_rejects_the_whole_untimed_sequence(as_list: bool) -> None:
+    loss = events.PacketDecoder(stream="keys", encoding=midi.Encoding.Midi1Bytes).loss(
+        lost=2, reason="overflow"
+    )
+    attack = messages.NoteOn(60)
+    with testing.Output() as output:
+        with pytest.raises(events.PlaybackError, match="keys: loss.*overflow") as error:
+            if as_list:
+                output.send([attack, loss])
+            else:
+                output.send(attack, loss)
+        assert error.value.report.sent_events == 0
+        assert not output.drain_packets()
 
 
 class NativeConnection:
@@ -67,14 +83,14 @@ class NativeConnection:
             except midi.SendError as error:
                 raise midi.CompoundSendError(str(error), i, len(packets)) from error
 
-    def send_cleanup(self, packet: bytes | midi.UmpPacket) -> None:
+    def send_cleanup(self, packet: bytes | midi.UmpWords) -> None:
         assert isinstance(packet, bytes)
         self.send(packet)
 
     def send_mpe(
         self,
         message: messages.Message,
-        prepared: bytes | midi.UmpPacket | tuple[bytes, ...],
+        prepared: bytes | midi.UmpWords | tuple[bytes, ...],
         start: int | None,
         end: bool,
     ) -> None:
@@ -98,8 +114,8 @@ class NativeConnection:
     def __enter__(self) -> NativeConnection:
         return self
 
-    def packets(self) -> list[bytes | midi.UmpPacket]:
-        result: list[bytes | midi.UmpPacket] = []
+    def packets(self) -> list[bytes | midi.UmpWords]:
+        result: list[bytes | midi.UmpWords] = []
         while (packet := self.sink.take_packet()) is not None:
             result.append(packet)
         return result
@@ -225,13 +241,13 @@ def test_close_can_retire_output_while_playback_waits_for_its_source(
 def test_untimed_preflight_limits_iterables_and_generated_events(
     transport: NativeConnection,
 ) -> None:
-    output = midi.Output(sequence_limit=2)
+    output = midi.Output(sequence_event_limit=2)
     with pytest.raises(events.PlaybackError, match="sequence limit"):
         output.send(repeat(messages.NoteOn(60)))
     with pytest.raises(events.PlaybackError, match="sequence limit"):
-        output.send(Chord(NoteOnOff(0, 60), NoteOnOff(0, 64)))
+        output.send(Chord(TimedNote(0, 60), TimedNote(0, 64)))
     assert transport.packets() == []
-    assert output.send(NoteOnOff(0, 60)).sent_events == 2
+    assert output.send(TimedNote(0, 60)).sent_events == 2
     output.close()
 
 
@@ -291,8 +307,8 @@ def test_midi2_output_resolves_channel_and_tracks_confirmed_note_off(
         out.send(messages.NoteOn(60, 65535, version=2))
         out.send(messages.NoteOff(60, channel=9, version=2))
     assert transport.packets() == [
-        midi.UmpPacket(words=(0x40923C00, 0xFFFF0000)),
-        midi.UmpPacket(words=(0x40823C00, 0)),
+        midi.UmpWords(words=(0x40923C00, 0xFFFF0000)),
+        midi.UmpWords(words=(0x40823C00, 0)),
     ]
     assert transport.closed
 
@@ -361,7 +377,7 @@ def test_ump_channel_override_covers_every_musical_family_and_grouped_commands(
         assert report.sent_events == 8
         original = [ump.encode(v) for v in values]
         expected = [
-            midi.UmpPacket(words=((w[0] & ~0xF0000) | 0x20000, w[1])) for w in original
+            midi.UmpWords(words=((w[0] & ~0xF0000) | 0x20000, w[1])) for w in original
         ]
         assert transport.packets() == expected
         assert all(v.channel == 7 and v.group == 5 for v in values)
@@ -369,7 +385,7 @@ def test_ump_channel_override_covers_every_musical_family_and_grouped_commands(
             messages.ControlChange(7, 10000, 2, resolution=14, group=3)
         )
         assert report.sent_events == 1
-        assert transport.packets() == [midi.UmpPacket(words=(0x22B2074E, 0x22B22710))]
+        assert transport.packets() == [midi.UmpWords(words=(0x22B2074E, 0x22B22710))]
         with pytest.raises(events.PlaybackError, match="group"):
             output.send(
                 [messages.NoteOn(60, channel=1, group=1), messages.TimingClock()]
@@ -435,7 +451,7 @@ def test_delay_only_call_waits_without_sending(transport: NativeConnection) -> N
 def test_staggered_chord_bends_only_one_note_and_advances_to_last_release(
     transport: NativeConnection, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    wire: list[tuple[int, bytes | midi.UmpPacket]] = []
+    wire: list[tuple[int, bytes | midi.UmpWords]] = []
 
     clock = testing.ManualClock()
     send = transport.send
@@ -449,12 +465,12 @@ def test_staggered_chord_bends_only_one_note_and_advances_to_last_release(
         monkeypatch.setattr(out, "_playback_clock", clock)
         out.send(
             Chord(
-                NoteOnOff(duration="2 beats", note=60),
-                NoteOnOff(duration=1, note=64, velocity=75, start=0.02).bend(
+                TimedNote(duration="2 beats", note=60),
+                TimedNote(duration=1, note=64, velocity=75, start=0.02).bend(
                     at=0.5, semitones=2
                 ),
             ),
-            NoteOnOff(duration="0 ms", note=67),
+            TimedNote(duration="0 ms", note=67),
         )
     setup = midi1.expand(ZoneConfiguration(manager_channel=1, members=2))
     teardown = midi1.expand(ZoneConfiguration(manager_channel=1, members=0))
@@ -482,7 +498,7 @@ def test_staggered_chord_bends_only_one_note_and_advances_to_last_release(
 def test_bend_outside_note_fails_before_sending(transport: NativeConnection) -> None:
     with pytest.raises(events.PlaybackError, match="bend offset"):
         midi.Output(bpm=120).send(
-            NoteOnOff(duration=1, note=60).bend(at=1, semitones=2)
+            TimedNote(duration=1, note=60).bend(at=1, semitones=2)
         )
     assert transport.packets() == []
 
@@ -638,14 +654,14 @@ def test_full_notes_and_rests_schedule_beats_and_release_before_next_attack(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     clock = testing.ManualClock()
-    note = messages.NoteOnOff(1, 60)
+    note = messages.TimedNote(1, 60)
     with midi.Output(bpm=120, channel=2) as out:
         monkeypatch.setattr(out, "_playback_clock", clock)
         out.send(
             note,
-            messages.NoteOnOff(0.5, 60, 70),
+            messages.TimedNote(0.5, 60, 70),
             messages.Rest("1 beat"),
-            messages.NoteOnOff("250ms", 64, channel=3),
+            messages.TimedNote("250ms", 64, channel=3),
         )
     assert note.channel is None
     assert clock.deadlines_ns == [
@@ -685,7 +701,7 @@ def test_full_note_defaults_to_seconds_and_interrupt_cleanup_releases_it(
     monkeypatch.setattr(_native, "output_sequence", sequence)
     with pytest.raises(KeyboardInterrupt):
         with midi.Output() as out:
-            out.send(messages.NoteOnOff(0.5, 60))
+            out.send(messages.TimedNote(0.5, 60))
     assert transport.packets() == [b"\x90\x3c\x5a", b"\x80\x3c\x00"]
     assert transport.closed
 
@@ -708,7 +724,7 @@ def test_fractional_beat_deadlines_round_totals_without_drift(
 
     monkeypatch.setattr(_native, "output_sequence", sequence)
     with midi.Output(bpm=123) as out:
-        out.send(*(messages.NoteOnOff("1/3 beat", 60) for _ in range(123)))
+        out.send(*(messages.TimedNote("1/3 beat", 60) for _ in range(123)))
     assert deadlines[-1] == 20_000_000_000
     assert deadlines[1] == 162_601_626
 
@@ -721,7 +737,7 @@ def test_authored_beat_period_is_exact_and_snapshotted_per_send() -> None:
             output.bpm = "13 ms / beat"
             yield messages.Rest("1 beat")
 
-        note = messages.NoteOnOff("1 beat", 60)
+        note = messages.TimedNote("1 beat", 60)
         report = output.send(source(), note)
         assert report.rounded_events == 0
         assert output.clock.now_ns == 14_000_000
@@ -735,7 +751,7 @@ def test_authored_beat_period_is_exact_and_snapshotted_per_send() -> None:
 def test_beats_default_to_120_bpm() -> None:
     assert middy.bpm is None
     with testing.Output() as output:
-        output.send(NoteOnOff("1 beat", "C4"), messages.Rest("1 beat"))
+        output.send(TimedNote("1 beat", "C4"), messages.Rest("1 beat"))
         assert output.clock.now_ns == 1_000_000_000
 
 
@@ -746,13 +762,13 @@ def test_output_inherits_global_tempo_until_overridden(
     output = create()
     monkeypatch.setattr(middy, "bpm", 90)
     assert output.bpm == 90
-    assert output.bpm_as_set is None
+    assert output.bpm_override is None
     output.bpm = "60 bpm"
     middy.bpm = 100
-    assert output.bpm == output.bpm_as_set == 60
+    assert output.bpm == output.bpm_override == 60
     output.bpm = None
     assert output.bpm == 100
-    assert output.bpm_as_set is None
+    assert output.bpm_override is None
     middy.bpm = None
     assert output.bpm == 120
     output.close()
@@ -767,7 +783,7 @@ def test_send_snapshots_the_exact_global_tempo(monkeypatch: pytest.MonkeyPatch) 
 
     with testing.Output() as output:
         assert output.bpm == 60_000 / 7
-        note = NoteOnOff("1 beat", "C4")
+        note = TimedNote("1 beat", "C4")
         report = output.send(source(), note, messages.Rest(0.1))
         assert report.rounded_events == 0
         assert output.clock.now_ns == 114_000_000
@@ -815,7 +831,7 @@ def test_full_note_releases_at_its_deadline_before_context_exit(
     transport: NativeConnection,
 ) -> None:
     with midi.Output() as out:
-        out.send(messages.NoteOnOff("2 ms", 60))
+        out.send(messages.TimedNote("2 ms", 60))
         assert transport.packets() == [b"\x90\x3c\x5a", b"\x80\x3c\x00"]
     assert transport.packets() == []
 
@@ -1033,7 +1049,7 @@ def test_send_combines_notes_recorded_timing_and_immediate_messages(
     ]
     with midi.Output() as output:
         report = output.send(
-            messages.NoteOnOff("1 ms", 60), notes, messages.NoteOff(62), metrics=True
+            messages.TimedNote("1 ms", 60), notes, messages.NoteOff(62), metrics=True
         )
         assert report.sent_events == 5
         assert report.lateness is not None and report.lateness.count == 5
@@ -1096,7 +1112,7 @@ def test_send_failure_keeps_original_type_and_report(
     transport.fail_release = True
     output = midi.Output()
     with pytest.raises(events.PlaybackError) as caught:
-        output.send(messages.NoteOnOff(0, 60))
+        output.send(messages.TimedNote(0, 60))
     assert caught.value.report.sent_events == 1
     assert isinstance(caught.value.__cause__, midi.SendError)
     transport.fail_release = False
@@ -1107,7 +1123,7 @@ def test_scalar_note_report_counts_rounded_deadlines(
     transport: NativeConnection,
 ) -> None:
     with midi.Output(bpm=120_000_000_000) as output:
-        report = output.send(messages.NoteOnOff("1 beat", 60))
+        report = output.send(messages.TimedNote("1 beat", 60))
         assert report.sent_events == 2
         assert report.rounded_events == 1
 
@@ -1257,19 +1273,19 @@ def test_immediate_send_obeys_the_same_manual_clock_as_a_sequence(
         (messages.ProgramChange(4), 2),
         (messages.ControlChange(7, 10000, 2, resolution=14), 6),
         (messages.NoteOn(60, group=1), 3),
-        (midi.UmpPacket(words=(0x20B10740,)), 4),
-        (midi.UmpPacket(words=(0x20B10740,)), 3),
+        (midi.UmpWords(words=(0x20B10740,)), 4),
+        (midi.UmpWords(words=(0x20B10740,)), 3),
     ],
 )
 def test_immediate_and_scheduled_sends_agree_on_wire_progress_and_cleanup(
     transport: NativeConnection,
     monkeypatch: pytest.MonkeyPatch,
-    message: messages.Message | bytes | midi.UmpPacket,
+    message: messages.Message | bytes | midi.UmpWords,
     limit: int,
 ) -> None:
     encoding = (
         midi.Encoding.Ump
-        if isinstance(message, midi.UmpPacket)
+        if isinstance(message, midi.UmpWords)
         else midi.Encoding.Midi1Bytes
     )
     sequence = Mock(wraps=_native.output_sequence)
@@ -1348,7 +1364,7 @@ def test_immediate_send_cancelled_while_opening_sends_nothing(
 def test_root_api_sends_a_full_note(transport: NativeConnection) -> None:
     import middy as md
 
-    report = md.Output().send(md.NoteOnOff("500 ms", 60))
+    report = md.Output().send(md.TimedNote("500 ms", 60))
     assert report.sent_events == 2
     assert transport.packets() == [b"\x90\x3c\x5a", b"\x80\x3c\x00"]
     assert transport.closed

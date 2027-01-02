@@ -9,6 +9,43 @@ import pytest
 from middy import _native, archive, events, messages, midi, routing, testing, ump
 
 
+def test_route_replace_updates_addresses_and_preserves_system_override() -> None:
+    route = routing.Route(name="keys", source="s", destination="out")
+    assert route.encoding == midi.Encoding.Midi1Bytes
+    assert route.include_system
+    filtered = route.replace(channel=2)
+    assert not filtered.include_system
+    assert filtered.replace(channel=None).include_system
+    explicit = route.replace(include_system=True).replace(channel=2)
+    assert explicit.include_system
+    assert not explicit.replace(include_system=None).include_system
+
+    grouped = route.replace(
+        name="grouped", encoding=midi.Encoding.Ump, group=2, to_group=3
+    )
+    with pytest.raises(ValueError):
+        grouped.replace(encoding=midi.Encoding.Midi1Bytes)
+    backup = grouped.replace(
+        name="backup",
+        destination="backup",
+        encoding=midi.Encoding.Midi1Bytes,
+        group=None,
+        to_group=None,
+    )
+    shared = route.replace(name="shared")
+    router = routing.Router(routes=[backup, route, shared])
+    assert router.destinations() == ["backup", "out"]
+
+
+@pytest.mark.parametrize("field", ["channel", "group", "to_channel", "to_group"])
+def test_route_constructor_and_replace_reject_boolean_addresses(field: str) -> None:
+    route = routing.Route(name="keys", source="s", destination="out")
+    with pytest.raises(TypeError):
+        routing.Route(name="keys", source="s", destination="out", **{field: True})
+    with pytest.raises(TypeError):
+        route.replace(**{field: True})
+
+
 @pytest.fixture
 def live_input(
     monkeypatch: pytest.MonkeyPatch,
@@ -108,8 +145,8 @@ def test_forward_to_selects_before_remapping(
     report = source.forward_to(
         output,
         channel=channel,
-        remap_channel=2,
-        include_nonchannel=include,
+        to_channel=2,
+        include_system=include,
         duration=0.05,
     )
     assert report.confirmed == expected
@@ -127,17 +164,19 @@ def test_forward_to_selects_ump_clock_by_group_without_a_channel() -> None:
     output = testing.Output(encoding=midi.Encoding.Ump)
     clock = events.Clock(identity="keys")
     for word in (0x10F80000, 0x11F80000):
-        source.inject(midi.UmpPacket(words=[word]), clock=clock)
-    report = source.forward_to(output, group=2, remap_group=16, duration=0.05)
+        source.inject(midi.UmpWords(words=[word]), clock=clock)
+    report = source.forward_to(output, group=2, to_group=16, duration=0.05)
     assert report.filtered == report.confirmed == 1
-    assert output.drain_packets() == [midi.UmpPacket(words=[0x1FF80000])]
+    assert output.drain_packets() == [midi.UmpWords(words=[0x1FF80000])]
 
 
 def test_forward_to_rejects_mismatched_encoding_before_consuming() -> None:
     source = testing.Input(stream="s")
     source.inject(b"\xf8", clock=events.Clock(identity="keys"))
-    with pytest.raises(ValueError, match="matching"):
+    with pytest.raises(routing.RoutingError, match="matching") as failure:
         source.forward_to(testing.Output(encoding=midi.Encoding.Ump), duration=0.05)
+    assert failure.value.report.received == 0
+    assert isinstance(failure.value.__cause__, ValueError)
     assert source.receive() == messages.TimingClock()
     with pytest.raises(ValueError, match="decoded"):
         midi.Input(raw=True).forward_to(testing.Output(), duration=0.05)
@@ -149,11 +188,25 @@ def test_forward_to_leaves_sysex_queued_when_preceding_batch_fails() -> None:
         bytes.fromhex("90 3c 5a 3d 5a f0 7d 01 02 f7 f8"),
         clock=events.Clock(identity="keys"),
     )
-    with pytest.raises(events.PlaybackError) as failure:
+    with pytest.raises(routing.RoutingError) as failure:
         source.forward_to(testing.Output(packet_limit=1), duration=1)
-    assert failure.value.report.sent_events == 1
+    assert failure.value.report.confirmed == 1
+    assert isinstance(failure.value.__cause__, events.PlaybackError)
+    assert failure.value.__cause__.report.sent_events == 1
     assert source.receive() == messages.SysEx(bytes.fromhex("7d 01 02"))
     assert source.receive() == messages.TimingClock()
+
+
+def test_forward_failure_counts_earlier_batches_in_the_routing_report() -> None:
+    source = testing.Input(stream="s")
+    output = testing.Output(packet_limit=4, sequence_event_limit=3)
+    for pitch in range(60, 65):
+        source.inject(bytes([0x90, pitch, 90]), clock=events.Clock(identity="keys"))
+    with pytest.raises(routing.RoutingError) as failure:
+        source.forward_to(output, duration=1)
+    assert failure.value.report.confirmed == 4
+    assert isinstance(failure.value.__cause__, events.PlaybackError)
+    assert failure.value.__cause__.report.sent_events == 1
 
 
 def test_routed_batch_failure_confirms_only_the_accepted_prefix() -> None:
@@ -164,10 +217,11 @@ def test_routed_batch_failure_confirms_only_the_accepted_prefix() -> None:
     for status in (0x90, 0xB0, 0x80, 0xE0):
         source.inject(bytes([status, 60, 90]), clock=clock)
 
-    with pytest.raises(events.PlaybackError) as failure:
+    with pytest.raises(routing.RoutingError) as failure:
         routing.run(router, source, {"out": output}, duration=1)
 
-    assert failure.value.report.sent_events == 1
+    assert isinstance(failure.value.__cause__, events.PlaybackError)
+    assert failure.value.__cause__.report.sent_events == 1
     report = router.snapshot()
     assert report.confirmed == 1 and report.uncertain_delivery == 1
     assert report.pending == 2 and report.queued_bytes == 6
@@ -218,12 +272,14 @@ def test_live_input_leaves_the_unread_tail_after_a_batch_send_failure(
     inject(bytes.fromhex("90 3c 5a 3d 5a 3e 5a 3f 5a 40 5a 41 5a 42 5a"), 0)
     inject(bytes.fromhex("43 5a"), 1)
 
-    with pytest.raises(events.PlaybackError) as failure:
+    with pytest.raises(routing.RoutingError) as failure:
         routing.run(router, source, {"out": output}, duration=1)
 
-    assert failure.value.report.sent_events == 1
+    assert isinstance(failure.value.__cause__, events.PlaybackError)
+    assert failure.value.__cause__.report.sent_events == 1
     report = router.snapshot()
     assert report.stopped and report.confirmed == 4 and report.uncertain_delivery == 4
+    assert failure.value.report.confirmed == 4
     assert report.received == 6 and report.pending == 2 and report.queued_bytes == 6
     assert output.drain_packets() == [bytes([0x9F, n, 90]) for n in range(60, 64)]
     assert source.receive(timeout=0) == messages.NoteOn(66, 90, 1)
@@ -231,9 +287,9 @@ def test_live_input_leaves_the_unread_tail_after_a_batch_send_failure(
     assert source.receive(timeout=0) is None
 
 
-def test_routing_respects_the_destination_sequence_limits() -> None:
+def test_routing_respects_the_destination_sequence_event_limits() -> None:
     source = testing.Input(stream="s")
-    output = testing.Output(sequence_limit=2, sequence_byte_limit=6)
+    output = testing.Output(sequence_event_limit=2, sequence_byte_limit=6)
     router = routing.Router(routes=[route()], event_limit=3, byte_limit=9)
     clock = events.Clock(identity="keys")
     for i in range(7):
@@ -248,15 +304,15 @@ def route(
     *,
     source: str = "s",
     encoding: midi.Encoding = midi.Encoding.Midi1Bytes,
-    include_nonchannel: bool | None = None,
+    include_system: bool | None = None,
 ) -> routing.Route:
     return routing.Route(
         name="r",
         source=source,
         destination="out",
         encoding=encoding,
-        remap_channel=16,
-        include_nonchannel=include_nonchannel,
+        to_channel=16,
+        include_system=include_system,
     )
 
 
@@ -321,7 +377,7 @@ def test_midi1_remap_retains_source_span_and_immutable_snapshot() -> None:
 
 
 def test_nonchannel_opt_out_and_group_selection_are_explicit() -> None:
-    router = routing.Router(routes=[route(include_nonchannel=False)])
+    router = routing.Router(routes=[route(include_system=False)])
     router.feed(event(messages.SystemReset()))
     assert router.peek() is None and router.snapshot().filtered == 1
     opted = routing.Router(routes=[route()])
@@ -337,7 +393,7 @@ def test_nonchannel_opt_out_and_group_selection_are_explicit() -> None:
                 destination="out",
                 encoding=midi.Encoding.Ump,
                 group=2,
-                remap_group=16,
+                to_group=16,
                 channel=1,
             )
         ]
@@ -390,7 +446,7 @@ def test_failure_preserves_known_prefix_and_uncertain_delivery() -> None:
 
 def test_file_only_packets_and_commands_are_not_implicitly_sent() -> None:
     router = routing.Router(
-        routes=[route(encoding=midi.Encoding.Ump, include_nonchannel=True)]
+        routes=[route(encoding=midi.Encoding.Ump, include_system=True)]
     )
     with pytest.raises(ValueError, match="file-only"):
         router.feed(event(ump.DeltaClockstamp(ticks=1)))
@@ -477,8 +533,10 @@ def test_live_routing_requires_all_outputs_before_receiving_or_sending() -> None
     router = routing.Router(routes=[route(), unused], event_limit=1)
     router.feed(event(messages.NoteOn(60, channel=1, velocity=100)))
 
-    with pytest.raises(KeyError, match="missing"):
+    with pytest.raises(routing.RoutingError, match="missing") as failure:
         routing.run(router, source, {"out": output})
+    assert isinstance(failure.value.__cause__, KeyError)
+    assert failure.value.report.pending == 1
 
     report = router.snapshot()
     assert not report.stopped
@@ -513,7 +571,7 @@ def test_live_routing_stops_without_uncertainty_when_output_is_closed() -> None:
     router = routing.Router(routes=[route()])
     router.feed(event(messages.NoteOn(60, channel=1, velocity=100)))
 
-    with pytest.raises(events.PlaybackError, match="output is closed"):
+    with pytest.raises(routing.RoutingError, match="output is closed"):
         routing.run(router, source, {"out": output})
 
     report = router.snapshot()
@@ -529,7 +587,7 @@ def test_live_driver_preserves_uncertain_send_and_leaves_connections_open() -> N
     source.inject(b"\x90\x3c\x5a", clock=events.Clock(identity="c"))
     output.fail_next_send(accepted=True)
     router = routing.Router(routes=[route()])
-    with pytest.raises(events.PlaybackError, match="simulated send failure"):
+    with pytest.raises(routing.RoutingError, match="simulated send failure"):
         routing.run(router, source, {"out": output})
     report = router.snapshot()
     assert report.stopped and report.confirmed == 0

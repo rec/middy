@@ -196,7 +196,7 @@ impl Input<Payload> {
         &mut self,
         output: &mut impl midi::PlaybackOutput,
         options: crate::routing::ForwardOptions<'_>,
-    ) -> midi::Result<crate::routing::Report> {
+    ) -> Result<crate::routing::Report, crate::RoutingError> {
         let encoding = self
             .core
             .lock()
@@ -331,7 +331,7 @@ impl Input<Payload> {
                 return Err(midi::Error::Closed);
             }
         }
-        self.stream()?;
+        self.clock()?;
         let (clock, stream) = {
             let core = self.core.lock().unwrap_or_else(|p| p.into_inner());
             if core.closed {
@@ -444,7 +444,7 @@ impl<T: Send + 'static> Input<T> {
             &mut *self.core.lock().unwrap_or_else(|p| p.into_inner()),
         ))
     }
-    /// Follow all ports matching any name substring or case-sensitive shell pattern.
+    /// Follow all ports matching any exact name or case-sensitive wildcard pattern (only `*`).
     /// Accepts one string or an iterable of strings. New matches connect automatically;
     /// an empty collection selects no ports. Empty strings are invalid.
     /// Omitting this option follows all inputs. Use connect(&port) to open
@@ -567,7 +567,7 @@ impl<T: Send + 'static> Input<T> {
     }
     pub(crate) fn follows_ports(&self) -> bool {
         let core = self.core.lock().unwrap_or_else(|p| p.into_inner());
-        core.stream.is_none() || core.all_diagnostics.is_some()
+        core.clock.is_none() || core.all_diagnostics.is_some()
     }
     pub(crate) fn single_source(&self) -> Option<(String, Clock)> {
         let core = self.core.lock().unwrap_or_else(|p| p.into_inner());
@@ -606,12 +606,23 @@ impl<T: Send + 'static> Input<T> {
     #[doc = midi_doc!(Input.stream)]
     pub fn stream(&mut self) -> midi::Result<&str> {
         if self.stream.is_none() {
+            let mut core = self.core.lock().unwrap_or_else(|p| p.into_inner());
+            self.stream = Some(core.stream()?.to_owned());
+        }
+        Ok(self.stream.as_deref().expect("assigned input identity"))
+    }
+    #[doc = midi_doc!(Input.clock)]
+    pub fn clock(&mut self) -> midi::Result<&Clock> {
+        if self.clock.is_none() {
             self.configure_follow_callback();
             {
                 let mut core = self.core.lock().unwrap_or_else(|p| p.into_inner());
-                if core.stream.is_none() {
+                if core.clock.is_none() {
+                    if core.closed {
+                        return Err(midi::Error::Closed);
+                    }
                     transport::ensure_control_thread().map_err(midi::Error::Transport)?;
-                    core.stream()?;
+                    core.open()?;
                 }
             }
             self.cache_metadata();
@@ -619,11 +630,6 @@ impl<T: Send + 'static> Input<T> {
                 self.start_dispatch()?;
             }
         }
-        Ok(self.stream.as_deref().expect("opened stream"))
-    }
-    #[doc = midi_doc!(Input.clock)]
-    pub fn clock(&mut self) -> midi::Result<&Clock> {
-        self.stream()?;
         Ok(self.clock.as_ref().expect("opened clock"))
     }
     #[doc = midi_doc!(Input.dropped_packets)]

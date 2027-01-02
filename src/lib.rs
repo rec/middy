@@ -266,6 +266,14 @@ fn populate_events(module: &Bound<'_, PyModule>) -> PyResult<()> {
 #[pyfunction]
 fn populate_midi(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add("__version__", env!("CARGO_PKG_VERSION"))?;
+    module.add(
+        "DEFAULT_SEQUENCE_EVENT_LIMIT",
+        middy::midi::DEFAULT_SEQUENCE_EVENT_LIMIT,
+    )?;
+    module.add(
+        "DEFAULT_SEQUENCE_BYTE_LIMIT",
+        middy::midi::DEFAULT_SEQUENCE_BYTE_LIMIT,
+    )?;
     packets::register_transport(module)?;
     let py = module.py();
     module.add("MidiError", py.get_type::<errors::MidiError>())?;
@@ -322,14 +330,6 @@ fn populate_midi(module: &Bound<'_, PyModule>) -> PyResult<()> {
     native.add_class::<drivers::native_routing::RoutingInput>()?;
     native.add_function(wrap_pyfunction!(drivers::_run_forward, &native)?)?;
     native.add_function(wrap_pyfunction!(output::silence_packets, &native)?)?;
-    native.add(
-        "DEFAULT_SEQUENCE_LIMIT",
-        middy::midi::DEFAULT_SEQUENCE_LIMIT,
-    )?;
-    native.add(
-        "DEFAULT_SEQUENCE_BYTE_LIMIT",
-        middy::midi::DEFAULT_SEQUENCE_BYTE_LIMIT,
-    )?;
     native.add_function(wrap_pyfunction!(ports::select_port, &native)?)?;
     module.add_class::<ports::Port>()?;
     module.add_function(wrap_pyfunction!(ports::set_scan_interval, module)?)?;

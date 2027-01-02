@@ -3,7 +3,7 @@
 use crate::events::{Payload, Rational};
 use crate::messages::{AnyCommand, AnyMessage, NoteOff, NoteOn, PitchBend, ValueError};
 use crate::mpe::{Allocator, ZoneConfiguration};
-use crate::{NoteRangeError, Overflow, TransposeOptions};
+use crate::{NoteOverflow, NoteRangeError, TransposeOptions};
 use std::cmp::Ordering;
 use std::io;
 use std::time::Duration;
@@ -87,16 +87,16 @@ impl From<Beats> for NoteDuration {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-#[doc = messages_doc!(NoteOnOff)]
-pub struct NoteOnOff {
+#[doc = messages_doc!(TimedNote)]
+pub struct TimedNote {
     duration: NoteDuration,
     attack: NoteOn,
     start: NoteDuration,
     bends: Vec<(NoteDuration, i64)>,
 }
 
-impl NoteOnOff {
-    #[doc = messages_doc!(NoteOnOff.new)]
+impl TimedNote {
+    #[doc = messages_doc!(TimedNote.new)]
     pub fn new(
         duration: impl Into<NoteDuration>,
         note: impl crate::notes::IntoNote,
@@ -118,7 +118,22 @@ impl NoteOnOff {
         self.attack = self.attack.with_channel(channel)?;
         Ok(self)
     }
-    #[doc = messages_doc!(NoteOnOff.duration)]
+    #[doc = messages_doc!(without_channel)]
+    pub fn without_channel(mut self) -> Self {
+        self.attack = self.attack.without_channel();
+        self
+    }
+    #[doc = messages_doc!(TimedNote.with_note)]
+    pub fn with_note(mut self, note: impl crate::notes::IntoNote) -> Result<Self, ValueError> {
+        self.attack = self.attack.with_note(note)?;
+        Ok(self)
+    }
+    #[doc = messages_doc!(with_duration)]
+    pub fn with_duration(mut self, duration: impl Into<NoteDuration>) -> Self {
+        self.duration = duration.into();
+        self
+    }
+    #[doc = messages_doc!(TimedNote.duration)]
     pub fn duration(&self) -> NoteDuration {
         self.duration
     }
@@ -129,39 +144,39 @@ impl NoteOnOff {
         self
     }
 
-    #[doc = messages_doc!(NoteOnOff.start)]
+    #[doc = messages_doc!(TimedNote.start)]
     pub fn start(&self) -> NoteDuration {
         self.start
     }
 
-    #[doc = messages_doc!(NoteOnOff.bend)]
+    #[doc = messages_doc!(TimedNote.bend)]
     pub fn bend(mut self, at: impl Into<NoteDuration>, semitones: f64) -> Result<Self, ValueError> {
         self.bends.push((at.into(), bend_value(semitones)?));
         Ok(self)
     }
 
-    #[doc = messages_doc!(NoteOnOff.note)]
+    #[doc = messages_doc!(TimedNote.note)]
     pub fn note(&self) -> crate::Note {
         self.attack.note()
     }
 
-    #[doc = messages_doc!(NoteOnOff.velocity)]
+    #[doc = messages_doc!(TimedNote.velocity)]
     pub fn velocity(&self) -> u8 {
         self.attack.velocity() as u8
     }
 
-    #[doc = messages_doc!(NoteOnOff.channel)]
+    #[doc = messages_doc!(TimedNote.channel)]
     pub fn channel(&self) -> Option<u8> {
         self.attack.channel()
     }
 
-    #[doc = messages_doc!(NoteOnOff.transpose)]
+    #[doc = messages_doc!(TimedNote.transpose)]
     pub fn transpose(self, semitones: i64) -> Option<Self> {
-        self.transpose_with(semitones, Overflow::Drop)
+        self.transpose_with(semitones, NoteOverflow::Drop)
             .expect("drop cannot fail")
     }
 
-    #[doc = notes_doc!(Overflow)]
+    #[doc = notes_doc!(NoteOverflow)]
     pub fn transpose_with(
         mut self,
         semitones: i64,
@@ -198,7 +213,7 @@ fn bend_value(semitones: f64) -> Result<i64, ValueError> {
 }
 
 // The Python binding passes notes to the shared scheduler after resolving
-// beats to exact seconds. Callers supply NoteOnOff and Chord instead.
+// beats to exact seconds. Callers supply TimedNote and Chord instead.
 #[doc(hidden)]
 pub struct ResolvedNote {
     attack: NoteOn,
@@ -232,25 +247,31 @@ impl ResolvedNote {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[doc = messages_doc!(Chord)]
 pub struct Chord {
-    notes: Vec<NoteOnOff>,
+    notes: Vec<TimedNote>,
 }
 
 impl Chord {
     #[doc = messages_doc!(Chord.new)]
-    pub fn new(notes: impl IntoIterator<Item = NoteOnOff>) -> Self {
+    pub fn new(notes: impl IntoIterator<Item = TimedNote>) -> Self {
         Self {
             notes: notes.into_iter().collect(),
         }
     }
 
     #[doc = messages_doc!(Chord.notes)]
-    pub fn notes(&self) -> &[NoteOnOff] {
+    pub fn notes(&self) -> &[TimedNote] {
         &self.notes
+    }
+
+    #[doc = messages_doc!(Chord.with_notes)]
+    pub fn with_notes(mut self, notes: impl IntoIterator<Item = TimedNote>) -> Self {
+        self.notes = notes.into_iter().collect();
+        self
     }
 
     #[doc = messages_doc!(Chord.transpose)]
     pub fn transpose(self, semitones: i64) -> Option<Self> {
-        self.transpose_with(semitones, Overflow::Drop)
+        self.transpose_with(semitones, NoteOverflow::Drop)
             .expect("drop cannot fail")
     }
 
@@ -266,7 +287,10 @@ impl Chord {
             .into_iter()
             .filter_map(|note| note.transpose_with(semitones, options).transpose())
             .collect::<Result<Vec<_>, _>>()?;
-        Ok((!notes.is_empty() || options.overflow() != Overflow::Drop).then_some(Self { notes }))
+        Ok(
+            (!notes.is_empty() || options.overflow() != NoteOverflow::Drop)
+                .then_some(Self { notes }),
+        )
     }
 }
 
@@ -277,7 +301,7 @@ enum Action {
     Bend(i64),
 }
 
-pub(crate) fn check_event_limit(notes: &[NoteOnOff], mut remaining: usize) -> io::Result<()> {
+pub(crate) fn check_event_limit(notes: &[TimedNote], mut remaining: usize) -> io::Result<()> {
     for note in notes {
         remaining = remaining
             .checked_sub(note.bends.len().saturating_add(2))
@@ -468,5 +492,10 @@ impl Rest {
     #[doc = messages_doc!(Rest.duration)]
     pub fn duration(self) -> NoteDuration {
         self.duration
+    }
+
+    #[doc = messages_doc!(with_duration)]
+    pub fn with_duration(self, duration: impl Into<NoteDuration>) -> Self {
+        Self::new(duration)
     }
 }

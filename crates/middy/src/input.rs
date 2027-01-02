@@ -78,7 +78,7 @@ impl Default for Core {
 impl Core {
     fn open_all(&mut self) -> io::Result<()> {
         self.client()?;
-        let stream = events::fresh_identity("input")?;
+        let stream = self.stream()?.to_owned();
         let queue = Arc::clone(&self.all_queue);
         let (events, bytes) = (self.event_limit, self.queue.byte_limit);
         let channels = self.channels;
@@ -383,11 +383,10 @@ impl Core {
             .map_err(crate::midi::Error::Transport)
     }
     pub fn stream(&mut self) -> crate::midi::Result<&str> {
-        if self.closed {
-            return Err(invalid("input is closed").into());
+        if self.stream.is_none() {
+            self.stream = Some(events::fresh_identity("input")?);
         }
-        self.open()?;
-        Ok(self.stream.as_deref().expect("opened input stream"))
+        Ok(self.stream.as_deref().expect("assigned input identity"))
     }
     pub fn dropped_packets(&self) -> u64 {
         if let Some(connection) = &self.all_connection {
@@ -596,7 +595,7 @@ impl Core {
     }
     fn open_connection(&mut self, port: Option<&Port>, name: &str) -> io::Result<()> {
         self.client()?;
-        let stream = events::fresh_identity("input")?;
+        let stream = self.stream()?.to_owned();
         let decoder = Decoder::new(stream.clone(), self.options.encoding, self.sysex_limit)?;
         let queue = self.queue.clone();
         let client = self.client.take().expect("initialized input");
@@ -1352,19 +1351,8 @@ mod tests {
         let core = input(transport::Encoding::Midi1Bytes);
         let queue = core.queue.clone();
         let mut source = Input::decoded(core);
-        let route = Route::new(
-            "notes".into(),
-            "keyboard".into(),
-            "out".into(),
-            transport::Encoding::Midi1Bytes,
-            None,
-            None,
-            None,
-            None,
-            None,
-        )
-        .unwrap();
-        let mut router = Router::new(vec![route], 8, 1024).unwrap();
+        let route = Route::new("notes", "keyboard", "out").unwrap();
+        let mut router = Router::with_limits(vec![route], 8, 1024).unwrap();
         let tick = Payload::from(crate::messages::TimingClock::new().unwrap())
             .with_stream("keyboard")
             .unwrap();

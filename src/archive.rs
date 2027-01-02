@@ -168,7 +168,7 @@ pub(crate) struct Reader {
 #[pymethods]
 impl Reader {
     #[new]
-    #[pyo3(signature=(source,*,payload_limit=1_048_576,descriptor_limit=model::DEFAULT_DESCRIPTOR_LIMIT,preserve_unknown=false))]
+    #[pyo3(signature=(source,*,payload_limit=middy::files::DEFAULT_PAYLOAD_LIMIT,descriptor_limit=model::DEFAULT_DESCRIPTOR_LIMIT,preserve_unknown=false))]
     fn new(
         source: &Bound<'_, PyAny>,
         #[pyo3(from_py_with=crate::units::bytes)] payload_limit: usize,
@@ -239,7 +239,7 @@ struct Writer {
 #[pymethods]
 impl Writer {
     #[new]
-    #[pyo3(signature=(destination,*,overwrite=false,payload_limit=1_048_576,descriptor_limit=model::DEFAULT_DESCRIPTOR_LIMIT))]
+    #[pyo3(signature=(destination,*,overwrite=false,payload_limit=middy::files::DEFAULT_PAYLOAD_LIMIT,descriptor_limit=model::DEFAULT_DESCRIPTOR_LIMIT))]
     fn new(
         destination: &Bound<'_, PyAny>,
         #[pyo3(from_py_with=crate::ump::boolean)] overwrite: bool,
@@ -280,6 +280,7 @@ impl Writer {
     }
 }
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add("DEFAULT_DESCRIPTOR_LIMIT", model::DEFAULT_DESCRIPTOR_LIMIT)?;
     m.add_class::<Stream>()?;
     m.add_class::<Gap>()?;
     m.add_class::<Discontinuity>()?;

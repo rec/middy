@@ -5,11 +5,12 @@ affect its wire encoding, equality or hashing. Transposition and builders
 preserve that information. Assign a channel before encoding directly.
 """
 
+from collections.abc import Iterable
 from enum import Enum
 from typing import Literal, Self, overload
 
 from . import controls, events
-from .notes import Note, Overflow, _Keep
+from .notes import Note, NoteOverflow, _Keep
 
 class ControllerFamily(Enum):
     """Choose the registered or assignable MIDI 2 controller namespace."""
@@ -17,15 +18,15 @@ class ControllerFamily(Enum):
     Registered = ...
     Assignable = ...
 
-class NoteOnOff:
+class TimedNote:
     """Play one note for a duration. Numeric durations and start offsets in
     Python are always seconds. Beat durations use the output tempo.
     Live input delivers separate attacks and releases.
 
     >>> import middy as md
 
-    >>> note = md.NoteOnOff(0.5, "Db4")
-    >>> beat = md.NoteOnOff("1 beat", md.notes.Cs4)
+    >>> note = md.TimedNote(0.5, "Db4")
+    >>> beat = md.TimedNote("1 beat", md.notes.Cs4)
     >>> assert note.note == beat.note
 
     Keyword arguments
@@ -61,6 +62,16 @@ class NoteOnOff:
     @property
     def channel(self) -> int | None:
         """MIDI channel from 1 to 16 when assigned."""
+    def replace(
+        self,
+        *,
+        duration: int | float | str = ...,
+        note: int | str | Note = ...,
+        velocity: int = ...,
+        channel: int | None = ...,
+        start: int | float | str | None = ...,
+    ) -> TimedNote:
+        """Change the specified fields and keep the pitch bends."""
     @overload
     def transpose(
         self,
@@ -69,7 +80,7 @@ class NoteOnOff:
         overflow: _Keep,
         min: int | str | Note = 0,
         max: int | str | Note = 127,
-    ) -> NoteOnOff:
+    ) -> TimedNote:
         """Shift the pitch, keeping the duration, start offset, velocity, channel
         and pitch bends. Return None by default if the new pitch is out of range.
 
@@ -82,7 +93,7 @@ class NoteOnOff:
                 Outside the range, 'drop' returns None (default), 'fail' raises
                 NoteRangeError, 'clip' uses the nearest endpoint and 'fold'
                 moves by octaves into range. Folding requires at least 12
-                pitches. Accepts an Overflow member or a string.
+                pitches. Accepts a NoteOverflow member or a string.
             min
                 Lowest allowed pitch after transposition, inclusive. Use a MIDI
                 number, note name or Note. Defaults to 0.
@@ -96,10 +107,10 @@ class NoteOnOff:
         self,
         semitones: int | str = 0,
         *,
-        overflow: Overflow | str = "drop",
+        overflow: NoteOverflow | str = "drop",
         min: int | str | Note = 0,
         max: int | str | Note = 127,
-    ) -> NoteOnOff | None:
+    ) -> TimedNote | None:
         """Shift the pitch, keeping the duration, start offset, velocity, channel
         and pitch bends. Return None by default if the new pitch is out of range.
 
@@ -112,7 +123,7 @@ class NoteOnOff:
                 Outside the range, 'drop' returns None (default), 'fail' raises
                 NoteRangeError, 'clip' uses the nearest endpoint and 'fold'
                 moves by octaves into range. Folding requires at least 12
-                pitches. Accepts an Overflow member or a string.
+                pitches. Accepts a NoteOverflow member or a string.
             min
                 Lowest allowed pitch after transposition, inclusive. Use a MIDI
                 number, note name or Note. Defaults to 0.
@@ -121,7 +132,7 @@ class NoteOnOff:
                 number, note name or Note. Defaults to 127. Must be at least
                 min.
         """
-    def bend(self, at: int | float | str, semitones: float) -> NoteOnOff:
+    def bend(self, at: int | float | str, semitones: float) -> TimedNote:
         """Return a note with a pitch change in semitones at an offset from its
         attack.
         """
@@ -134,16 +145,18 @@ class Chord:
     >>> import middy as md
 
     >>> chord = md.Chord(
-    ...     md.NoteOnOff(0.5, 'C4'),
-    ...     md.NoteOnOff(0.5, 'E4'),
-    ...     md.NoteOnOff(0.5, 'G4'),
+    ...     md.TimedNote(0.5, 'C4'),
+    ...     md.TimedNote(0.5, 'E4'),
+    ...     md.TimedNote(0.5, 'G4'),
     ... )
     >>> assert len(chord.notes) == 3
     """
-    def __init__(self, *notes: NoteOnOff) -> None: ...
+    def __init__(self, *notes: TimedNote) -> None: ...
     @property
-    def notes(self) -> tuple[NoteOnOff, ...]:
+    def notes(self) -> tuple[TimedNote, ...]:
         """Notes sharing this chord's time origin."""
+    def replace(self, *, notes: Iterable[TimedNote] = ...) -> Chord:
+        """Return a chord with the specified notes in the order supplied."""
     @overload
     def transpose(
         self,
@@ -160,7 +173,7 @@ class Chord:
 
         >>> import middy as md
 
-        >>> chord = md.Chord(md.NoteOnOff(1, 115), md.NoteOnOff(2, 120))
+        >>> chord = md.Chord(md.TimedNote(1, 115), md.TimedNote(2, 120))
         >>> high = chord.transpose('1 octave')
         >>> assert [n.note for n in high.notes] == [127]
         >>> folded = chord.transpose(12, overflow='fold')
@@ -177,7 +190,7 @@ class Chord:
                 Outside the range, 'drop' returns None (default), 'fail' raises
                 NoteRangeError, 'clip' uses the nearest endpoint and 'fold'
                 moves by octaves into range. Folding requires at least 12
-                pitches. Accepts an Overflow member or a string.
+                pitches. Accepts a NoteOverflow member or a string.
             min
                 Lowest allowed pitch after transposition, inclusive. Use a MIDI
                 number, note name or Note. Defaults to 0.
@@ -191,7 +204,7 @@ class Chord:
         self,
         semitones: int | str = 0,
         *,
-        overflow: Overflow | str = "drop",
+        overflow: NoteOverflow | str = "drop",
         min: int | str | Note = 0,
         max: int | str | Note = 127,
     ) -> Chord | None:
@@ -202,7 +215,7 @@ class Chord:
 
         >>> import middy as md
 
-        >>> chord = md.Chord(md.NoteOnOff(1, 115), md.NoteOnOff(2, 120))
+        >>> chord = md.Chord(md.TimedNote(1, 115), md.TimedNote(2, 120))
         >>> high = chord.transpose('1 octave')
         >>> assert [n.note for n in high.notes] == [127]
         >>> folded = chord.transpose(12, overflow='fold')
@@ -219,7 +232,7 @@ class Chord:
                 Outside the range, 'drop' returns None (default), 'fail' raises
                 NoteRangeError, 'clip' uses the nearest endpoint and 'fold'
                 moves by octaves into range. Folding requires at least 12
-                pitches. Accepts an Overflow member or a string.
+                pitches. Accepts a NoteOverflow member or a string.
             min
                 Lowest allowed pitch after transposition, inclusive. Use a MIDI
                 number, note name or Note. Defaults to 0.
@@ -242,6 +255,8 @@ class Rest:
     @property
     def duration(self) -> int | float | str:
         """Length in seconds or explicitly specified beats."""
+    def replace(self, *, duration: int | float | str = ...) -> Rest:
+        """Return a rest with the specified duration."""
 
 class Message:
     """Common interface for MIDI messages. Construct a concrete message such as
@@ -278,7 +293,7 @@ class Message:
                 Outside the range, 'drop' returns None (default), 'fail' raises
                 NoteRangeError, 'clip' uses the nearest endpoint and 'fold'
                 moves by octaves into range. Folding requires at least 12
-                pitches. Accepts an Overflow member or a string.
+                pitches. Accepts a NoteOverflow member or a string.
             min
                 Lowest allowed pitch after transposition, inclusive. Use a MIDI
                 number, note name or Note. Defaults to 0.
@@ -292,7 +307,7 @@ class Message:
         self,
         semitones: int | str = 0,
         *,
-        overflow: Overflow | str = "drop",
+        overflow: NoteOverflow | str = "drop",
         min: int | str | Note = 0,
         max: int | str | Note = 127,
     ) -> Self | None:
@@ -316,7 +331,7 @@ class Message:
                 Outside the range, 'drop' returns None (default), 'fail' raises
                 NoteRangeError, 'clip' uses the nearest endpoint and 'fold'
                 moves by octaves into range. Folding requires at least 12
-                pitches. Accepts an Overflow member or a string.
+                pitches. Accepts a NoteOverflow member or a string.
             min
                 Lowest allowed pitch after transposition, inclusive. Use a MIDI
                 number, note name or Note. Defaults to 0.
@@ -355,7 +370,7 @@ class NoteOn(Message):
     velocity zero as a release.
 
     Use a matching NoteOff to release the note. For a fixed duration,
-    use NoteOnOff instead.
+    use TimedNote instead.
 
     >>> import middy as md
 

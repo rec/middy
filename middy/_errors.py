@@ -17,6 +17,24 @@ class NoteRangeError(MidiError, ValueError):
     range.
     """
 
+    @property
+    def number(self) -> int:
+        """Requested MIDI number before applying the range policy."""
+        return cast(int, self.args[1])
+
+    @property
+    def min(self) -> int:
+        """Lowest permitted note number."""
+        return cast(int, self.args[2])
+
+    @property
+    def max(self) -> int:
+        """Highest permitted note number."""
+        return cast(int, self.args[3])
+
+    def __str__(self) -> str:
+        return str(self.args[0]) if self.args else ""
+
 
 @_help.public_class
 class WorkerTimeoutError(MidiError, TimeoutError):

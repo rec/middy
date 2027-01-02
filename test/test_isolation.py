@@ -598,7 +598,7 @@ def test_isolated_ump_preserves_words_clock_identity_and_disabled_time(
     source = input_client("early", encoding=midi.Encoding.Ump, timestamps=timestamps)
     connection = source.connect(source.ports()[0], packets.put_nowait)
     packet = packets.get(timeout=3)
-    assert isinstance(packet.packet, midi.UmpPacket)
+    assert isinstance(packet.packet, midi.UmpWords)
     assert packet.packet.words == (0x40903C00, 0xC0000000)
     assert packet.timestamp_ns == (
         17 if timestamps == midi.TimestampMode.Absolute else None
@@ -1071,7 +1071,7 @@ def test_routing_resumes_after_a_followed_input_worker_hangs(
     output = testing.Output()
     with midi.Input(port="Keys", subprocess=True, timeout=0.5) as source:
         write_ports(fault, "hang-once")
-        report = source.forward_to(output, remap_channel=2, duration=4)
+        report = source.forward_to(output, to_channel=2, duration=4)
         assert report.confirmed == 2
         assert report.disconnections == 1
         assert report.recovery_sent == 1
@@ -1150,7 +1150,7 @@ def test_mpe_excludes_hotplug_and_releases_the_original_outputs(
             )
             tick = messages.TimingClock().replace(group=1)
         report = output.send(
-            messages.NoteOnOff("20 ms", 60).bend(at="10 ms", semitones=2),
+            messages.TimedNote("20 ms", 60).bend(at="10 ms", semitones=2),
             tick,
             cancel=cancellation,
         )
@@ -1178,7 +1178,7 @@ def test_partial_mpe_setup_cleans_only_destinations_that_were_attempted(
     monkeypatch.setenv("MIDDY_TEST_FAIL_AFTER", "1")
     output = midi.Output(port="*", subprocess=True)
     with pytest.raises(events.PlaybackError) as raised:
-        output.send(messages.NoteOnOff("20 ms", 60).bend(at=0, semitones=2))
+        output.send(messages.TimedNote("20 ms", 60).bend(at=0, semitones=2))
     playback, cleanup = playback_cause(raised.value, ExceptionGroup).exceptions
     assert isinstance(playback, midi.BroadcastSendError)
     assert [port.name for port in playback.completed_ports] == ["Good"]
@@ -1292,6 +1292,18 @@ def test_broadcast_recovers_after_reporting_device_and_command_progress(
     assert [v for n, v in packets if n == "Fail"] == [*failed_port_packets, "b:f8"]
 
 
+def test_exact_output_name_ignores_similar_names_on_rescan(
+    output_topology: tuple[Path, Path],
+) -> None:
+    topology, log = output_topology
+    topology.write_text("Keys[1]?\nKeys1A\n")
+    with midi.Output(port="Keys[1]?", subprocess=True) as output:
+        output.send(messages.TimingClock())
+        change_outputs(topology, log, "Keys[1]?\nKeys[1]? Backup\nKeys1A\n")
+        output.send(messages.TimingClock())
+    assert output_packets(log) == [("Keys[1]?", "b:f8")] * 2
+
+
 def test_output_selection_rejects_duplicates_and_rejects_sending_to_no_ports(
     output_topology: tuple[Path, Path],
 ) -> None:
@@ -1323,7 +1335,7 @@ def test_routing_replays_only_channel_messages_when_an_output_returns(
             [0x30027D01, 0],
             [0x40803C00, 0],
         ):
-            source.inject(midi.UmpPacket(words=words), clock=clock)
+            source.inject(midi.UmpWords(words=words), clock=clock)
         expected = ["u:40903c00ffff0000", "u:40803c0000000000"]
     else:
         source.inject(bytes.fromhex("90 3c 5a f8 f0 7d 01 f7 80 3c 00"), clock=clock)
@@ -1441,7 +1453,7 @@ def test_port_collection_follows_only_matching_devices_and_opens_overlaps_once(
     monkeypatch.setenv("MIDDY_TEST_PORTS", str(topology))
     incoming: Queue[object] = Queue()
     source = midi.Input(
-        port=("Keyboard *", "* A", "Pad[!2]", "Future?"),
+        port=("Keyboard *", "* A", "Pad1", "Future*"),
         raw=raw,
         subprocess=True,
     )
@@ -1911,4 +1923,4 @@ def test_worker_preserves_bytes_and_strided_buffers(
 def test_worker_preserves_all_ump_word_bits_on_send(workers: None) -> None:
     source = output_client("check_ump", encoding=midi.Encoding.Ump)
     with source.connect(source.ports()[0]):
-        source.send(midi.UmpPacket(words=[0x40903C00, 0xFFFFFFFF]))
+        source.send(midi.UmpWords(words=[0x40903C00, 0xFFFFFFFF]))

@@ -73,7 +73,7 @@ def test_virtual_loopback_preserves_raw_packets_and_clock_metadata(
         data = (
             b"\x90\x3c\x7f"
             if encoding == midi.Encoding.Midi1Bytes
-            else midi.UmpPacket(words=[0x40903C00, 0xFFFFFFFF])
+            else midi.UmpWords(words=[0x40903C00, 0xFFFFFFFF])
         )
         outgoing.send(data)
         packet = receiver.receive()

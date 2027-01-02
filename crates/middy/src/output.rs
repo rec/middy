@@ -3,7 +3,7 @@ use crate::events::{Payload, PlaybackError, PlaybackReport, Rational};
 #[cfg(test)]
 use crate::messages::Beats;
 use crate::messages::{self, AnyCommand, AnyMessage, Message, PrimitiveMessage};
-use crate::messages::{Chord, NoteOnOff, Rest};
+use crate::messages::{Chord, Rest, TimedNote};
 use crate::midi;
 use crate::midi1::{self, DecodeItem, Decoder, OutputChannel, PreparedOutput};
 use crate::playback::{Cancellation, MonotonicClock, PlaybackClock};
@@ -80,14 +80,16 @@ pub trait PlaybackOutput {
 
     #[doc = midi_doc!(PlaybackOutput.bpm)]
     fn bpm(&self) -> Rational {
-        self.bpm_as_set().or_else(bpm).unwrap_or_else(|| 120.into())
+        self.bpm_override()
+            .or_else(bpm)
+            .unwrap_or_else(|| 120.into())
     }
 
-    #[doc = midi_doc!(PlaybackOutput.bpm_as_set)]
-    fn bpm_as_set(&self) -> Option<Rational>;
+    #[doc = midi_doc!(PlaybackOutput.bpm_override)]
+    fn bpm_override(&self) -> Option<Rational>;
 
     /// Maximum input items and scheduled events per untimed batch.
-    fn sequence_limit(&self) -> usize;
+    fn sequence_event_limit(&self) -> usize;
 
     /// Maximum encoded packet bytes retained in one untimed playback batch.
     fn sequence_byte_limit(&self) -> usize;
@@ -168,12 +170,12 @@ macro_rules! impl_playback_output {
                 self.channel()
             }
 
-            fn bpm_as_set(&self) -> Option<Rational> {
-                self.bpm_as_set()
+            fn bpm_override(&self) -> Option<Rational> {
+                self.bpm_override()
             }
 
-            fn sequence_limit(&self) -> usize {
-                self.sequence_limit()
+            fn sequence_event_limit(&self) -> usize {
+                self.sequence_event_limit()
             }
 
             fn sequence_byte_limit(&self) -> usize {
@@ -233,7 +235,7 @@ pub struct Output {
     port: Option<Vec<String>>,
     channel: Option<u8>,
     bpm: Option<Rational>,
-    sequence_limit: usize,
+    sequence_event_limit: usize,
     sequence_byte_limit: usize,
     client: Option<transport::Output>,
     connection: Option<Connection>,
@@ -247,8 +249,8 @@ pub struct Output {
     closed: bool,
 }
 
-#[doc = midi_doc!(DEFAULT_SEQUENCE_LIMIT)]
-pub const DEFAULT_SEQUENCE_LIMIT: usize = 65_536;
+#[doc = midi_doc!(DEFAULT_SEQUENCE_EVENT_LIMIT)]
+pub const DEFAULT_SEQUENCE_EVENT_LIMIT: usize = 65_536;
 #[doc = midi_doc!(DEFAULT_SEQUENCE_BYTE_LIMIT)]
 pub const DEFAULT_SEQUENCE_BYTE_LIMIT: usize = 64 * 1024 * 1024;
 
@@ -260,8 +262,8 @@ pub enum OutputValue {
     Message(Payload),
     #[doc = midi_doc!(Packet)]
     Packet(Packet),
-    #[doc = midi_doc!(NoteOnOff)]
-    NoteOnOff(NoteOnOff),
+    #[doc = midi_doc!(TimedNote)]
+    TimedNote(TimedNote),
     #[doc = midi_doc!(Chord)]
     Chord(Chord),
     #[doc = midi_doc!(Rest)]
@@ -484,7 +486,7 @@ impl Output {
             port: None,
             channel: None,
             bpm: None,
-            sequence_limit: DEFAULT_SEQUENCE_LIMIT,
+            sequence_event_limit: DEFAULT_SEQUENCE_EVENT_LIMIT,
             sequence_byte_limit: DEFAULT_SEQUENCE_BYTE_LIMIT,
             client: None,
             connection: None,
@@ -513,14 +515,14 @@ impl Output {
         PlaybackOutput::bpm(self)
     }
 
-    #[doc = midi_doc!(PlaybackOutput.bpm_as_set)]
-    pub fn bpm_as_set(&self) -> Option<Rational> {
+    #[doc = midi_doc!(PlaybackOutput.bpm_override)]
+    pub fn bpm_override(&self) -> Option<Rational> {
         self.bpm
     }
 
     /// Maximum input items and scheduled events per untimed batch.
-    pub fn sequence_limit(&self) -> usize {
-        self.sequence_limit
+    pub fn sequence_event_limit(&self) -> usize {
+        self.sequence_event_limit
     }
 
     /// Maximum encoded packet bytes retained in one untimed playback batch.
@@ -529,11 +531,11 @@ impl Output {
     }
 
     /// Limit input items and scheduled events per untimed batch.
-    pub fn with_sequence_limit(mut self, limit: usize) -> crate::midi::Result<Self> {
+    pub fn with_sequence_event_limit(mut self, limit: usize) -> crate::midi::Result<Self> {
         if limit == 0 {
             return Err(invalid("sequence limit must be positive").into());
         }
-        self.sequence_limit = limit;
+        self.sequence_event_limit = limit;
         Ok(self)
     }
     /// Limit encoded packet bytes retained in one untimed playback batch.
@@ -569,7 +571,7 @@ impl Output {
     pub fn clear_bpm(&mut self) {
         self.bpm = None;
     }
-    /// Follow all outputs matching a string or collection of shell patterns/name substrings.
+    /// Follow all outputs matching any exact name or case-sensitive wildcard pattern (only `*`).
     /// Omitting this option opens the first output. An empty collection selects none.
     /// Empty strings are invalid. Sending fails while no endpoint matches.
     /// Use connect(&port) to open one endpoint from a discovery snapshot.
@@ -687,7 +689,7 @@ impl Output {
         let packets = RoutedBytes::prepare(
             deliveries,
             self.channel,
-            self.sequence_limit,
+            self.sequence_event_limit,
             self.sequence_byte_limit,
         )?;
         if transport::ensure_control_thread().is_err() || !packets.preflight(&self.state) {
@@ -796,7 +798,7 @@ impl Output {
                     report.cancelled = true;
                     break;
                 }
-                let mut timing = crate::playback::SourceTiming::new(self.sequence_limit);
+                let mut timing = crate::playback::SourceTiming::new(self.sequence_event_limit);
                 let mut values = std::iter::from_fn(|| {
                     while !cancel.cancelled() {
                         let next = match segment.next() {
@@ -1106,8 +1108,8 @@ impl Output {
         let mut plan = Vec::new();
         let mut bytes_remaining = self.sequence_byte_limit;
         for (index, value) in values.into_iter().enumerate() {
-            if index >= self.sequence_limit {
-                return Err(sequence_limit_error());
+            if index >= self.sequence_event_limit {
+                return Err(sequence_event_limit_error());
             }
             let (start, rounded) = nanoseconds(*elapsed)?;
             let prepared_before = plan.len();
@@ -1115,7 +1117,7 @@ impl Output {
                 OutputValue::Record(_) => {
                     return Err(invalid("archive record requires source normalization"))
                 }
-                OutputValue::NoteOnOff(note) => {
+                OutputValue::TimedNote(note) => {
                     self.prepare_notes(std::slice::from_ref(&note), elapsed, &mut plan, bpm)?;
                 }
                 OutputValue::Chord(chord) => {
@@ -1133,8 +1135,8 @@ impl Output {
                     plan.push((start, Some(Prepared::Packet(packet)), rounded));
                 }
             }
-            if plan.len() > self.sequence_limit {
-                return Err(sequence_limit_error());
+            if plan.len() > self.sequence_event_limit {
+                return Err(sequence_event_limit_error());
             }
             for (_, packet, _) in &plan[prepared_before..] {
                 if let Some(packet) = packet {
@@ -1151,12 +1153,12 @@ impl Output {
     }
     fn prepare_notes(
         &self,
-        notes: &[NoteOnOff],
+        notes: &[TimedNote],
         elapsed: &mut Rational,
         plan: &mut Vec<(u64, Option<Prepared>, bool)>,
         bpm: Rational,
     ) -> io::Result<()> {
-        let remaining = self.sequence_limit - plan.len();
+        let remaining = self.sequence_event_limit - plan.len();
         crate::sequence::check_event_limit(notes, remaining)?;
         let notes = notes
             .iter()
@@ -1474,7 +1476,7 @@ impl Output {
         result
     }
 }
-fn sequence_limit_error() -> io::Error {
+fn sequence_event_limit_error() -> io::Error {
     invalid("untimed playback exceeds the sequence limit")
 }
 impl Drop for Output {
@@ -1535,10 +1537,10 @@ impl RoutedBytes {
     pub fn prepare(
         deliveries: &[crate::routing::Delivery],
         channel: Option<u8>,
-        sequence_limit: usize,
+        sequence_event_limit: usize,
         byte_limit: usize,
     ) -> Option<Self> {
-        if !(1..=sequence_limit.min(128)).contains(&deliveries.len()) {
+        if !(1..=sequence_event_limit.min(128)).contains(&deliveries.len()) {
             return None;
         }
         let mut packets = Vec::with_capacity(deliveries.len());
@@ -1556,7 +1558,7 @@ impl RoutedBytes {
         channel: Option<u8>,
         byte_limit: usize,
     ) -> Option<Vec<u8>> {
-        let Payload::Message(message) = &delivery.event else {
+        let Payload::Message(message) = &delivery.message else {
             return None;
         };
         if delivery.wire_bytes > 3
@@ -1566,7 +1568,7 @@ impl RoutedBytes {
             return None;
         }
         let PreparedOutput::Message(bytes) = midi1::prepare_output(
-            Cow::Borrowed(&delivery.event),
+            Cow::Borrowed(&delivery.message),
             OutputChannel::Resolve(channel),
         )
         .ok()?
@@ -1953,9 +1955,9 @@ impl From<Vec<u8>> for OutputValue {
         Self::Packet(Packet::Bytes(v))
     }
 }
-impl From<NoteOnOff> for OutputValue {
-    fn from(v: NoteOnOff) -> Self {
-        Self::NoteOnOff(v)
+impl From<TimedNote> for OutputValue {
+    fn from(v: TimedNote) -> Self {
+        Self::TimedNote(v)
     }
 }
 impl From<Chord> for OutputValue {
@@ -2089,7 +2091,7 @@ mod tests {
             id: 0,
             route: "forward".into(),
             destination: "output".into(),
-            event,
+            message: event,
             wire_bytes,
         };
         let items = [
@@ -2106,7 +2108,7 @@ mod tests {
             }
             fixture
                 .output
-                .send(items.iter().map(|delivery| delivery.event.clone()))
+                .send(items.iter().map(|delivery| delivery.message.clone()))
                 .unwrap();
             let expected = bytes(&[&[note_status, 60, 90], &[0xf8], &[program_status, 4]]);
             assert_eq!(fixture.packets(), expected);
@@ -2126,21 +2128,21 @@ mod tests {
             id: 0,
             route: "forward".into(),
             destination: "output".into(),
-            event: banked.clone().into(),
+            message: banked.clone().into(),
             wire_bytes: 8,
         };
         let mut fixture = Fixture::new();
         assert!(RoutedBytes::prepare(std::slice::from_ref(&delivery), None, 1, 8).is_none());
-        fixture.output.send(delivery.event.clone()).unwrap();
+        fixture.output.send(delivery.message.clone()).unwrap();
         assert_eq!(
             fixture.packets(),
             bytes(&[&[0xb0, 0, 0], &[0xb0, 32, 1], &[0xc0, 4]])
         );
 
-        delivery.event = Payload::Message(AnyMessage::ProgramChange(banked));
+        delivery.message = Payload::Message(AnyMessage::ProgramChange(banked));
         delivery.wire_bytes = 3;
         assert!(RoutedBytes::prepare(std::slice::from_ref(&delivery), None, 1, 8).is_none());
-        assert!(fixture.output.send(delivery.event).is_err());
+        assert!(fixture.output.send(delivery.message).is_err());
         assert!(fixture.packets().is_empty());
     }
 
@@ -2177,7 +2179,7 @@ mod tests {
                             id: u64::from(note),
                             route: "forward".into(),
                             destination: "output".into(),
-                            event,
+                            message: event,
                             wire_bytes: 3,
                         })
                         .expect("inline path must make a submission")
@@ -2227,8 +2229,8 @@ mod tests {
         let mut fixture = Fixture::new();
         fixture.output = fixture.output.with_bpm(120).unwrap();
         let chord = Chord::new([
-            NoteOnOff::new(Beats::from(2), 60).unwrap(),
-            NoteOnOff::new(Beats::from(2), 64)
+            TimedNote::new(Beats::from(2), 60).unwrap(),
+            TimedNote::new(Beats::from(2), 64)
                 .unwrap()
                 .with_start(Duration::from_millis(20))
                 .bend(Beats::from(1), 2.0)
@@ -2705,8 +2707,8 @@ mod tests {
         f.output = f.output.with_bpm(120).unwrap();
         f.output
             .send([
-                OutputValue::from(NoteOnOff::new(Beats::new(1, 3).unwrap(), 60).unwrap()),
-                NoteOnOff::new(Beats::new(1, 3).unwrap(), 62)
+                OutputValue::from(TimedNote::new(Beats::new(1, 3).unwrap(), 60).unwrap()),
+                TimedNote::new(Beats::new(1, 3).unwrap(), 62)
                     .unwrap()
                     .with_velocity(70)
                     .unwrap()
@@ -2758,7 +2760,7 @@ mod tests {
     fn untimed_preflight_bounds_iterators_and_honors_cancellation() {
         use crate::playback::Cause;
         let mut fixture = Fixture::new();
-        fixture.output = fixture.output.with_sequence_limit(2).unwrap();
+        fixture.output = fixture.output.with_sequence_event_limit(2).unwrap();
         let note = messages::NoteOn::new(60).unwrap();
         let failure = fixture
             .output
@@ -2768,8 +2770,8 @@ mod tests {
             matches!(failure.cause, Cause::Source(e) if e.to_string().contains("sequence limit"))
         );
         let chord = Chord::new([
-            NoteOnOff::new(Duration::ZERO, 60).unwrap(),
-            NoteOnOff::new(Duration::ZERO, 64).unwrap(),
+            TimedNote::new(Duration::ZERO, 60).unwrap(),
+            TimedNote::new(Duration::ZERO, 64).unwrap(),
         ]);
         let failure = fixture.output.send(chord).unwrap_err();
         assert!(
@@ -3242,7 +3244,7 @@ mod tests {
             .output
             .send_with(
                 (
-                    NoteOnOff::new(Duration::from_millis(1), 60).unwrap(),
+                    TimedNote::new(Duration::from_millis(1), 60).unwrap(),
                     [Ok(recorded(10_000_000, 62)), Ok(recorded(11_000_000, 64))]
                         .into_iter()
                         .take(2),
@@ -3357,7 +3359,7 @@ mod tests {
             .unwrap();
         let report = f
             .output
-            .send(NoteOnOff::new(Beats::from(1), 60).unwrap())
+            .send(TimedNote::new(Beats::from(1), 60).unwrap())
             .unwrap();
         assert_eq!(report.sent_events, 2);
         assert_eq!(report.rounded_events, 1);

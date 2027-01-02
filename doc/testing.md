@@ -34,7 +34,7 @@ def test_play_middle_c(output: testing.Output) -> None:
 ```
 
 `drain_packets()` takes every retained packet in order. With UMP output the
-list contains `midi.UmpPacket` values. You can drain after closing the output
+list contains `midi.UmpWords` values. You can drain after closing the output
 or after a send failure, and `snapshot()` still reports cumulative attempts
 and acceptances.
 
@@ -96,7 +96,7 @@ without sleeping.
 
 ```python
 def test_timed_note(output: testing.Output) -> None:
-    report = output.send(messages.NoteOnOff("10 ms", 60, velocity=100))
+    report = output.send(messages.TimedNote("10 ms", 60, velocity=100))
     assert report.sent_events == 2
     assert output.clock.now_ns == 10_000_000
     assert output.drain_packets() == [b"\x90\x3c\x64", b"\x80\x3c\x00"]
@@ -179,13 +179,13 @@ clock through `clock()` and retrieve captured packets through
 ```rust
 use middy::events::PlaybackReport;
 use middy::transport::Packet;
-use middy::{NoteOnOff, PlaybackOutput, testing};
+use middy::{TimedNote, PlaybackOutput, testing};
 use std::time::Duration;
 
 fn play_middle_c(
     output: &mut impl PlaybackOutput,
 ) -> Result<PlaybackReport, Box<dyn std::error::Error>> {
-    let note = NoteOnOff::new(Duration::from_millis(10), 60)?.with_velocity(100)?;
+    let note = TimedNote::new(Duration::from_millis(10), 60)?.with_velocity(100)?;
     Ok(output.send(note)?)
 }
 

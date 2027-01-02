@@ -20,16 +20,16 @@ pub enum DecodeOutput {
 #[derive(Clone, Debug)]
 #[doc = ump_doc!(Decoder)]
 pub struct Decoder {
-    preserve_unknown: bool,
+    preserve_undecodable: bool,
     pending: Vec<u32>,
     offset: usize,
     start: usize,
 }
 impl Decoder {
     #[doc = ump_doc!(Decoder.new)]
-    pub fn new(preserve_unknown: bool) -> Self {
+    pub fn new(preserve_undecodable: bool) -> Self {
         Self {
-            preserve_unknown,
+            preserve_undecodable,
             pending: Vec::with_capacity(4),
             offset: 0,
             start: 0,
@@ -42,16 +42,13 @@ impl Decoder {
             .map(|(v, _, _)| v)
             .collect()
     }
-    #[doc = ump_doc!(offset)]
-    pub fn offset(&self) -> usize {
+    pub(crate) fn offset(&self) -> usize {
         self.offset
     }
-    #[doc = fields_doc!(pending_start)]
-    pub fn pending_start(&self) -> Option<usize> {
+    pub(crate) fn pending_start(&self) -> Option<usize> {
         (!self.pending.is_empty()).then_some(self.start)
     }
-    #[doc = ump_doc!(feed_spanned)]
-    pub fn feed_spanned(&mut self, words: &[u32]) -> Vec<(DecodeOutput, usize, usize)> {
+    pub(crate) fn feed_spanned(&mut self, words: &[u32]) -> Vec<(DecodeOutput, usize, usize)> {
         let mut out = Vec::new();
         for &w in words {
             if self.pending.is_empty() {
@@ -60,7 +57,7 @@ impl Decoder {
             self.pending.push(w);
             self.offset = self.offset.saturating_add(1);
             if self.pending.len() == word_count(self.pending[0]) {
-                let item = match decode(&self.pending, self.preserve_unknown) {
+                let item = match decode(&self.pending, self.preserve_undecodable) {
                     Ok(v) => DecodeOutput::Message(v),
                     Err(e) => DecodeOutput::Diagnostic(DecodeDiagnostic {
                         word_offset: self.start,

@@ -34,7 +34,7 @@ def _router(source: midi.Input) -> routing.Router:
                 destination="out",
                 encoding=midi.Encoding.Midi1Bytes,
                 channel=2,
-                remap_channel=4,
+                to_channel=4,
             )
         ]
     )
@@ -72,7 +72,7 @@ def test_routing_remaps_tracks_cleanup_and_returns_the_input(
             source.forward_to,
             output,
             channel=2,
-            remap_channel=4,
+            to_channel=4,
             duration=4,
             cancel=cancel,
         )
@@ -116,7 +116,7 @@ def test_routing_batch_tracks_the_effective_output_channel(
         while connection._queue.qsize() != 2:
             assert perf_counter_ns() < deadline
             sleep(0.001)
-        report = source.forward_to(output, remap_channel=4, duration=0.25)
+        report = source.forward_to(output, to_channel=4, duration=0.25)
         assert report._batch_stats[1] == report.confirmed == 2
         assert report._inline_count == 0
         for note in (60, 62):
@@ -144,7 +144,7 @@ def test_native_routing_releases_only_notes_from_the_disconnected_source() -> No
     ):
         cancel = events.Cancellation()
         run = pool.submit(
-            source.forward_to, output, remap_channel=4, duration=6, cancel=cancel
+            source.forward_to, output, to_channel=4, duration=6, cancel=cancel
         )
         try:
             _wait_for_routing(source)
@@ -297,7 +297,7 @@ def test_routing_preserves_clock_and_sysex_between_channel_messages(
         clock = messages.TimingClock()
         sysex = messages.SysEx(bytes.fromhex("7d 01 02"))
         sender.send(messages.NoteOn(60), clock, sysex, messages.NoteOff(60))
-        report = source.forward_to(output, remap_channel=4, duration=0.5)
+        report = source.forward_to(output, to_channel=4, duration=0.5)
         assert report.confirmed == 4
         assert [sink.receive(timeout=1) for _ in range(4)] == [
             messages.NoteOn(60, channel=channel or 4),
@@ -337,7 +337,7 @@ def test_forward_to_matches_ordinary_delivery_and_cleanup(
     ):
         cancel = events.Cancellation()
         run = pool.submit(
-            source.forward_to, output, remap_channel=4, duration=5, cancel=cancel
+            source.forward_to, output, to_channel=4, duration=5, cancel=cancel
         )
         _wait_for_routing(source, inline=inline)
         first = messages.NoteOn(60, channel=2)
@@ -461,7 +461,7 @@ def _forward_to_lifecycle_worker(inline: bool, stop: str) -> None:
                 run = pool.submit(
                     source.forward_to,
                     output,
-                    remap_channel=4,
+                    to_channel=4,
                     duration=4,
                     cancel=cancel,
                 )

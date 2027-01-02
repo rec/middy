@@ -150,6 +150,21 @@ fn session(local: i64, input: &str, path: i64, peers: usize, exchanges: usize) -
     )
     .unwrap()
 }
+
+#[test]
+fn oversized_sysex_feed_returns_due_timeout_updates() {
+    let mut session = session(1, "a", 0, 1, 1);
+    let deadline = 3_000_000_000;
+    let action = session.discover(0, deadline).unwrap();
+    session.report_send(action.token, true, 0).unwrap();
+    let oversized = SysEx::new(vec![0; 511]).unwrap();
+    let updates = session.feed(&oversized, "a", None, deadline + 1).unwrap();
+    let [Update::Observe(finished), Update::Observe(limit)] = updates.as_slice() else {
+        panic!("expected discovery and resource limit observations");
+    };
+    assert_eq!(finished.kind, "discovery_finished");
+    assert_eq!(limit.kind, "resource_limit");
+}
 fn action(updates: &[Update]) -> Management {
     updates
         .iter()

@@ -31,7 +31,7 @@ fn unopened_diagnostics_survive_close_without_opening_native_clients() {
     input.close().unwrap();
     output.close().unwrap();
     assert!(input.closed() && output.closed());
-    assert!(input.stream().is_err() && input.clock().is_err());
+    assert!(input.stream().is_ok() && input.clock().is_err());
     assert!(input.failure().is_none());
     assert!(input.check_health().is_err());
     assert_eq!(input.dropped_packets(), 0);
@@ -542,7 +542,7 @@ fn prepared_routing_batch_preserves_worker_delivery_progress_and_cleanup() {
         id: 0,
         route: "forward".into(),
         destination: "output".into(),
-        event: NoteOn::new(note).unwrap().into(),
+        message: NoteOn::new(note).unwrap().into(),
         wire_bytes: 3,
     });
     let packets = Arc::new(RoutedBytes::prepare(&deliveries, Some(2), 3, 9).unwrap());
@@ -1157,8 +1157,8 @@ fn inline_forward_matches_ordinary_before_and_after_fallback() {
                 &mut output,
                 routing::ForwardOptions {
                     channel: Some(1),
-                    remap_channel: Some(16),
-                    include_nonchannel: Some(true),
+                    to_channel: Some(16),
+                    include_system: Some(true),
                     duration: Some(Duration::from_secs(1)),
                     ..routing::ForwardOptions::default()
                 },
@@ -1174,7 +1174,7 @@ fn inline_forward_matches_ordinary_before_and_after_fallback() {
         if fail {
             let error = result.unwrap_err();
             assert!(
-                matches!(error, midi::Error::Send(Error::Native(_))),
+                matches!(error.cause, midi::Error::Send(Error::Native(_))),
                 "{error:?}"
             );
             assert_eq!(packets, [first]);
@@ -1407,26 +1407,19 @@ mod benchmark_callback_relay {
         if fail {
             fail_send_after(endpoint, 1);
         }
-        let route = routing::Route::new(
-            "relay".into(),
-            SOURCE.into(),
-            DESTINATION.into(),
-            middy::transport::Encoding::Midi1Bytes,
-            Some(1),
-            None,
-            Some(16),
-            None,
-            Some(true),
-        )
-        .unwrap();
-        let mut router = routing::Router::new(vec![route], 8, 1024).unwrap();
+        let route = routing::Route::new("relay", SOURCE, DESTINATION)
+            .and_then(|route| route.with_channel(Some(1)))
+            .and_then(|route| route.with_to_channel(Some(16)))
+            .map(|route| route.with_include_system(Some(true)))
+            .unwrap();
+        let mut router = routing::Router::with_limits(vec![route], 8, 1024).unwrap();
         let mut calls = 0;
         let result = routing::run_with(
             &mut router,
             &mut input,
             |delivery| {
                 calls += 1;
-                Sender::send(&mut output, delivery.event.clone())
+                Sender::send(&mut output, delivery.message.clone())
             },
             &mut events::MonotonicClock::default(),
             Some(Duration::from_millis(100)),

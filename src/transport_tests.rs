@@ -2,7 +2,7 @@
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyDict, PyList, PyTuple};
 
-use crate::packets::{Encoding, TimestampMode, UmpPacket};
+use crate::packets::{Encoding, TimestampMode, UmpWords};
 
 #[test]
 fn python_adapter_preserves_native_bytes_ump_clocks_and_owner_reuse() {
@@ -54,7 +54,7 @@ fn python_adapter_preserves_native_bytes_ump_clocks_and_owner_reuse() {
                 } else {
                     Py::new(
                         py,
-                        UmpPacket {
+                        UmpWords {
                             words: vec![0x40903c00, 0xffffffff],
                         },
                     )
@@ -238,7 +238,7 @@ fn detached_routing_tracks_only_the_accepted_prefix() {
             id: 0,
             route: "forward".into(),
             destination: "output".into(),
-            event,
+            message: event,
             wire_bytes,
         };
         let deliveries = [

@@ -7,7 +7,7 @@ from collections.abc import Callable
 import pytest
 from pydantic import ValidationError
 
-from middy import NoteOnOff, discovery, midi, testing
+from middy import TimedNote, discovery, midi, testing
 from middy._resource import ResourceModel
 
 
@@ -48,11 +48,11 @@ def test_only_output_tempo_can_change() -> None:
     assert output.bpm == 120
     assert output.model_dump()["bpm"] == "120 bpm"
     output.bpm = None
-    assert output.bpm_as_set is None
+    assert output.bpm_override is None
     assert output.bpm == 120
     assert output.model_dump()["bpm"] is None
     with pytest.raises(ValidationError, match="frozen"):
-        output.bpm_as_set = 60  # ty: ignore[invalid-assignment]
+        output.bpm_override = 60  # ty: ignore[invalid-assignment]
     with pytest.raises(ValidationError, match="frozen"):
         output.channel = 2  # ty: ignore[invalid-assignment]
 
@@ -62,9 +62,9 @@ def test_output_settings_preserve_exact_beat_periods() -> None:
     settings = output.model_dump()
     assert settings["bpm"] == "7 ms / beat"
     restored = midi.Output(**settings)
-    assert restored.bpm == restored.bpm_as_set == 60_000 / 7
+    assert restored.bpm == restored.bpm_override == 60_000 / 7
     with testing.Output(bpm=restored.model_dump()["bpm"]) as sink:
-        assert sink.send(NoteOnOff("1 beat", 60)).rounded_events == 0
+        assert sink.send(TimedNote("1 beat", 60)).rounded_events == 0
         assert sink.clock.now_ns == 7_000_000
     output.bpm = "13 ms / beat"
     assert output.model_dump()["bpm"] == "13 ms / beat"

@@ -153,7 +153,7 @@ class ReceivedPacket:
         *,
         timestamp_ns: int | str | None,
         clock: Clock,
-        packet: bytes | bytearray | memoryview | midi.UmpPacket,
+        packet: bytes | bytearray | memoryview | midi.UmpWords,
         sequence: int | None = None,
     ) -> None: ...
     @property
@@ -166,7 +166,7 @@ class ReceivedPacket:
     def clock(self) -> Clock:
         """Clock that defines the origin and units of the timestamps."""
     @property
-    def packet(self) -> bytes | midi.UmpPacket:
+    def packet(self) -> bytes | midi.UmpWords:
         """Raw MIDI bytes or a single Universal MIDI Packet."""
     def __eq__(self, other: object) -> bool: ...
     def __hash__(self) -> int: ...
@@ -342,7 +342,7 @@ class Cancellation:
     >>> cancel = md.Cancellation()
     >>> cancel.cancel()
     >>> with md.testing.Output() as output:
-    ...     report = output.send(md.NoteOnOff(1, 'C4'), cancel=cancel)
+    ...     report = output.send(md.TimedNote(1, 'C4'), cancel=cancel)
     ...     assert report.cancelled and report.sent_events == 0
     """
     def __init__(self) -> None: ...

@@ -2,17 +2,29 @@
 
 from collections.abc import Buffer
 from errno import EEXIST, ENOENT, ENOSPC
+from inspect import signature
 from io import BytesIO
 from pathlib import Path
 from typing import Literal
 
 import pytest
 
-from middy import archive, clip, files, messages, smf, ump
+from middy import archive, clip, files, messages, midi, smf, ump
 
 SMF = bytes.fromhex(
     "4d546864000000060000000101e04d54726b0000001300ff510307a12000903c6483603c0000ff2f00"
 )
+
+
+def test_file_payload_default_matches_recording_default() -> None:
+    assert (
+        signature(midi.Input.start_recording).parameters["payload_limit"].default
+        == files.DEFAULT_PAYLOAD_LIMIT
+    )
+    oversized_header = b"MThd" + (files.DEFAULT_PAYLOAD_LIMIT + 1).to_bytes(4, "big")
+    for reader in (files.Reader, smf.Reader):
+        with pytest.raises(OSError, match="payload.*limit"):
+            list(reader(BytesIO(oversized_header)))
 
 
 def test_smf_fidelity_tracks_and_borrowed_stream_ownership() -> None:
@@ -283,6 +295,20 @@ def test_smf_payload_limit_includes_fixed_header(tmp_path: Path, extra: bytes) -
     with smf.Reader(target, payload_limit=limit) as reader:
         assert reader.header == header
         assert list(reader) == [end]
+
+
+@pytest.mark.parametrize("view", ["merged", "timed"])
+def test_smf_view_construction_failure_is_retained(
+    view: Literal["merged", "timed"],
+) -> None:
+    reader = files.Reader(BytesIO(SMF[:14]))
+    with pytest.raises(OSError) as exc_info:
+        if view == "merged":
+            reader.merged()
+        else:
+            reader.timed(stream="song")
+    assert reader.failure == str(exc_info.value)
+    assert not reader.complete
 
 
 def test_merged_and_timed_views_report_stable_terminal_status() -> None:

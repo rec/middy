@@ -65,6 +65,7 @@ These terms recur across modules. A class can describe a more specific use.
 - `detail_limit` Maximum number of detailed entries to retain.
 - `overwrite` Whether to permit replacing an existing destination.
 - `preserve_unknown` Whether to keep unknown records as opaque data.
+- `preserve_undecodable` Keep complete packets with unknown types or malformed contents as opaque data.
 - `timeout` Maximum wait for the operation.
 - `with_subprocess` Choose whether a worker process owns native MIDI resources.
 - `with_subprocess_options` Configure the worker executable, arguments and timeout before opening.
@@ -75,23 +76,22 @@ These terms recur across modules. A class can describe a more specific use.
 - `cause` Underlying error that interrupted this operation.
 - `Message` A decoded musical message.
 - `Diagnostic` A problem encountered while decoding or observing input.
-- `pending_start` Input offset where the current incomplete message began.
 - `Reader.new` Start reading from the supplied stream at its current position.
 - `Writer.new` Start writing to the supplied stream and emit the format header.
 
 ## Python arguments
 
 - `argument.semitones` Signed pitch shift. Defaults to 0 so you can apply the range without shifting first.
-- `argument.overflow` Outside the range, 'drop' returns None (default), 'fail' raises NoteRangeError, 'clip' uses the nearest endpoint and 'fold' moves by octaves into range. Folding requires at least 12 pitches. Accepts an Overflow member or a string.
+- `argument.overflow` Outside the range, 'drop' returns None (default), 'fail' raises NoteRangeError, 'clip' uses the nearest endpoint and 'fold' moves by octaves into range. Folding requires at least 12 pitches. Accepts a NoteOverflow member or a string.
 - `argument.min` Lowest allowed pitch after transposition, inclusive. Use a MIDI number, note name or Note. Defaults to 0.
 - `argument.max` Highest allowed pitch after transposition, inclusive. Use a MIDI number, note name or Note. Defaults to 127. Must be at least min.
 - `argument.destination` Path for the recording. Omit it to keep records in memory.
 - `argument.best_effort` Allow gaps in the recording if the writer falls behind.
 - `argument.record_limit` Maximum number of records in memory or waiting to be written.
 - `argument.metrics` Collect additional timing and resource measurements.
-- `argument.remap_channel` Replace the channel after filtering. Messages without a channel pass through unchanged when included.
-- `argument.remap_group` Replace the UMP group after filtering.
-- `argument.include_nonchannel` Include messages without a channel. By default they pass unless you select a channel.
+- `argument.to_channel` Replace the channel after filtering. Messages without a channel pass through unchanged when included.
+- `argument.to_group` Replace the UMP group after filtering.
+- `argument.include_system` Include messages without a channel. By default they pass unless you select a channel.
 - `argument.reconnect_window` How long to keep unsent channel messages for a followed output. Defaults to 0.5 seconds. Use zero to drop them immediately.
 - `argument.cancel` Pass a Cancellation object. Call its cancel() method to stop the operation.
 - `argument.timeout` Maximum wait in seconds or a time expression such as '500 ms'.
@@ -104,7 +104,7 @@ These terms recur across modules. A class can describe a more specific use.
 - `argument.allow_loss` Permit a conversion that loses precision.
 - `argument.packet_limit` Maximum number of queued packets.
 - `argument.event_limit` Maximum number of queued events.
-- `argument.sequence_limit` Maximum number of items in an untimed playback batch.
+- `argument.sequence_event_limit` Maximum number of items in an untimed playback batch.
 - `argument.sequence_byte_limit` Maximum encoded size of an untimed playback batch in bytes.
 - `argument.port_limit` Maximum number of ports per scan.
 - `argument.history_limit` Maximum number of changes retained in the history.

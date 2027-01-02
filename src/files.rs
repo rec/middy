@@ -285,7 +285,7 @@ struct Reader {
 #[pymethods]
 impl Reader {
     #[new]
-    #[pyo3(signature=(source,*,payload_limit=1_048_576))]
+    #[pyo3(signature=(source,*,payload_limit=middy::files::DEFAULT_PAYLOAD_LIMIT))]
     fn new(
         source: &Bound<'_, PyAny>,
         #[pyo3(from_py_with=crate::units::bytes)] payload_limit: usize,
@@ -335,7 +335,7 @@ struct Writer {
 #[pymethods]
 impl Writer {
     #[new]
-    #[pyo3(signature=(destination,*,header,overwrite=false,payload_limit=1_048_576))]
+    #[pyo3(signature=(destination,*,header,overwrite=false,payload_limit=middy::files::DEFAULT_PAYLOAD_LIMIT))]
     fn new(
         destination: &Bound<'_, PyAny>,
         header: PyRef<'_, Header>,

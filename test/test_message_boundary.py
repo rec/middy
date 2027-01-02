@@ -18,6 +18,31 @@ from middy import (
 )
 
 
+def test_midi1_translation_expands_native_commands() -> None:
+    command = messages.ControlChange(1, 130, 2, resolution=14, group=4).replace(
+        stream="keys"
+    )
+    report = translation.to_midi1(command)
+    assert report.status == translation.TranslationStatus.Exact
+    assert report.group == 4
+    assert report.messages == [
+        messages.ControlChange(1, 1, 2),
+        messages.ControlChange(33, 2, 2),
+    ]
+    assert all(part.stream == "keys" for part in report.messages)
+
+
+def test_midi1_codecs_reject_midi2_values() -> None:
+    controller = messages.ControlChange(1, 130, 2, version=2)
+    program = messages.ProgramChange(5, 2, version=2)
+    for command in (controller, program):
+        with pytest.raises(ValueError, match="MIDI 2"):
+            midi1.expand(command)
+    per_note = messages.PerNotePitchBend(note=60, value=0, channel=2, group=1)
+    with pytest.raises(ValueError, match="MIDI 2"):
+        midi1.encode(per_note)
+
+
 def test_grouped_messages_require_explicit_byte_address_removal() -> None:
     note = messages.NoteOn(60, 127, 16, group=16).replace(stream="keys")
     assert note.version == 1
@@ -58,9 +83,9 @@ def test_writer_retains_grouped_logical_values_and_native_midi2() -> None:
 def test_one_ump_handoff_preserves_compound_values_and_complete_sysex() -> None:
     output = testing.Output(encoding=midi.Encoding.Ump)
     output.send(messages.ControlChange(7, 10000, 2, resolution=14, group=3))
-    assert output.take_packet() == midi.UmpPacket(words=(0x22B1074E, 0x22B12710))
+    assert output.take_packet() == midi.UmpWords(words=(0x22B1074E, 0x22B12710))
     output.send(messages.SysEx(bytes(range(7)), group=3))
-    assert output.take_packet() == midi.UmpPacket(
+    assert output.take_packet() == midi.UmpWords(
         words=(0x32160001, 0x02030405, 0x32310600, 0)
     )
     assert output.snapshot().accepted == 2

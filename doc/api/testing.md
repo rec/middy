@@ -48,8 +48,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         false,
     )?;
     assert_eq!(sent, expected);
-    assert_eq!(clock.deadlines_ns(), &[0, 0, 20]);
-    assert_eq!(report.max_lateness_ns, 7);
+    assert_eq!(clock.deadlines_ns(), &[7, 7, 27]);
+    assert_eq!(report.max_lateness_ns, 0);
     Ok(())
 }
 ```
@@ -66,6 +66,7 @@ with md.testing.Input(stream='keys') as source:
 ```
 
 - `Input.encoding` Wire encoding of injected packets.
+- `Input.items` Yield messages and stream diagnostics until the queue is empty. Ordinary iteration yields messages only. Queued items precede a terminal failure.
 - `Input.forward_to` Forward queued messages using the same filters and defaults as a live input. Supply a duration or cancellation token. An empty queue keeps polling until the route stops.
 - `InputReport` Current queue usage, loss counters and terminal state of a test input.
 - `Output` Run normal playback with manual time and an in-memory packet sink.
@@ -74,12 +75,14 @@ with md.testing.Input(stream='keys') as source:
 import middy as md
 
 with md.testing.Output() as output:
-    output.send(md.NoteOnOff(0.5, 'C4'))
+    output.send(md.TimedNote(0.5, 'C4'))
     assert output.clock.now_ns == 500_000_000
     assert output.take_packet() == bytes.fromhex('90 3C 5A')
 ```
 
 - `OutputReport` Send attempts, accepted packets and remaining output queue usage.
+- `Output.packet_limit` Maximum number of retained output packets.
+- `Output.byte_limit` Maximum number of bytes retained in the output queue.
 - `now_ns` Current value of the manual clock in nanoseconds.
 - `deadlines_ns` Requested playback deadlines in nanoseconds, in call order.
 - `advance` Move forward by the given nanoseconds. Overflow leaves the clock unchanged.
@@ -117,7 +120,7 @@ before deciding whether a retry could duplicate a message.
 - `set_bpm` Change the tempo for subsequent beat durations.
 - `clear_bpm` Clear this output's tempo so it inherits the global tempo or 120 BPM.
 - `argument.bpm` Tempo in beats per minute. Omit or pass None to use the global tempo or 120 BPM.
-- `with_sequence_limit` Limit the number of playback items.
+- `with_sequence_event_limit` Limit the number of playback items.
 - `with_sequence_byte_limit` Limit the bytes retained for playback.
 - `fail_next_send_with` Configure how the simulated send should fail.
 

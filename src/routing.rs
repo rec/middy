@@ -4,7 +4,29 @@ use crate::packets::Encoding;
 use middy::routing;
 use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
+use pyo3::types::{PyBool, PyDict};
 use std::collections::BTreeMap;
+
+pyo3::create_exception!(
+    middy.routing,
+    RoutingError,
+    crate::errors::MidiError,
+    routing_doc!(RoutingError)
+);
+
+pub(crate) fn failure(py: Python<'_>, cause: PyErr, report: routing::Report) -> PyResult<PyErr> {
+    let error = if cause.is_instance_of::<pyo3::exceptions::PyException>(py) {
+        let error = RoutingError::new_err(cause.to_string());
+        error.set_cause(py, Some(cause));
+        error
+    } else {
+        cause
+    };
+    error
+        .value(py)
+        .setattr("report", Py::new(py, Report { value: report })?)?;
+    Ok(error)
+}
 
 #[doc = routing_doc!(Route)]
 #[pyclass(frozen, module = "middy.routing")]
@@ -15,32 +37,86 @@ struct Route {
 impl Route {
     #[new]
     #[allow(clippy::too_many_arguments)]
-    #[pyo3(signature=(*, name, source, destination, encoding, channel=None, group=None, remap_channel=None, remap_group=None, include_nonchannel=None))]
+    #[pyo3(signature=(*, name, source, destination, encoding=Encoding::Midi1Bytes, channel=None, group=None, to_channel=None, to_group=None, include_system=None))]
     fn new(
         name: String,
         source: String,
         destination: String,
         encoding: Encoding,
-        channel: Option<u8>,
-        group: Option<u8>,
-        remap_channel: Option<u8>,
-        remap_group: Option<u8>,
-        include_nonchannel: Option<&Bound<'_, PyAny>>,
+        channel: Option<&Bound<'_, PyAny>>,
+        group: Option<&Bound<'_, PyAny>>,
+        to_channel: Option<&Bound<'_, PyAny>>,
+        to_group: Option<&Bound<'_, PyAny>>,
+        include_system: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
+        let channel = optional_address(channel)?;
+        let group = optional_address(group)?;
+        let to_channel = optional_address(to_channel)?;
+        let to_group = optional_address(to_group)?;
         Ok(Self {
-            value: routing::Route::new(
-                name,
-                source,
-                destination,
-                encoding.native(),
-                channel,
-                group,
-                remap_channel,
-                remap_group,
-                include_nonchannel.map(crate::ump::boolean).transpose()?,
-            )
-            .map_err(error)?,
+            value: routing::Route::new(name, source, destination)
+                .and_then(|route| route.with_encoding(encoding.native()))
+                .and_then(|route| route.with_channel(channel))
+                .and_then(|route| route.with_group(group))
+                .and_then(|route| route.with_to_channel(to_channel))
+                .and_then(|route| route.with_to_group(to_group))
+                .map_err(error)?
+                .with_include_system(include_system.map(crate::ump::boolean).transpose()?),
         })
+    }
+    #[pyo3(signature=(**changes))]
+    #[doc = routing_doc!(Route.replace)]
+    fn replace(&self, changes: Option<&Bound<'_, PyDict>>) -> PyResult<Self> {
+        let mut route = self.value.clone();
+        let Some(changes) = changes else {
+            return Ok(Self { value: route });
+        };
+        let mut encoding = self.encoding();
+        let mut group = self.group();
+        let mut to_group = self.to_group();
+        for (field, value) in changes {
+            match field.extract::<&str>()? {
+                "name" => route = route.with_name(value.extract::<String>()?).map_err(error)?,
+                "source" => {
+                    route = route
+                        .with_source(value.extract::<String>()?)
+                        .map_err(error)?
+                }
+                "destination" => {
+                    route = route
+                        .with_destination(value.extract::<String>()?)
+                        .map_err(error)?;
+                }
+                "encoding" => encoding = value.extract()?,
+                "group" => group = optional_address(Some(&value))?,
+                "to_group" => to_group = optional_address(Some(&value))?,
+                "channel" => {
+                    route = route
+                        .with_channel(optional_address(Some(&value))?)
+                        .map_err(error)?;
+                }
+                "to_channel" => {
+                    route = route
+                        .with_to_channel(optional_address(Some(&value))?)
+                        .map_err(error)?;
+                }
+                "include_system" => {
+                    let include = (!value.is_none())
+                        .then(|| crate::ump::boolean(&value))
+                        .transpose()?;
+                    route = route.with_include_system(include);
+                }
+                field => return Err(PyTypeError::new_err(format!("unexpected field: {field}"))),
+            }
+        }
+        let value = route
+            .with_group(None)
+            .and_then(|route| route.with_to_group(None))
+            .and_then(|route| route.with_encoding(encoding.native()))
+            .and_then(|route| route.with_group(group))
+            .and_then(|route| route.with_to_group(to_group))
+            .map_err(error)?;
+        Ok(Self { value })
     }
     #[getter]
     #[doc = routing_doc!(Route.name)]
@@ -73,19 +149,19 @@ impl Route {
         self.value.group()
     }
     #[getter]
-    #[doc = routing_doc!(Route.remap_channel)]
-    fn remap_channel(&self) -> Option<u8> {
-        self.value.remap_channel()
+    #[doc = routing_doc!(Route.to_channel)]
+    fn to_channel(&self) -> Option<u8> {
+        self.value.to_channel()
     }
     #[getter]
-    #[doc = routing_doc!(Route.remap_group)]
-    fn remap_group(&self) -> Option<u8> {
-        self.value.remap_group()
+    #[doc = routing_doc!(Route.to_group)]
+    fn to_group(&self) -> Option<u8> {
+        self.value.to_group()
     }
     #[getter]
-    #[doc = routing_doc!(Route.include_nonchannel)]
-    fn include_nonchannel(&self) -> bool {
-        self.value.include_nonchannel()
+    #[doc = routing_doc!(Route.include_system)]
+    fn include_system(&self) -> bool {
+        self.value.include_system()
     }
 }
 
@@ -106,7 +182,7 @@ impl Router {
         #[pyo3(from_py_with=crate::units::duration)] reconnect_window: u64,
     ) -> PyResult<Self> {
         Ok(Self {
-            value: routing::Router::new(
+            value: routing::Router::with_limits(
                 routes.iter().map(|r| r.value.clone()).collect(),
                 event_limit,
                 byte_limit,
@@ -124,6 +200,10 @@ impl Router {
         } else {
             Err(PyTypeError::new_err("expected Message or StreamDiagnostic"))
         }
+    }
+    #[doc = routing_doc!(Router.destinations)]
+    fn destinations(&self) -> Vec<&str> {
+        self.value.destinations().collect()
     }
     #[doc = routing_doc!(Router.peek)]
     fn peek(&self) -> Option<Delivery> {
@@ -174,7 +254,7 @@ impl Delivery {
     #[getter]
     #[doc = routing_doc!(Delivery.message)]
     fn message(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
-        crate::event_values::to_python(py, self.value.event.clone())
+        crate::event_values::to_python(py, self.value.message.clone())
     }
     #[getter]
     #[doc = routing_doc!(Delivery.wire_bytes)]
@@ -412,6 +492,7 @@ fn preview_file(
     Ok(Preview { value })
 }
 pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
+    module.add("RoutingError", module.py().get_type::<RoutingError>())?;
     module.add_class::<Route>()?;
     module.add_class::<Router>()?;
     module.add_class::<Delivery>()?;
@@ -423,4 +504,16 @@ pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
 }
 fn error(e: std::io::Error) -> PyErr {
     PyValueError::new_err(e.to_string())
+}
+
+fn optional_address(value: Option<&Bound<'_, PyAny>>) -> PyResult<Option<u8>> {
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    if value.is_instance_of::<PyBool>() {
+        return Err(PyTypeError::new_err(
+            "expected a MIDI channel or group number",
+        ));
+    }
+    value.extract()
 }

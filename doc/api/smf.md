@@ -59,7 +59,6 @@ offset so the diagnostic identifies the offending bytes.
 - `SysEx` System Exclusive or escape fragment with its original status byte.
 - `Chunk` Unrecognized chunk with its original identifier.
 - `Timeline.new` Build a time converter for the supplied header and sequence.
-- `vlq` Encode a file value as a variable-length quantity.
 
 ## Python arguments
 

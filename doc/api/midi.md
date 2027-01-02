@@ -5,7 +5,9 @@ Choose a backend and wire encoding before opening a connection.
 
 ## Input
 
-Follow all inputs by default. A substring or glob follows every match.
+Follow all inputs by default. Names match exactly, including case.
+Only * is a wildcard. It matches zero or more characters. A literal
+name must identify at most one port. A pattern follows every match.
 An empty list follows none. Empty strings are invalid. Unmatched patterns
 can match later arrivals. Use connect with a port from the current scan
 to select a single endpoint.
@@ -73,7 +75,9 @@ fn main() {
 
 ## Output
 
-Open the first output by default. A substring or glob follows every match.
+Open the first output by default. Names match exactly, including case.
+Only * is a wildcard. It matches zero or more characters. A literal
+name must identify at most one port. A pattern sends to every match.
 An empty list selects none. Sending fails while no endpoint matches.
 Empty strings are invalid. Use connect for one endpoint from ports.
 
@@ -87,7 +91,7 @@ Play middle C for one beat, then close the connection.
 
     >>> import middy as md
     >>> with md.Output(bpm=120) as output:
-    ...     report = output.send(md.NoteOnOff('1 beat', 'C4'))
+    ...     report = output.send(md.TimedNote('1 beat', 'C4'))
 
 Set port to a name or pattern to choose a destination. To select an
 exact endpoint from a scan, call ports() and connect() on the same
@@ -96,16 +100,16 @@ output before sending.
 
 <!-- rust -->
 ```rust,no_run
-use middy::messages::{Beats, NoteOnOff, Rest};
+use middy::messages::{Beats, TimedNote, Rest};
 use middy::midi::{Output, OutputValue};
 use std::time::Duration;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    Output::new().send(NoteOnOff::new(Duration::from_millis(500), 60)?)?;
+    Output::new().send(TimedNote::new(Duration::from_millis(500), 60)?)?;
     let mut output = Output::new().with_bpm(120)?;
     output.send([
-        OutputValue::from(NoteOnOff::new(Beats::from(1), 60)?),
-        NoteOnOff::new(Beats::new(1, 2)?, 62)?.with_velocity(70)?.into(),
+        OutputValue::from(TimedNote::new(Beats::from(1), 60)?),
+        TimedNote::new(Beats::new(1, 2)?, 62)?.with_velocity(70)?.into(),
         Rest::new(Beats::from(1)).into(),
     ])?;
     output.close()?;
@@ -125,7 +129,7 @@ the tempo. Numeric durations and offsets are always seconds in Python.
 - `set_bpm` Set the global tempo in beats per minute. The value must be positive.
 - `clear_bpm` Clear the global tempo and restore the 120 BPM default.
 - `PlaybackOutput.bpm` Tempo in beats per minute for the next send. An output without its own tempo uses the global setting or 120 BPM.
-- `PlaybackOutput.bpm_as_set` Read bpm_as_set for the tempo set on this output, or None if it inherits its tempo.
+- `PlaybackOutput.bpm_override` Read bpm_override for the tempo set on this output, or None if it inherits its tempo.
 
 ## PlaybackOutput
 
@@ -141,17 +145,17 @@ testing.Output and pass it to your playback function.
 Set md.bpm to a positive number or tempo expression, or None to
 restore 120 BPM. Set output.bpm to None to resume inheritance.
 Read output.bpm for the tempo of the next send.
-Read bpm_as_set for the tempo set on this output, or None if it
+Read bpm_override for the tempo set on this output, or None if it
 inherits its tempo.
 When you supply a tempo expression, model_dump() preserves the original
 string so you can reconstruct the exact beat period. The bpm and
-bpm_as_set properties still report numeric tempos.
+bpm_override properties still report numeric tempos.
 
 ```python
 import middy as md
 
 def play_c(output: md.PlaybackOutput) -> None:
-    output.send(md.NoteOnOff(0.5, 'C4'))
+    output.send(md.TimedNote(0.5, 'C4'))
 
 with md.testing.Output() as output:
     play_c(output)
@@ -159,18 +163,18 @@ with md.testing.Output() as output:
 ```
 
 <!-- rust -->
-Use bpm() for the tempo of the next send and bpm_as_set() for the
+Use bpm() for the tempo of the next send and bpm_override() for the
 optional output setting. Call clear_bpm() on the output to inherit
 the global tempo set by middy::set_bpm(), or 120 BPM by default.
-Use encoding(), channel(), sequence_limit() and sequence_byte_limit()
+Use encoding(), channel(), sequence_event_limit() and sequence_byte_limit()
 to inspect the other playback settings.
 
 ```rust
-use middy::{NoteOnOff, PlaybackOutput, testing};
+use middy::{TimedNote, PlaybackOutput, testing};
 use std::time::Duration;
 
 fn play_c(output: &mut impl PlaybackOutput) -> Result<(), Box<dyn std::error::Error>> {
-    output.send(NoteOnOff::new(Duration::from_millis(500), 60)?)?;
+    output.send(TimedNote::new(Duration::from_millis(500), 60)?)?;
     Ok(())
 }
 
@@ -192,7 +196,7 @@ Play middle C for half a second.
 
     >>> import middy as md
     >>> output = md.Output()
-    >>> report = output.send(md.NoteOnOff(0.5, 'C4'))
+    >>> report = output.send(md.TimedNote(0.5, 'C4'))
     >>> report.sent_events
     2
 
@@ -200,10 +204,10 @@ Play a short melody at 120 beats per minute.
 
     >>> output.bpm = 120
     >>> report = output.send(
-    ...     md.NoteOnOff('1 beat', 'C4'),
-    ...     md.NoteOnOff('1 beat', 'D4'),
+    ...     md.TimedNote('1 beat', 'C4'),
+    ...     md.TimedNote('1 beat', 'D4'),
     ...     md.Rest('1/2 beat'),
-    ...     md.NoteOnOff('2 beats', 'E4'),
+    ...     md.TimedNote('2 beats', 'E4'),
     ... )
 
 Play a MIDI file with its original timing.
@@ -212,7 +216,7 @@ Play a MIDI file with its original timing.
     ...     report = output.send(reader.timed(stream='song'))
     >>> output.close()
 
-Each argument can be a MIDI message, a NoteOnOff, a Chord, a Rest,
+Each argument can be a MIDI message, a TimedNote, a Chord, a Rest,
 raw MIDI bytes, a UMP packet, an archive record or an iterable of these.
 None is ignored both as an argument and inside an iterable. For example,
 output.send(transform(m) for m in messages) skips any messages for which
@@ -268,7 +272,7 @@ Raises
 
 See also
 
-    NoteOnOff, Chord, Rest, Reader, PlaybackReport, PlaybackOutput.silence
+    TimedNote, Chord, Rest, Reader, PlaybackReport, PlaybackOutput.silence
 
 <!-- rust -->
 Use Duration for elapsed time and Beats for musical time.
@@ -291,6 +295,10 @@ exhaustion reports cancellation. A source error still propagates.
 ## Connections and playback
 
 - `Input.channel` Channel selection for incoming messages. Diagnostics always pass.
+
+- `Input.stream` Stable identifier for this input and its child streams. You can use it to configure routes before opening any MIDI ports.
+
+- `Input.clock` Clock used for incoming timestamps. Reading the clock opens the input if necessary.
 - `raw` Deliver received packets before decoding them into messages.
 - `packet_limit` Maximum queued raw packets.
 - `event_limit` Maximum queued events after decoding and filtering.
@@ -318,7 +326,7 @@ Close the input from the controlling thread.
 - `Input.forward_to` Forward decoded messages to one output with the same encoding and return a routing report. Both connections remain yours to close.
 
 By default, forward everything. Selecting a channel excludes messages
-without a channel, such as MIDI Clock and SysEx. Set include_nonchannel
+without a channel, such as MIDI Clock and SysEx. Set include_system
 explicitly to override this rule. Group selection still applies.
 Remapping happens after selection. Supply a duration or cancellation
 token to stop forwarding. For multiple destinations, use routing.run.
@@ -375,7 +383,7 @@ consuming input.
 Use silence_with to select channels or a different group.
 
 - `port` Port selection patterns supplied when the connection was configured.
-- `sequence_limit` Maximum number of items allowed in a bounded playback sequence.
+- `sequence_event_limit` Maximum number of items allowed in a bounded playback sequence.
 - `sequence_byte_limit` Byte budget for a playback sequence.
 - `subprocess` Whether a separate worker process owns the native transport.
 - `subprocess_worker` Implementation selected for the worker process.
@@ -475,7 +483,7 @@ returned by start_recording().
 - `Encoding` Choose MIDI 1 byte streams or Universal MIDI Packets.
 - `Backend` Native MIDI implementation available on a target platform.
 - `TimestampMode` Select the time base for incoming packet timestamps.
-- `UmpPacket` Raw 32-bit words for transport. A send requires one or more complete Universal MIDI Packets, each one to four words long. Use ump.decode for exactly one packet.
+- `UmpWords` Raw 32-bit words for transport. A send requires one or more complete Universal MIDI Packets, each one to four words long. Use ump.decode for exactly one packet.
 - `words` Packet words in transmission order.
 - `compiled_backends` List the backends included in this build without checking drivers, services or devices.
 - `set_scan_interval` Set the shared discovery interval for current and future clients. The default is 100 milliseconds.
@@ -504,6 +512,9 @@ returned by start_recording().
 - `ResourceError` MIDI lifecycle resources could not be allocated.
 - `WorkerError` The MIDI worker exited or communication failed.
 - `NoteRangeError` A transposition in fail mode would move a note outside the selected range.
+- `NoteRangeError.number` Requested MIDI number before applying the range policy.
+- `NoteRangeError.min` Lowest permitted note number.
+- `NoteRangeError.max` Highest permitted note number.
 - `WorkerTimeoutError` A MIDI worker operation exceeded its deadline.
 - `completed_messages` Number of component sends known to have succeeded, when available.
 - `total_messages` Number of component messages in the original send.
@@ -513,7 +524,7 @@ returned by start_recording().
 
 ## Rust API
 
-- `select_port_index` Return the zero-based index of the only name matching a case-sensitive substring or shell pattern. An empty pattern, no matches or multiple matches cause an error. Passing None selects the first name and fails if there are no names.
+- `select_port_index` Return the zero-based index of the only name matching an exact name or case-sensitive wildcard pattern (only `*`). An empty pattern, no matches or multiple matches cause an error. Passing None selects the first name and fails if there are no names.
 
 ```rust
 use middy::midi::select_port_index;
@@ -545,9 +556,9 @@ fn main() {
 - `primary` Error that interrupted the original operation.
 - `cleanup` Additional error encountered while releasing resources.
 - `Value` Invalid message or playback value.
-- `DEFAULT_SEQUENCE_LIMIT` Default playback item limit.
+- `DEFAULT_SEQUENCE_EVENT_LIMIT` Default playback item limit.
 - `DEFAULT_SEQUENCE_BYTE_LIMIT` Default playback byte budget.
-- `NoteOnOff` A scheduled attack and release.
+- `TimedNote` A scheduled attack and release.
 - `Chord` Notes with a shared starting point.
 - `Rest` A delay without outgoing MIDI.
 - `Record` A recorded item to play back.

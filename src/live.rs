@@ -1,6 +1,6 @@
 //! Native pure packet decoder and typed-send preparation.
 use crate::files::{os_error, uint};
-use crate::packets::{Encoding, ReceivedPacket, UmpPacket};
+use crate::packets::{Encoding, ReceivedPacket, UmpWords};
 use middy::midi1::{self, OutputChannel, PreparedOutput};
 use middy::{events as model, events::Payload};
 use pyo3::exceptions::PyValueError;
@@ -272,7 +272,7 @@ pub fn prepared_size(value: &Bound<'_, PyAny>) -> PyResult<usize> {
     if let Ok(bytes) = value.cast::<PyBytes>() {
         return Ok(bytes.as_bytes().len());
     }
-    if let Ok(packet) = value.extract::<PyRef<'_, UmpPacket>>() {
+    if let Ok(packet) = value.extract::<PyRef<'_, UmpWords>>() {
         return Ok(std::mem::size_of_val(packet.words.as_slice()));
     }
     value.cast::<PyTuple>()?.iter().try_fold(0, |size, packet| {
@@ -336,7 +336,7 @@ fn prepare_message(
                 use middy::ump::UmpValue;
                 return Ok(Py::new(
                     py,
-                    UmpPacket {
+                    UmpWords {
                         words: v
                             .encode_words()
                             .map_err(|e| PyValueError::new_err(e.to_string()))?,

@@ -101,7 +101,6 @@ assert md.ump.bytes_to_words(data, byteorder='big') == (0x20903C5A,)
 - `Stream` Endpoint or clip stream traffic.
 - `Opaque` Original words of an uninterpreted packet.
 - `DEFAULT_SYSEX_PAYLOAD_LIMIT` Default byte bound for assembled SysEx payloads.
-- `segment_format` Determine the format code for a packet's position in a transfer.
 - `SysEx7Packet.new` Validate the fragment format and up to six seven-bit data bytes.
 - `SysEx8Packet.new` Check the stream, fragment position and eight-bit payload.
 - `MixedDataSet.new` Construct a header or payload for the selected data set.
@@ -112,8 +111,6 @@ assert md.ump.bytes_to_words(data, byteorder='big') == (0x20903C5A,)
 - `DecodeOutput` One decoded message or a diagnostic with a word offset.
 - `Decoder.new` Choose whether the decoder should retain unknown packets.
 - `Assembler.new` Bound individual payloads, total bytes and simultaneous transfers.
-- `offset` Number of words consumed so far.
-- `feed_spanned` Decode words and retain the input range of each result.
 - `StreamText` Text carried by stream messages.
 - `Interrupted` A new transfer displaced an incomplete one.
 - `UnexpectedContinuation` A continuation arrived without a matching start.

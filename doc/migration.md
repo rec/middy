@@ -27,7 +27,7 @@ with the base package.
 
 ## Pitches and transposition
 
-Use `NoteOnOff` for a performed note with a duration. `Note` now represents
+Use `TimedNote` for a performed note with a duration. `Note` now represents
 a pitch. Messages and observations expose pitches as `Note` values. Use
 `note.number` in Python or `note.number()` in Rust when you need an integer.
 CLI JSON continues to use MIDI numbers.
@@ -37,7 +37,7 @@ numbers 0 through 127, `transpose` now returns `None` in both languages.
 Pass the result directly to `send` to skip those notes.
 
 To keep range errors, use `message.transpose(12, overflow='fail')` in Python
-or `message.transpose_with(12, Overflow::Fail)?` in Rust. Python's
+or `message.transpose_with(12, NoteOverflow::Fail)?` in Rust. Python's
 `NoteRangeError` inherits from both `MidiError` and `ValueError`.
 Use `fold` to shift by whole octaves until the note fits or `clip` to use
 the nearest endpoint.

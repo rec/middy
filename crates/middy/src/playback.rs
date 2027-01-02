@@ -369,6 +369,7 @@ pub fn play<E>(
     mut send: impl FnMut(&Payload) -> Result<(), E>,
     collect_metrics: bool,
 ) -> Result<Report, Failure<E>> {
+    let start = clock.now_ns();
     let mut histogram = collect_metrics.then(crate::metrics::Histogram::default);
     let mut report = Report {
         lateness: histogram.as_ref().map(|h| Box::new(h.snapshot())),
@@ -395,8 +396,12 @@ pub fn play<E>(
             report: report.clone(),
             cause: Cause::Source(e),
         })?;
+        let deadline = start.checked_add(planned.delay_ns).ok_or_else(|| Failure {
+            report: report.clone(),
+            cause: Cause::Source(invalid(0, "playback deadline exceeds clock range")),
+        })?;
         let Some(lateness) = report
-            .wait(clock, planned.delay_ns, cancel, |c, d, token| {
+            .wait(clock, deadline, cancel, |c, d, token| {
                 c.wait_until(d, token)
             })
             .map_err(|e| Failure {

@@ -145,9 +145,11 @@ def test_archive_validates_trailer_limits_before_opening_or_writing(
     magic = destination.getvalue()
     with pytest.raises(OSError, match="trailer exceeds"):
         writer.finish(complete=False, reason="é")
-    with pytest.raises(OSError, match="writer closed or failed"):
-        writer.finish()
     assert destination.getvalue() == magic
+    writer.finish()
+    reader = archive.Reader(BytesIO(destination.getvalue()), payload_limit=16)
+    assert list(reader) == []
+    assert reader.complete
 
 
 @pytest.mark.parametrize("file", [False, True])

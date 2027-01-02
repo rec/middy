@@ -107,7 +107,7 @@ fn forwarding_preserves_system_traffic_and_tracks_the_output_channel() {
             &mut output,
             middy::routing::ForwardOptions {
                 duration: Some(Duration::from_millis(500)),
-                remap_channel: Some(2),
+                to_channel: Some(2),
                 ..Default::default()
             },
         )

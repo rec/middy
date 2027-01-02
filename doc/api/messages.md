@@ -22,7 +22,7 @@ fn main() -> Result<(), ValueError> {
 ```
 
 
-## NoteOnOff
+## TimedNote
 
 Play one note for a duration. Numeric durations and start offsets in
 Python are always seconds. Beat durations use the output tempo.
@@ -31,10 +31,14 @@ Live input delivers separate attacks and releases.
 ```python
 import middy as md
 
-note = md.NoteOnOff(0.5, "Db4")
-beat = md.NoteOnOff("1 beat", md.notes.Cs4)
+note = md.TimedNote(0.5, "Db4")
+beat = md.TimedNote("1 beat", md.notes.Cs4)
 assert note.note == beat.note
 ```
+
+### replace
+
+Change the specified fields and keep the pitch bends.
 
 ### transpose
 
@@ -53,12 +57,16 @@ and duration.
 import middy as md
 
 chord = md.Chord(
-    md.NoteOnOff(0.5, 'C4'),
-    md.NoteOnOff(0.5, 'E4'),
-    md.NoteOnOff(0.5, 'G4'),
+    md.TimedNote(0.5, 'C4'),
+    md.TimedNote(0.5, 'E4'),
+    md.TimedNote(0.5, 'G4'),
 )
 assert len(chord.notes) == 3
 ```
+
+### replace
+
+Return a chord with the specified notes in the order supplied.
 
 ### transpose
 
@@ -70,7 +78,7 @@ one out-of-range note rejects the whole chord.
 ```python
 import middy as md
 
-chord = md.Chord(md.NoteOnOff(1, 115), md.NoteOnOff(2, 120))
+chord = md.Chord(md.TimedNote(1, 115), md.TimedNote(2, 120))
 high = chord.transpose('1 octave')
 assert [n.note for n in high.notes] == [127]
 folded = chord.transpose(12, overflow='fold')
@@ -80,17 +88,17 @@ assert [n.note for n in middle.notes] == [67, 60]
 ```
 
 ```rust
-use middy::{Beats, Chord, NoteOnOff, Overflow};
+use middy::{Beats, Chord, TimedNote, NoteOverflow};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let chord = Chord::new([
-        NoteOnOff::new(Beats::from(1), 115)?,
-        NoteOnOff::new(Beats::from(2), 120)?,
+        TimedNote::new(Beats::from(1), 115)?,
+        TimedNote::new(Beats::from(2), 120)?,
     ]);
     assert_eq!(chord.clone().transpose(12).unwrap().notes().len(), 1);
-    let folded = chord.transpose_with(12, Overflow::Fold)?.unwrap();
+    let folded = chord.transpose_with(12, NoteOverflow::Fold)?.unwrap();
     assert_eq!(folded.notes()[1].note(), 120);
-    let register = Overflow::Fold.with_range("C4", "B4")?;
+    let register = NoteOverflow::Fold.with_range("C4", "B4")?;
     let middle = folded.transpose_with(0, register)?.unwrap();
     assert_eq!(middle.notes()[0].note(), 67);
     Ok(())
@@ -109,6 +117,9 @@ with md.testing.Output(bpm=120) as output:
     assert output.clock.now_ns == 500_000_000
 ```
 
+### replace
+
+Return a rest with the specified duration.
 
 ## Message
 
@@ -126,7 +137,7 @@ In Rust, use the message's `with_*` methods to change individual fields.
 - `NoteOn` Start a note with an attack velocity. MIDI 1 receivers interpret velocity zero as a release.
 
 Use a matching NoteOff to release the note. For a fixed duration,
-use NoteOnOff instead.
+use TimedNote instead.
 
 ```python
 import middy as md
@@ -280,16 +291,19 @@ fn main() {
 - `Beats.new` Construct a beat count with a nonzero denominator.
 - `Beats.value` Reduced fraction of quarter notes.
 - `Time` Elapsed time independent of playback tempo.
-- `NoteOnOff.new` Pair a pitch with an elapsed duration or explicit beat count.
+- `TimedNote.new` Pair a pitch with an elapsed duration or explicit beat count.
 - `Rest.new` Wait for the given elapsed duration or beat count.
 - `Chord.new` Combine notes without changing their relative offsets.
+- `with_duration` Set the duration in seconds or explicit beats.
+- `TimedNote.with_note` Set the pitch, preserving the note's timing and expression.
+- `Chord.with_notes` Set the notes in the order supplied.
 
 ## Python arguments
 
 - `argument.NoteOn.velocity` Attack velocity from 0 to 127 for MIDI 1 or 0 to 65535 for MIDI 2. Defaults to 90 or its scaled equivalent.
 - `argument.NoteOff.velocity` Release velocity from 0 to 127 for MIDI 1 or 0 to 65535 for MIDI 2. Defaults to zero.
-- `argument.NoteOnOff.velocity` Attack velocity from 0 to 127. Defaults to 90.
-- `argument.NoteOnOff.start` Delay before the note sounds, in seconds or explicit beats.
+- `argument.TimedNote.velocity` Attack velocity from 0 to 127. Defaults to 90.
+- `argument.TimedNote.start` Delay before the note sounds, in seconds or explicit beats.
 - `argument.PitchBend.value` Signed bend centered at zero. MIDI 1 spans −8192 to 8191. MIDI 2 uses a signed 32-bit value.
 - `argument.ControlChange.resolution` Value width in bits. Use 7 or 14 for MIDI 1 and 32 for MIDI 2.
 - `argument.attribute_type` MIDI 2 note attribute code from 0 to 3. Zero means no attribute.

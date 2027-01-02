@@ -257,7 +257,7 @@ impl OfflineOutputs {
         for output in self.outputs.values_mut() {
             output.pending.retain(|item| {
                 let delivery = &item.delivery;
-                if !item.recovery && events::source_matches(source, delivery.event.stream()) {
+                if !item.recovery && events::source_matches(source, delivery.message.stream()) {
                     router.record_drop(delivery);
                     output.bytes -= delivery.wire_bytes;
                     false
@@ -292,7 +292,7 @@ impl OfflineOutput {
     ) {
         if now.saturating_sub(started) >= router.reconnect_window
             || delivery.wire_bytes > router.byte_limit
-            || !is_channel_voice(&delivery.event)
+            || !is_channel_voice(&delivery.message)
         {
             Buffered {
                 at: started,
@@ -397,18 +397,7 @@ mod tests {
     }
 
     fn route(destination: &str) -> routing::Route {
-        routing::Route::new(
-            destination.into(),
-            "input".into(),
-            destination.into(),
-            transport::Encoding::Midi1Bytes,
-            None,
-            None,
-            None,
-            None,
-            None,
-        )
-        .unwrap()
+        routing::Route::new(destination, "input", destination).unwrap()
     }
 
     fn input(message: impl Into<events::Payload>, stream: &str) -> events::InputItem {
@@ -461,7 +450,7 @@ mod tests {
                     ),
                 ]),
             };
-            let mut router = Router::new(vec![route("remote")], 8, 24)
+            let mut router = Router::with_limits(vec![route("remote")], 8, 24)
                 .unwrap()
                 .with_reconnect_window(Duration::from_millis(window));
             let mut attacks = 0;
@@ -561,7 +550,7 @@ mod tests {
         };
         let playback_clock = clock.clone();
         let mut sent = Vec::new();
-        let mut router = Router::new(vec![route("local"), route("remote")], 5, 24).unwrap();
+        let mut router = Router::with_limits(vec![route("local"), route("remote")], 5, 24).unwrap();
         let report = routing::drive(
             &mut router,
             &mut receiver,
@@ -637,7 +626,7 @@ mod tests {
             clock: clock.clone(),
             items: VecDeque::new(),
         };
-        let mut router = Router::new(vec![route("remote")], 8, 24).unwrap();
+        let mut router = Router::with_limits(vec![route("remote")], 8, 24).unwrap();
         for number in [60, 61, 62] {
             router.feed(&note(number, "input")).unwrap();
         }
@@ -705,7 +694,7 @@ mod tests {
             };
             let playback_clock = clock.clone();
             let mut sent = Vec::new();
-            let mut router = Router::new(vec![route("remote")], 1, 3)
+            let mut router = Router::with_limits(vec![route("remote")], 1, 3)
                 .unwrap()
                 .with_reconnect_window(window);
             let report = routing::drive(

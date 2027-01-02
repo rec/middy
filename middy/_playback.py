@@ -15,7 +15,7 @@ if TYPE_CHECKING:
 
 class MpeStep(NamedTuple):
     message: messages.Message
-    prepared: bytes | midi.UmpPacket | tuple[bytes, ...]
+    prepared: bytes | midi.UmpWords | tuple[bytes, ...]
     start: int | None
     end: bool
 
@@ -39,7 +39,7 @@ def timeline(
 ) -> Iterator[tuple[int, object, bool, int | None]]:
     elapsed = Fraction(0)
     pending: list[object] = []
-    timing = _native.SourceTiming(output.sequence_limit)
+    timing = _native.SourceTiming(output.sequence_event_limit)
     for v in values:
         if cancel is not None and cancel.cancelled:
             return
@@ -49,19 +49,20 @@ def timeline(
             v,
             (
                 messages.Message,
+                events.StreamDiagnostic,
                 events.Clock,
                 archive.Stream,
                 archive.Metadata,
                 archive.Gap,
                 archive.Discontinuity,
                 archive.Opaque,
-                messages.NoteOnOff,
+                messages.TimedNote,
                 messages.Chord,
                 messages.Rest,
                 bytes,
                 bytearray,
                 memoryview,
-                midi.UmpPacket,
+                midi.UmpWords,
                 int,
                 float,
                 str,
@@ -70,7 +71,7 @@ def timeline(
             if not timing.accept(False if _playable(v) else None):
                 continue
             pending.append(v)
-            if len(pending) > output.sequence_limit:
+            if len(pending) > output.sequence_event_limit:
                 raise ValueError("untimed playback exceeds the sequence limit")
             continue
         if pending:
@@ -78,7 +79,7 @@ def timeline(
             yield from _batch(plan, batch_packets)
             plan.clear()
             pending.clear()
-        timing = _native.SourceTiming(output.sequence_limit)
+        timing = _native.SourceTiming(output.sequence_event_limit)
         source = _source_items(output, cast(Iterable[object], v), cancel)
         try:
             first = next(source)
@@ -160,7 +161,7 @@ def _source_items(
     source: Iterable[object],
     cancel: events.Cancellation | None,
 ) -> Iterator[object]:
-    timing = _native.SourceTiming(output.sequence_limit)
+    timing = _native.SourceTiming(output.sequence_event_limit)
     for item in source:
         if cancel is not None and cancel.cancelled:
             return
@@ -203,14 +204,14 @@ def _prepare_sequence(
     timeline: list[tuple[int, object, bool]] = []
     remaining_bytes = output.sequence_byte_limit
     for index, v in enumerate(values):
-        if index >= output.sequence_limit:
+        if index >= output.sequence_event_limit:
             raise ValueError("untimed playback exceeds the sequence limit")
-        if isinstance(v, (messages.NoteOnOff, messages.Chord)):
+        if isinstance(v, (messages.TimedNote, messages.Chord)):
             planned, duration, members = _native.schedule_notes(
                 v,
                 beat_period,
                 output.channel,
-                output.sequence_limit - len(timeline),
+                output.sequence_event_limit - len(timeline),
                 output.encoding,
             )
             for index, (offset, message) in enumerate(planned):
@@ -251,7 +252,7 @@ def _prepare_sequence(
                 timeline.append((0, prepared, False))
         if elapsed and round(elapsed * 1_000_000_000) > 2**64 - 1:
             raise ValueError("delay exceeds scheduler range")
-        if len(timeline) > output.sequence_limit:
+        if len(timeline) > output.sequence_event_limit:
             raise ValueError("untimed playback exceeds the sequence limit")
     timeline.append((round(elapsed * 1_000_000_000), None, False))
     return timeline, elapsed

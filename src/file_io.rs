@@ -208,7 +208,7 @@ fn sequence_index(value: Option<&Bound<'_, PyAny>>) -> PyResult<Option<u16>> {
 #[pymethods]
 impl Reader {
     #[new]
-    #[pyo3(signature=(source,*,payload_limit=1_048_576,descriptor_limit=DEFAULT_DESCRIPTOR_LIMIT,preserve_unknown=false))]
+    #[pyo3(signature=(source,*,payload_limit=model::DEFAULT_PAYLOAD_LIMIT,descriptor_limit=DEFAULT_DESCRIPTOR_LIMIT,preserve_unknown=false))]
     fn new(
         source: &Bound<'_, PyAny>,
         #[pyo3(from_py_with=crate::units::bytes)] payload_limit: usize,
@@ -263,7 +263,10 @@ impl Reader {
         let reader = slf.select(None, sequence, track_limit, buffer_limit, false)?;
         slf.value = Some(ReaderState::Merged(Box::new(
             py.detach(|| reader.merged(sequence, track_limit, buffer_limit))
-                .map_err(os_error)?,
+                .map_err(|error| {
+                    slf.failure = Some(error.to_string());
+                    os_error(error)
+                })?,
         )));
         Ok(MergedEvents { owner: slf.into() })
     }
@@ -297,7 +300,10 @@ impl Reader {
                     include_configuration,
                 )
             })
-            .map_err(os_error)?,
+            .map_err(|error| {
+                slf.failure = Some(error.to_string());
+                os_error(error)
+            })?,
         )));
         Ok(TimedMessages { owner: slf.into() })
     }
@@ -374,7 +380,7 @@ impl Writer {
 #[pymethods]
 impl Writer {
     #[new]
-    #[pyo3(signature=(destination,*,format=None,overwrite=false,payload_limit=1_048_576,descriptor_limit=DEFAULT_DESCRIPTOR_LIMIT))]
+    #[pyo3(signature=(destination,*,format=None,overwrite=false,payload_limit=model::DEFAULT_PAYLOAD_LIMIT,descriptor_limit=DEFAULT_DESCRIPTOR_LIMIT))]
     fn new(
         destination: &Bound<'_, PyAny>,
         format: Option<&str>,
@@ -448,6 +454,7 @@ fn record_value(record: &Bound<'_, PyAny>) -> PyResult<model::Record> {
 }
 
 pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
+    module.add("DEFAULT_PAYLOAD_LIMIT", model::DEFAULT_PAYLOAD_LIMIT)?;
     module.add_class::<Reader>()?;
     module.add_class::<MergedEvents>()?;
     module.add_class::<TimedMessages>()?;
@@ -456,7 +463,7 @@ pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
 }
 
 #[pyfunction]
-#[pyo3(signature=(records,filename,overwrite=false,*,payload_limit=1_048_576,descriptor_limit=DEFAULT_DESCRIPTOR_LIMIT))]
+#[pyo3(signature=(records,filename,overwrite=false,*,payload_limit=model::DEFAULT_PAYLOAD_LIMIT,descriptor_limit=DEFAULT_DESCRIPTOR_LIMIT))]
 #[doc = files_doc!(write)]
 fn write(
     py: Python<'_>,

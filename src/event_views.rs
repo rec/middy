@@ -173,7 +173,7 @@ view_methods!(Ump;{
 #[getter] #[doc = ump_doc!(Assembler.active_streams)] fn active_streams(&self)->usize {self.value.active_streams()}
 #[doc = ump_doc!(Assembler.finish)]
 fn finish(&mut self)->Vec<Observation> {output(self.value.finish())}
-#[new]#[pyo3(signature=(*,payload_limit=1_048_576,byte_limit=8_388_608,stream_limit=64))]fn new(#[pyo3(from_py_with=crate::units::bytes)]payload_limit:usize,#[pyo3(from_py_with=crate::units::bytes)]byte_limit:usize,#[pyo3(from_py_with=limit)]stream_limit:usize)->PyResult<Self>{Ok(Self{value:middy::ump::Assembler::new(payload_limit,byte_limit,stream_limit).map_err(error)?})}});
+#[new]#[pyo3(signature=(*,payload_limit=middy::ump::DEFAULT_SYSEX_PAYLOAD_LIMIT,byte_limit=8_388_608,stream_limit=64))]fn new(#[pyo3(from_py_with=crate::units::bytes)]payload_limit:usize,#[pyo3(from_py_with=crate::units::bytes)]byte_limit:usize,#[pyo3(from_py_with=limit)]stream_limit:usize)->PyResult<Self>{Ok(Self{value:middy::ump::Assembler::new(payload_limit,byte_limit,stream_limit).map_err(error)?})}});
 #[doc = tuning_doc!(Decoder)]
 #[pyclass(name = "Decoder", module = "middy.tuning")]
 struct Tuning {

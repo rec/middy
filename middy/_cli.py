@@ -108,9 +108,9 @@ class RouteOptions(BaseModel, frozen=True):
     destinations: list[str] = Field(min_length=1, max_length=128)
     channel: int | None = Field(default=None, ge=1, le=16)
     group: int | None = Field(default=None, ge=1, le=16)
-    remap_channel: int | None = Field(default=None, ge=1, le=16)
-    remap_group: int | None = Field(default=None, ge=1, le=16)
-    include_nonchannel: tyro.conf.DisallowNone[bool | None] = None
+    to_channel: int | None = Field(default=None, ge=1, le=16)
+    to_group: int | None = Field(default=None, ge=1, le=16)
+    include_system: tyro.conf.DisallowNone[bool | None] = None
     """Include MIDI Clock, SysEx and other messages without a channel.
     By default these pass unless --channel is set.
     """
@@ -127,7 +127,7 @@ class RouteOptions(BaseModel, frozen=True):
         ):
             raise ValueError("destinations must be nonempty and distinct")
         if self.encoding == "bytes" and (
-            self.group is not None or self.remap_group is not None
+            self.group is not None or self.to_group is not None
         ):
             raise ValueError("group selection/remapping requires UMP")
         return self

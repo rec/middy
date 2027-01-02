@@ -84,7 +84,7 @@ impl SmfTimeline {
             clock: self.clock.clone(),
         }
     }
-    fn begin_record(&mut self, event: &smf::Event) -> io::Result<(Vec<u8>, i64)> {
+    fn prepare_record(&self, event: &smf::Event) -> io::Result<(Vec<u8>, i64, u32)> {
         if event.track >= self.header.tracks() || self.sequence.is_some_and(|n| n != event.track) {
             return Err(invalid(0, "event track is outside selected sequence"));
         }
@@ -92,7 +92,7 @@ impl SmfTimeline {
             return Err(invalid(0, "feed SMF events in merged time order"));
         }
         let delta = event.tick - self.tick;
-        self.elapsed = self
+        let elapsed = self
             .elapsed
             .checked_add(
                 i128::from(delta)
@@ -103,11 +103,10 @@ impl SmfTimeline {
                     },
             )
             .ok_or_else(|| invalid(0, "timeline overflow"))?;
-        self.tick = event.tick;
-        let timestamp: i64 = self
-            .elapsed
+        let timestamp: i64 = elapsed
             .try_into()
             .map_err(|_| invalid(0, "exact file clock exceeds signed 64-bit timestamp range"))?;
+        let mut tempo = self.tempo;
         let data = match &event.record {
             smf::Record::Message(v) => v.encode()?,
             smf::Record::SysEx { status, data } => {
@@ -126,7 +125,7 @@ impl SmfTimeline {
                     if self.header.format() == 1 && event.track != 0 {
                         return Err(invalid(0, "type 1 tempo must come from track 0"));
                     }
-                    self.tempo = u32::from_be_bytes([0, data[0], data[1], data[2]]);
+                    tempo = u32::from_be_bytes([0, data[0], data[1], data[2]]);
                 }
                 if *kind == 33 && data[0] != 0 {
                     return Err(invalid(
@@ -143,7 +142,7 @@ impl SmfTimeline {
                 ))
             }
         };
-        Ok((data, timestamp))
+        Ok((data, timestamp, tempo))
     }
     fn feed_chunk(
         &mut self,
@@ -151,6 +150,10 @@ impl SmfTimeline {
         data: &[u8],
         timestamp: i64,
     ) -> io::Result<Vec<live::Item>> {
+        let next_index = self
+            .index
+            .checked_add(1)
+            .ok_or_else(|| invalid(0, "file chunk index exhausted"))?;
         if !self.decoders.contains_key(&track) {
             self.decoders.insert(
                 track,
@@ -168,16 +171,17 @@ impl SmfTimeline {
             Some(timestamp),
             Some(self.index),
         )?;
-        self.index = self
-            .index
-            .checked_add(1)
-            .ok_or_else(|| invalid(0, "file chunk index exhausted"))?;
+        self.index = next_index;
         Ok(out)
     }
     #[doc = smf_doc!(Timeline.feed)]
     pub fn feed(&mut self, event: &smf::Event) -> io::Result<Vec<live::Item>> {
-        let (data, time) = self.begin_record(event)?;
-        self.feed_chunk(event.track, &data, time)
+        let (data, time, tempo) = self.prepare_record(event)?;
+        let out = self.feed_chunk(event.track, &data, time)?;
+        self.tick = event.tick;
+        self.elapsed = i128::from(time);
+        self.tempo = tempo;
+        Ok(out)
     }
     #[doc = smf_doc!(Timeline.finish)]
     pub fn finish(&mut self) -> Vec<live::Item> {
@@ -233,10 +237,12 @@ impl ClipTimeline {
         let message = entry.message();
         let in_sequence = entry.in_sequence();
         let index = self.index;
-        self.index = self
+        let next_index = self
             .index
             .checked_add(1)
             .ok_or_else(|| invalid(0, "file index exhausted"))?;
+        let mut new_clock = None;
+        let mut new_decoder = None;
         if let Payload::Ump(PacketValue::DeltaClockstampTicksPerQuarter(v)) = message {
             if self.clock.is_some() {
                 return Err(invalid(0, "duplicate file clock"));
@@ -250,11 +256,12 @@ impl ClipTimeline {
             )?;
             let mut decoder = live::Decoder::new(self.stream.clone(), Encoding::Ump, 1_048_576)?;
             decoder.begin_at(index);
-            self.clock = Some(clock);
-            self.decoder = Some(decoder);
+            new_clock = Some(clock);
+            new_decoder = Some(decoder);
         }
-        let Some(clock) = self.clock.as_ref() else {
+        let Some(clock) = self.clock.as_ref().or(new_clock.as_ref()) else {
             if matches!(message, Payload::Ump(PacketValue::DeltaClockstamp(_))) {
+                self.index = next_index;
                 return Ok(vec![]);
             }
             return Err(invalid(0,"profile-tag configuration needs explicit MIDI-CI handling before timeline conversion"));
@@ -265,11 +272,10 @@ impl ClipTimeline {
         if tick < self.tick {
             return Err(invalid(0, "clip time regressed"));
         }
-        self.elapsed = self
+        let elapsed = self
             .elapsed
             .checked_add(i128::from(tick - self.tick) * i128::from(self.tempo))
             .ok_or_else(|| invalid(0, "clip time overflow"))?;
-        self.tick = tick;
         let file_only = matches!(
             message,
             Payload::Ump(PacketValue::DeltaClockstamp(_))
@@ -297,18 +303,13 @@ impl ClipTimeline {
             ));
         }
         let suppress = file_only || !in_sequence && !self.include_configuration;
-        let timestamp = self
-            .elapsed
+        let timestamp = elapsed
             .try_into()
             .map_err(|_| invalid(0, "exact clip time exceeds signed 64-bit clock range"))?;
-        if !self.include_configuration
-            && matches!(message,Payload::Ump(PacketValue::Stream(v))if v.status()==32)
-        {
-            self.origin_ticks = Some(timestamp);
-        }
         let out = self
             .decoder
             .as_mut()
+            .or(new_decoder.as_mut())
             .expect("created with clock")
             .feed_parts(
                 &Packet::Ump(if suppress {
@@ -320,6 +321,18 @@ impl ClipTimeline {
                 Some(timestamp),
                 Some(index),
             )?;
+        self.index = next_index;
+        self.tick = tick;
+        self.elapsed = elapsed;
+        if let Some(clock) = new_clock {
+            self.clock = Some(clock);
+            self.decoder = new_decoder;
+        }
+        if !self.include_configuration
+            && matches!(message,Payload::Ump(PacketValue::Stream(v))if v.status()==32)
+        {
+            self.origin_ticks = Some(timestamp);
+        }
         if let Some(tempo) = tempo {
             self.tempo = tempo;
         }
@@ -543,7 +556,10 @@ impl<R: std::io::Read + std::io::Seek> SmfReader<R> {
             match self.reader.next() {
                 Some(record) => {
                     let record = record?;
-                    let (data, time) = self.timeline.begin_record(&record)?;
+                    let (data, time, tempo) = self.timeline.prepare_record(&record)?;
+                    self.timeline.tick = record.tick;
+                    self.timeline.elapsed = i128::from(time);
+                    self.timeline.tempo = tempo;
                     self.data = Some((record.track, data, 0, time));
                 }
                 None => {
@@ -569,15 +585,16 @@ impl<R: std::io::Read + std::io::Seek> Iterator for SmfReader<R> {
         }
     }
 }
+#[doc = clip_doc!(TimedMessages)]
 pub struct ClipReader<R> {
     reader: clip::Reader<R>,
     timeline: ClipTimeline,
     pending: std::collections::VecDeque<live::Item>,
     finished: bool,
-    failed: bool,
+    status: crate::files::ReadStatus,
 }
 impl<R: std::io::Read> ClipReader<R> {
-    pub fn new(
+    pub(crate) fn new(
         reader: clip::Reader<R>,
         stream: String,
         include_configuration: bool,
@@ -587,7 +604,7 @@ impl<R: std::io::Read> ClipReader<R> {
             timeline: ClipTimeline::new(stream, include_configuration)?,
             pending: std::collections::VecDeque::new(),
             finished: false,
-            failed: false,
+            status: crate::files::ReadStatus::default(),
         };
         while result.timeline.origin().is_none() {
             let entry = result
@@ -598,11 +615,21 @@ impl<R: std::io::Read> ClipReader<R> {
         }
         Ok(result)
     }
+    #[doc = files_doc!(TimedMessages.clock)]
     pub fn clock(&self) -> &Clock {
         self.timeline.clock().expect("primed file clock")
     }
+    #[doc = files_doc!(TimedMessages.origin)]
     pub fn origin(&self) -> Timestamp {
         self.timeline.origin().expect("primed origin")
+    }
+    #[doc = files_doc!(TimedMessages.complete)]
+    pub fn complete(&self) -> bool {
+        self.status.complete
+    }
+    #[doc = files_doc!(TimedMessages.failure)]
+    pub fn failure(&self) -> Option<&str> {
+        self.status.failure.as_deref()
     }
     fn next_item(&mut self) -> io::Result<Option<live::Item>> {
         loop {
@@ -625,15 +652,10 @@ impl<R: std::io::Read> ClipReader<R> {
 impl<R: std::io::Read> Iterator for ClipReader<R> {
     type Item = io::Result<live::Item>;
     fn next(&mut self) -> Option<Self::Item> {
-        if self.failed {
+        if self.status.failure.is_some() {
             return None;
         }
-        match self.next_item() {
-            Ok(v) => v.map(Ok),
-            Err(e) => {
-                self.failed = true;
-                Some(Err(e))
-            }
-        }
+        let next = self.next_item().transpose();
+        self.status.track(next)
     }
 }

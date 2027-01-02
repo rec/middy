@@ -6,7 +6,7 @@ The translator cannot infer earlier bank, selector, routing or profile state.
 
 - `TranslationStatus` Distinguish exact and quantized results from unsupported conversions or those needing more context.
 - `Translation` Outcome of translating one message, including any resulting messages.
-- `to_midi1` Translate to MIDI 1. Enable loss explicitly to permit quantization.
+- `to_midi1` Translate to MIDI 1. MIDI 1 commands expand into their component messages. Enable loss explicitly to permit quantization.
 - `to_midi2` Translate to MIDI 2 in the specified UMP group. A ProgramChange with both bank bytes selects that bank. Without them, the receiver keeps its current bank.
 
 ```python

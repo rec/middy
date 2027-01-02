@@ -1293,8 +1293,8 @@ mod tests {
             .collect();
         let select = super::selection::select_port;
         assert_eq!(select(&ports, None).unwrap(), &ports[0]);
-        assert_eq!(select(&ports, Some("FLOW")).unwrap(), &ports[1]);
-        assert_eq!(select(&ports, Some("*é?")).unwrap(), &ports[2]);
+        assert_eq!(select(&ports, Some("FLOW*")).unwrap(), &ports[1]);
+        assert_eq!(select(&ports, Some("*é1")).unwrap(), &ports[2]);
         assert_eq!(
             select(&ports, Some("Duplicate")).unwrap_err().kind(),
             std::io::ErrorKind::InvalidInput

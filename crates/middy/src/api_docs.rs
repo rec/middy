@@ -66,6 +66,8 @@ transport even if cleanup fails."### };
     (detail_limit) => { r###"Maximum number of detailed entries to retain."### };
     (overwrite) => { r###"Whether to permit replacing an existing destination."### };
     (preserve_unknown) => { r###"Whether to keep unknown records as opaque data."### };
+    (preserve_undecodable) => { r###"Keep complete packets with unknown types or malformed contents as
+opaque data."### };
     (timeout) => { r###"Maximum wait for the operation."### };
     (with_subprocess) => { r###"Choose whether a worker process owns native MIDI resources."### };
     (with_subprocess_options) => { r###"Configure the worker executable, arguments and timeout before opening."### };
@@ -76,7 +78,6 @@ transport even if cleanup fails."### };
     (cause) => { r###"Underlying error that interrupted this operation."### };
     (Message) => { r###"A decoded musical message."### };
     (Diagnostic) => { r###"A problem encountered while decoding or observing input."### };
-    (pending_start) => { r###"Input offset where the current incomplete message began."### };
     (Reader.new) => { r###"Start reading from the supplied stream at its current position."### };
     (Writer.new) => { r###"Start writing to the supplied stream and emit the format header."### };
 }
@@ -170,9 +171,9 @@ Keyword arguments
         Maximum number of retained stream and clock descriptors."###) };
     (write) => { r###"Append one record to the archive."### };
     (finish) => { r###"Write the completion status and failure reason. Allow 15 bytes plus
-the UTF-8 length of the reason. An oversized trailer closes the writer
-with an error. After rejecting a record, an intact stream can still
-take an incomplete trailer."### };
+the UTF-8 length of the reason. If the reason exceeds the available
+space, retry with a shorter reason. After rejecting a record, an
+intact stream can still take an incomplete trailer."### };
     (RecordingReport) => { r###"Capture status, record counts and optional pressure measurements."### };
     (RecordingReport.records) => { r###"Number of records retained in memory or written to the file, including
 declarations and any port metadata added by the archive writer."### };
@@ -240,9 +241,7 @@ Invalid limits or a payload limit below 15 return an error."### };
 applicable."### };
     (Clock) => { r###"Declare the time base used by a recorded stream."### };
     (Event) => { r###"Musical payload with its recorded provenance."### };
-    (crc32) => { r###"Compute the archive checksum for a byte slice."### };
     (encode) => { r###"Serialize a record to archive bytes."### };
-    (payload_size) => { r###"Determine the encoded record payload size in bytes."### };
     (Recorder.new) => { r###"Start a recorder with initial descriptors and bounded buffering."### };
     (Recorder.create) => { r###"Start recording to an archive file. Supply the initial clock and
 stream records. The recorder checks the descriptors and limits before
@@ -251,12 +250,12 @@ enabled, in which case opening the file truncates it immediately. Call
 stop to finish the archive."### };
     (memory_with) => { r###"Retain a capture in memory within record and byte budgets."### };
     (Writer.finish) => { api_text!(r###"Write the completion status and failure reason. Allow 15 bytes plus
-the UTF-8 length of the reason. An oversized trailer closes the writer
-with an error. After rejecting a record, an intact stream can still
-take an incomplete trailer."###, r###"Write the completion status and failure reason. Allow 15 bytes plus
-the UTF-8 length of the reason. An oversized trailer closes the writer
-with an error. After rejecting a record, an intact stream can still
-take an incomplete trailer.
+the UTF-8 length of the reason. If the reason exceeds the available
+space, retry with a shorter reason. After rejecting a record, an
+intact stream can still take an incomplete trailer."###, r###"Write the completion status and failure reason. Allow 15 bytes plus
+the UTF-8 length of the reason. If the reason exceeds the available
+space, retry with a shorter reason. After rejecting a record, an
+intact stream can still take an incomplete trailer.
 
 Keyword arguments
 
@@ -822,6 +821,11 @@ items."### };
     (Timeline.finish) => { r###"End the timeline and return any remaining input items."### };
     (Timeline.new) => { r###"Name the output stream and choose whether to include configuration
 messages."### };
+    (Reader.timed) => { r###"Consume a clip reader and convert its entries to timed input items
+from a sequential source. Select this view before reading entries."### };
+    (TimedMessages) => { r###"Iterate over timed clip messages and diagnostics. Inspect the clock
+and origin before iteration and the completion status or failure
+afterward."### };
     ($owner:ident.$field:ident) => { clip_doc!($field) };
     ($field:ident) => { fields_doc!($field) };
 }
@@ -1352,7 +1356,7 @@ it. Both reject the sequence before sending any of its messages.
 >>> cancel = md.Cancellation()
 >>> cancel.cancel()
 >>> with md.testing.Output() as output:
-...     report = output.send(md.NoteOnOff(1, 'C4'), cancel=cancel)
+...     report = output.send(md.TimedNote(1, 'C4'), cancel=cancel)
 ...     assert report.cancelled and report.sent_events == 0"###) };
     (wait_for) => { r###"Return true if the wait finishes without cancellation. Return false if
 already cancelled or cancelled during the wait."### };
@@ -1467,7 +1471,8 @@ should continue."### };
     (error) => { r###"Failure reported by cleanup."### };
     (trigger) => { r###"Original failure that led to cleanup, if any."### };
     (report) => { r###"Progress recorded before the failure."### };
-    (play) => { r###"Schedule events on the supplied clock and return delivery progress."### };
+    (play) => { r###"Schedule events relative to the supplied clock's time when playback
+begins. Return delivery progress."### };
     (Rational.round) => { api_text!(r###"Return an integer and the rounding error. Fractional input requires
 permission to round."###, r###"Return an integer and the rounding error. Fractional input requires
 permission to round.
@@ -1623,12 +1628,6 @@ writing stops and the destination stays unchanged."### };
 out-of-range notes by default. Use transpose_with to choose another
 overflow policy."### };
     (create) => { r###"Open a destination for incremental writing."### };
-    (validate_writer) => { r###"Check the file extension and size limits without opening a file.
-Supply the extension without a leading dot. Accepted extensions are
-mid, midi, clip, midi2, syx and middy, in any ASCII case. Both limits
-must be positive. The payload must allow at least 6 bytes for a
-Standard MIDI File header or 15 bytes for an archive trailer. Returns
-the checked limits."### };
     (finish_with) => { r###"Finalize a recovered prefix with a completion flag and the reader's
 terminal error."### };
     (write_to) => { r###"Write a record to the supplied writer."### };
@@ -2128,7 +2127,7 @@ from 1 through 16. An output can supply a missing channel. A message's
 timestamp, port, stream and packet span describe its origin and do not
 affect its wire encoding, equality or hashing. Transposition and builders
 preserve that information. Assign a channel before encoding directly."###) };
-    (NoteOnOff) => { api_text!(r###"Play one note for a duration. Numeric durations and start offsets in
+    (TimedNote) => { api_text!(r###"Play one note for a duration. Numeric durations and start offsets in
 Python are always seconds. Beat durations use the output tempo.
 Live input delivers separate attacks and releases."###, r###"Play one note for a duration. Numeric durations and start offsets in
 Python are always seconds. Beat durations use the output tempo.
@@ -2136,8 +2135,8 @@ Live input delivers separate attacks and releases.
 
 >>> import middy as md
 
->>> note = md.NoteOnOff(0.5, "Db4")
->>> beat = md.NoteOnOff("1 beat", md.notes.Cs4)
+>>> note = md.TimedNote(0.5, "Db4")
+>>> beat = md.TimedNote("1 beat", md.notes.Cs4)
 >>> assert note.note == beat.note
 
 Keyword arguments
@@ -2148,7 +2147,8 @@ Keyword arguments
         MIDI channel from 1 to 16 when assigned.
     start
         Delay before the note sounds, in seconds or explicit beats."###) };
-    (NoteOnOff.transpose) => { api_text!(r###"Shift the pitch, keeping the duration, start offset, velocity, channel
+    (TimedNote.replace) => { r###"Change the specified fields and keep the pitch bends."### };
+    (TimedNote.transpose) => { api_text!(r###"Shift the pitch, keeping the duration, start offset, velocity, channel
 and pitch bends. Return None by default if the new pitch is out of range.
 
 Use transpose_with to select another overflow policy."###, r###"Shift the pitch, keeping the duration, start offset, velocity, channel
@@ -2163,7 +2163,7 @@ Keyword arguments
         Outside the range, 'drop' returns None (default), 'fail' raises
         NoteRangeError, 'clip' uses the nearest endpoint and 'fold'
         moves by octaves into range. Folding requires at least 12
-        pitches. Accepts an Overflow member or a string.
+        pitches. Accepts a NoteOverflow member or a string.
     min
         Lowest allowed pitch after transposition, inclusive. Use a MIDI
         number, note name or Note. Defaults to 0.
@@ -2178,28 +2178,29 @@ and duration.
 >>> import middy as md
 
 >>> chord = md.Chord(
-...     md.NoteOnOff(0.5, 'C4'),
-...     md.NoteOnOff(0.5, 'E4'),
-...     md.NoteOnOff(0.5, 'G4'),
+...     md.TimedNote(0.5, 'C4'),
+...     md.TimedNote(0.5, 'E4'),
+...     md.TimedNote(0.5, 'G4'),
 ... )
 >>> assert len(chord.notes) == 3"###) };
+    (Chord.replace) => { r###"Return a chord with the specified notes in the order supplied."### };
     (Chord.transpose) => { api_text!(r###"Shift each note independently, preserving order and duplicates.
 By default, omit out-of-range notes and return None if none remain.
 Playback ends when the last remaining note finishes. In fail mode,
 one out-of-range note rejects the whole chord.
 
 ```rust
-use middy::{Beats, Chord, NoteOnOff, Overflow};
+use middy::{Beats, Chord, TimedNote, NoteOverflow};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let chord = Chord::new([
-        NoteOnOff::new(Beats::from(1), 115)?,
-        NoteOnOff::new(Beats::from(2), 120)?,
+        TimedNote::new(Beats::from(1), 115)?,
+        TimedNote::new(Beats::from(2), 120)?,
     ]);
     assert_eq!(chord.clone().transpose(12).unwrap().notes().len(), 1);
-    let folded = chord.transpose_with(12, Overflow::Fold)?.unwrap();
+    let folded = chord.transpose_with(12, NoteOverflow::Fold)?.unwrap();
     assert_eq!(folded.notes()[1].note(), 120);
-    let register = Overflow::Fold.with_range("C4", "B4")?;
+    let register = NoteOverflow::Fold.with_range("C4", "B4")?;
     let middle = folded.transpose_with(0, register)?.unwrap();
     assert_eq!(middle.notes()[0].note(), 67);
     Ok(())
@@ -2211,7 +2212,7 @@ one out-of-range note rejects the whole chord.
 
 >>> import middy as md
 
->>> chord = md.Chord(md.NoteOnOff(1, 115), md.NoteOnOff(2, 120))
+>>> chord = md.Chord(md.TimedNote(1, 115), md.TimedNote(2, 120))
 >>> high = chord.transpose('1 octave')
 >>> assert [n.note for n in high.notes] == [127]
 >>> folded = chord.transpose(12, overflow='fold')
@@ -2228,7 +2229,7 @@ Keyword arguments
         Outside the range, 'drop' returns None (default), 'fail' raises
         NoteRangeError, 'clip' uses the nearest endpoint and 'fold'
         moves by octaves into range. Folding requires at least 12
-        pitches. Accepts an Overflow member or a string.
+        pitches. Accepts a NoteOverflow member or a string.
     min
         Lowest allowed pitch after transposition, inclusive. Use a MIDI
         number, note name or Note. Defaults to 0.
@@ -2243,6 +2244,7 @@ Keyword arguments
 >>> with md.testing.Output(bpm=120) as output:
 ...     output.send(md.Rest('1 beat'))
 ...     assert output.clock.now_ns == 500_000_000"###) };
+    (Rest.replace) => { r###"Return a rest with the specified duration."### };
     (Message) => { api_text!(r###"Common interface for MIDI messages. Construct a concrete message such as
 NoteOn. Messages compare by their musical content, ignoring provenance.
 
@@ -2254,11 +2256,11 @@ In Python, call replace on a concrete message to copy it with changed fields."##
 velocity zero as a release.
 
 Use a matching NoteOff to release the note. For a fixed duration,
-use NoteOnOff instead."###, r###"Start a note with an attack velocity. MIDI 1 receivers interpret
+use TimedNote instead."###, r###"Start a note with an attack velocity. MIDI 1 receivers interpret
 velocity zero as a release.
 
 Use a matching NoteOff to release the note. For a fixed duration,
-use NoteOnOff instead.
+use TimedNote instead.
 
 >>> import middy as md
 
@@ -2666,9 +2668,12 @@ quarter note."### };
     (Beats.new) => { r###"Construct a beat count with a nonzero denominator."### };
     (Beats.value) => { r###"Reduced fraction of quarter notes."### };
     (Time) => { r###"Elapsed time independent of playback tempo."### };
-    (NoteOnOff.new) => { r###"Pair a pitch with an elapsed duration or explicit beat count."### };
+    (TimedNote.new) => { r###"Pair a pitch with an elapsed duration or explicit beat count."### };
     (Rest.new) => { r###"Wait for the given elapsed duration or beat count."### };
     (Chord.new) => { r###"Combine notes without changing their relative offsets."### };
+    (with_duration) => { r###"Set the duration in seconds or explicit beats."### };
+    (TimedNote.with_note) => { r###"Set the pitch, preserving the note's timing and expression."### };
+    (Chord.with_notes) => { r###"Set the notes in the order supplied."### };
     (Message.transpose) => { api_text!(r###"Shift note addresses by semitones. Leave other messages unchanged.
 Return None for out-of-range notes by default.
 
@@ -2692,7 +2697,7 @@ Keyword arguments
         Outside the range, 'drop' returns None (default), 'fail' raises
         NoteRangeError, 'clip' uses the nearest endpoint and 'fold'
         moves by octaves into range. Folding requires at least 12
-        pitches. Accepts an Overflow member or a string.
+        pitches. Accepts a NoteOverflow member or a string.
     min
         Lowest allowed pitch after transposition, inclusive. Use a MIDI
         number, note name or Note. Defaults to 0.
@@ -2750,7 +2755,9 @@ nanoseconds."### };
 macro_rules! midi_doc {
     (midi) => { r###"Discover ports, receive messages or raw packets and send timed sequences.
 Choose a backend and wire encoding before opening a connection."### };
-    (Input) => { api_text!(r###"Follow all inputs by default. A substring or glob follows every match.
+    (Input) => { api_text!(r###"Follow all inputs by default. Names match exactly, including case.
+Only * is a wildcard. It matches zero or more characters. A literal
+name must identify at most one port. A pattern follows every match.
 An empty list follows none. Empty strings are invalid. Unmatched patterns
 can match later arrivals. Use connect with a port from the current scan
 to select a single endpoint.
@@ -2800,7 +2807,9 @@ use std::path::Path;
 fn main() {
     Input::new().raw().unwrap().start_recording(Some(Path::new("rec.middy")), &Default::default());
 }
-```"###, r###"Follow all inputs by default. A substring or glob follows every match.
+```"###, r###"Follow all inputs by default. Names match exactly, including case.
+Only * is a wildcard. It matches zero or more characters. A literal
+name must identify at most one port. A pattern follows every match.
 An empty list follows none. Empty strings are invalid. Unmatched patterns
 can match later arrivals. Use connect with a port from the current scan
 to select a single endpoint.
@@ -2858,7 +2867,9 @@ Keyword arguments
         Maximum queued events after decoding and filtering.
     sysex_limit
         Maximum SysEx payload size in bytes."###) };
-    (Output) => { api_text!(r###"Open the first output by default. A substring or glob follows every match.
+    (Output) => { api_text!(r###"Open the first output by default. Names match exactly, including case.
+Only * is a wildcard. It matches zero or more characters. A literal
+name must identify at most one port. A pattern sends to every match.
 An empty list selects none. Sending fails while no endpoint matches.
 Empty strings are invalid. Use connect for one endpoint from ports.
 
@@ -2868,22 +2879,24 @@ packets and native UMP values keep their addresses. Call close explicitly
 to detect cleanup errors.
 
 ```rust,no_run
-use middy::messages::{Beats, NoteOnOff, Rest};
+use middy::messages::{Beats, TimedNote, Rest};
 use middy::midi::{Output, OutputValue};
 use std::time::Duration;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    Output::new().send(NoteOnOff::new(Duration::from_millis(500), 60)?)?;
+    Output::new().send(TimedNote::new(Duration::from_millis(500), 60)?)?;
     let mut output = Output::new().with_bpm(120)?;
     output.send([
-        OutputValue::from(NoteOnOff::new(Beats::from(1), 60)?),
-        NoteOnOff::new(Beats::new(1, 2)?, 62)?.with_velocity(70)?.into(),
+        OutputValue::from(TimedNote::new(Beats::from(1), 60)?),
+        TimedNote::new(Beats::new(1, 2)?, 62)?.with_velocity(70)?.into(),
         Rest::new(Beats::from(1)).into(),
     ])?;
     output.close()?;
     Ok(())
 }
-```"###, r###"Open the first output by default. A substring or glob follows every match.
+```"###, r###"Open the first output by default. Names match exactly, including case.
+Only * is a wildcard. It matches zero or more characters. A literal
+name must identify at most one port. A pattern sends to every match.
 An empty list selects none. Sending fails while no endpoint matches.
 Empty strings are invalid. Use connect for one endpoint from ports.
 
@@ -2896,7 +2909,7 @@ Play middle C for one beat, then close the connection.
 
     >>> import middy as md
     >>> with md.Output(bpm=120) as output:
-    ...     report = output.send(md.NoteOnOff('1 beat', 'C4'))
+    ...     report = output.send(md.TimedNote('1 beat', 'C4'))
 
 Set port to a name or pattern to choose a destination. To select an
 exact endpoint from a scan, call ports() and connect() on the same
@@ -2909,7 +2922,7 @@ Keyword arguments
     bpm
         Tempo in beats per minute. Omit or pass None to use the global
         tempo or 120 BPM.
-    sequence_limit
+    sequence_event_limit
         Maximum number of items allowed in a bounded playback sequence.
     sequence_byte_limit
         Byte budget for a playback sequence.
@@ -2940,25 +2953,25 @@ the tempo. Numeric durations and offsets are always seconds in Python."### };
     (clear_bpm) => { r###"Clear the global tempo and restore the 120 BPM default."### };
     (PlaybackOutput.bpm) => { r###"Tempo in beats per minute for the next send. An output without its own
 tempo uses the global setting or 120 BPM."### };
-    (PlaybackOutput.bpm_as_set) => { r###"Read bpm_as_set for the tempo set on this output, or None if it
+    (PlaybackOutput.bpm_override) => { r###"Read bpm_override for the tempo set on this output, or None if it
 inherits its tempo."### };
     (PlaybackOutput) => { api_text!(r###"Play MIDI through either a live Output or a testing.Output. Use
 PlaybackOutput when the caller chooses the destination and owns its
 lifetime. Only the live output selects ports. Only the test output
 lets you inspect captured packets.
 
-Use bpm() for the tempo of the next send and bpm_as_set() for the
+Use bpm() for the tempo of the next send and bpm_override() for the
 optional output setting. Call clear_bpm() on the output to inherit
 the global tempo set by middy::set_bpm(), or 120 BPM by default.
-Use encoding(), channel(), sequence_limit() and sequence_byte_limit()
+Use encoding(), channel(), sequence_event_limit() and sequence_byte_limit()
 to inspect the other playback settings.
 
 ```rust
-use middy::{NoteOnOff, PlaybackOutput, testing};
+use middy::{TimedNote, PlaybackOutput, testing};
 use std::time::Duration;
 
 fn play_c(output: &mut impl PlaybackOutput) -> Result<(), Box<dyn std::error::Error>> {
-    output.send(NoteOnOff::new(Duration::from_millis(500), 60)?)?;
+    output.send(TimedNote::new(Duration::from_millis(500), 60)?)?;
     Ok(())
 }
 
@@ -2979,16 +2992,16 @@ testing.Output and pass it to your playback function.
 Set md.bpm to a positive number or tempo expression, or None to
 restore 120 BPM. Set output.bpm to None to resume inheritance.
 Read output.bpm for the tempo of the next send.
-Read bpm_as_set for the tempo set on this output, or None if it
+Read bpm_override for the tempo set on this output, or None if it
 inherits its tempo.
 When you supply a tempo expression, model_dump() preserves the original
 string so you can reconstruct the exact beat period. The bpm and
-bpm_as_set properties still report numeric tempos.
+bpm_override properties still report numeric tempos.
 
 >>> import middy as md
 
 >>> def play_c(output: md.PlaybackOutput) -> None:
-...     output.send(md.NoteOnOff(0.5, 'C4'))
+...     output.send(md.TimedNote(0.5, 'C4'))
 
 >>> with md.testing.Output() as output:
 ...     play_c(output)
@@ -3004,7 +3017,7 @@ Keyword arguments
     bpm
         Tempo in beats per minute for the next send. An output without
         its own tempo uses the global setting or 120 BPM.
-    sequence_limit
+    sequence_event_limit
         Maximum number of items allowed in a bounded playback sequence.
     sequence_byte_limit
         Byte budget for a playback sequence."###) };
@@ -3045,7 +3058,7 @@ Play middle C for half a second.
 
     >>> import middy as md
     >>> output = md.Output()
-    >>> report = output.send(md.NoteOnOff(0.5, 'C4'))
+    >>> report = output.send(md.TimedNote(0.5, 'C4'))
     >>> report.sent_events
     2
 
@@ -3053,10 +3066,10 @@ Play a short melody at 120 beats per minute.
 
     >>> output.bpm = 120
     >>> report = output.send(
-    ...     md.NoteOnOff('1 beat', 'C4'),
-    ...     md.NoteOnOff('1 beat', 'D4'),
+    ...     md.TimedNote('1 beat', 'C4'),
+    ...     md.TimedNote('1 beat', 'D4'),
     ...     md.Rest('1/2 beat'),
-    ...     md.NoteOnOff('2 beats', 'E4'),
+    ...     md.TimedNote('2 beats', 'E4'),
     ... )
 
 Play a MIDI file with its original timing.
@@ -3065,7 +3078,7 @@ Play a MIDI file with its original timing.
     ...     report = output.send(reader.timed(stream='song'))
     >>> output.close()
 
-Each argument can be a MIDI message, a NoteOnOff, a Chord, a Rest,
+Each argument can be a MIDI message, a TimedNote, a Chord, a Rest,
 raw MIDI bytes, a UMP packet, an archive record or an iterable of these.
 None is ignored both as an argument and inside an iterable. For example,
 output.send(transform(m) for m in messages) skips any messages for which
@@ -3119,8 +3132,12 @@ Raises
 
 See also
 
-    NoteOnOff, Chord, Rest, Reader, PlaybackReport, PlaybackOutput.silence"###) };
+    TimedNote, Chord, Rest, Reader, PlaybackReport, PlaybackOutput.silence"###) };
     (Input.channel) => { r###"Channel selection for incoming messages. Diagnostics always pass."### };
+    (Input.stream) => { r###"Stable identifier for this input and its child streams. You can use it
+to configure routes before opening any MIDI ports."### };
+    (Input.clock) => { r###"Clock used for incoming timestamps. Reading the clock opens the input
+if necessary."### };
     (raw) => { r###"Deliver received packets before decoding them into messages."### };
     (packet_limit) => { r###"Maximum queued raw packets."### };
     (event_limit) => { r###"Maximum queued events after decoding and filtering."### };
@@ -3151,7 +3168,7 @@ Keyword arguments
 return a routing report. Both connections remain yours to close.
 
 By default, forward everything. Selecting a channel excludes messages
-without a channel, such as MIDI Clock and SysEx. Set include_nonchannel
+without a channel, such as MIDI Clock and SysEx. Set include_system
 explicitly to override this rule. Group selection still applies.
 Remapping happens after selection. Supply a duration or cancellation
 token to stop forwarding. For multiple destinations, use routing.run.
@@ -3164,7 +3181,7 @@ outcomes of synthesized releases. Direct sends do not use this buffer."###, r###
 return a routing report. Both connections remain yours to close.
 
 By default, forward everything. Selecting a channel excludes messages
-without a channel, such as MIDI Clock and SysEx. Set include_nonchannel
+without a channel, such as MIDI Clock and SysEx. Set include_system
 explicitly to override this rule. Group selection still applies.
 Remapping happens after selection. Supply a duration or cancellation
 token to stop forwarding. For multiple destinations, use routing.run.
@@ -3179,15 +3196,15 @@ Keyword arguments
 
     channel
         MIDI channel from 1 to 16 when assigned.
-    remap_channel
+    to_channel
         Replace the channel after filtering. Messages without a channel
         pass through unchanged when included.
     group
         UMP group from 1 to 16 when present. Ungrouped MIDI has no
         group.
-    remap_group
+    to_group
         Replace the UMP group after filtering.
-    include_nonchannel
+    include_system
         Include messages without a channel. By default they pass unless
         you select a channel.
     reconnect_window
@@ -3261,7 +3278,7 @@ Keyword arguments
     group
         UMP group from 1 to 16. The default is group 1."###) };
     (port) => { r###"Port selection patterns supplied when the connection was configured."### };
-    (sequence_limit) => { r###"Maximum number of items allowed in a bounded playback sequence."### };
+    (sequence_event_limit) => { r###"Maximum number of items allowed in a bounded playback sequence."### };
     (sequence_byte_limit) => { r###"Byte budget for a playback sequence."### };
     (subprocess) => { r###"Whether a separate worker process owns the native transport."### };
     (subprocess_worker) => { r###"Implementation selected for the worker process."### };
@@ -3369,7 +3386,7 @@ Unicode-normalized."### };
     (Encoding) => { r###"Choose MIDI 1 byte streams or Universal MIDI Packets."### };
     (Backend) => { r###"Native MIDI implementation available on a target platform."### };
     (TimestampMode) => { r###"Select the time base for incoming packet timestamps."### };
-    (UmpPacket) => { api_text!(r###"Raw 32-bit words for transport. A send requires one or more complete
+    (UmpWords) => { api_text!(r###"Raw 32-bit words for transport. A send requires one or more complete
 Universal MIDI Packets, each one to four words long. Use ump.decode
 for exactly one packet."###, r###"Raw 32-bit words for transport. A send requires one or more complete
 Universal MIDI Packets, each one to four words long. Use ump.decode
@@ -3409,16 +3426,19 @@ device."### };
     (WorkerError) => { r###"The MIDI worker exited or communication failed."### };
     (NoteRangeError) => { r###"A transposition in fail mode would move a note outside the selected
 range."### };
+    (NoteRangeError.number) => { r###"Requested MIDI number before applying the range policy."### };
+    (NoteRangeError.min) => { r###"Lowest permitted note number."### };
+    (NoteRangeError.max) => { r###"Highest permitted note number."### };
     (WorkerTimeoutError) => { r###"A MIDI worker operation exceeded its deadline."### };
     (completed_messages) => { r###"Number of component sends known to have succeeded, when available."### };
     (total_messages) => { r###"Number of component messages in the original send."### };
     (completed_ports) => { r###"Ports reached before the failed broadcast send."### };
     (failed_port) => { r###"Port where the broadcast stopped."### };
     (total_ports) => { r###"Number of destinations selected for the broadcast."### };
-    (select_port_index) => { api_text!(r###"Return the zero-based index of the only name matching a case-sensitive
-substring or shell pattern. An empty pattern, no matches or multiple
-matches cause an error. Passing None selects the first name and fails
-if there are no names.
+    (select_port_index) => { api_text!(r###"Return the zero-based index of the only name matching an exact name or
+case-sensitive wildcard pattern (only `*`). An empty pattern, no
+matches or multiple matches cause an error. Passing None selects the
+first name and fails if there are no names.
 
 ```rust
 use middy::midi::select_port_index;
@@ -3428,10 +3448,10 @@ fn main() {
     assert_eq!(select_port_index(ports, Some("Keys 2")).unwrap(), 1);
     assert!(select_port_index(ports, Some("Keys")).is_err());
 }
-```"###, r###"Return the zero-based index of the only name matching a case-sensitive
-substring or shell pattern. An empty pattern, no matches or multiple
-matches cause an error. Passing None selects the first name and fails
-if there are no names."###) };
+```"###, r###"Return the zero-based index of the only name matching an exact name or
+case-sensitive wildcard pattern (only `*`). An empty pattern, no
+matches or multiple matches cause an error. Passing None selects the
+first name and fails if there are no names."###) };
     (Input.new) => { r###"Configure lazy input with default port selection and decoding."### };
     (with_transport) => { r###"Set native transport options before opening a connection."### };
     (check_health) => { r###"Check the connection for failures without receiving an item."### };
@@ -3453,9 +3473,9 @@ represent."### };
     (primary) => { r###"Error that interrupted the original operation."### };
     (cleanup) => { r###"Additional error encountered while releasing resources."### };
     (Value) => { r###"Invalid message or playback value."### };
-    (DEFAULT_SEQUENCE_LIMIT) => { r###"Default playback item limit."### };
+    (DEFAULT_SEQUENCE_EVENT_LIMIT) => { r###"Default playback item limit."### };
     (DEFAULT_SEQUENCE_BYTE_LIMIT) => { r###"Default playback byte budget."### };
-    (NoteOnOff) => { r###"A scheduled attack and release."### };
+    (TimedNote) => { r###"A scheduled attack and release."### };
     (Chord) => { r###"Notes with a shared starting point."### };
     (Rest) => { r###"A delay without outgoing MIDI."### };
     (Record) => { r###"A recorded item to play back."### };
@@ -3650,7 +3670,6 @@ resetting the byte offset or emitting messages."### };
     (DEFAULT_SYSEX_LIMIT) => { r###"Default bound on retained System Exclusive bytes."### };
     (DecodeItem) => { r###"A successfully decoded message or a diagnostic at an input offset."### };
     (Decoder.new) => { r###"Start a decoder with a positive SysEx size limit."### };
-    (Decoder.offset) => { r###"Number of bytes consumed so far."### };
     (UnexpectedData) => { r###"Data arrived with no current status."### };
     (UndefinedStatus) => { r###"Status byte has no defined MIDI 1 meaning."### };
     (UnexpectedEnd) => { r###"End of Exclusive arrived outside a SysEx message."### };
@@ -3858,7 +3877,7 @@ Keyword arguments
         Outside the range, 'drop' returns None (default), 'fail' raises
         NoteRangeError, 'clip' uses the nearest endpoint and 'fold'
         moves by octaves into range. Folding requires at least 12
-        pitches. Accepts an Overflow member or a string.
+        pitches. Accepts a NoteOverflow member or a string.
     min
         Lowest allowed pitch after transposition, inclusive. Use a MIDI
         number, note name or Note. Defaults to 0.
@@ -3878,22 +3897,22 @@ For example, F𝄪4 becomes F##4."### };
     (Note.spell) => { r###"Keep the pitch and use the requested letter from A to G.
 Choose the octave that requires the fewest accidentals.
 For example, spelling G4 with the letter F gives F𝄪4."### };
-    (Overflow) => { api_text!(r###"Choose how transpose handles pitches outside the selected range.
+    (NoteOverflow) => { api_text!(r###"Choose how transpose handles pitches outside the selected range.
 Drop returns None (the default). Fail reports NoteRangeError. Clip uses
 the nearest endpoint. Fold shifts by octaves until the note is in range
 and requires at least 12 consecutive pitches. The default range is 0
 through 127, including both endpoints.
 
-Use transpose_with(semitones, Overflow::Fold) to select a policy.
+Use transpose_with(semitones, NoteOverflow::Fold) to select a policy.
 Use with_range to set inclusive bounds. To limit only the upper pitch,
-use `Overflow::Drop.with_range(0, "B3")?`. To limit only the lower pitch,
-use `Overflow::Drop.with_range("C4", 127)?`.
+use `NoteOverflow::Drop.with_range(0, "B3")?`. To limit only the lower pitch,
+use `NoteOverflow::Drop.with_range("C4", 127)?`.
 
 ```rust
-use middy::{notes, Overflow};
+use middy::{notes, NoteOverflow};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let register = Overflow::Fold.with_range("C4", notes::B4)?;
+    let register = NoteOverflow::Fold.with_range("C4", notes::B4)?;
     assert_eq!(notes::E6.transpose_with(0, register)?, Some(notes::E4));
     Ok(())
 }
@@ -3903,7 +3922,7 @@ the nearest endpoint. Fold shifts by octaves until the note is in range
 and requires at least 12 consecutive pitches. The default range is 0
 through 127, including both endpoints.
 
-Pass overflow='fold' or overflow=md.Overflow.FOLD to transpose.
+Pass overflow='fold' or overflow=md.NoteOverflow.FOLD to transpose.
 
 >>> import middy as md
 
@@ -4051,8 +4070,13 @@ this trait."### };
 macro_rules! routing_doc {
     (routing) => { r###"Match incoming messages to named destinations. A queued delivery stays
 pending until the caller confirms it or reports failure."### };
+    (RoutingError) => { r###"Routing failed. The report counts progress across the whole run,
+including earlier batches and recovery. Inspect the original cause
+before retrying."### };
     (run) => { api_text!(r###"Forward input in arrival order per destination. The caller retains the
 connections and handles cleanup.
+
+On failure during routing, inspect RoutingError.report for cumulative progress.
 
 If a followed input disconnects, release its held notes and pedals where
 possible and keep listening for its return. Track confirmed deliveries,
@@ -4089,6 +4113,8 @@ Messages longer than three bytes travel individually, in order.
 Supplying a cancellation token keeps per-delivery checks. Custom endpoints
 and UMP routes also keep individual sends."###, r###"Forward input in arrival order per destination. The caller retains the
 connections and handles cleanup.
+
+On failure during routing, inspect RoutingError.report for cumulative progress.
 
 If a followed input disconnects, release its held notes and pedals where
 possible and keep listening for its return. Track confirmed deliveries,
@@ -4165,11 +4191,11 @@ Keyword arguments
     group
         UMP group from 1 to 16 when present. Ungrouped MIDI has no
         group.
-    remap_channel
+    to_channel
         Replacement channel to apply after matching, when configured.
-    remap_group
+    to_group
         Replacement UMP group to apply after matching, when configured.
-    include_nonchannel
+    include_system
         Forward messages without a channel, including MIDI Clock and
         SysEx. The default is true unless a channel filter is set.
         Remapping alone leaves them enabled. A group filter still
@@ -4182,9 +4208,12 @@ budget.
 
 >>> route = md.routing.Route(
 ...     name='piano', source='keys', destination='synth',
-...     encoding=md.Encoding.Midi1Bytes, remap_channel=2
+...     to_channel=2
 ... )
+>>> backup = route.replace(name='piano-backup', destination='backup')
+>>> assert backup.to_channel == route.to_channel
 >>> router = md.routing.Router(routes=[route])
+>>> assert router.destinations() == ['synth']
 >>> router.feed(md.NoteOn('C4', channel=1).replace(stream='keys'))
 >>> delivery = router.peek()
 >>> assert delivery.message.channel == 2
@@ -4229,14 +4258,16 @@ Keyword arguments
         Maximum size of one payload in bytes.
     detail_limit
         Maximum number of detailed entries to retain."###) };
+    (Route.replace) => { r###"Copy the route with the supplied fields changed. Pass None to clear a
+filter, a remapping or the override for including system messages."### };
     (name) => { r###"Identifier used to attribute deliveries to this route."### };
     (source) => { r###"Input stream selected by the route."### };
     (destination) => { r###"Name of the output that should receive the message."### };
-    (include_nonchannel) => { r###"Forward messages without a channel, including MIDI Clock and SysEx.
+    (include_system) => { r###"Forward messages without a channel, including MIDI Clock and SysEx.
 The default is true unless a channel filter is set. Remapping alone
 leaves them enabled. A group filter still applies."### };
-    (remap_channel) => { r###"Replacement channel to apply after matching, when configured."### };
-    (remap_group) => { r###"Replacement UMP group to apply after matching, when configured."### };
+    (to_channel) => { r###"Replacement channel to apply after matching, when configured."### };
+    (to_group) => { r###"Replacement UMP group to apply after matching, when configured."### };
     (feed) => { r###"Queue all matching deliveries for one input together. If they cannot
 all fit, queue none of them."### };
     (peek) => { r###"Inspect the oldest pending delivery without removing it."### };
@@ -4270,7 +4301,11 @@ confirmed or ruled out."### };
     (Preview.routing) => { r###"Router report at the end of the preview."### };
     (examples) => { r###"Sample outgoing deliveries in routing order."### };
     (omitted_examples) => { r###"Deliveries beyond the preview detail limit."### };
-    (run_with) => { api_text!(r###"Forward one delivery at a time through a callback. The supplied clock
+    (run_with) => { api_text!(r###"Use this low-level Rust entry point for a custom clock and delivery callback.
+The callback owns output selection and recovery. Use run or forward_to for
+automatic reconnection, replay and release of held notes.
+
+Forward one delivery at a time through a callback. The supplied clock
 measures the duration. Use a clock that advances while waiting for input
 if you set a time limit.
 
@@ -4282,14 +4317,13 @@ router confirms it automatically. An error ends the run.
 Collect the first routed message in memory.
 
 ```rust
-use middy::{events, routing, testing, transport::Encoding, Packet};
+use middy::{events, routing, testing, Packet};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let route = routing::Route::new(
-        "piano".into(), "keys".into(), "synth".into(), Encoding::Midi1Bytes,
-        None, None, None, None, None,
-    )?;
-    let mut router = routing::Router::new(vec![route], 8, 1024)?;
+    let route = routing::Route::new("piano", "keys", "synth")?;
+    let remapped = route.clone().with_to_channel(2)?;
+    assert_eq!(remapped.to_channel(), Some(2));
+    let mut router = routing::Router::new(vec![remapped])?;
     assert_eq!(router.destinations().collect::<Vec<_>>(), ["synth"]);
     let mut input = testing::Input::new("keys")?;
     let source = events::Clock::new("keys".into(), 1, 1_000_000_000, "manual".into(), None)?;
@@ -4312,7 +4346,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(deliveries[0].destination, "synth");
     Ok(())
 }
-```"###, r###"Forward one delivery at a time through a callback. The supplied clock
+```"###, r###"Use this low-level Rust entry point for a custom clock and delivery callback.
+The callback owns output selection and recovery. Use run or forward_to for
+automatic reconnection, replay and release of held notes.
+
+Forward one delivery at a time through a callback. The supplied clock
 measures the duration. Use a clock that advances while waiting for input
 if you set a time limit.
 
@@ -4322,8 +4360,9 @@ or use [run]. Return `Ok(())` only after accepting the delivery. The
 router confirms it automatically. An error ends the run.
 
 Collect the first routed message in memory."###) };
-    (Route.new) => { r###"Validate the route addresses and destination encoding."### };
-    (Router.new) => { r###"Install the routes and bound pending deliveries by count and size."### };
+    (Route.new) => { r###"Create a route for MIDI 1 bytes that matches all channels and includes
+system messages."### };
+    (Router.new) => { r###"Install the routes with limits of 128 deliveries and 8 MiB."### };
     (Router.destinations) => { r###"Iterate over the distinct destination names in the order they first
 appear in the routes. This includes destinations with no pending
 deliveries."### };
@@ -4480,7 +4519,6 @@ header bytes."### };
     (SysEx) => { r###"System Exclusive or escape fragment with its original status byte."### };
     (Chunk) => { r###"Unrecognized chunk with its original identifier."### };
     (Timeline.new) => { r###"Build a time converter for the supplied header and sequence."### };
-    (vlq) => { r###"Encode a file value as a variable-length quantity."### };
     (Event.transpose) => { api_text!(r###"Shift note addresses while preserving the tick and track. Return None
 for out-of-range notes by default."###, r###"Shift note addresses while preserving the tick and track. Return None
 for out-of-range notes by default.
@@ -4494,7 +4532,7 @@ Keyword arguments
         Outside the range, 'drop' returns None (default), 'fail' raises
         NoteRangeError, 'clip' uses the nearest endpoint and 'fold'
         moves by octaves into range. Folding requires at least 12
-        pitches. Accepts an Overflow member or a string.
+        pitches. Accepts a NoteOverflow member or a string.
     min
         Lowest allowed pitch after transposition, inclusive. Use a MIDI
         number, note name or Note. Defaults to 0.
@@ -4807,8 +4845,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         false,
     )?;
     assert_eq!(sent, expected);
-    assert_eq!(clock.deadlines_ns(), &[0, 0, 20]);
-    assert_eq!(report.max_lateness_ns, 7);
+    assert_eq!(clock.deadlines_ns(), &[7, 7, 27]);
+    assert_eq!(report.max_lateness_ns, 0);
     Ok(())
 }
 ```"###, r###"A clock that advances without sleeping and records successful waits.
@@ -4842,6 +4880,9 @@ Keyword arguments
     sysex_limit
         Maximum size of an assembled System Exclusive message in bytes."###) };
     (Input.encoding) => { r###"Wire encoding of injected packets."### };
+    (Input.items) => { r###"Yield messages and stream diagnostics until the queue is empty.
+Ordinary iteration yields messages only. Queued items precede a
+terminal failure."### };
     (Input.forward_to) => { api_text!(r###"Forward queued messages using the same filters and defaults as a live
 input. Supply a duration or cancellation token. An empty queue keeps
 polling until the route stops."###, r###"Forward queued messages using the same filters and defaults as a live
@@ -4852,15 +4893,15 @@ Keyword arguments
 
     channel
         MIDI channel from 1 to 16 when assigned.
-    remap_channel
+    to_channel
         Replace the channel after filtering. Messages without a channel
         pass through unchanged when included.
     group
         UMP group from 1 to 16 when present. Ungrouped MIDI has no
         group.
-    remap_group
+    to_group
         Replace the UMP group after filtering.
-    include_nonchannel
+    include_system
         Include messages without a channel. By default they pass unless
         you select a channel.
     reconnect_window
@@ -4878,7 +4919,7 @@ Keyword arguments
 >>> import middy as md
 
 >>> with md.testing.Output() as output:
-...     output.send(md.NoteOnOff(0.5, 'C4'))
+...     output.send(md.TimedNote(0.5, 'C4'))
 ...     assert output.clock.now_ns == 500_000_000
 ...     assert output.take_packet() == bytes.fromhex('90 3C 5A')
 
@@ -4887,9 +4928,9 @@ Keyword arguments
     encoding
         Wire representation, either MIDI 1 bytes or UMP words.
     packet_limit
-        Maximum number of queued packets.
+        Maximum number of retained output packets.
     byte_limit
-        Byte budget for the operation.
+        Maximum number of bytes retained in the output queue.
     clock
         Manual clock used to schedule test playback.
     channel
@@ -4897,11 +4938,13 @@ Keyword arguments
     bpm
         Tempo in beats per minute. Omit or pass None to use the global
         tempo or 120 BPM.
-    sequence_limit
+    sequence_event_limit
         Maximum number of items in an untimed playback batch.
     sequence_byte_limit
         Maximum encoded size of an untimed playback batch in bytes."###) };
     (OutputReport) => { r###"Send attempts, accepted packets and remaining output queue usage."### };
+    (Output.packet_limit) => { r###"Maximum number of retained output packets."### };
+    (Output.byte_limit) => { r###"Maximum number of bytes retained in the output queue."### };
     (now_ns) => { r###"Current value of the manual clock in nanoseconds."### };
     (deadlines_ns) => { r###"Requested playback deadlines in nanoseconds, in call order."### };
     (advance) => { r###"Move forward by the given nanoseconds. Overflow leaves the clock
@@ -4951,7 +4994,7 @@ simulated failure."### };
     (silence_with) => { r###"Send All Sound Off for the supplied channels."### };
     (set_bpm) => { r###"Change the tempo for subsequent beat durations."### };
     (clear_bpm) => { r###"Clear this output's tempo so it inherits the global tempo or 120 BPM."### };
-    (with_sequence_limit) => { r###"Limit the number of playback items."### };
+    (with_sequence_event_limit) => { r###"Limit the number of playback items."### };
     (with_sequence_byte_limit) => { r###"Limit the bytes retained for playback."### };
     (fail_next_send_with) => { r###"Configure how the simulated send should fail."### };
     (Input.inject) => { api_text!(r###"Offer a raw packet in the configured encoding and report acceptance.
@@ -5186,7 +5229,9 @@ The translator cannot infer earlier bank, selector, routing or profile state."##
     (TranslationStatus) => { r###"Distinguish exact and quantized results from unsupported conversions
 or those needing more context."### };
     (Translation) => { r###"Outcome of translating one message, including any resulting messages."### };
-    (to_midi1) => { api_text!(r###"Translate to MIDI 1. Enable loss explicitly to permit quantization."###, r###"Translate to MIDI 1. Enable loss explicitly to permit quantization.
+    (to_midi1) => { api_text!(r###"Translate to MIDI 1. MIDI 1 commands expand into their component
+messages. Enable loss explicitly to permit quantization."###, r###"Translate to MIDI 1. MIDI 1 commands expand into their component
+messages. Enable loss explicitly to permit quantization.
 
 Keyword arguments
 
@@ -5309,9 +5354,9 @@ process."### };
     (all) => { r###"Receive packets or decoded messages from a changing set of input ports
 with [Input::connect_all]."### };
     (Input.connect_all) => { r###"Follow matching input ports as they appear and disappear. Pass None
-for all ports, an empty list for none, or a list of case-sensitive
-substrings or shell patterns. A port matching several patterns is
-opened once.
+for all ports, an empty list for none, or a list of exact names or
+case-sensitive wildcard patterns (only `*`). A port matching several
+patterns is opened once.
 
 Supply a nonempty stream name and a positive SysEx byte limit. Each
 source gets a stream name formed by appending a slash and its port
@@ -5827,8 +5872,9 @@ Keyword arguments
 
 Keyword arguments
 
-    preserve_unknown
-        Whether to keep unknown records as opaque data."###) };
+    preserve_undecodable
+        Keep complete packets with unknown types or malformed contents
+        as opaque data."###) };
     (word_count) => { r###"Determine packet length in words from the first word."### };
     (bytes_to_words) => { api_text!(r###"Interpret groups of four bytes using the selected byte order."###, r###"Interpret groups of four bytes using the selected byte order.
 
@@ -5852,8 +5898,9 @@ Keyword arguments
 
 Keyword arguments
 
-    preserve_unknown
-        Whether to keep unknown records as opaque data."###) };
+    preserve_undecodable
+        Keep complete packets with unknown types or malformed contents
+        as opaque data."###) };
     (Decoder.feed) => { r###"Decode the next words and return messages and diagnostics in order."### };
     (word_offset) => { r###"Position of the problem in the input word stream."### };
     (DataKind) => { r###"Family of the assembled payload, such as SysEx7 or SysEx8."### };
@@ -6090,7 +6137,6 @@ Keyword arguments
     (Stream) => { r###"Endpoint or clip stream traffic."### };
     (Opaque) => { r###"Original words of an uninterpreted packet."### };
     (DEFAULT_SYSEX_PAYLOAD_LIMIT) => { r###"Default byte bound for assembled SysEx payloads."### };
-    (segment_format) => { r###"Determine the format code for a packet's position in a transfer."### };
     (SysEx7Packet.new) => { r###"Validate the fragment format and up to six seven-bit data bytes."### };
     (SysEx8Packet.new) => { r###"Check the stream, fragment position and eight-bit payload."### };
     (MixedDataSet.new) => { r###"Construct a header or payload for the selected data set."### };
@@ -6101,8 +6147,6 @@ Keyword arguments
     (DecodeOutput) => { r###"One decoded message or a diagnostic with a word offset."### };
     (Decoder.new) => { r###"Choose whether the decoder should retain unknown packets."### };
     (Assembler.new) => { r###"Bound individual payloads, total bytes and simultaneous transfers."### };
-    (offset) => { r###"Number of words consumed so far."### };
-    (feed_spanned) => { r###"Decode words and retain the input range of each result."### };
     (StreamText) => { r###"Text carried by stream messages."### };
     (Interrupted) => { r###"A new transfer displaced an incomplete one."### };
     (UnexpectedContinuation) => { r###"A continuation arrived without a matching start."### };

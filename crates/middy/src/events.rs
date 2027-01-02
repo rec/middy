@@ -1,7 +1,7 @@
 pub use crate::event_views::{Observation, Value as ObservationValue, View};
 use crate::files::invalid;
 pub use crate::live::{
-    send_message, Decoder as PacketDecoder, Diagnostic as StreamDiagnostic,
+    Decoder as PacketDecoder, Diagnostic as StreamDiagnostic,
     DiagnosticKind as StreamDiagnosticKind, Item as InputItem,
 };
 use crate::messages::{AnyCommand, AnyMessage};

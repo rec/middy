@@ -45,8 +45,13 @@ subprocess uses ordinary routing. To compare the two paths on macOS, set
 ## When a device goes offline
 
 To follow a keyboard or synth across disconnects, specify its name with
-`port="Synth"` in Python or `.with_port("Synth")?` in Rust. This selects
-every matching port, including ones that appear later. The default input
+`port="Synth"` in Python or `.with_port("Synth")?` in Rust. Names match
+in full, including case. Two ports named `Synth` make that name ambiguous.
+Use `connect(port)` to choose one from a scan.
+
+Only `*` is a wildcard. It matches zero or more characters, so `Synth*`
+selects both `Synth` and `Synth 2`. A pattern follows every match, including
+ports that appear later. Outputs send to all of them. The default input
 follows all ports. The default output picks the first port once.
 Connections made with `connect(port)` and virtual ports also stay fixed.
 

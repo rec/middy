@@ -13,7 +13,7 @@ struct SmfTimeline {
 #[pymethods]
 impl SmfTimeline {
     #[new]
-    #[pyo3(signature=(header,*,stream,sequence=None,payload_limit=1_048_576))]
+    #[pyo3(signature=(header,*,stream,sequence=None,payload_limit=middy::files::DEFAULT_PAYLOAD_LIMIT))]
     fn new(
         header: PyRef<'_, Header>,
         stream: String,

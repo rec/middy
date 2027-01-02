@@ -12,7 +12,7 @@ The examples assume you have one MIDI input and one MIDI output.
 ```python
 import middy as md
 
-md.Output().send(md.NoteOnOff('500 ms', 'C4'))  # 0.5 also works
+md.Output().send(md.TimedNote('500 ms', 'C4'))  # 0.5 also works
 ```
 
 ## 2. Play a tune in 120 bpm
@@ -26,11 +26,11 @@ that have no tempo of their own.
 import middy as md
 
 md.Output().send(
-    md.NoteOnOff(duration='1 beat', note=md.notes.C4, velocity=90),  # 1 beat
-    md.NoteOnOff('1/2 beat', md.notes.D4, 70),
-    md.NoteOnOff('1/2 beat', md.notes.E4, 100),
+    md.TimedNote(duration='1 beat', note=md.notes.C4, velocity=90),  # 1 beat
+    md.TimedNote('1/2 beat', md.notes.D4, 70),
+    md.TimedNote('1/2 beat', md.notes.E4, 100),
     md.Rest('1 beat'),
-    md.NoteOnOff('2 beats', md.notes.E4, 100),
+    md.TimedNote('2 beats', md.notes.E4, 100),
 )
 ```
 
@@ -238,8 +238,8 @@ next send.
 import middy as md
 
 md.Output(bpm=120).send(md.Chord(
-    md.NoteOnOff(duration='2 beats', note=60, velocity=90),
-    md.NoteOnOff(duration='2 beats', note=64, velocity=75).bend(at='1 beat', semitones=2),
+    md.TimedNote(duration='2 beats', note=60, velocity=90),
+    md.TimedNote(duration='2 beats', note=64, velocity=75).bend(at='1 beat', semitones=2),
 ))
 ```
 
@@ -293,12 +293,12 @@ traffic out of the input.
 import middy as md
 
 with md.Input(port='Keyboard') as source, md.Output(port='Synth') as destination:
-    report = source.forward_to(destination, remap_channel=2, duration=10)
+    report = source.forward_to(destination, to_channel=2, duration=10)
     print(report.confirmed, report.replayed, report.dropped)
 ```
 
 By default, MIDI Clock and SysEx pass through unchanged. Selecting a channel
-excludes them unless you set `include_nonchannel=True`. Use an explicit router
+excludes them unless you set `include_system=True`. Use an explicit router
 to inspect progress after a failure or send to multiple destinations.
 
 ```python
@@ -307,7 +307,7 @@ import middy as md
 with md.Input() as source, md.Output() as destination:
     router = md.routing.Router(routes=[md.routing.Route(
         name='keys', source=source.stream, destination='synth',
-        encoding=md.Encoding.Midi1Bytes, remap_channel=2,
+        encoding=md.Encoding.Midi1Bytes, to_channel=2,
     )])
     print(md.routing.run(router, source, {'synth': destination}, duration=10))
 ```
@@ -933,7 +933,7 @@ can ignore it.
 import middy as md
 
 with md.Output() as out:
-    print(out.send(md.NoteOnOff('500 ms', 60), md.Reader('rec.middy'), md.NoteOnOff('500 ms', 67)))
+    print(out.send(md.TimedNote('500 ms', 60), md.Reader('rec.middy'), md.TimedNote('500 ms', 67)))
 ```
 
 Each argument follows the previous argument. A direct message sends immediately,
@@ -960,7 +960,7 @@ in a child process, use:
 ```python
 import middy as md
 
-md.Output(subprocess=True).send(md.NoteOnOff('500 ms', 60))
+md.Output(subprocess=True).send(md.TimedNote('500 ms', 60))
 ```
 
 The default child is a Python interpreter bootstrapping the shared Rust worker.
@@ -969,7 +969,7 @@ With `middy-worker` installed on PATH, launch the Rust executable directly:
 ```python
 import middy as md
 
-md.Output(subprocess=True, subprocess_worker='rust').send(md.NoteOnOff('500 ms', 60))
+md.Output(subprocess=True, subprocess_worker='rust').send(md.TimedNote('500 ms', 60))
 ```
 
 `subprocess_executable` can select a particular interpreter or Rust executable.
@@ -996,7 +996,7 @@ output.close()
 Invalid settings raise `pydantic.ValidationError`, a `ValueError`. Configuration
 fields are read-only except for `Output.bpm`. Each `send()` uses the tempo
 it started with. Read `output.bpm` for the tempo of the next send and
-`output.bpm_as_set` for the numeric tempo set on the output. The settings
+`output.bpm_override` for the numeric tempo set on the output. The settings
 retain the original tempo expression to preserve the exact beat period.
 Set `output.bpm = None`
 to follow `md.bpm` again. Set `md.bpm = None` to restore 120 BPM.

@@ -121,7 +121,7 @@ Keep the pitch and use the requested letter from A to G.
 Choose the octave that requires the fewest accidentals.
 For example, spelling G4 with the letter F gives F𝄪4.
 
-## Overflow
+## NoteOverflow
 
 Choose how transpose handles pitches outside the selected range.
 Drop returns None (the default). Fail reports NoteRangeError. Clip uses
@@ -130,7 +130,7 @@ and requires at least 12 consecutive pitches. The default range is 0
 through 127, including both endpoints.
 
 <!-- python -->
-Pass overflow='fold' or overflow=md.Overflow.FOLD to transpose.
+Pass overflow='fold' or overflow=md.NoteOverflow.FOLD to transpose.
 
 ```python
 import middy as md
@@ -140,16 +140,16 @@ assert note.transpose(min="C4", max="B4", overflow="fold") == md.notes.E4
 ```
 
 <!-- rust -->
-Use transpose_with(semitones, Overflow::Fold) to select a policy.
+Use transpose_with(semitones, NoteOverflow::Fold) to select a policy.
 Use with_range to set inclusive bounds. To limit only the upper pitch,
-use `Overflow::Drop.with_range(0, "B3")?`. To limit only the lower pitch,
-use `Overflow::Drop.with_range("C4", 127)?`.
+use `NoteOverflow::Drop.with_range(0, "B3")?`. To limit only the lower pitch,
+use `NoteOverflow::Drop.with_range("C4", 127)?`.
 
 ```rust
-use middy::{notes, Overflow};
+use middy::{notes, NoteOverflow};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let register = Overflow::Fold.with_range("C4", notes::B4)?;
+    let register = NoteOverflow::Fold.with_range("C4", notes::B4)?;
     assert_eq!(notes::E6.transpose_with(0, register)?, Some(notes::E4));
     Ok(())
 }

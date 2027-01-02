@@ -71,7 +71,7 @@ is uncertain. Retrying the whole batch can send some packets twice.
 ## Following input ports
 
 - `all` Receive packets or decoded messages from a changing set of input ports with [Input::connect_all].
-- `Input.connect_all` Follow matching input ports as they appear and disappear. Pass None for all ports, an empty list for none, or a list of case-sensitive substrings or shell patterns. A port matching several patterns is opened once.
+- `Input.connect_all` Follow matching input ports as they appear and disappear. Pass None for all ports, an empty list for none, or a list of exact names or case-sensitive wildcard patterns (only `*`). A port matching several patterns is opened once.
 
 Supply a nonempty stream name and a positive SysEx byte limit. Each
 source gets a stream name formed by appending a slash and its port

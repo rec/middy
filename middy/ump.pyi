@@ -5,9 +5,12 @@ Choose byte order explicitly when converting words for a transport or file.
 """
 
 from enum import Enum
+from typing import Final
 
 from . import events, messages
 from .messages import Message
+
+DEFAULT_SYSEX_PAYLOAD_LIMIT: Final[int]
 
 class Noop(Message):
     """Utility packet with no musical effect."""
@@ -314,10 +317,11 @@ class Decoder:
 
     Keyword arguments
 
-        preserve_unknown
-            Whether to keep unknown records as opaque data.
+        preserve_undecodable
+            Keep complete packets with unknown types or malformed contents
+            as opaque data.
     """
-    def __init__(self, *, preserve_unknown: bool = False) -> None: ...
+    def __init__(self, *, preserve_undecodable: bool = False) -> None: ...
     def feed(
         self, words: list[int] | tuple[int, ...]
     ) -> list[Message | DecodeDiagnostic]:
@@ -419,14 +423,15 @@ def encode(message: Message) -> tuple[int, ...]:
     """
 
 def decode(
-    words: list[int] | tuple[int, ...], *, preserve_unknown: bool = False
+    words: list[int] | tuple[int, ...], *, preserve_undecodable: bool = False
 ) -> Message:
     """Decode a complete packet from its words.
 
     Keyword arguments
 
-        preserve_unknown
-            Whether to keep unknown records as opaque data.
+        preserve_undecodable
+            Keep complete packets with unknown types or malformed contents
+            as opaque data.
     """
 
 def bytes_to_words(
@@ -457,7 +462,7 @@ def words_to_bytes(words: list[int] | tuple[int, ...], *, byteorder: str) -> byt
 def packetize_sysex7(
     message: messages.SysEx,
     *,
-    payload_limit: int | str = 1_048_576,
+    payload_limit: int | str = DEFAULT_SYSEX_PAYLOAD_LIMIT,
 ) -> list[SysEx7Packet]:
     """Split seven-bit data into ordered SysEx7 packets for one group. The
     default payload limit is 1 MiB.
@@ -473,7 +478,7 @@ def packetize_sysex8(
     group: int,
     stream_id: int,
     data: bytes | bytearray | memoryview,
-    payload_limit: int | str = 1_048_576,
+    payload_limit: int | str = DEFAULT_SYSEX_PAYLOAD_LIMIT,
 ) -> list[SysEx8Packet]:
     """Split bytes into SysEx8 packets for a group and stream. The default
     payload limit is 1 MiB.
@@ -764,7 +769,7 @@ class Assembler:
     def __init__(
         self,
         *,
-        payload_limit: int | str = 1_048_576,
+        payload_limit: int | str = DEFAULT_SYSEX_PAYLOAD_LIMIT,
         byte_limit: int | str = 8_388_608,
         stream_limit: int = 64,
     ) -> None: ...

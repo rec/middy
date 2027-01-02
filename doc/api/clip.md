@@ -31,3 +31,5 @@ writer.finish()
 ## Rust API
 
 - `Timeline.new` Name the output stream and choose whether to include configuration messages.
+- `Reader.timed` Consume a clip reader and convert its entries to timed input items from a sequential source. Select this view before reading entries.
+- `TimedMessages` Iterate over timed clip messages and diagnostics. Inspect the clock and origin before iteration and the completion status or failure afterward.

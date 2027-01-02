@@ -108,6 +108,7 @@ pub(crate) struct Snapshot {
 impl Snapshot {
     pub fn selected(&self, patterns: Option<&[String]>) -> Result<Vec<PortKey>> {
         let mut seen = std::collections::HashSet::new();
+        let mut literal_matches = std::collections::HashSet::new();
         let mut selected = Vec::new();
         for port in self.ports.iter().filter(|p| {
             patterns.is_none_or(|patterns| {
@@ -116,6 +117,15 @@ impl Snapshot {
                     .any(|pattern| super::selection::port_matches(pattern, &p.name))
             })
         }) {
+            if patterns.is_some_and(|patterns| {
+                patterns.iter().any(|p| !p.contains('*') && p == &port.name)
+            }) && !literal_matches.insert(&port.name)
+            {
+                return Err(Error::Invalid(format!(
+                    "ambiguous MIDI port {:?}; select one endpoint with connect or use a wildcard for all matches",
+                    port.name
+                )));
+            }
             if !seen.insert(port) {
                 return Err(port.ambiguous());
             }
@@ -432,6 +442,33 @@ impl Client {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_wildcard_can_select_two_ports_with_the_same_name() {
+        let snapshot = Snapshot {
+            revision: 1,
+            ports: Arc::new(vec![
+                PortKey {
+                    id: 1,
+                    name: "Piano".into(),
+                },
+                PortKey {
+                    id: 2,
+                    name: "Piano".into(),
+                },
+            ]),
+        };
+        assert!(matches!(
+            snapshot.selected(Some(&["Piano".into()])),
+            Err(Error::Invalid(_))
+        ));
+        assert_eq!(
+            snapshot
+                .selected(Some(&["Pia*".into(), "*ano".into()]))
+                .unwrap(),
+            *snapshot.ports
+        );
+    }
 
     #[test]
     fn scan_resumes_after_native_enumeration_error() {

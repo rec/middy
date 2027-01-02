@@ -246,7 +246,7 @@ impl Sender for Output<'_, '_> {
                 .and_then(|v| v.extract::<usize>())
                 .unwrap_or(usize::MAX)
         };
-        limit("sequence_limit")
+        limit("sequence_event_limit")
             .min(limit("sequence_byte_limit") / 3)
             .clamp(1, 128)
     }
@@ -268,13 +268,13 @@ impl Sender for Output<'_, '_> {
                 )?
                 .unwrap_or(false);
             if let [delivery] = deliveries {
-                return self.send(delivery.event.clone());
+                return self.send(delivery.message.clone());
             }
             let py = self.calls.py;
             let args = self.calls.convert(
                 deliveries
                     .iter()
-                    .map(|d| crate::event_values::to_python(py, d.event.clone()))
+                    .map(|d| crate::event_values::to_python(py, d.message.clone()))
                     .collect::<PyResult<Vec<_>>>()
                     .and_then(|values| pyo3::types::PyTuple::new(py, values)),
             )?;
@@ -381,6 +381,18 @@ impl PlaybackClock for Clock<'_, '_> {
     }
 }
 
+// A stream ID is available before opening. Subscribe before sending any request
+// so an immediate reply cannot arrive before the first receive call.
+fn reply_stream(receiver: &Bound<'_, PyAny>) -> PyResult<String> {
+    if let Some(connect) = receiver.getattr_opt("_ensure_connection")? {
+        if receiver.getattr("closed")?.is_truthy()? {
+            return Err(crate::errors::StateError::new_err("input is closed"));
+        }
+        connect.call0()?;
+    }
+    receiver.getattr("stream")?.extract()
+}
+
 #[pyfunction]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn run_identify(
@@ -395,7 +407,7 @@ pub(crate) fn run_identify(
     cancel: Bound<'_, PyAny>,
     now: Bound<'_, PyAny>,
 ) -> PyResult<crate::universal::IdentityReport> {
-    let stream = receiver.getattr("stream")?.extract::<String>()?;
+    let stream = reply_stream(&receiver)?;
     let token = cancel
         .extract::<PyRef<'_, crate::playback::Cancellation>>()?
         .value
@@ -492,7 +504,7 @@ pub(crate) fn run_sysex_dump(
         &mut receiver,
         output.as_mut(),
         |receiver| {
-            let result = receiver.object.getattr("stream").and_then(|v| v.extract());
+            let result = reply_stream(&receiver.object);
             stream_failed = result.is_err();
             calls.convert(result)
         },
@@ -524,7 +536,7 @@ pub(crate) fn run_tuning(
     if query.value.snapshot().status != "ready" {
         return Err(PyValueError::new_err("query must be fresh"));
     }
-    let stream = receiver.getattr("stream")?.extract::<String>()?;
+    let stream = reply_stream(&receiver)?;
     query
         .value
         .check_receiver_stream(&stream)
@@ -580,7 +592,7 @@ pub(crate) fn run_ci(
     if browser.value.snapshot().status != "ready" {
         return Err(PyValueError::new_err("browser must be fresh"));
     }
-    if receiver.getattr("stream")?.extract::<String>()? != browser.value.route().input() {
+    if reply_stream(&receiver)? != browser.value.route().input() {
         return Err(PyValueError::new_err(
             "browser route must match the receiver stream",
         ));
@@ -661,49 +673,55 @@ fn run_routes(
         .map(crate::units::duration)
         .transpose()?
         .map(Duration::from_nanos);
-    let calls = Calls::new(py);
-    let mut bindings: BTreeMap<_, _> = router
-        .value
-        .destinations()
-        .map(|destination| {
-            Ok((
-                destination.to_owned(),
-                Output {
-                    calls: &calls,
-                    object: outputs.get_item(destination)?,
-                },
-            ))
-        })
-        .collect::<PyResult<_>>()?;
-    let mut receiver = Input {
-        calls: &calls,
-        object: receiver,
-    };
-    if let Some(report) = native_routing::run(
-        py,
-        &mut router.value,
-        &receiver,
-        &bindings,
-        duration,
-        cancel.as_ref().map(|c| &c.value),
-        #[cfg(any(target_os = "macos", feature = "inline-forward"))]
-        _inline,
-    )? {
-        return Ok(crate::routing::Report { value: report });
+    let result = (|| {
+        let calls = Calls::new(py);
+        let mut bindings: BTreeMap<_, _> = router
+            .value
+            .destinations()
+            .map(|destination| {
+                Ok((
+                    destination.to_owned(),
+                    Output {
+                        calls: &calls,
+                        object: outputs.get_item(destination)?,
+                    },
+                ))
+            })
+            .collect::<PyResult<_>>()?;
+        let mut receiver = Input {
+            calls: &calls,
+            object: receiver,
+        };
+        if let Some(report) = native_routing::run(
+            py,
+            &mut router.value,
+            &receiver,
+            &bindings,
+            duration,
+            cancel.as_ref().map(|c| &c.value),
+            #[cfg(any(target_os = "macos", feature = "inline-forward"))]
+            _inline,
+        )? {
+            return Ok(crate::routing::Report { value: report });
+        }
+        let result = middy::routing::run(
+            &mut router.value,
+            &mut receiver,
+            &mut bindings,
+            duration,
+            cancel.as_ref().map(|c| &c.value),
+        );
+        if let Some(error) = calls.failure.borrow_mut().take() {
+            return Err(error);
+        }
+        result
+            .map(|value| crate::routing::Report { value })
+            .map_err(|e| crate::errors::midi_error(&e.cause))
+    })();
+    match result {
+        Ok(report) => Ok(report),
+        Err(cause) => Err(crate::routing::failure(py, cause, router.value.snapshot())?),
     }
-    let result = middy::routing::run(
-        &mut router.value,
-        &mut receiver,
-        &mut bindings,
-        duration,
-        cancel.as_ref().map(|c| &c.value),
-    );
-    if let Some(error) = calls.failure.borrow_mut().take() {
-        return Err(error);
-    }
-    result
-        .map(|value| crate::routing::Report { value })
-        .map_err(|e| PyValueError::new_err(e.to_string()))
 }
 
 #[pyclass(module = "middy._core")]

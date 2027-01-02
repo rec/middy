@@ -192,16 +192,16 @@ fn encode<'py>(py: Python<'py>, message: &Bound<'_, PyAny>) -> PyResult<Bound<'p
     )
 }
 #[pyfunction]
-#[pyo3(signature=(words,*,preserve_unknown=false))]
+#[pyo3(signature=(words,*,preserve_undecodable=false))]
 #[doc = ump_doc!(decode)]
 fn decode(
     py: Python<'_>,
     words: &Bound<'_, PyAny>,
-    #[pyo3(from_py_with=boolean)] preserve_unknown: bool,
+    #[pyo3(from_py_with=boolean)] preserve_undecodable: bool,
 ) -> PyResult<Py<PyAny>> {
     crate::event_values::to_python(
         py,
-        model::decode(&self::words(words, 4)?, preserve_unknown).map_err(error)?,
+        model::decode(&self::words(words, 4)?, preserve_undecodable).map_err(error)?,
     )
 }
 #[pyfunction]
@@ -339,10 +339,10 @@ struct Decoder {
 #[pymethods]
 impl Decoder {
     #[new]
-    #[pyo3(signature=(*,preserve_unknown=false))]
-    fn new(#[pyo3(from_py_with=boolean)] preserve_unknown: bool) -> Self {
+    #[pyo3(signature=(*,preserve_undecodable=false))]
+    fn new(#[pyo3(from_py_with=boolean)] preserve_undecodable: bool) -> Self {
         Self {
-            value: model::Decoder::new(preserve_unknown),
+            value: model::Decoder::new(preserve_undecodable),
         }
     }
     #[doc = ump_doc!(Decoder.feed)]
@@ -469,6 +469,10 @@ value_methods!(Capabilities;midi1,midi2,sysex8_streams;{
     fn supports(&self,message:&Bound<'_,PyAny>)->PyResult<Option<bool>>{Ok(self.value.supports(&crate::event_values::extract(message)?))}
 });
 fn register_packets(module: &Bound<'_, PyModule>) -> PyResult<()> {
+    module.add(
+        "DEFAULT_SYSEX_PAYLOAD_LIMIT",
+        model::DEFAULT_SYSEX_PAYLOAD_LIMIT,
+    )?;
     module.add_class::<SysEx7Packet>()?;
     module.add_class::<SysEx8Packet>()?;
     module.add_class::<MixedDataSet>()?;

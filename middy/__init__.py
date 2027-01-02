@@ -62,7 +62,6 @@ from .messages import (
     Message,
     NoteOff,
     NoteOn,
-    NoteOnOff,
     ParameterSet,
     ParameterStep,
     PitchBend,
@@ -76,6 +75,7 @@ from .messages import (
     Stop,
     SysEx,
     SystemReset,
+    TimedNote,
     TimingClock,
     TuneRequest,
 )
@@ -91,9 +91,10 @@ from .midi import (
     Recording,
     SendError,
     TimestampMode,
-    UmpPacket,
+    UmpWords,
 )
-from .notes import Note, NoteNamer, Overflow
+from .notes import Note, NoteNamer, NoteOverflow
+from .routing import RoutingError
 
 
 class _Middy(ModuleType):
@@ -124,10 +125,9 @@ __all__ = [
     "NoteNamer",
     "NoteOff",
     "NoteOn",
-    "NoteOnOff",
+    "NoteOverflow",
     "NoteRangeError",
     "Output",
-    "Overflow",
     "ParameterSet",
     "ParameterStep",
     "PitchBend",
@@ -142,6 +142,7 @@ __all__ = [
     "ReceivedPacket",
     "Recording",
     "Rest",
+    "RoutingError",
     "SendError",
     "SongPosition",
     "SongSelect",
@@ -150,11 +151,12 @@ __all__ = [
     "StreamDiagnostic",
     "SysEx",
     "SystemReset",
+    "TimedNote",
     "Timestamp",
     "TimestampMode",
     "TimingClock",
     "TuneRequest",
-    "UmpPacket",
+    "UmpWords",
     "Writer",
     "archive",
     "bpm",

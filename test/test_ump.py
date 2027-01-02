@@ -129,7 +129,11 @@ def test_word_framing_recovers_without_confusing_byte_order_or_transport_buffers
     assert len(decoder.finish()) == 1 and decoder.finish() == []
     with pytest.raises(ValueError):
         ump.decode((0xB0000000, 1, 2))
-    opaque = ump.decode((0xB0000000, 1, 2), preserve_unknown=True)
+    malformed = (0x20C00001,)
+    with pytest.raises(ValueError, match="padding"):
+        ump.decode(malformed)
+    assert ump.decode(malformed, preserve_undecodable=True).words == malformed
+    opaque = ump.decode((0xB0000000, 1, 2), preserve_undecodable=True)
     assert isinstance(opaque, ump.OpaquePacket) and opaque.words == (0xB0000000, 1, 2)
     for order in ("little", "big"):
         raw = ump.words_to_bytes(words, byteorder=order)
@@ -146,7 +150,7 @@ def test_word_framing_recovers_without_confusing_byte_order_or_transport_buffers
     with pytest.raises(ValueError):
         ump.decode((1 << 32,))
     with pytest.raises(TypeError):
-        ump.Decoder(preserve_unknown=1)  # ty: ignore[invalid-argument-type]
+        ump.Decoder(preserve_undecodable=1)  # ty: ignore[invalid-argument-type]
 
 
 def test_sysex_assembly_is_scoped_bounded_and_discards_incomplete_payloads() -> None:
@@ -222,7 +226,7 @@ def test_sysex_assembly_is_scoped_bounded_and_discards_incomplete_payloads() -> 
 
 
 def test_packetization_rejects_payloads_above_the_default_limit() -> None:
-    data = bytes(1_048_577)
+    data = bytes(ump.DEFAULT_SYSEX_PAYLOAD_LIMIT + 1)
     with pytest.raises(ValueError):
         ump.packetize_sysex7(messages.SysEx(data, group=1))
     with pytest.raises(ValueError):
@@ -288,7 +292,7 @@ def test_flex_and_stream_text_validate_complete_utf8_and_protocol_lengths() -> N
     )
 
 
-def test_endpoint_factories_and_capabilities_preserve_unknown_support() -> None:
+def test_endpoint_factories_and_capabilities_preserve_undecodable_support() -> None:
     assert ump.encode(ump.endpoint_discovery(major=1, minor=1, filter=31)) == (
         0xF0000101,
         31,

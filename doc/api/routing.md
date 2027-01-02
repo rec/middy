@@ -3,7 +3,11 @@
 Match incoming messages to named destinations. A queued delivery stays
 pending until the caller confirms it or reports failure.
 
+- `RoutingError` Routing failed. The report counts progress across the whole run, including earlier batches and recovery. Inspect the original cause before retrying.
+
 - `run` Forward input in arrival order per destination. The caller retains the connections and handles cleanup.
+
+On failure during routing, inspect RoutingError.report for cumulative progress.
 
 If a followed input disconnects, release its held notes and pedals where
 possible and keep listening for its return. Track confirmed deliveries,
@@ -62,9 +66,12 @@ import middy as md
 
 route = md.routing.Route(
     name='piano', source='keys', destination='synth',
-    encoding=md.Encoding.Midi1Bytes, remap_channel=2
+    to_channel=2
 )
+backup = route.replace(name='piano-backup', destination='backup')
+assert backup.to_channel == route.to_channel
 router = md.routing.Router(routes=[route])
+assert router.destinations() == ['synth']
 router.feed(md.NoteOn('C4', channel=1).replace(stream='keys'))
 delivery = router.peek()
 assert delivery.message.channel == 2
@@ -79,12 +86,13 @@ assert router.snapshot().confirmed == 1
 - `Report` Queue state and delivery counts across all routes, including any uncertain send.
 - `Preview` Routing results and sample deliveries obtained without sending to devices.
 - `preview_file` Apply routes to recorded input and keep a bounded set of example deliveries. As in live routing, a source matches its own stream and slash-delimited descendants.
+- `Route.replace` Copy the route with the supplied fields changed. Pass None to clear a filter, a remapping or the override for including system messages.
 - `name` Identifier used to attribute deliveries to this route.
 - `source` Input stream selected by the route.
 - `destination` Name of the output that should receive the message.
-- `include_nonchannel` Forward messages without a channel, including MIDI Clock and SysEx. The default is true unless a channel filter is set. Remapping alone leaves them enabled. A group filter still applies.
-- `remap_channel` Replacement channel to apply after matching, when configured.
-- `remap_group` Replacement UMP group to apply after matching, when configured.
+- `include_system` Forward messages without a channel, including MIDI Clock and SysEx. The default is true unless a channel filter is set. Remapping alone leaves them enabled. A group filter still applies.
+- `to_channel` Replacement channel to apply after matching, when configured.
+- `to_group` Replacement UMP group to apply after matching, when configured.
 - `feed` Queue all matching deliveries for one input together. If they cannot all fit, queue none of them.
 - `peek` Inspect the oldest pending delivery without removing it.
 - `confirm` Acknowledge a successful send using the pending delivery identifier.
@@ -117,6 +125,10 @@ assert router.snapshot().confirmed == 1
 
 ## run_with
 
+Use this low-level Rust entry point for a custom clock and delivery callback.
+The callback owns output selection and recovery. Use run or forward_to for
+automatic reconnection, replay and release of held notes.
+
 Forward one delivery at a time through a callback. The supplied clock
 measures the duration. Use a clock that advances while waiting for input
 if you set a time limit.
@@ -129,14 +141,13 @@ router confirms it automatically. An error ends the run.
 Collect the first routed message in memory.
 
 ```rust
-use middy::{events, routing, testing, transport::Encoding, Packet};
+use middy::{events, routing, testing, Packet};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let route = routing::Route::new(
-        "piano".into(), "keys".into(), "synth".into(), Encoding::Midi1Bytes,
-        None, None, None, None, None,
-    )?;
-    let mut router = routing::Router::new(vec![route], 8, 1024)?;
+    let route = routing::Route::new("piano", "keys", "synth")?;
+    let remapped = route.clone().with_to_channel(2)?;
+    assert_eq!(remapped.to_channel(), Some(2));
+    let mut router = routing::Router::new(vec![remapped])?;
     assert_eq!(router.destinations().collect::<Vec<_>>(), ["synth"]);
     let mut input = testing::Input::new("keys")?;
     let source = events::Clock::new("keys".into(), 1, 1_000_000_000, "manual".into(), None)?;
@@ -163,8 +174,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ## Rust API
 
-- `Route.new` Validate the route addresses and destination encoding.
-- `Router.new` Install the routes and bound pending deliveries by count and size.
+- `Route.new` Create a route for MIDI 1 bytes that matches all channels and includes system messages.
+- `Router.new` Install the routes with limits of 128 deliveries and 8 MiB.
 - `Router.destinations` Iterate over the distinct destination names in the order they first appear in the routes. This includes destinations with no pending deliveries.
 - `PreviewOptions` Queue, payload and sample limits for a file preview.
 - `event_limit` Maximum queued deliveries.

@@ -34,7 +34,7 @@ def main() -> None:
             universal,
         )
 
-        assert md.NoteOnOff is messages.NoteOnOff and md.Output is md.midi.Output
+        assert md.TimedNote is messages.TimedNote and md.Output is md.midi.Output
         assert "middy._cli" not in sys.modules
         assert "tyro" not in sys.modules
         client = md.Output()

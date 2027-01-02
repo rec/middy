@@ -29,11 +29,11 @@ pub struct ForwardOptions<'a> {
     /// Only forward messages in this UMP group (1 through 16).
     pub group: Option<u8>,
     /// Change the channel after selection.
-    pub remap_channel: Option<u8>,
+    pub to_channel: Option<u8>,
     /// Change the UMP group after selection.
-    pub remap_group: Option<u8>,
+    pub to_group: Option<u8>,
     /// Include messages without a channel. By default include them unless filtering by channel.
-    pub include_nonchannel: Option<bool>,
+    pub include_system: Option<bool>,
     /// Stop after this much time, or run indefinitely if absent.
     pub duration: Option<Duration>,
     /// Allow the caller to stop forwarding between deliveries.
@@ -43,31 +43,54 @@ pub struct ForwardOptions<'a> {
     pub reconnect_window: Option<Duration>,
 }
 
+#[derive(Debug)]
+#[doc = routing_doc!(RoutingError)]
+pub struct RoutingError {
+    /// Cumulative progress across all destinations, including recovery.
+    pub report: Box<Report>,
+    /// The original failure.
+    pub cause: crate::midi::Error,
+}
+
+impl std::fmt::Display for RoutingError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.cause.fmt(f)
+    }
+}
+
+impl std::error::Error for RoutingError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&self.cause)
+    }
+}
+
 pub(crate) fn forward_to(
     input: &mut impl crate::drivers::StreamReceiver,
     encoding: Encoding,
     output: &mut impl crate::midi::PlaybackOutput,
     options: ForwardOptions<'_>,
-) -> crate::midi::Result<Report> {
+) -> Result<Report, RoutingError> {
     use crate::drivers::Sender;
-    if encoding != output.encoding() {
-        return Err(crate::drivers::invalid(
-            "forwarding requires matching input and output encodings",
-        ));
-    }
-    let route = Route::new(
-        "forward".into(),
-        input.input_stream()?.into(),
-        "output".into(),
-        encoding,
-        options.channel,
-        options.group,
-        options.remap_channel,
-        options.remap_group,
-        options.include_nonchannel,
-    )?;
-    let mut router = Router::new(vec![route], 128, 8_388_608)?
-        .with_reconnect_window(options.reconnect_window.unwrap_or(RECONNECT_WINDOW));
+    let mut router = (|| -> crate::midi::Result<Router> {
+        if encoding != output.encoding() {
+            return Err(crate::drivers::invalid(
+                "forwarding requires matching input and output encodings",
+            ));
+        }
+        let route = Route::new("forward", input.input_stream()?, "output")?
+            .with_encoding(encoding)?
+            .with_channel(options.channel)?
+            .with_group(options.group)?
+            .with_to_channel(options.to_channel)?
+            .with_to_group(options.to_group)?
+            .with_include_system(options.include_system);
+        Ok(Router::new(vec![route])?
+            .with_reconnect_window(options.reconnect_window.unwrap_or(RECONNECT_WINDOW)))
+    })()
+    .map_err(|cause| RoutingError {
+        report: Box::default(),
+        cause,
+    })?;
     let limit = batch_limit(&router, input, options.cancel).min(output.routing_limit().max(1));
     let held = input
         .follows_ports()
@@ -121,13 +144,14 @@ pub fn run(
     outputs: &mut BTreeMap<String, impl crate::drivers::Sender>,
     duration: Option<Duration>,
     cancel: Option<&events::Cancellation>,
-) -> crate::midi::Result<Report> {
+) -> Result<Report, RoutingError> {
     let mut limit = batch_limit(router, receiver, cancel);
     for destination in router.destinations() {
-        let output = outputs.get(destination).ok_or_else(|| {
-            crate::drivers::invalid(&format!(
+        let output = outputs.get(destination).ok_or_else(|| RoutingError {
+            report: Box::new(router.snapshot()),
+            cause: crate::drivers::invalid(&format!(
                 "routing destination {destination:?} has no output"
-            ))
+            )),
         })?;
         limit = limit.min(output.routing_limit().max(1));
     }
@@ -173,7 +197,7 @@ pub fn run_with(
     clock: &mut impl events::PlaybackClock,
     duration: Option<Duration>,
     cancel: &events::Cancellation,
-) -> crate::midi::Result<Report> {
+) -> Result<Report, RoutingError> {
     drive(
         router,
         receiver,
@@ -215,7 +239,7 @@ fn drive(
     send: impl FnMut(&[Delivery]) -> Result<(), (usize, crate::midi::Error)>,
     clock: &mut impl events::PlaybackClock,
     options: DriveOptions<'_>,
-) -> crate::midi::Result<Report> {
+) -> Result<Report, RoutingError> {
     drive_on_platform(
         router,
         receiver,
@@ -227,6 +251,10 @@ fn drive(
         clock,
         options,
     )
+    .map_err(|cause| RoutingError {
+        report: Box::new(router.snapshot()),
+        cause,
+    })
 }
 
 fn drive_on_platform(
@@ -296,7 +324,10 @@ fn drive_on_platform(
                 let already_sent = submitted.is_some();
                 #[cfg(not(any(target_os = "macos", feature = "inline-forward")))]
                 let already_sent = false;
-                if !already_sent && !routing_ready(router, receiver, cancel)? {
+                if !already_sent
+                    && (duration.is_some_and(|d| elapsed() >= d)
+                        || !routing_ready(router, receiver, cancel)?)
+                {
                     return Ok(());
                 }
                 if offline.defer_if_waiting(router, &mut elapsed) {
@@ -472,9 +503,9 @@ pub struct Route {
     encoding: Encoding,
     channel: Option<u8>,
     group: Option<u8>,
-    remap_channel: Option<u8>,
-    remap_group: Option<u8>,
-    include_nonchannel: bool,
+    to_channel: Option<u8>,
+    to_group: Option<u8>,
+    include_system: Option<bool>,
 }
 impl Route {
     #[doc = routing_doc!(Route.name)]
@@ -501,55 +532,108 @@ impl Route {
     pub fn group(&self) -> Option<u8> {
         self.group
     }
-    #[doc = routing_doc!(Route.remap_channel)]
-    pub fn remap_channel(&self) -> Option<u8> {
-        self.remap_channel
+    #[doc = routing_doc!(Route.to_channel)]
+    pub fn to_channel(&self) -> Option<u8> {
+        self.to_channel
     }
-    #[doc = routing_doc!(Route.remap_group)]
-    pub fn remap_group(&self) -> Option<u8> {
-        self.remap_group
+    #[doc = routing_doc!(Route.to_group)]
+    pub fn to_group(&self) -> Option<u8> {
+        self.to_group
     }
-    #[doc = routing_doc!(Route.include_nonchannel)]
-    pub fn include_nonchannel(&self) -> bool {
-        self.include_nonchannel
+    #[doc = routing_doc!(Route.include_system)]
+    pub fn include_system(&self) -> bool {
+        self.include_system.unwrap_or(self.channel.is_none())
     }
-    #[allow(clippy::too_many_arguments)]
     #[doc = routing_doc!(Route.new)]
     pub fn new(
-        name: String,
-        source: String,
-        destination: String,
-        encoding: Encoding,
-        channel: Option<u8>,
-        group: Option<u8>,
-        remap_channel: Option<u8>,
-        remap_group: Option<u8>,
-        include_nonchannel: Option<bool>,
+        name: impl Into<String>,
+        source: impl Into<String>,
+        destination: impl Into<String>,
     ) -> io::Result<Self> {
-        if name.is_empty()
-            || source.is_empty()
-            || destination.is_empty()
-            || [channel, group, remap_channel, remap_group]
+        Self {
+            name: name.into(),
+            source: source.into(),
+            destination: destination.into(),
+            encoding: Encoding::Midi1Bytes,
+            channel: None,
+            group: None,
+            to_channel: None,
+            to_group: None,
+            include_system: None,
+        }
+        .validated()
+    }
+
+    /// Change the name of this route.
+    pub fn with_name(mut self, name: impl Into<String>) -> io::Result<Self> {
+        self.name = name.into();
+        self.validated()
+    }
+
+    /// Change the source of this route.
+    pub fn with_source(mut self, source: impl Into<String>) -> io::Result<Self> {
+        self.source = source.into();
+        self.validated()
+    }
+
+    /// Change the destination of this route.
+    pub fn with_destination(mut self, destination: impl Into<String>) -> io::Result<Self> {
+        self.destination = destination.into();
+        self.validated()
+    }
+
+    /// Change the wire encoding. Group settings require UMP.
+    pub fn with_encoding(mut self, encoding: Encoding) -> io::Result<Self> {
+        self.encoding = encoding;
+        self.validated()
+    }
+
+    /// Set or clear the MIDI channel filter.
+    pub fn with_channel(mut self, channel: impl Into<Option<u8>>) -> io::Result<Self> {
+        self.channel = channel.into();
+        self.validated()
+    }
+
+    /// Set or clear the UMP group filter.
+    pub fn with_group(mut self, group: impl Into<Option<u8>>) -> io::Result<Self> {
+        self.group = group.into();
+        self.validated()
+    }
+
+    /// Set or clear the outgoing MIDI channel.
+    pub fn with_to_channel(mut self, channel: impl Into<Option<u8>>) -> io::Result<Self> {
+        self.to_channel = channel.into();
+        self.validated()
+    }
+
+    /// Set or clear the outgoing UMP group.
+    pub fn with_to_group(mut self, group: impl Into<Option<u8>>) -> io::Result<Self> {
+        self.to_group = group.into();
+        self.validated()
+    }
+
+    /// Set whether to include messages without a channel, or restore the default with None.
+    pub fn with_include_system(mut self, include: impl Into<Option<bool>>) -> Self {
+        self.include_system = include.into();
+        self
+    }
+
+    fn validated(self) -> io::Result<Self> {
+        if self.name.is_empty()
+            || self.source.is_empty()
+            || self.destination.is_empty()
+            || [self.channel, self.group, self.to_channel, self.to_group]
                 .into_iter()
                 .flatten()
                 .any(|v| !(1..=16).contains(&v))
-            || encoding == Encoding::Midi1Bytes && (group.is_some() || remap_group.is_some())
+            || self.encoding == Encoding::Midi1Bytes
+                && (self.group.is_some() || self.to_group.is_some())
         {
             return Err(invalid(
                 "nonempty route identities and valid encoding/channel/group required",
             ));
         }
-        Ok(Self {
-            name,
-            source,
-            destination,
-            encoding,
-            channel,
-            group,
-            remap_channel,
-            remap_group,
-            include_nonchannel: include_nonchannel.unwrap_or(channel.is_none()),
-        })
+        Ok(self)
     }
 }
 
@@ -563,7 +647,7 @@ pub struct Delivery {
     #[doc = routing_doc!(Delivery.destination)]
     pub destination: String,
     /// Transformed message, with the original source, timestamp and span.
-    pub event: events::Payload,
+    pub message: events::Payload,
     #[doc = routing_doc!(Delivery.wire_bytes)]
     pub wire_bytes: usize,
 }
@@ -663,7 +747,16 @@ impl Router {
         }
     }
     #[doc = routing_doc!(Router.new)]
-    pub fn new(routes: Vec<Route>, event_limit: usize, byte_limit: usize) -> io::Result<Self> {
+    pub fn new(routes: Vec<Route>) -> io::Result<Self> {
+        Self::with_limits(routes, 128, 8_388_608)
+    }
+
+    /// Install the routes with explicit event and byte limits.
+    pub fn with_limits(
+        routes: Vec<Route>,
+        event_limit: usize,
+        byte_limit: usize,
+    ) -> io::Result<Self> {
         let mut names = BTreeSet::new();
         let mut destinations = BTreeMap::new();
         if routes.is_empty() || routes.len() > 128 || event_limit == 0 || byte_limit == 0 {
@@ -840,7 +933,7 @@ impl Router {
                 || info
                     .channel
                     .is_some_and(|c| r.channel.is_some_and(|s| s != c))
-                || info.channel.is_none() && !r.include_nonchannel
+                || info.channel.is_none() && !r.include_system()
             {
                 continue;
             }
@@ -900,7 +993,7 @@ impl Router {
                 id: self.report.admitted + n as u64,
                 route: r.name.clone(),
                 destination: r.destination.clone(),
-                event: outgoing,
+                message: outgoing,
                 wire_bytes: bytes,
             });
         }
@@ -947,7 +1040,7 @@ pub fn preview<R: Read>(
     if detail_limit == 0 {
         return Err(invalid("positive detail limit required"));
     }
-    let mut router = Router::new(routes, event_limit, byte_limit)?;
+    let mut router = Router::with_limits(routes, event_limit, byte_limit)?;
     let mut result = Preview {
         complete: false,
         failure: None,
@@ -1084,23 +1177,22 @@ fn remap(payload: &events::Payload, route: &Route, info: &Info) -> io::Result<ev
     match payload {
         events::Payload::Message(v) => {
             let mut v = v.clone();
-            if let Some(c) = route.remap_channel.filter(|_| info.channel.is_some()) {
+            if let Some(c) = route.to_channel.filter(|_| info.channel.is_some()) {
                 v = v.with_channel(c.into())?;
             }
-            if let Some(g) = route.remap_group.filter(|_| info.group.is_some()) {
+            if let Some(g) = route.to_group.filter(|_| info.group.is_some()) {
                 v = v.with_group(g.into())?;
             }
             Ok(v.into())
         }
-        events::Payload::Ump(v) if route.remap_group.is_some() || route.remap_channel.is_some() => {
+        events::Payload::Ump(v) if route.to_group.is_some() || route.to_channel.is_some() => {
             let mut v = v.clone();
-            if let Some(g) = route.remap_group.filter(|_| info.group.is_some()) {
+            if let Some(g) = route.to_group.filter(|_| info.group.is_some()) {
                 v = v.with_group(g.into())?;
             }
-            if let (Some(channel), ump::PacketValue::FlexData(flex)) = (
-                route.remap_channel.filter(|_| info.channel.is_some()),
-                &mut v,
-            ) {
+            if let (Some(channel), ump::PacketValue::FlexData(flex)) =
+                (route.to_channel.filter(|_| info.channel.is_some()), &mut v)
+            {
                 flex.set_channel(channel.into())?;
             }
             Ok(events::Payload::Ump(v))
@@ -1217,19 +1309,10 @@ mod worker_tests {
                     cancel: cancel.clone(),
                     ended: false,
                 };
-                let route = Route::new(
-                    "route".into(),
-                    "input".into(),
-                    "output".into(),
-                    Encoding::Midi1Bytes,
-                    None,
-                    None,
-                    Some(2),
-                    None,
-                    None,
-                )
-                .unwrap();
-                let mut router = Router::new(vec![route], 8, 24).unwrap();
+                let route = Route::new("route", "input", "output")
+                    .and_then(|route| route.with_to_channel(Some(2)))
+                    .unwrap();
+                let mut router = Router::with_limits(vec![route], 8, 24).unwrap();
                 let sent = Arc::new(Mutex::new(Vec::new()));
                 let thread = thread::current().id();
                 let recorded = Arc::clone(&sent);
@@ -1238,7 +1321,7 @@ mod worker_tests {
                     recorded
                         .lock()
                         .unwrap()
-                        .push((worker, delivery.id, delivery.event.clone()));
+                        .push((worker, delivery.id, delivery.message.clone()));
                     if fail && delivery.id == 1 {
                         Err(io::Error::other("uncertain send").into())
                     } else {

@@ -1,7 +1,7 @@
 use crate::notes::{IntoNote, Note};
 #[doc(hidden)]
 pub use crate::sequence::{schedule_notes, ResolvedNote};
-pub use crate::sequence::{Beats, Chord, NoteDuration, NoteOnOff, Rest};
+pub use crate::sequence::{Beats, Chord, NoteDuration, Rest, TimedNote};
 use std::error::Error;
 use std::fmt;
 
@@ -59,11 +59,11 @@ pub trait Message: fmt::Debug {
     where
         Self: Sized,
     {
-        self.transpose_with(semitones, crate::Overflow::Drop)
+        self.transpose_with(semitones, crate::NoteOverflow::Drop)
             .expect("drop cannot fail")
     }
 
-    #[doc = notes_doc!(Overflow)]
+    #[doc = notes_doc!(NoteOverflow)]
     fn transpose_with(
         self,
         _semitones: i64,
@@ -138,7 +138,7 @@ macro_rules! transpose_methods {
         pub fn transpose(self, semitones: i64) -> Option<Self> {
             crate::messages::Message::transpose(self, semitones)
         }
-        #[doc = notes_doc!(Overflow)]
+        #[doc = notes_doc!(NoteOverflow)]
         pub fn transpose_with(mut self, semitones: i64, options: impl Into<crate::TransposeOptions>) -> Result<Option<Self>, crate::NoteRangeError> {
             let Some(shifted) = self.$field.transpose_with(semitones, options)? else {
                 return Ok(None);

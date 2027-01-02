@@ -57,6 +57,145 @@ fn incremental_clip_timeline_accepts_constructed_entries() {
 }
 
 #[test]
+fn rejected_smf_events_leave_ticks_and_tempo_unchanged() {
+    let header = Header::new(1, 2, 480, vec![]).unwrap();
+    let mut timeline = smf::Timeline::new(header, "song".into(), None, 1024).unwrap();
+    for (track, tick, kind, data, error) in [
+        (1, 960, 81, vec![1, 2, 3], "tempo must come from track 0"),
+        (0, 960, 33, vec![1], "route nonzero SMF port"),
+        (0, u64::MAX, 81, vec![1, 2, 3], "signed 64-bit"),
+    ] {
+        let event = Event {
+            track,
+            tick,
+            record: Record::Meta { kind, data },
+        };
+        assert!(timeline
+            .feed(&event)
+            .unwrap_err()
+            .to_string()
+            .contains(error));
+    }
+    let event = Event {
+        track: 1,
+        tick: 480,
+        record: Record::Message(AnyMessage::NoteOn(
+            NoteOn::new(60).unwrap().with_channel(1).unwrap(),
+        )),
+    };
+    let items = timeline.feed(&event).unwrap();
+    let [Item::Message(message)] = items.as_slice() else {
+        panic!("expected one message")
+    };
+    assert_eq!(
+        message.timestamp().unwrap().seconds().unwrap(),
+        Rational::new(1, 2).unwrap()
+    );
+    assert_eq!(message.span().unwrap().first_packet, 0);
+}
+
+#[test]
+fn rejected_clip_entries_leave_ticks_and_packet_index_unchanged() {
+    use middy::{clip, ump};
+    let mut timeline = clip::Timeline::new("clip".into(), false).unwrap();
+    let clock = clip::Entry::new(
+        Some(0),
+        false,
+        ump::DeltaClockstampTicksPerQuarter::new(480).unwrap(),
+    )
+    .unwrap();
+    timeline.feed(&clock).unwrap();
+    assert!(timeline
+        .feed(&clock)
+        .unwrap_err()
+        .to_string()
+        .contains("duplicate file clock"));
+    let note = NoteOn::new(60)
+        .unwrap()
+        .with_channel(1)
+        .unwrap()
+        .with_group(1)
+        .unwrap();
+    let invalid = clip::Entry::new(Some(960), false, note.clone()).unwrap();
+    assert!(timeline
+        .feed(&invalid)
+        .unwrap_err()
+        .to_string()
+        .contains("clip configuration"));
+    let invalid = clip::Entry::new(Some(u64::MAX), true, note.clone()).unwrap();
+    assert!(timeline
+        .feed(&invalid)
+        .unwrap_err()
+        .to_string()
+        .contains("signed 64-bit"));
+    let items = timeline
+        .feed(&clip::Entry::new(Some(480), true, note).unwrap())
+        .unwrap();
+    let [Item::Message(message)] = items.as_slice() else {
+        panic!("expected one message")
+    };
+    assert_eq!(
+        message.timestamp().unwrap().seconds().unwrap(),
+        Rational::new(1, 2).unwrap()
+    );
+    assert_eq!(message.span().unwrap().first_packet, 1);
+}
+
+#[test]
+fn clip_timed_reader_accepts_read_only_sources() {
+    use middy::{clip, ump};
+    let mut bytes = vec![];
+    let mut writer = clip::Writer::new(&mut bytes).unwrap();
+    let note = NoteOn::new(60)
+        .unwrap()
+        .with_channel(1)
+        .unwrap()
+        .with_group(1)
+        .unwrap();
+    for packet in [
+        Payload::from(ump::DeltaClockstamp::new(0).unwrap()),
+        ump::DeltaClockstampTicksPerQuarter::new(480)
+            .unwrap()
+            .into(),
+        ump::DeltaClockstamp::new(0).unwrap().into(),
+        ump::start_of_clip().into(),
+        ump::DeltaClockstamp::new(480).unwrap().into(),
+        note.into(),
+        ump::DeltaClockstamp::new(0).unwrap().into(),
+        ump::end_of_clip().into(),
+    ] {
+        writer.write(&packet).unwrap();
+    }
+    writer.finish().unwrap();
+
+    let mut reader = clip::Reader::new(bytes.as_slice(), false)
+        .unwrap()
+        .timed("clip".into(), false)
+        .unwrap();
+    assert_eq!(reader.origin().ticks, 0);
+    assert_eq!(&reader.origin().clock, reader.clock());
+    assert!(!reader.complete() && reader.failure().is_none());
+    let items = reader.by_ref().collect::<io::Result<Vec<_>>>().unwrap();
+    let [Item::Message(message)] = items.as_slice() else {
+        panic!("expected one message")
+    };
+    assert_eq!(
+        message.timestamp().unwrap().seconds().unwrap(),
+        Rational::new(1, 2).unwrap()
+    );
+    assert!(reader.complete() && reader.failure().is_none());
+
+    let mut reader = clip::Reader::new(&bytes[..bytes.len() - 16], false)
+        .unwrap()
+        .timed("clip".into(), false)
+        .unwrap();
+    assert!(reader.next().unwrap().is_ok());
+    let error = reader.next().unwrap().unwrap_err().to_string();
+    assert!(reader.next().is_none());
+    assert!(!reader.complete() && reader.failure() == Some(error.as_str()));
+}
+
+#[test]
 fn structured_sysex_keeps_timing_in_playback_and_writes_its_wire_bytes() {
     use middy::{events::Clock, files, gm, messages::PrimitiveMessage, testing, transport::Packet};
     let clock = Clock::new("effect".into(), 1, 1_000_000_000, "test".into(), None).unwrap();

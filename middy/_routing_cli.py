@@ -15,9 +15,9 @@ def configured_routes(config: RouteOptions, stream: str) -> list[routing.Route]:
             else midi.Encoding.Ump,
             channel=config.channel,
             group=config.group,
-            remap_channel=config.remap_channel,
-            remap_group=config.remap_group,
-            include_nonchannel=config.include_nonchannel,
+            to_channel=config.to_channel,
+            to_group=config.to_group,
+            include_system=config.include_system,
         )
         for d in config.destinations
     ]

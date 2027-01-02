@@ -14,9 +14,11 @@ Fixed-size UMP packets in MIDI Clip files are exempt.
 from collections.abc import Iterable, Iterator
 from os import PathLike
 from types import TracebackType
-from typing import BinaryIO, Literal
+from typing import BinaryIO, Final, Literal
 
 from . import archive, clip, events, messages, smf
+
+DEFAULT_PAYLOAD_LIMIT: Final[int]
 
 type _Record = (
     events.Clock
@@ -36,8 +38,8 @@ def write(
     filename: str | PathLike[str],
     overwrite: bool = False,
     *,
-    payload_limit: int | str = 1_048_576,
-    descriptor_limit: int = 4_096,
+    payload_limit: int | str = DEFAULT_PAYLOAD_LIMIT,
+    descriptor_limit: int = archive.DEFAULT_DESCRIPTOR_LIMIT,
 ) -> None:
     """Write records to a path. Overwrite replaces it after successful
     completion. A SYX backup needs at least one MIDI 1 SysEx message and
@@ -87,8 +89,8 @@ class Reader:
         self,
         source: str | PathLike[str] | BinaryIO,
         *,
-        payload_limit: int | str = 1_048_576,
-        descriptor_limit: int = 4_096,
+        payload_limit: int | str = DEFAULT_PAYLOAD_LIMIT,
+        descriptor_limit: int = archive.DEFAULT_DESCRIPTOR_LIMIT,
         preserve_unknown: bool = False,
     ) -> None: ...
     def __iter__(self) -> Iterator[_Record]: ...
@@ -235,8 +237,8 @@ class Writer:
         *,
         format: Literal["mid", "midi", "syx", "middy", "clip", "midi2"] | None = None,
         overwrite: bool = False,
-        payload_limit: int | str = 1_048_576,
-        descriptor_limit: int = 4_096,
+        payload_limit: int | str = DEFAULT_PAYLOAD_LIMIT,
+        descriptor_limit: int = archive.DEFAULT_DESCRIPTOR_LIMIT,
     ) -> None: ...
     def write(self, record: _Record) -> None:
         """Append one record in the selected output format."""

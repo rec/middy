@@ -39,15 +39,15 @@ pub enum TimestampMode {
     Off,
 }
 
-#[doc = midi_doc!(UmpPacket)]
+#[doc = midi_doc!(UmpWords)]
 #[pyclass(frozen, module = "middy.midi")]
 #[derive(Clone, PartialEq, Eq, Hash)]
-pub struct UmpPacket {
+pub struct UmpWords {
     pub words: Vec<u32>,
 }
 
 #[pymethods]
-impl UmpPacket {
+impl UmpWords {
     #[new]
     #[pyo3(signature = (*, words))]
     fn new(words: &Bound<'_, PyAny>) -> PyResult<Self> {
@@ -70,12 +70,12 @@ impl UmpPacket {
         Ok(Self { words: owned })
     }
     #[getter]
-    #[doc = midi_doc!(UmpPacket.words)]
+    #[doc = midi_doc!(UmpWords.words)]
     fn words<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         PyTuple::new(py, &self.words)
     }
     fn __repr__(&self, py: Python<'_>) -> PyResult<String> {
-        Ok(format!("UmpPacket(words={})", self.words(py)?.repr()?))
+        Ok(format!("UmpWords(words={})", self.words(py)?.repr()?))
     }
     fn __eq__(&self, other: &Bound<'_, PyAny>) -> bool {
         other
@@ -279,7 +279,7 @@ impl ReceivedPacket {
             transport::Packet::Bytes(bytes) => Ok(PyBytes::new(py, bytes).into_any().unbind()),
             transport::Packet::Ump(words) => Ok(Py::new(
                 py,
-                UmpPacket {
+                UmpWords {
                     words: words.clone(),
                 },
             )?
@@ -323,13 +323,13 @@ impl ReceivedPacket {
 }
 
 pub fn extract_packet(value: &Bound<'_, PyAny>) -> PyResult<transport::Packet> {
-    if let Ok(packet) = value.extract::<PyRef<'_, UmpPacket>>() {
+    if let Ok(packet) = value.extract::<PyRef<'_, UmpWords>>() {
         return Ok(transport::Packet::Ump(packet.words.clone()));
     }
     let buffer = PyBuffer::<u8>::get(value)?;
     if buffer.dimensions() != 1 || buffer.item_size() != 1 {
         return Err(PyTypeError::new_err(
-            "packet must be a one-dimensional unsigned-byte buffer or UmpPacket",
+            "packet must be a one-dimensional unsigned-byte buffer or UmpWords",
         ));
     }
     Ok(transport::Packet::Bytes(buffer.to_vec(value.py())?))
@@ -389,7 +389,7 @@ pub fn register_transport(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<Encoding>()?;
     module.add_class::<Backend>()?;
     module.add_class::<TimestampMode>()?;
-    module.add_class::<UmpPacket>()?;
+    module.add_class::<UmpWords>()?;
     module.add_function(wrap_pyfunction!(compiled_backends, module)?)?;
     Ok(())
 }
@@ -415,7 +415,7 @@ pub fn prepare_send(
         .map_err(|e| crate::errors::transport_error(e, "send"))?;
     match packet {
         transport::Packet::Bytes(bytes) => Ok(PyBytes::new(py, &bytes).into_any().unbind()),
-        transport::Packet::Ump(words) => Ok(Py::new(py, UmpPacket { words })?.into_any()),
+        transport::Packet::Ump(words) => Ok(Py::new(py, UmpWords { words })?.into_any()),
     }
 }
 pub fn register_events(module: &Bound<'_, PyModule>) -> PyResult<()> {

@@ -239,7 +239,7 @@ fn generic_transpose_preserves_default_values_and_dispatches_note_addresses() {
     assert!(shift(payload.clone(), i64::MIN).is_none());
     assert!(payload
         .clone()
-        .transpose_with(67, middy::Overflow::Fail)
+        .transpose_with(67, middy::NoteOverflow::Fail)
         .is_err());
     let shifted = shift(payload, 12).unwrap();
     let middy::events::Payload::Message(middy::messages::AnyMessage::PolyPressure(shifted)) =

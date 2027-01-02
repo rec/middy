@@ -1,5 +1,5 @@
 use crate::events::Payload;
-pub use crate::file_timing::ClipTimeline as Timeline;
+pub use crate::file_timing::{ClipReader as TimedMessages, ClipTimeline as Timeline};
 use crate::files::{invalid, Source};
 use crate::ump::{self, PacketValue, UmpValue};
 use std::io::{self, Read, Write};
@@ -183,6 +183,20 @@ impl<R: Read> Reader<R> {
             preserve_unknown,
             failed: false,
         })
+    }
+    #[doc = clip_doc!(Reader.timed)]
+    pub fn timed(
+        self,
+        stream: String,
+        include_configuration: bool,
+    ) -> io::Result<TimedMessages<R>> {
+        if self.failed || self.source.offset != 8 {
+            return Err(invalid(
+                self.source.offset,
+                "select a reading mode before iteration starts",
+            ));
+        }
+        TimedMessages::new(self, stream, include_configuration)
     }
     fn read_entry(&mut self) -> io::Result<Option<Entry>> {
         let Some(a) = self.source.optional_byte()? else {

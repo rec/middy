@@ -9,6 +9,7 @@ from queue import Empty, SimpleQueue
 from tempfile import TemporaryDirectory
 from threading import Event, Thread
 from time import monotonic_ns, sleep
+from typing import cast
 
 from middy import archive, events, messages, midi, midi1
 from pydantic import BaseModel
@@ -128,10 +129,10 @@ def _input_workload(
             isolated=isolate,
         )
     if recording:
-        assert source is not None
+        assert source is not None and not source.raw
         folder = stack.enter_context(TemporaryDirectory(dir=ROOT / "target/benchmark"))
         path = Path(folder) / "capture.middy"
-        source.start_recording(path)
+        cast(midi.Input[events.InputItem], source).start_recording(path)
 
     packet_mode = "cc"
     if case.workload == "transpose":
@@ -223,7 +224,7 @@ def _chord_spread(
     if case.mode == "chord":
         assert isinstance(output, midi.Output)
         chord = messages.Chord(
-            *(messages.NoteOnOff(0.004, p, channel=1) for p in pitches)
+            *(messages.TimedNote(0.004, p, channel=1) for p in pitches)
         )
     else:
         attacks = [output_message(case.library, p) for p in expected]

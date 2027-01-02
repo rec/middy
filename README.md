@@ -59,7 +59,7 @@ connections also need access to `/dev/snd/seq`.
 import middy as md
 
 def play_c4(duration: float | str) -> None:
-    md.Output().send(md.NoteOnOff(duration, 'C4'))
+    md.Output().send(md.TimedNote(duration, 'C4'))
 
 play_c4(0.5)
 play_c4('500 ms')
@@ -85,11 +85,11 @@ def split_on_c4() -> None:
 ```
 
 ```rust,no_run
-use middy::{events::Payload, notes, AnyMessage, Input, Message, NoteOnOff, Output, ProgramChange};
+use middy::{events::Payload, notes, AnyMessage, Input, Message, TimedNote, Output, ProgramChange};
 use std::time::Duration;
 
 fn play_c4(duration: Duration) {
-    let note = NoteOnOff::new(duration, "C4").unwrap();
+    let note = TimedNote::new(duration, "C4").unwrap();
     Output::new().send(note).unwrap();
 }
 

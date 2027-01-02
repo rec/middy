@@ -253,11 +253,6 @@ macro_rules! versioned_message {
                     optional_field(fields,"group")?.as_ref(),
                     $(optional_field(fields,stringify!($extra))?.as_ref(),)*)
             }
-            fn resolved(&self) -> PyResult<&messages::$name> {
-                if self.value.version() != 1 { return Err(PyValueError::new_err("expected MIDI 1; convert explicitly")); }
-                if self.value.channel().is_none() { return Err(PyValueError::new_err("message channel is unassigned")); }
-                Ok(&self.value)
-            }
         }
         #[pymethods]
         impl $name {
@@ -401,20 +396,6 @@ impl ControlChange {
             optional_field(fields, "group")?.as_ref(),
             optional_field(fields, "resolution")?.as_ref(),
         )
-    }
-    fn resolved(&self) -> PyResult<&messages::ControlChange> {
-        if self.value.version() != 1 {
-            return Err(PyValueError::new_err("expected MIDI 1; convert explicitly"));
-        }
-        if self.value.channel().is_none() {
-            return Err(PyValueError::new_err("message channel is unassigned"));
-        }
-        if self.value.resolution() == 14 {
-            return Err(PyValueError::new_err(
-                "14-bit ControlChange requires expansion into two messages",
-            ));
-        }
-        Ok(&self.value)
     }
 }
 #[pymethods]
@@ -588,9 +569,6 @@ impl ProgramChange {
             optional_field(fields, "bank_lsb")?.as_ref(),
         )
     }
-    fn resolved(&self) -> PyResult<&messages::ProgramChange> {
-        Ok(&self.value)
-    }
 }
 #[pymethods]
 impl ProgramChange {
@@ -763,7 +741,6 @@ macro_rules! message_classes {
                 fn from_fields(fields: &Bound<'_, PyDict>) -> PyResult<MessageInitializer<Self>> {
                     Self::new($(&field(fields,stringify!($field))?,)* optional_field(fields,"group")?.as_ref())
                 }
-                fn resolved(&self) -> PyResult<&messages::$name> { Ok(&self.value) }
             }
 
             #[pymethods]
@@ -828,8 +805,11 @@ macro_rules! short_messages {
                 return message.value.encode().map_err(value_error);
             }
             $(if let Ok(message) = message.extract::<PyRef<'_, $name>>() {
-                return message.resolved()?.encode().map_err(value_error);
+                return message.value.encode().map_err(value_error);
             })*
+            if let Some(message) = crate::messages_midi2::extract(message) {
+                return message.encode().map_err(value_error);
+            }
             if let Some(bytes) = crate::profiles::encode_message(message) { return Ok(bytes); }
             if let Some(bytes) = crate::ci::encode_message(message) { return Ok(bytes); }
             crate::tuning::encode_message(message)
@@ -956,26 +936,7 @@ pub fn extract_command(command: &Bound<'_, PyAny>) -> PyResult<messages::AnyComm
             return Ok(messages::AnyCommand::$name(command.value.clone()));
         }
     )* }; }
-    if let Ok(command) = command.extract::<PyRef<'_, ControlChange>>() {
-        if command.value.version() != 1 {
-            return Err(PyTypeError::new_err(
-                "MIDI 2 controller values require UMP encoding",
-            ));
-        }
-        return Ok(messages::AnyCommand::ControlChange(command.value.clone()));
-    }
-    extract!(ParameterSet, ParameterStep);
-    if let Ok(command) = command.extract::<PyRef<'_, ProgramChange>>() {
-        if command.value.version() != 1 {
-            return Err(PyTypeError::new_err(
-                "MIDI 2 program changes use UMP encoding",
-            ));
-        }
-        if command.value.channel().is_none() {
-            return Err(PyValueError::new_err("message channel is unassigned"));
-        }
-        return Ok(messages::AnyCommand::ProgramChange(command.value.clone()));
-    }
+    extract!(ControlChange, ParameterSet, ParameterStep, ProgramChange);
     crate::profiles::extract_command(command)?
         .ok_or_else(|| PyTypeError::new_err("command must be a supported compound command"))
 }
@@ -1268,26 +1229,29 @@ pub(crate) fn value_hash(value: &impl Hash) -> u64 {
     hasher.finish()
 }
 
-#[doc = messages_doc!(NoteOnOff)]
+#[doc = messages_doc!(TimedNote)]
 #[pyclass(frozen, module = "middy.messages")]
-struct NoteOnOff {
+struct TimedNote {
     duration: Py<PyAny>,
     attack: Py<NoteOn>,
     start: Py<PyAny>,
     bends: Vec<(Py<PyAny>, f64)>,
 }
 
-impl NoteOnOff {
+impl TimedNote {
+    fn copy_bends(&self, py: Python<'_>) -> Vec<(Py<PyAny>, f64)> {
+        self.bends
+            .iter()
+            .map(|(at, value)| (at.clone_ref(py), *value))
+            .collect()
+    }
+
     fn with_attack(&self, py: Python<'_>, attack: Py<NoteOn>) -> Self {
         Self {
             duration: self.duration.clone_ref(py),
             attack,
             start: self.start.clone_ref(py),
-            bends: self
-                .bends
-                .iter()
-                .map(|(at, value)| (at.clone_ref(py), *value))
-                .collect(),
+            bends: self.copy_bends(py),
         }
     }
 
@@ -1317,7 +1281,7 @@ impl NoteOnOff {
 }
 
 #[pymethods]
-impl NoteOnOff {
+impl TimedNote {
     #[new]
     #[pyo3(signature=(duration, note, velocity=90, channel=None, *, start=None))]
     fn new(
@@ -1351,16 +1315,34 @@ impl NoteOnOff {
         })
     }
     #[getter]
-    #[doc = messages_doc!(NoteOnOff.duration)]
+    #[doc = messages_doc!(TimedNote.duration)]
     fn duration(&self, py: Python<'_>) -> Py<PyAny> {
         self.duration.clone_ref(py)
     }
     #[getter]
-    #[doc = messages_doc!(NoteOnOff.start)]
+    #[doc = messages_doc!(TimedNote.start)]
     fn start(&self, py: Python<'_>) -> Py<PyAny> {
         self.start.clone_ref(py)
     }
-    #[doc = messages_doc!(NoteOnOff.bend)]
+    #[pyo3(signature=(**changes))]
+    #[doc = messages_doc!(TimedNote.replace)]
+    fn replace<'py>(slf: PyRef<'py, Self>, changes: Option<&Bound<'py, PyDict>>) -> PyResult<Self> {
+        let py = slf.py();
+        let bends = slf.copy_bends(py);
+        let replacement = crate::tuning::replacement(
+            slf.into_pyobject(py)?.as_any(),
+            &["duration", "note", "velocity", "channel", "start"],
+            changes,
+        )?;
+        let replacement = replacement.cast::<Self>()?.get();
+        Ok(Self {
+            duration: replacement.duration.clone_ref(py),
+            attack: replacement.attack.clone_ref(py),
+            start: replacement.start.clone_ref(py),
+            bends,
+        })
+    }
+    #[doc = messages_doc!(TimedNote.bend)]
     fn bend(&self, at: &Bound<'_, PyAny>, semitones: f64) -> PyResult<Self> {
         validate_duration(at)?;
         if !(-48.0..=48.0).contains(&semitones) {
@@ -1371,7 +1353,7 @@ impl NoteOnOff {
         note.bends.push((at.clone().unbind(), semitones));
         Ok(note)
     }
-    #[doc = messages_doc!(NoteOnOff.transpose)]
+    #[doc = messages_doc!(TimedNote.transpose)]
     #[pyo3(signature=(semitones=0, *, overflow="drop", min=0, max=127))]
     fn transpose(
         slf: PyRef<'_, Self>,
@@ -1387,24 +1369,24 @@ impl NoteOnOff {
         )
     }
     #[getter]
-    #[doc = messages_doc!(NoteOnOff.note)]
+    #[doc = messages_doc!(TimedNote.note)]
     fn note(&self, py: Python<'_>) -> PyResult<Py<crate::notes::Note>> {
         self.attack.borrow(py).note(py)
     }
     #[getter]
-    #[doc = messages_doc!(NoteOnOff.velocity)]
+    #[doc = messages_doc!(TimedNote.velocity)]
     fn velocity(&self, py: Python<'_>) -> i64 {
         self.attack.borrow(py).velocity()
     }
     #[getter]
-    #[doc = messages_doc!(NoteOnOff.channel)]
+    #[doc = messages_doc!(TimedNote.channel)]
     fn channel(&self, py: Python<'_>) -> Option<i64> {
         self.attack.borrow(py).channel().map(i64::from)
     }
     fn __repr__(&self, py: Python<'_>) -> PyResult<String> {
         use std::fmt::Write as _;
         let mut representation = format!(
-            "NoteOnOff(duration={}, note={}, velocity={}, channel={}",
+            "TimedNote(duration={}, note={}, velocity={}, channel={}",
             self.duration.bind(py).repr()?,
             self.note(py)?.bind(py).repr()?,
             self.velocity(py),
@@ -1440,7 +1422,7 @@ impl Chord {
     #[pyo3(signature=(*notes))]
     fn new(notes: &Bound<'_, PyTuple>) -> PyResult<Self> {
         for note in notes {
-            note.cast::<NoteOnOff>()?;
+            note.cast::<TimedNote>()?;
         }
         Ok(Self {
             notes: notes.clone().unbind(),
@@ -1451,6 +1433,22 @@ impl Chord {
     #[doc = messages_doc!(Chord.notes)]
     fn notes(&self, py: Python<'_>) -> Py<PyTuple> {
         self.notes.clone_ref(py)
+    }
+
+    #[pyo3(signature=(**changes))]
+    #[doc = messages_doc!(Chord.replace)]
+    fn replace(&self, py: Python<'_>, changes: Option<&Bound<'_, PyDict>>) -> PyResult<Self> {
+        let mut notes = self.notes.bind(py).clone();
+        if let Some(changes) = changes {
+            for (name, value) in changes {
+                let name = name.extract::<&str>()?;
+                if name != "notes" {
+                    return Err(PyTypeError::new_err(format!("unknown field: {name}")));
+                }
+                notes = py.get_type::<PyTuple>().call1((value,))?.cast_into()?;
+            }
+        }
+        Self::new(&notes)
     }
 
     #[doc = messages_doc!(Chord.transpose)]
@@ -1470,11 +1468,11 @@ impl Chord {
         }
         let mut notes = Vec::with_capacity(original.len());
         for item in original {
-            if let Some(note) = NoteOnOff::shifted(item.extract()?, semitones, options)? {
+            if let Some(note) = TimedNote::shifted(item.extract()?, semitones, options)? {
                 notes.push(note);
             }
         }
-        if notes.is_empty() && options.overflow() == middy::Overflow::Drop {
+        if notes.is_empty() && options.overflow() == middy::NoteOverflow::Drop {
             return Ok(None);
         }
         Ok(Some(Py::new(
@@ -1507,7 +1505,7 @@ pub(crate) fn schedule_notes(
         Rational::new(n, d).map_err(|error| PyValueError::new_err(error.to_string()))
     };
     let mut remaining = limit;
-    let mut resolve_note = |note: PyRef<'_, NoteOnOff>| -> PyResult<messages::ResolvedNote> {
+    let mut resolve_note = |note: PyRef<'_, TimedNote>| -> PyResult<messages::ResolvedNote> {
         remaining = remaining
             .checked_sub(note.bends.len().saturating_add(2))
             .ok_or_else(|| PyValueError::new_err("untimed playback exceeds the sequence limit"))?;
@@ -1570,6 +1568,15 @@ impl Rest {
     fn duration(&self, py: Python<'_>) -> Py<PyAny> {
         self.duration.clone_ref(py)
     }
+    #[pyo3(signature=(**changes))]
+    #[doc = messages_doc!(Rest.replace)]
+    fn replace<'py>(
+        slf: PyRef<'py, Self>,
+        changes: Option<&Bound<'py, PyDict>>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let py = slf.py();
+        crate::tuning::replacement(slf.into_pyobject(py)?.as_any(), &["duration"], changes)
+    }
     fn __repr__(&self, py: Python<'_>) -> PyResult<String> {
         Ok(format!("Rest(duration={})", self.duration.bind(py).repr()?))
     }
@@ -1586,7 +1593,7 @@ fn validate_duration(value: &Bound<'_, PyAny>) -> PyResult<()> {
 
 pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<Message>()?;
-    module.add_class::<NoteOnOff>()?;
+    module.add_class::<TimedNote>()?;
     module.add_class::<Chord>()?;
     module.add_class::<Rest>()?;
     module.add_class::<SysEx>()?;
